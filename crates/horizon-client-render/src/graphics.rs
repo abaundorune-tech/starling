@@ -1008,6 +1008,11 @@ pub struct Graphics {
     /// heating toward throttling, and rises back once it has cooled (`thermal_cap`). On by
     /// default on Android; it only lowers the cap, never changes what frames show or the ticks.
     pub thermal_cap: bool,
+    /// Mali Flat: on ARM's Mali under Vulkan, vanilla terrain is drawn flat (`gfx::flat`): a
+    /// compute pass lists the sections' draws on the GPU, so the render thread issues a few
+    /// draw calls instead of one per section. On by default on Android; read when a renderer is
+    /// made. Off, Mali draws each section itself, as before.
+    pub mali_flat: bool,
     /// Reuse the shader pack's last shadow map when sun, view, scene revision and
     /// pack uniforms still match. Off by default: vanilla loaders redraw every frame
     /// (or every `shadowInterval`), and a hit with a stale key shows old shadows.
@@ -1134,6 +1139,7 @@ impl Default for Graphics {
             hdr_failed_start: None,
             battery: false,
             thermal_cap: cfg!(target_os = "android"),
+            mali_flat: cfg!(target_os = "android"),
             shadow_cache: false,
             api: GraphicsApi::Auto,
             translucent_batching: true,
@@ -1347,6 +1353,7 @@ impl Graphics {
                 "hdrFailedStart" => g.hdr_failed_start = Some(value.to_owned()),
                 "batteryMode" => g.battery = flag(g.battery),
                 "thermalCap" => g.thermal_cap = flag(g.thermal_cap),
+                "maliFlatDraws" => g.mali_flat = flag(g.mali_flat),
                 "shadowCache" => g.shadow_cache = flag(g.shadow_cache),
                 "batchTranslucent" => g.translucent_batching = flag(g.translucent_batching),
                 "hdrSmoothGradients" => g.hdr_smooth_gradients = flag(g.hdr_smooth_gradients),
@@ -1446,6 +1453,7 @@ impl Graphics {
             bool_text(self.ray_tracing),
         );
         text += &format!("thermalCap:{}\n", bool_text(self.thermal_cap));
+        text += &format!("maliFlatDraws:{}\n", bool_text(self.mali_flat));
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -1909,6 +1917,7 @@ mod tests {
             ),
             battery: true,
             thermal_cap: !cfg!(target_os = "android"),
+            mali_flat: !cfg!(target_os = "android"),
             shadow_cache: true,
             api: GraphicsApi::Dx12,
             translucent_batching: false,
