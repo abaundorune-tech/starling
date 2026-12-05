@@ -1004,6 +1004,10 @@ pub struct Graphics {
     /// or behind other windows, and half the worker threads. Off by default;
     /// it changes when frames are drawn, never what they show or the ticks.
     pub battery: bool,
+    /// Thermal Cap: the world's frame cap falls to 45 and then 30 as Android reports the phone
+    /// heating toward throttling, and rises back once it has cooled (`thermal_cap`). On by
+    /// default on Android; it only lowers the cap, never changes what frames show or the ticks.
+    pub thermal_cap: bool,
     /// Reuse the shader pack's last shadow map when sun, view, scene revision and
     /// pack uniforms still match. Off by default: vanilla loaders redraw every frame
     /// (or every `shadowInterval`), and a hit with a stale key shows old shadows.
@@ -1129,6 +1133,7 @@ impl Default for Graphics {
             hdr_lighting: true,
             hdr_failed_start: None,
             battery: false,
+            thermal_cap: cfg!(target_os = "android"),
             shadow_cache: false,
             api: GraphicsApi::Auto,
             translucent_batching: true,
@@ -1341,6 +1346,7 @@ impl Graphics {
                 "hdrBlackLevel" => g.hdr_black_level = number(g.hdr_black_level).min(100),
                 "hdrFailedStart" => g.hdr_failed_start = Some(value.to_owned()),
                 "batteryMode" => g.battery = flag(g.battery),
+                "thermalCap" => g.thermal_cap = flag(g.thermal_cap),
                 "shadowCache" => g.shadow_cache = flag(g.shadow_cache),
                 "batchTranslucent" => g.translucent_batching = flag(g.translucent_batching),
                 "hdrSmoothGradients" => g.hdr_smooth_gradients = flag(g.hdr_smooth_gradients),
@@ -1439,6 +1445,7 @@ impl Graphics {
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
         );
+        text += &format!("thermalCap:{}\n", bool_text(self.thermal_cap));
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -1901,6 +1908,7 @@ mod tests {
                 "Vulkan 10de:2684 NVIDIA GeForce RTX 4090; NVIDIA; 581.57".into(),
             ),
             battery: true,
+            thermal_cap: !cfg!(target_os = "android"),
             shadow_cache: true,
             api: GraphicsApi::Dx12,
             translucent_batching: false,
