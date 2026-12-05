@@ -5053,6 +5053,14 @@ impl Renderer {
                 || std::env::var("HORIZON_FLAT_DRAWS").as_deref() == Ok("1")
             {
                 0
+            } else if settings.mali_flat && flat::is_mali_vulkan(&info) {
+                // Starling's Mali Flat (`flat::MALI_MIN_SECTIONS`).
+                log::info!(
+                    "Mali Flat: {} draws terrain flat from {} sections",
+                    info.name,
+                    flat::MALI_MIN_SECTIONS
+                );
+                flat::MALI_MIN_SECTIONS
             } else if flat::for_vanilla(&info) {
                 flat::vanilla_min_sections(&info)
             } else {
