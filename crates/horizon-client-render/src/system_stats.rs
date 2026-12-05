@@ -31,6 +31,17 @@ pub fn set_probes(probes: Probes) {
     let _ = PROBES.set(probes);
 }
 
+/// The thermal status and headroom now, straight from the probes (`thermal_cap`), without the
+/// sampling thread's memory reads. The headroom is NaN, so None, when asked more than about once
+/// a second: callers poll it no faster than that.
+pub fn thermal_now() -> (Option<i32>, Option<f32>) {
+    let probes = PROBES.get();
+    (
+        probes.and_then(|p| (p.thermal_status)()),
+        probes.and_then(|p| (p.thermal_headroom)()),
+    )
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SystemSample {
     pub rss_bytes: Option<u64>,
