@@ -236,6 +236,19 @@ pub fn is_powervr_vulkan(info: &wgpu::AdapterInfo) -> bool {
         && (info.vendor == 0x1010 || info.name.contains("PowerVR"))
 }
 
+/// Starling's Mali Flat: sections in view from which a frame is drawn flat on ARM's Mali under
+/// Vulkan (`is_mali_vulkan`), where `Graphics::mali_flat` is on. Mali phones (MediaTek's Helio
+/// and Dimensity, Samsung's Exynos: a Galaxy A16's Mali-G57 MC2) pair the GPU with slow CPU
+/// cores, where every section's own draw call costs the render thread the most; drawn flat, a
+/// compute pass lists them on the GPU instead. Not measured yet: a starting bar below Adreno's
+/// (`ADRENO_MIN_SECTIONS`), where an Adreno 710 halved its GPU time drawn flat.
+pub const MALI_MIN_SECTIONS: usize = 256;
+
+/// ARM's Mali under Vulkan: ARM's vendor ID (0x13B5), or a name that says Mali.
+pub fn is_mali_vulkan(info: &wgpu::AdapterInfo) -> bool {
+    info.backend == wgpu::Backend::Vulkan && (info.vendor == 0x13b5 || info.name.contains("Mali"))
+}
+
 /// A released Mesa version from its driver info, allowing distribution suffixes.
 /// Development and release-candidate builds do not establish a stable release's safety.
 fn parse_mesa_version(driver_info: &str) -> Option<(u32, u32, u32)> {
@@ -1243,6 +1256,33 @@ impl Flat {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mali_is_found_under_vulkan_only() {
+        let mut info = wgpu::AdapterInfo {
+            name: "Mali-G57 MC2".into(),
+            vendor: 0x13b5,
+            device: 0,
+            device_type: wgpu::DeviceType::IntegratedGpu,
+            device_pci_bus_id: String::new(),
+            driver: "Mali-G57".into(),
+            driver_info: String::new(),
+            backend: wgpu::Backend::Vulkan,
+            subgroup_min_size: 0,
+            subgroup_max_size: 0,
+            transient_saves_memory: None,
+            limit_bucket: None,
+        };
+        assert!(is_mali_vulkan(&info));
+        info.vendor = 0;
+        assert!(is_mali_vulkan(&info), "by name alone");
+        info.backend = wgpu::Backend::Gl;
+        assert!(!is_mali_vulkan(&info));
+        info.backend = wgpu::Backend::Vulkan;
+        info.name = "Adreno (TM) 710".into();
+        info.vendor = 0x5143;
+        assert!(!is_mali_vulkan(&info));
+    }
 
     #[test]
     fn adreno_draws_flat_under_dx12_only() {
