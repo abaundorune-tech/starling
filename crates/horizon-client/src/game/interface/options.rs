@@ -981,6 +981,13 @@ impl Game<'_> {
             .settings
             .horizon
             .battery_limit(limit, self.title.is_none(), self.focused);
+        // Starling: Thermal Cap lowers the world's cap as the phone heats toward throttling
+        // (`thermal_cap`); a no-op where the platform reports no thermal readings.
+        let limit = horizon_client_render::thermal_cap::limit(
+            limit,
+            self.settings.horizon.thermal_cap,
+            self.title.is_none() && self.focused,
+        );
         // Starling: a phone's menu over the world draws at most 60 frames a second
         // (`menu_frame_cap`). No `cfg` here: dynamic_fps_for_rust hooks this function, and
         // horizon-mixins refuses a target body with one.
