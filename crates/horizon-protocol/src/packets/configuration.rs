@@ -178,15 +178,15 @@ impl ClientInformation {
 impl Codec<ClientInformation> for ClientInformation {
     fn read(r: &mut Reader) -> Result<Self> {
         Ok(Self {
-            language: StrN::<16>::read(r)?,
-            view_distance: Byte::read(r)?,
-            chat_visibility: VarInt::read(r)?,
-            chat_colors: Bool::read(r)?,
-            model_customisation: UByte::read(r)?,
-            main_hand: VarInt::read(r)?,
-            text_filtering: Bool::read(r)?,
-            allows_listing: Bool::read(r)?,
-            particle_status: VarInt::read(r)?,
+            language: r.trace_field("language", "StrN<16>", |r| StrN::<16>::read(r))?,
+            view_distance: r.trace_field("view_distance", "Byte", |r| Byte::read(r))?,
+            chat_visibility: r.trace_field("chat_visibility", "VarInt", |r| VarInt::read(r))?,
+            chat_colors: r.trace_field("chat_colors", "Bool", |r| Bool::read(r))?,
+            model_customisation: r.trace_field("model_customisation", "UByte", |r| UByte::read(r))?,
+            main_hand: r.trace_field("main_hand", "VarInt", |r| VarInt::read(r))?,
+            text_filtering: r.trace_field("text_filtering", "Bool", |r| Bool::read(r))?,
+            allows_listing: r.trace_field("allows_listing", "Bool", |r| Bool::read(r))?,
+            particle_status: r.trace_field("particle_status", "VarInt", |r| VarInt::read(r))?,
         })
     }
     fn write(v: &Self, w: &mut Writer) {

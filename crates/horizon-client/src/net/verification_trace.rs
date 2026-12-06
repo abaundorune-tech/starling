@@ -164,6 +164,24 @@ mod tests {
     use super::*;
     use horizon_protocol::packets::play::{self, Serverbound};
     #[test]
+    fn manual_client_information_and_payload_codecs_are_inspectable() {
+        use horizon_protocol::packets::configuration::{self, Serverbound as C};
+        let body = C::ClientInformation(configuration::ClientInformation::new(8)).encode();
+        let doc = Document::decode(State::Configuration, body).unwrap();
+        let distance = doc.fields.iter().position(|f| f.label.contains("view_distance")).unwrap();
+        let mut values: Vec<_> = doc.fields.iter().map(|f| f.original.clone()).collect();
+        values[distance] = "12".into();
+        let bytes = doc.encode(&values).unwrap();
+        let mut r = Reader::new(&bytes); let id = r.varint().unwrap();
+        let C::ClientInformation(info) = C::decode(id, r.rest()).unwrap() else { panic!("client info") };
+        assert_eq!(info.view_distance, 12);
+        let body = C::CustomPayload(configuration::CustomPayload { channel: "example:test".into(), data: vec![7, 8] }).encode();
+        let doc = Document::decode(State::Configuration, body).unwrap();
+        assert!(doc.fields.iter().any(|f| f.label.contains("channel") && f.original == "example:test"));
+        assert!(doc.fields.iter().any(|f| f.label.contains("data") && f.original == "07 08"));
+    }
+
+    #[test]
     fn schema_trace_exposes_and_edits_nbt_inside_a_serverbound_packet() {
         let body = Serverbound::TestInstanceBlockStatus(play::TestInstanceBlockStatus {
             status: Tag::compound([("old", Tag::Int(1))]), size: Some([2, 3, 4]),
