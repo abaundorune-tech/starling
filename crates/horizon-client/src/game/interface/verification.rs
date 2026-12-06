@@ -63,6 +63,62 @@ fn typed_document(packet: &PendingPacket) -> Option<(PacketDocument, Vec<Field>)
     };
     Some((document, rows))
 }
+/// A small set of common user-authored packets with editable named fields.
+/// Signed chat is not rewritten: without the signing key the server would
+/// reject a modified message, so it remains available through raw bytes.
+fn simple_packet(packet: &PendingPacket) -> Option<(horizon_protocol::packets::play::Serverbound, Vec<(String, String)>)> {
+    use horizon_protocol::{State, buf::Reader, packets::play::Serverbound as S};
+    if packet.state != State::Play || packet.wire_version.is_some() { return None; }
+    let mut reader = Reader::new(&packet.body);
+    let id = reader.varint().ok()?;
+    let decoded = S::decode(id, reader.rest()).ok()?;
+    let mut fields = Vec::new();
+    let mut add = |label: String, value: String| fields.push((label, value));
+    match &decoded {
+        S::Chat(chat) if chat.signature.is_none() => add("message".into(), chat.message.clone()),
+        S::ChatCommand(cmd) => add("command".into(), cmd.command.clone()),
+        S::SignUpdate(sign) => {
+            for (i, value) in sign.pos.iter().enumerate() { add(format!("pos[{i}]"), value.to_string()); }
+            add("front (true/false)".into(), sign.front.to_string());
+            for (i, line) in sign.lines.iter().enumerate() { add(format!("lines[{i}]"), line.clone()); }
+        }
+        S::EditBook(book) => {
+            add("slot".into(), book.slot.to_string());
+            add("title present (true/false)".into(), book.title.is_some().to_string());
+            add("title".into(), book.title.clone().unwrap_or_default());
+            for (i, page) in book.pages.iter().enumerate() { add(format!("pages[{i}]"), page.clone()); }
+        }
+        _ => return None,
+    }
+    if fields.iter().any(|(_, v)| v.chars().count() > 4096) { return None; }
+    Some((decoded, fields))
+}
+fn encode_simple(mut packet: horizon_protocol::packets::play::Serverbound, values: &[String]) -> Result<Vec<u8>, String> {
+    use horizon_protocol::{buf::Reader, packets::play::Serverbound as S};
+    let get = |i: usize| values.get(i).cloned().ok_or_else(|| "Missing field".to_owned());
+    match &mut packet {
+        S::Chat(chat) if chat.signature.is_none() => chat.message = get(0)?,
+        S::ChatCommand(cmd) => cmd.command = get(0)?,
+        S::SignUpdate(sign) => {
+            for i in 0..3 { sign.pos[i] = get(i)?.parse().map_err(|_| "Invalid position")?; }
+            sign.front = get(3)?.parse().map_err(|_| "Expected true or false")?;
+            for i in 0..4 { sign.lines[i] = get(4 + i)?; }
+        }
+        S::EditBook(book) => {
+            book.slot = get(0)?.parse().map_err(|_| "Invalid slot")?;
+            let present: bool = get(1)?.parse().map_err(|_| "Expected true or false")?;
+            book.title = if present { Some(get(2)?) } else { None };
+            for i in 0..book.pages.len() { book.pages[i] = get(3 + i)?; }
+        }
+        _ => return Err("Unsupported packet".into()),
+    }
+    let bytes = packet.try_encode().map_err(|e| e.to_string())?;
+    let mut reader = Reader::new(&bytes);
+    let id = reader.varint().map_err(|e| e.to_string())?;
+    let decoded = S::decode(id, reader.rest()).map_err(|e| e.to_string())?;
+    if decoded != packet { return Err("Some fields cannot be represented on the wire".into()); }
+    Ok(bytes)
+}
 /// Offer structural SNBT editing only when its text round-trips exactly; this
 /// avoids silently destroying unpaired UTF-16 or noncanonical float bits.
 fn structural_text(payload: Option<&Tag>) -> Option<String> {
@@ -80,9 +136,11 @@ fn parse_structural_text(text: &str) -> Result<Option<Tag>, String> {
     Ok(Some(tag))
 }
 fn field(key: String, label: String, value: String) -> Input {
+    let multiline = (label.starts_with("pages[") || value.contains('\n')).then_some((None, Some(80)));
     Input { key, control: Control::Text {
         width: 300, label: Text::literal(label), label_visible: true,
-        initial: value, max_length: 4096, multiline: None,
+        // A scalar can use two UTF-16 code units, as EditBox counts them.
+        initial: value, max_length: 8192, multiline,
     }}
 }
 fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str>) -> Dialog {
@@ -102,6 +160,7 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
     }
     let mut inputs = Vec::new();
     let mut typed = false;
+    let mut simple = false;
     if editing {
         if let Some((doc, rows)) = typed_document(packet) {
             typed = true;
@@ -117,6 +176,12 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
                     initial: text, max_length: MAX_HEX_EDIT_BYTES as i32, multiline: Some((None, Some(130))),
                 }});
             }
+        } else if let Some((_, fields)) = simple_packet(packet) {
+            simple = true;
+            body.push(Body::Message { contents: Text::literal("Поля пакета"), width: 300 });
+            for (i, (label, value)) in fields.into_iter().enumerate() {
+                inputs.push(field(format!("simple_{i}"), label, value));
+            }
         } else if packet.body.len() <= MAX_HEX_EDIT_BYTES {
             body.push(Body::Message { contents: Text::literal("Raw packet bytes, including packet id. This packet's structured schema is not yet available."), width: 300 });
             inputs.push(Input { key: "hex".into(), control: Control::Text {
@@ -128,7 +193,7 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
     }
     let actions = if editing && !inputs.is_empty() {
         vec![
-            action("Передать", if typed { "starling:verification_typed" } else { "starling:verification_replace" }, serial, packet.ticket, true),
+            action("Передать", if typed { "starling:verification_typed" } else if simple { "starling:verification_simple" } else { "starling:verification_replace" }, serial, packet.ticket, true),
             action("Нет", "starling:verification_reject", serial, packet.ticket, false),
             action("Поменять", "starling:verification_prompt", serial, packet.ticket, false),
         ]
@@ -354,6 +419,22 @@ impl Game<'_> {
                     Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, error, payload)); return; }
                 }
             }
+            "starling:verification_simple" => {
+                let Some((decoded, fields)) = simple_packet(&packet) else { return; };
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let mut values = Vec::with_capacity(fields.len());
+                    for i in 0..fields.len() {
+                        values.push(submitted_text(payload, &format!("simple_{i}")).ok_or("Missing field")?);
+                    }
+                    if values.iter().zip(&fields).all(|(value, (_, original))| value == original) {
+                        Ok(packet.body.clone())
+                    } else { encode_simple(decoded, &values) }
+                })();
+                match result {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, &error, payload)); return; }
+                }
+            }
             "starling:verification_typed" => {
                 let Some((mut document, rows)) = typed_document(&packet) else { return; };
                 let updated = (|| -> Result<Vec<u8>, String> {
@@ -390,7 +471,7 @@ impl Game<'_> {
             _ => return,
         };
         if let Err(error) = remote.session.resolve_verification(ticket, choice) {
-            let editing = matches!(id, "starling:verification_typed" | "starling:verification_replace");
+            let editing = matches!(id, "starling:verification_typed" | "starling:verification_simple" | "starling:verification_replace");
             let screen = if editing { edit_error_dialog(&packet, serial, &error, payload) }
                 else { dialog(&packet, serial, false, Some(&error)) };
             self.show_local_parsed_dialog(screen);
@@ -401,6 +482,31 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn named_sign_and_book_fields_roundtrip_and_check_ranges() {
+        use horizon_protocol::{buf::Reader, packets::play::{self, Serverbound as S}};
+        let sign = S::SignUpdate(play::SignUpdate { pos: [1, 64, -3], front: true,
+            lines: ["a".into(), "b".into(), "c".into(), "d".into()] });
+        let values = ["1", "64", "-3", "false", "new", "b", "c", "d"].map(str::to_owned);
+        let bytes = encode_simple(sign.clone(), &values).unwrap();
+        let mut r = Reader::new(&bytes);
+        let id = r.varint().unwrap();
+        let S::SignUpdate(decoded) = S::decode(id, r.rest()).unwrap() else { panic!("sign") };
+        assert!(!decoded.front);
+        assert_eq!(decoded.lines[0], "new");
+        let mut bad = values.clone();
+        bad[0] = i32::MAX.to_string();
+        assert!(encode_simple(sign, &bad).is_err());
+        let book = S::EditBook(play::EditBook { slot: 0, pages: vec!["one".into()], title: None });
+        let values = ["40", "true", "Title", "page"].map(str::to_owned);
+        let bytes = encode_simple(book, &values).unwrap();
+        let mut r = Reader::new(&bytes);
+        let id = r.varint().unwrap();
+        let S::EditBook(decoded) = S::decode(id, r.rest()).unwrap() else { panic!("book") };
+        assert_eq!(decoded.title.as_deref(), Some("Title"));
+        assert_eq!(decoded.pages, vec!["page"]);
+    }
+
     #[test]
     fn structural_nbt_editor_refuses_lossy_roundtrips_and_trailing_text() {
         let root = Tag::compound([("list", Tag::List(vec![Tag::Int(1)]))]);
