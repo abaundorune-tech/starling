@@ -190,6 +190,19 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
             for (i, (label, value)) in fields.into_iter().enumerate() {
                 inputs.push(field(format!("simple_{i}"), label, value));
             }
+            if packet.body.len() <= MAX_HEX_EDIT_BYTES {
+                body.push(Body::Message { contents: Text::literal("Ниже — остальные поля по схеме и полный пакет. За одно действие меняйте только один из трёх разделов."), width: 300 });
+                if let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) {
+                    for (i, row) in document.fields.into_iter().enumerate() {
+                        inputs.push(field(format!("trace_{i}"), row.label, row.original));
+                    }
+                }
+                inputs.push(Input { key: "trace_raw".into(), control: Control::Text {
+                    width: 300, label: Text::literal("Весь пакет (hex)"), label_visible: true,
+                    initial: hex(&packet.body), max_length: (MAX_HEX_EDIT_BYTES * 3) as i32,
+                    multiline: Some((None, Some(130))),
+                }});
+            }
         } else if packet.wire_version.is_none() && packet.body.len() <= MAX_HEX_EDIT_BYTES
             && let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) {
             traced = true;
@@ -623,9 +636,28 @@ impl Game<'_> {
                     for i in 0..fields.len() {
                         values.push(submitted_text(payload, &format!("simple_{i}")).ok_or("Missing field")?);
                     }
-                    if values.iter().zip(&fields).all(|(value, (_, original))| value == original) {
-                        Ok(packet.body.clone())
-                    } else { encode_simple(decoded, &values) }
+                    let simple_changed = values.iter().zip(&fields).any(|(value, (_, original))| value != original);
+                    let mut trace_changed = false;
+                    let mut trace_result = None;
+                    let mut raw_body = packet.body.clone();
+                    if packet.body.len() <= MAX_HEX_EDIT_BYTES {
+                        raw_body = unhex(&submitted_text(payload, "trace_raw").ok_or("Missing packet bytes")?).map_err(str::to_owned)?;
+                        if let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) {
+                            let mut trace_values = Vec::with_capacity(document.fields.len());
+                            for i in 0..document.fields.len() {
+                                trace_values.push(submitted_text(payload, &format!("trace_{i}")).ok_or("Missing field")?);
+                            }
+                            trace_changed = trace_values.iter().zip(&document.fields).any(|(value, row)| value != &row.original);
+                            if trace_changed { trace_result = Some(document.encode(&trace_values)?); }
+                        }
+                    }
+                    let raw_changed = raw_body != packet.body;
+                    if usize::from(simple_changed) + usize::from(trace_changed) + usize::from(raw_changed) > 1 {
+                        return Err("Change only one section at a time".into());
+                    }
+                    if simple_changed { encode_simple(decoded, &values) }
+                    else if let Some(body) = trace_result { Ok(body) }
+                    else { Ok(raw_body) }
                 })();
                 match result {
                     Ok(body) => Resolution::Replace(body),
