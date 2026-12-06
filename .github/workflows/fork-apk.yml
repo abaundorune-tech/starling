@@ -14,10 +14,11 @@ name: Fork APK build
 #      and open it on the phone (Android 8+, allow install from your browser/file manager).
 
 on:
-  # APK builds are heavy (~240 min). During feature work we verify compilation with
-  # rust-check.yml instead; re-enable push here (or use workflow_dispatch) when ready.
+  # Build when this workflow is deliberately changed on the working branch,
+  # rather than rebuilding the large APK on every feature commit.
   push:
-    branches: ['arena/27bbe82a-starling-apk-disabled-during-dev']
+    branches: [arena/27bbe82a-starling]
+    paths: [.github/workflows/fork-apk.yml]
   workflow_dispatch:
     inputs:
       keep_symbols:
