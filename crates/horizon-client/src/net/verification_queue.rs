@@ -28,6 +28,8 @@ pub struct PendingPacket {
     pub state: State,
     /// Packet id in the current client's protocol, not an old server's wire id.
     pub packet_id: i32,
+    /// Set when the body is an adapter-generated packet in old wire numbering.
+    pub wire_version: Option<horizon_protocol::adapter::ServerVersion>,
     /// Whether the packet came from the pre-framed payload path.
     pub prepared: bool,
     /// Full packet body including its encoded id.
@@ -37,8 +39,11 @@ pub struct PendingPacket {
 /// A history entry; large packets may be represented only by a prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoryEntry {
+    /// Monotonic identifier, so an evicted entry cannot select another packet.
+    pub sequence: u64,
     pub state: State,
     pub packet_id: i32,
+    pub wire_version: Option<horizon_protocol::adapter::ServerVersion>,
     pub body_prefix: Vec<u8>,
     pub body_len: usize,
     pub disposition: Disposition,
@@ -104,6 +109,7 @@ pub struct VerificationQueue {
     next_ticket: u64,
     history: VecDeque<HistoryEntry>,
     history_bytes: usize,
+    next_history_sequence: u64,
 }
 
 impl VerificationQueue {
@@ -111,7 +117,15 @@ impl VerificationQueue {
     /// retains only packets for which the player must make a decision.
     pub fn inspect(&mut self, generation: u64, state: State, packet_id: i32,
         body: &[u8], prepared: bool, enabled: bool, gate_movement: bool, history: bool) -> Disposition {
-        let disposition = if !enabled || verification_policy::classify(state, packet_id, gate_movement) == Decision::Pass {
+        self.inspect_with_wire(generation, state, packet_id, body, prepared, enabled, gate_movement, history, None, packet_id)
+    }
+
+    /// Adapter extras are already encoded for the server; classify using a known
+    /// pinned id but retain the wire id and never translate the body again.
+    pub fn inspect_with_wire(&mut self, generation: u64, state: State, packet_id: i32,
+        body: &[u8], prepared: bool, enabled: bool, gate_movement: bool, history: bool,
+        wire_version: Option<horizon_protocol::adapter::ServerVersion>, classification_id: i32) -> Disposition {
+        let disposition = if !enabled || verification_policy::classify(state, classification_id, gate_movement) == Decision::Pass {
             Disposition::Pass
         } else if self.pending.len() >= MAX_PENDING_PACKETS
             || body.len() > MAX_PENDING_BYTES.saturating_sub(self.pending_bytes)
@@ -120,11 +134,12 @@ impl VerificationQueue {
         } else {
             self.next_ticket += 1;
             let ticket = self.next_ticket;
-            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, prepared, body: body.to_vec() });
+            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, prepared, body: body.to_vec() });
             self.pending_bytes += body.len();
             Disposition::Held(ticket)
         };
-        if history {
+        if history && self.next_history_sequence != u64::MAX {
+            self.next_history_sequence += 1;
             let prefix_len = body.len().min(MAX_HISTORY_BYTES);
             while self.history.len() >= MAX_HISTORY_PACKETS
                 || self.history_bytes.saturating_add(prefix_len) > MAX_HISTORY_BYTES {
@@ -134,7 +149,7 @@ impl VerificationQueue {
                     break;
                 }
             }
-            self.history.push_back(HistoryEntry { state, packet_id, body_prefix: body[..prefix_len].to_vec(), body_len: body.len(), disposition });
+            self.history.push_back(HistoryEntry { sequence: self.next_history_sequence, state, packet_id, wire_version, body_prefix: body[..prefix_len].to_vec(), body_len: body.len(), disposition });
             self.history_bytes += prefix_len;
         }
         disposition
@@ -207,6 +222,26 @@ mod tests {
         assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
         assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(ticket));
         assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], false, true, false, false), Disposition::Refused);
+    }
+
+    #[test]
+    fn wire_packets_keep_wire_identity_and_history_sequences_do_not_repeat() {
+        use horizon_protocol::adapter::ServerVersion;
+        let mut gate = VerificationQueue::default();
+        let version = ServerVersion::V1_21_11;
+        let result = gate.inspect_with_wire(7, State::Play, 17, &[17, 1], true, true, false, true,
+            Some(version), play::INTERACT);
+        assert!(matches!(result, Disposition::Held(_)));
+        let packet = gate.front().unwrap();
+        assert_eq!(packet.wire_version, Some(version));
+        assert!(packet.prepared);
+        let first = gate.history()[0].sequence;
+        gate.clear_history();
+        gate.inspect_with_wire(7, State::Play, 17, &[17, 2], true, true, false, true,
+            Some(version), play::PLAYER_INPUT);
+        assert_eq!(gate.history()[0].disposition, Disposition::Pass);
+        assert!(gate.history()[0].sequence > first);
+        assert_eq!(gate.history()[0].wire_version, Some(version));
     }
 
     #[test]

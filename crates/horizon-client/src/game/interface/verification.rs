@@ -4,7 +4,7 @@ use super::Game;
 use horizon_client::{
     dialog::{Action, AfterAction, Body, Button, Click, Control, Dialog, Input, Kind},
     net::{
-        verification_queue::{PendingPacket, Resolution},
+        verification_queue::{HistoryEntry, PendingPacket, Resolution},
         verification_nbt_fields::{self, Field},
         verification_packet::PacketDocument,
     },
@@ -53,6 +53,7 @@ fn action(label: &str, id: &str, serial: u64, ticket: u64, with_inputs: bool) ->
     }
 }
 fn typed_document(packet: &PendingPacket) -> Option<(PacketDocument, Vec<Field>)> {
+    if packet.wire_version.is_some() { return None; }
     let document = PacketDocument::decode(packet.state, packet.body.clone()).ok()?;
     let click = document.custom_click()?;
     if click.id.chars().count() > 4096 { return None; }
@@ -74,7 +75,9 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
         horizon_protocol::State::Play => horizon_protocol::ids::play::serverbound::NAMES,
         _ => &[],
     };
-    let name = usize::try_from(packet.packet_id).ok().and_then(|i| names.get(i)).copied().unwrap_or("unknown");
+    let name = if packet.wire_version.is_some() { "legacy wire packet" } else {
+        usize::try_from(packet.packet_id).ok().and_then(|i| names.get(i)).copied().unwrap_or("unknown")
+    };
     let mut body = vec![Body::Message {
         contents: Text::literal(format!("{name} · {:?} · {} bytes", packet.state, packet.body.len())), width: 300,
     }];
@@ -135,7 +138,74 @@ fn edit_error_dialog(packet: &PendingPacket, serial: u64, error: &str, payload: 
 fn number(payload: Option<&Tag>, key: &str) -> Option<u64> {
     match payload?.get(key)? { Tag::String(s) => s.to_string().ok()?.parse().ok(), _ => None }
 }
+// History is a bounded snapshot, not a way to re-send already transmitted packets.
+// Paging keeps even a large retained prefix out of a single render widget.
+const HISTORY_PAGE_BYTES: usize = 256;
+fn history_action(label: &str, id: &str, serial: u64, sequence: u64, page: u64) -> Button {
+    Button {
+        label: Text::literal(label), tooltip: None, width: 300,
+        action: Some(Action::Static(Click::Custom {
+            id: id.into(),
+            payload: Some(Tag::compound([
+                ("session", Tag::String(serial.to_string().as_str().into())),
+                ("sequence", Tag::String(sequence.to_string().as_str().into())),
+                ("page", Tag::String(page.to_string().as_str().into())),
+            ])),
+        })),
+    }
+}
+fn history_list(entries: &[HistoryEntry], serial: u64) -> Dialog {
+    let mut actions = entries.iter().rev().map(|entry| history_action(
+        &format!("#{} · {:?} · id {} · {} B · {:?}{}", entry.sequence,
+            entry.state, entry.packet_id, entry.body_len, entry.disposition,
+            if entry.wire_version.is_some() { " · legacy wire" } else { "" }),
+        "starling:verification_history_entry", serial, entry.sequence, 0,
+    )).collect::<Vec<_>>();
+    actions.push(history_action("Закрыть", "starling:verification_history_close", serial, 0, 0));
+    Dialog {
+        kind: Kind::MultiAction { actions, exit: None, columns: 1 },
+        title: Text::literal("История пакетов"), external_title: None,
+        can_close_with_escape: true, pause: false, after_action: AfterAction::Close,
+        body: vec![Body::Message { contents: Text::literal(
+            "Последние пакеты этой сессии. Данные могут содержать личную информацию; старые записи удаляются по мере заполнения."), width: 300 }],
+        inputs: vec![],
+    }
+}
+fn history_detail(entry: &HistoryEntry, serial: u64, requested_page: usize) -> Dialog {
+    let pages = entry.body_prefix.len().max(1).div_ceil(HISTORY_PAGE_BYTES);
+    let page = requested_page.min(pages - 1);
+    let start = page * HISTORY_PAGE_BYTES;
+    let end = (start + HISTORY_PAGE_BYTES).min(entry.body_prefix.len());
+    let mut lines = String::new();
+    for (index, chunk) in entry.body_prefix[start..end].chunks(16).enumerate() {
+        use std::fmt::Write;
+        let _ = writeln!(lines, "{:06x}: {}", start + index * 16, hex(chunk));
+    }
+    let status = if entry.body_prefix.len() < entry.body_len {
+        format!("Сохранено {} из {} байт; остальное не записано.", entry.body_prefix.len(), entry.body_len)
+    } else { format!("{} байт", entry.body_len) };
+    Dialog {
+        kind: Kind::MultiAction { actions: vec![
+            history_action("Назад", "starling:verification_history_entry", serial, entry.sequence, page.saturating_sub(1) as u64),
+            history_action("Дальше", "starling:verification_history_entry", serial, entry.sequence, (page + 1).min(pages - 1) as u64),
+            history_action("К списку", "starling:verification_history_list", serial, 0, 0),
+        ], exit: None, columns: 1 },
+        title: Text::literal(format!("Пакет #{} · {}/{}", entry.sequence, page + 1, pages)),
+        external_title: None, can_close_with_escape: true, pause: false, after_action: AfterAction::Close,
+        body: vec![
+            Body::Message { contents: Text::literal(format!("{:?} · id {} · {:?} · {} · {:?}", entry.state, entry.packet_id, entry.wire_version, status, entry.disposition)), width: 300 },
+            Body::Message { contents: Text::literal(lines), width: 300 },
+        ], inputs: vec![],
+    }
+}
 impl Game<'_> {
+    pub(super) fn show_verification_history(&mut self) {
+        let Some(remote) = self.remote.as_ref() else { return; };
+        let Some(control) = remote.session.verification() else { return; };
+        let screen = history_list(&control.history(), remote.session.serial());
+        self.show_local_parsed_dialog(screen);
+    }
+
     /// The network never waits for this UI; movement and keepalive can pass.
     pub(super) fn poll_verification_dialog(&mut self) {
         if self.dialog_open() { return; }
@@ -147,6 +217,29 @@ impl Game<'_> {
 
     /// Only local dialogs may dispatch these actions (checked by dialogs.rs).
     pub(super) fn verification_dialog_click(&mut self, id: &str, payload: Option<&Tag>) {
+        if id.starts_with("starling:verification_history_") {
+            let Some(serial) = number(payload, "session") else { return; };
+            let Some(remote) = self.remote.as_ref().filter(|r| r.session.serial() == serial) else { return; };
+            let Some(control) = remote.session.verification() else { return; };
+            match id {
+                "starling:verification_history_list" => {
+                    let screen = history_list(&control.history(), serial);
+                    self.show_local_parsed_dialog(screen);
+                }
+                "starling:verification_history_entry" => {
+                    let Some(sequence) = number(payload, "sequence") else { return; };
+                    let page = number(payload, "page").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+                    let entries = control.history();
+                    let screen = match entries.iter().find(|entry| entry.sequence == sequence) {
+                        Some(entry) => history_detail(entry, serial, page),
+                        None => history_list(&entries, serial),
+                    };
+                    self.show_local_parsed_dialog(screen);
+                }
+                _ => {}
+            }
+            return;
+        }
         let (Some(serial), Some(ticket)) = (number(payload, "session"), number(payload, "ticket")) else { return; };
         let Some(remote) = self.remote.as_ref().filter(|r| r.session.serial() == serial) else { return; };
         let Some(packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };

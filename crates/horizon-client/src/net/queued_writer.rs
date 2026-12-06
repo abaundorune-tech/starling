@@ -242,6 +242,45 @@ impl QueuedWriter {
                         writing[2].store(bytes, Ordering::Relaxed);
                         writing[3].store(1, Ordering::Relaxed);
                     }
+                    // The adapter may produce additional packets while translating a
+                    // send. Install a per-job hook so their generation and phase are
+                    // captured on the writer thread, not from a later producer state.
+                    if let Some(gate) = &verification {
+                        let gate = gate.clone();
+                        let (generation, phase) = worker_phase;
+                        let state = match phase {
+                            Phase::Configuration => horizon_protocol::State::Configuration,
+                            Phase::Play => horizon_protocol::State::Play,
+                        };
+                        let source = match &job {
+                            WriteJob::Packet(body) | WriteJob::Approved { body, prepared: false }
+                            | WriteJob::Transition { body, .. } | WriteJob::Disconnect(body) =>
+                                horizon_protocol::buf::Reader::new(body).varint().ok(),
+                            _ => None,
+                        };
+                        let enabled = !matches!(&job, WriteJob::Transition { .. });
+                        writer.set_adapter_extra_interceptor(Box::new(move |wire_id, body| {
+                            use horizon_protocol::connection::OutboundAction;
+                            use super::verification_queue::Disposition;
+                            // Legacy sneak commands accompany PLAYER_INPUT; treat them
+                            // as movement rather than prompting on every input tick.
+                            let classification_id = if state == horizon_protocol::State::Play
+                                && source == Some(horizon_protocol::ids::play::serverbound::PLAYER_INPUT) {
+                                source.unwrap()
+                            } else {
+                                version.serverbound_id_up(state, wire_id).unwrap_or(-1)
+                            };
+                            let decision = gate.queue.lock().unwrap().inspect_with_wire(
+                                generation, state, wire_id, body, true, enabled,
+                                gate.gate_movement, gate.record_history, Some(version), classification_id,
+                            );
+                            match decision {
+                                Disposition::Pass => OutboundAction::Send,
+                                Disposition::Held(_) => OutboundAction::Drop,
+                                Disposition::Refused => OutboundAction::Fail("outbound verification queue is full".into()),
+                            }
+                        }));
+                    }
                     let result = match job {
                         WriteJob::Packet(body) => {
                             let pass = verification.as_ref().map_or(Ok(true), |gate| {

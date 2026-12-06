@@ -411,6 +411,7 @@ impl Game<'_> {
             let hover = active && (ui::hovered(self.cursor, x, y, bw, 20.0) || is_focused);
             let label = match (id, &additions) {
                 (14, Some((label, _))) => label.clone(),
+                (32, _) => Text::literal("История пакетов"),
                 _ if self.options.split_guest && key == "menu.disconnect" => {
                     Text::translate("horizon.split.leave", &[])
                 }
@@ -518,6 +519,7 @@ impl Game<'_> {
             // PauseScreen: `new SocialInteractionsScreen(this)`.
             15 => self.open_social(true),
             30 => self.open_split_settings(),
+            32 => self.show_verification_history(),
             // The world saves and the game ends as Quit does; the app starts again in the
             // launcher (android::finish_and_exit).
             31 => {
@@ -559,6 +561,8 @@ impl Game<'_> {
             .then_some((SPLIT_SETTINGS, 30))
             .into_iter()
             .chain(added)
+            .chain(self.remote.as_ref().and_then(|remote| remote.session.verification())
+                .map(|_| ("starling.verification.history", 32)))
             .chain(
                 (cfg!(target_os = "android") && !self.options.split_guest)
                     .then_some((LAUNCHER, 31)),
