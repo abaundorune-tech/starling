@@ -159,6 +159,59 @@ impl Document {
     }
 }
 
+/// A byte-preserving editor for a traced network NBT value. Unlike the text
+/// editor, this works even when SNBT cannot round-trip unusual UTF-16 or NaNs.
+pub struct NbtDocument {
+    state: State,
+    body: Vec<u8>,
+    start: usize,
+    end: usize,
+    root: Tag,
+    original: Tag,
+    pub index: usize,
+    pub count: usize,
+    pub label: String,
+}
+impl NbtDocument {
+    pub fn decode(state: State, body: Vec<u8>, selected: usize) -> Option<Self> {
+        let mut reader = Reader::new(&body);
+        let id = reader.varint().ok()?;
+        let offset = reader.position();
+        let trace = trace(state, id, reader.rest()).ok()?;
+        if trace.truncated { return None; }
+        let indexes: Vec<_> = trace.fields.iter().enumerate()
+            .filter(|(_, span)| {
+                if span.codec != "network_nbt" || span.end <= span.start { return false; }
+                let Some(start) = offset.checked_add(span.start) else { return false; };
+                let Some(end) = offset.checked_add(span.end) else { return false; };
+                body.get(start..end).is_some_and(|bytes| bytes.first().is_some_and(|id| *id != 0))
+            }).map(|(index, _)| index).collect();
+        let index = *indexes.get(selected)?;
+        let span = &trace.fields[index];
+        let start = offset.checked_add(span.start)?;
+        let end = offset.checked_add(span.end)?;
+        let raw = body.get(start..end)?;
+        let (root, used) = nbt::read_network(raw, nbt::Limits::network()).ok()?;
+        if used != raw.len() || matches!(root, Tag::End) { return None; }
+        Some(Self { state, body, start, end, original: root.clone(), root,
+            index: selected, count: indexes.len(), label: label(&trace.fields, index) })
+    }
+    pub fn root(&self) -> &Tag { &self.root }
+    pub fn root_mut(&mut self) -> &mut Tag { &mut self.root }
+    pub fn encode(&self) -> Result<Vec<u8>, String> {
+        if self.root == self.original { return Ok(self.body.clone()); }
+        if matches!(self.root, Tag::End) { return Err("NBT root cannot be End".into()); }
+        let replacement = nbt::write_network(&self.root, nbt::Limits::network())
+            .map_err(|e| format!("NBT: {e}"))?;
+        let mut body = self.body.clone();
+        body.splice(self.start..self.end, replacement);
+        let checked = Self::decode(self.state, body.clone(), self.index)
+            .ok_or("Edited packet is invalid or cannot be traced")?;
+        if checked.root != self.root { return Err("NBT could not be represented exactly".into()); }
+        Ok(body)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

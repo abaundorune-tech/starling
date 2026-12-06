@@ -270,20 +270,21 @@ fn tree_path(text: &str) -> Option<Vec<usize>> {
 fn tree_path_text(path: &[usize]) -> String {
     path.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
 }
-fn tree_action(label: &str, id: &str, serial: u64, ticket: u64, path: &[usize], page: usize, inputs: bool) -> Button {
+fn tree_action(label: &str, id: &str, serial: u64, ticket: u64, path: &[usize], page: usize, nbt_index: usize, inputs: bool) -> Button {
     let payload = Some(Tag::compound([
         ("session", Tag::String(serial.to_string().as_str().into())),
         ("ticket", Tag::String(ticket.to_string().as_str().into())),
         ("path", Tag::String(tree_path_text(path).as_str().into())),
         ("page", Tag::String(page.to_string().as_str().into())),
+        ("nbt_index", Tag::String(nbt_index.to_string().as_str().into())),
     ]));
     Button { label: Text::literal(label), tooltip: None, width: 100,
         action: Some(if inputs { Action::Custom { id: id.into(), additions: payload } }
             else { Action::Static(Click::Custom { id: id.into(), payload }) }),
     }
 }
-fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usize, error: Option<&str>) -> Option<Dialog> {
-    let browser = Browser::decode(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone())?;
+fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usize, nbt_index: usize, error: Option<&str>) -> Option<Dialog> {
+    let browser = Browser::decode_index(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone(), nbt_index)?;
     let path = if browser.root().is_some() { browser.path(indexes).ok()? } else if indexes.is_empty() { Vec::new() } else { return None; };
     let count = browser.child_count(&path);
     let pages = count.max(1).div_ceil(TREE_PAGE);
@@ -295,10 +296,17 @@ fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usi
     let mut body = vec![Body::Message { contents: Text::literal(message), width: 300 },
         Body::Message { contents: Text::literal("Выбери действие и нажми «Поменять». Изменённое значение сохраняется в черновик. «Передать» отправляет черновик, «Нет» отменяет пакет."), width: 300 }];
     if let Some(error) = error { body.push(Body::Message { contents: Text::literal(error), width: 300 }); }
-    let mut inputs = vec![Input { key: "tree_id".into(), control: Control::Text {
-        width: 300, label: Text::literal("id"), label_visible: true,
-        initial: browser.id().to_owned(), max_length: 65536, multiline: None,
-    }}];
+    let mut inputs = Vec::new();
+    if let Some(id) = browser.id() {
+        inputs.push(Input { key: "tree_id".into(), control: Control::Text {
+            width: 300, label: Text::literal("id"), label_visible: true,
+            initial: id.to_owned(), max_length: 65536, multiline: None,
+        }});
+    }
+    if let Some((index, count, label)) = browser.nbt_selection() {
+        body.push(Body::Message { contents: Text::literal(format!("NBT {}/{} · {}", index + 1, count, label)), width: 300 });
+        if count > 1 { inputs.push(field("tree_nbt_index".into(), format!("Выбрать NBT (0–{})", count - 1), index.to_string())); }
+    }
     if let Some(scalar) = browser.scalar(&path) {
         inputs.push(Input { key: "tree_value".into(), control: Control::Text {
             width: 300, label: Text::literal("Значение узла"), label_visible: true,
@@ -316,15 +324,15 @@ fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usi
         ("stay", "Сохранить изменения"), ("open", "Открыть узел по номеру"),
         ("up", "На уровень выше"), ("prev", "Предыдущая страница"),
         ("next", "Следующая страница"), ("add", "Добавить узел из SNBT"),
-        ("delete", "Удалить текущий узел"), ("raw", "Байты пакета"),
+        ("delete", "Удалить текущий узел"), ("select_nbt", "Выбрать NBT по номеру"), ("raw", "Байты пакета"),
     ].into_iter().enumerate().map(|(i, (id, text))| (id.to_owned(), Some(Text::literal(text)), i == 0)).collect();
     inputs.push(Input { key: "tree_op".into(), control: Control::SingleOption {
         width: 300, options, label: Text::literal("Действие"), label_visible: true,
     }});
     Some(Dialog { kind: Kind::MultiAction { actions: vec![
-        tree_action("Передать", "starling:verification_tree_send", serial, packet.ticket, indexes, page, true),
-        tree_action("Нет", "starling:verification_reject", serial, packet.ticket, indexes, page, false),
-        tree_action("Поменять", "starling:verification_tree_change", serial, packet.ticket, indexes, page, true),
+        tree_action("Передать", "starling:verification_tree_send", serial, packet.ticket, indexes, page, nbt_index, true),
+        tree_action("Нет", "starling:verification_reject", serial, packet.ticket, indexes, page, nbt_index, false),
+        tree_action("Поменять", "starling:verification_tree_change", serial, packet.ticket, indexes, page, nbt_index, true),
     ], exit: None, columns: 3 }, title: Text::literal("Дерево NBT"), external_title: None,
         can_close_with_escape: false, pause: false, after_action: AfterAction::Close, body, inputs })
 }
@@ -489,7 +497,7 @@ impl Game<'_> {
         if id == "starling:verification_edit" || id == "starling:verification_prompt" {
             let editing = id.ends_with("_edit");
             if editing && packet.wire_version.is_none()
-                && let Some(tree) = tree_dialog(&packet, serial, &[], 0, None) {
+                && let Some(tree) = tree_dialog(&packet, serial, &[], 0, 0, None) {
                 self.show_local_parsed_dialog(tree);
                 return;
             }
@@ -503,11 +511,14 @@ impl Game<'_> {
         if matches!(id, "starling:verification_tree_send" | "starling:verification_tree_change") {
             let indexes = submitted_text(payload, "path").and_then(|p| tree_path(&p)).unwrap_or_default();
             let page = number(payload, "page").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
-            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, bool), String> {
-                let mut browser = Browser::decode(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone()).ok_or("Invalid packet")?;
+            let nbt_index = number(payload, "nbt_index").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, usize, bool), String> {
+                let mut browser = Browser::decode_index(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone(), nbt_index).ok_or("Invalid packet")?;
                 let path = if browser.root().is_some() { browser.path(&indexes)? } else if indexes.is_empty() { Vec::new() } else { return Err("Invalid NBT path".into()); };
-                let click_id = submitted_text(payload, "tree_id").ok_or("Missing id")?;
-                browser.update_id(&click_id);
+                if browser.id().is_some() {
+                    let click_id = submitted_text(payload, "tree_id").ok_or("Missing id")?;
+                    browser.update_id(&click_id);
+                }
                 if let Some(field) = browser.scalar(&path) {
                     let value = submitted_text(payload, "tree_value").ok_or("Missing value")?;
                     browser.update_scalar(&field, &value)?;
@@ -516,6 +527,7 @@ impl Game<'_> {
                 let pages = browser.child_count(&path).max(1).div_ceil(TREE_PAGE);
                 let mut next_page = page.min(pages - 1);
                 let mut raw = false;
+                let mut next_nbt = nbt_index;
                 // Navigation commands are applied only by the change button;
                 // the send button sends the displayed value and current draft.
                 if id == "starling:verification_tree_change" {
@@ -538,20 +550,26 @@ impl Game<'_> {
                             next_page = 0;
                         }
                         "delete" => { browser.delete(&path)?; next_path.pop(); next_page = 0; }
+                        "select_nbt" => {
+                            let selected: usize = submitted_text(payload, "tree_nbt_index").ok_or("Missing NBT index")?.parse().map_err(|_| "Invalid NBT index")?;
+                            let (_, count, _) = browser.nbt_selection().ok_or("This packet has one NBT root")?;
+                            if selected >= count { return Err("Invalid NBT index".into()); }
+                            next_nbt = selected; next_path.clear(); next_page = 0;
+                        }
                         "raw" => raw = true,
                         _ => return Err("Unknown action".into()),
                     }
                 }
-                Ok((browser.encode()?, next_path, next_page, raw))
+                Ok((browser.encode()?, next_path, next_page, next_nbt, raw))
             })();
             match result {
-                Err(error) => if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, Some(&error)) {
+                Err(error) => if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(&error)) {
                     restore_tree_inputs(&mut screen, payload);
                     self.show_local_parsed_dialog(screen);
                 },
-                Ok((body, next_path, next_page, raw)) => {
+                Ok((body, next_path, next_page, next_nbt, raw)) => {
                     if let Err(error) = remote.session.verification().unwrap().stage_body(ticket, body.clone()) {
-                        if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, Some(error)) {
+                        if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(error)) {
                             restore_tree_inputs(&mut screen, payload);
                             self.show_local_parsed_dialog(screen);
                         }
@@ -560,11 +578,11 @@ impl Game<'_> {
                     if id == "starling:verification_tree_send" {
                         if let Err(error) = remote.session.resolve_verification(ticket, Resolution::Replace(body)) {
                             let updated = remote.session.verification().and_then(|v| v.front()).unwrap_or(packet);
-                            if let Some(screen) = tree_dialog(&updated, serial, &indexes, page, Some(&error)) { self.show_local_parsed_dialog(screen); }
+                            if let Some(screen) = tree_dialog(&updated, serial, &indexes, page, nbt_index, Some(&error)) { self.show_local_parsed_dialog(screen); }
                         }
                     } else if let Some(updated) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) {
                         if raw { self.show_local_parsed_dialog(raw_page_dialog(&updated, serial, 0, None, None)); }
-                        else if let Some(screen) = tree_dialog(&updated, serial, &next_path, next_page, None) { self.show_local_parsed_dialog(screen); }
+                        else if let Some(screen) = tree_dialog(&updated, serial, &next_path, next_page, next_nbt, None) { self.show_local_parsed_dialog(screen); }
                     }
                 }
             }
@@ -719,13 +737,13 @@ mod tests {
         }).encode();
         let packet = PendingPacket { ticket: 7, generation: 1, state: State::Play, packet_id: 0,
             wire_version: None, early: false, prepared: false, body, draft: None };
-        let dialog = tree_dialog(&packet, 5, &[], 0, None).unwrap();
+        let dialog = tree_dialog(&packet, 5, &[], 0, 0, None).unwrap();
         assert_eq!(dialog.buttons().len(), 3);
         assert!(dialog.body.len() < 5);
         assert!(tree_path("1,2,3").is_some());
         assert!(tree_path("1,no").is_none());
-        assert!(tree_dialog(&packet, 5, &[599], 0, None).is_some());
-        assert!(tree_dialog(&packet, 5, &[600], 0, None).is_none());
+        assert!(tree_dialog(&packet, 5, &[599], 0, 0, None).is_some());
+        assert!(tree_dialog(&packet, 5, &[600], 0, 0, None).is_none());
     }
 
     #[test]

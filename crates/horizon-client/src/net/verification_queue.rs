@@ -7,7 +7,8 @@ use std::{collections::VecDeque, sync::{Condvar, Mutex}};
 use horizon_protocol::State;
 use super::verification_policy::{self, Decision};
 
-/// Maximum memory retained for packets awaiting a decision.
+/// Maximum original packet bytes retained while awaiting decisions. At most
+/// one additional draft, also bounded by this limit, can exist for the head.
 pub const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
 /// Prevent small packets from using unbounded per-entry overhead.
 pub const MAX_PENDING_PACKETS: usize = 1024;
@@ -36,7 +37,7 @@ pub struct PendingPacket {
     pub prepared: bool,
     /// Full packet body including its encoded id.
     pub body: Vec<u8>,
-    /// An unsent, same-size paged raw edit. The original remains intact.
+    /// An unsent edit, also used for fixed-size raw pages. The original remains intact.
     pub draft: Option<Vec<u8>>,
 }
 
