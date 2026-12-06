@@ -1131,6 +1131,24 @@ mod tests {
     }
 
     #[test]
+    fn outbound_interceptor_prepared_packets() {
+        let (a, b) = Pipe::pair();
+        let mut sender = Connection::local(a);
+        let mut receiver = Connection::local(b);
+        sender.set_outbound_interceptor(Box::new(|id, _| match id {
+            1 => OutboundAction::Drop,
+            2 => OutboundAction::Modify(vec![4, 44]),
+            _ => OutboundAction::Send,
+        }));
+        for body in [vec![1, 11], vec![2, 22], vec![3, 33]] {
+            let contents = sender.writer.contents(&body).unwrap();
+            sender.writer.send_prepared(&body, &contents).unwrap();
+        }
+        assert_eq!(receiver.recv().unwrap(), (4, vec![44]));
+        assert_eq!(receiver.recv().unwrap(), (3, vec![33]));
+    }
+
+    #[test]
     fn local_pipe_carries_packets_and_closes() {
         let (a, b) = Pipe::pair();
         let server = std::thread::spawn(move || {
