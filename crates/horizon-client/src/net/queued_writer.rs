@@ -68,6 +68,7 @@ pub(crate) struct Inner {
     // while this queue is active. Preserve raw bodies only when it needs them.
     inspect_prepared: bool,
     closer: Arc<Closer>,
+    verification: Option<Arc<super::verification_queue::VerificationControl>>,
     alive: Arc<AtomicBool>,
     retired: AtomicBool,
     terminal: AtomicBool,
@@ -221,9 +222,11 @@ impl QueuedWriter {
         #[cfg(any(test, feature = "test-payload-probe"))]
         let writing = probe.clone();
         let running = alive.clone();
+        let worker_verification = verification.clone();
         let worker = std::thread::Builder::new()
             .name("horizon-net-write".into())
             .spawn(move || {
+                let verification = worker_verification;
                 // The phase marker travels in the same FIFO as writes. Reading
                 // the producer-side phase here would mislabel queued packets.
                 let mut worker_phase = (0, Phase::Configuration);
@@ -359,6 +362,7 @@ impl QueuedWriter {
             framing,
             inspect_prepared,
             closer,
+            verification,
             alive,
             version,
             secure_chat,
@@ -403,6 +407,7 @@ impl QueuedWriter {
             return;
         }
         self.alive.store(false, Ordering::Release);
+        if let Some(gate) = &self.verification { gate.cancel(); }
         if !self.retired.load(Ordering::Acquire) {
             self.closer.close();
         }
@@ -548,6 +553,7 @@ mod tests;
 impl Drop for Inner {
     fn drop(&mut self) {
         if !self.retired.load(Ordering::Acquire) && !self.terminal.load(Ordering::Acquire) {
+            if let Some(gate) = &self.verification { gate.cancel(); }
             self.closer.close();
         }
     }

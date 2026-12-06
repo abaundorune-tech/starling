@@ -182,6 +182,22 @@ fn verified_transition_waits_for_decision_and_reject_closes_connection() {
 }
 
 #[test]
+fn shutdown_wakes_writer_waiting_for_transition_decision() {
+    use super::super::verification_queue::VerificationControl;
+    use horizon_protocol::ids::configuration::serverbound as config;
+    let (a, _b) = Pipe::pair();
+    let (_, physical) = Connection::local(a).split();
+    let gate = Arc::new(VerificationControl::new(false, false));
+    let queue = QueuedWriter::new_with_verification(physical, Some(gate.clone())).unwrap();
+    queue.transition_protocol(Phase::Play, &[config::FINISH_CONFIGURATION as u8]).unwrap();
+    gate.wait_for_synchronous_ticket().expect("transition prompt");
+    queue.shutdown();
+    let worker = queue.worker.lock().unwrap().take().unwrap();
+    worker.join().expect("writer must stop after cancellation");
+    assert_eq!(gate.pending_len(), 0);
+}
+
+#[test]
 fn verified_worker_invalidates_old_packets_on_phase_transition() {
     use super::super::verification_queue::{VerificationControl, Resolution};
     use horizon_protocol::ids::{play::serverbound as play, configuration::serverbound as config};
