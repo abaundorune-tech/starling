@@ -229,6 +229,8 @@ impl Opt {
             Opt::HideMatchedNames => "hideMatchedNames",
             Opt::OnlySecureChat => "onlyShowSecureChat",
             Opt::SaveChatDrafts => "saveChatDrafts",
+            Opt::VerificationMode => "verificationMode",
+            Opt::GateMovement => "gateMovement",
             Opt::DistortionEffects => "screenEffectScale",
             Opt::FovEffects => "fovEffectScale",
             Opt::DarknessPulsing => "darknessEffectScale",
@@ -350,6 +352,8 @@ impl Opt {
             Opt::ChatColors => "options.chat.color",
             Opt::ChatLinks => "options.chat.links",
             Opt::ChatLinksPrompt => "options.chat.links.prompt",
+            Opt::VerificationMode => "Verification (experimental, reconnect)",
+            Opt::GateMovement => "Verify movement (reconnect)",
             Opt::ChatOpacity => "options.chat.opacity",
             Opt::TextBackgroundOpacity => "options.accessibility.text_background_opacity",
             Opt::ChatScale => "options.chat.scale",
@@ -626,6 +630,9 @@ impl Opt {
             return mod_setting(s, i, j).map_or_else(|| Text::literal(""), mod_setting_label);
         }
         let c = self.caption();
+        if matches!(self, Opt::VerificationMode | Opt::GateMovement) {
+            return Text::literal(format!("{c}: {}", if s.file.bool(self.file_key().unwrap()) { "ON" } else { "OFF" }));
+        }
         let touch_value = match self {
             Opt::TouchMode => Some(
                 crate::android_controls::Mode::SCHEMES
@@ -976,6 +983,8 @@ impl Opt {
             Opt::HideSplashTexts => on_off(s.file.bool("hideSplashTexts")),
             Opt::HideMatchedNames
             | Opt::OnlySecureChat
+            | Opt::VerificationMode
+            | Opt::GateMovement
             | Opt::SaveChatDrafts
             | Opt::ModelPart(_)
             | Opt::AllowServerListing
@@ -1347,6 +1356,8 @@ impl Opt {
             | Opt::MonochromeLogo
             | Opt::HideMatchedNames
             | Opt::OnlySecureChat
+            | Opt::VerificationMode
+            | Opt::GateMovement
             | Opt::SaveChatDrafts
             | Opt::ModelPart(_)
             | Opt::AllowServerListing
@@ -4901,6 +4912,8 @@ impl OptionsUi {
                 Opt::ReducedDebugInfo,
                 Opt::OnlySecureChat,
                 Opt::SaveChatDrafts,
+                Opt::VerificationMode,
+                Opt::GateMovement,
             ]),
             Page::Accessibility => {
                 let mut rows = vec![Row::Buttons(

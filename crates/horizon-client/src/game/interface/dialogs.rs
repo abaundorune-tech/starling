@@ -364,6 +364,14 @@ impl Game<'_> {
         });
     }
 
+    /// Open a constructed local dialog without exposing its actions to a server.
+    pub(super) fn show_local_parsed_dialog(&mut self, dialog: Dialog) {
+        self.open_dialog(dialog);
+        if let Some(open) = self.dialogs.open.as_mut() {
+            open.local = true;
+        }
+    }
+
     /// A dialog the game itself shows, in the server dialogs' look.
     pub(super) fn show_local_dialog(&mut self, tag: &Tag) {
         self.show_dialog(tag);
@@ -430,6 +438,7 @@ impl Game<'_> {
             }
             _ => None,
         };
+        let local = self.dialogs.open.as_ref().is_some_and(|open| open.local);
         match after {
             AfterAction::None => {}
             AfterAction::Close => self.dialogs.open = None,
@@ -439,6 +448,13 @@ impl Game<'_> {
             }
         }
         match click {
+            Some(Click::Custom { id, payload }) if id.starts_with("starling:verification_") => {
+                if local {
+                    self.verification_dialog_click(&id, payload.as_ref());
+                } else {
+                    log::warn!("A server dialog attempted a local verification action");
+                }
+            }
             Some(Click::Custom { id, payload }) if id.starts_with("starling:") => {
                 self.starling_dialog_click(&id, payload.as_ref());
             }

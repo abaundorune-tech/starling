@@ -1,0 +1,147 @@
+//! Local, opt-in packet verification dialogs. The current editor exposes a
+//! byte-exact hex fallback; structured packet and NBT widgets are still WIP.
+use super::Game;
+use horizon_client::{
+    dialog::{Action, AfterAction, Body, Button, Click, Control, Dialog, Input, Kind},
+    net::verification_queue::{PendingPacket, Resolution},
+    text::Text,
+};
+use horizon_core::nbt::Tag;
+
+// Avoid allocating a giant text widget on the render thread. Larger packets
+// can still be sent or rejected unchanged; they are not silently truncated.
+const MAX_HEX_EDIT_BYTES: usize = 64 * 1024;
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(bytes.len().saturating_mul(3));
+    for (i, byte) in bytes.iter().enumerate() {
+        if i != 0 { result.push(' '); }
+        write!(result, "{byte:02x}").expect("writing to String cannot fail");
+    }
+    result
+}
+fn unhex(text: &str) -> Result<Vec<u8>, &'static str> {
+    let mut out = Vec::new();
+    for part in text.split_whitespace() {
+        if part.len() != 2 || !part.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Expected two hex digits per byte"); }
+        out.push(u8::from_str_radix(part, 16).map_err(|_| "Invalid byte")?);
+        if out.len() > MAX_HEX_EDIT_BYTES { return Err("Packet is too large for the hex editor"); }
+    }
+    if out.is_empty() { return Err("Packet body cannot be empty"); }
+    Ok(out)
+}
+fn data(serial: u64, ticket: u64) -> Tag {
+    Tag::compound([
+        ("session", Tag::String(serial.to_string().as_str().into())),
+        ("ticket", Tag::String(ticket.to_string().as_str().into())),
+    ])
+}
+fn action(label: &str, id: &str, serial: u64, ticket: u64, with_inputs: bool) -> Button {
+    let payload = Some(data(serial, ticket));
+    Button {
+        label: Text::literal(label), tooltip: None, width: 100,
+        action: Some(if with_inputs {
+            Action::Custom { id: id.to_owned(), additions: payload }
+        } else {
+            Action::Static(Click::Custom { id: id.to_owned(), payload })
+        }),
+    }
+}
+fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str>) -> Dialog {
+    let names = match packet.state {
+        horizon_protocol::State::Configuration => horizon_protocol::ids::configuration::serverbound::NAMES,
+        horizon_protocol::State::Play => horizon_protocol::ids::play::serverbound::NAMES,
+        _ => &[],
+    };
+    let name = usize::try_from(packet.packet_id).ok().and_then(|i| names.get(i)).copied().unwrap_or("unknown");
+    let mut body = vec![Body::Message {
+        contents: Text::literal(format!("{name} · {:?} · {} bytes", packet.state, packet.body.len())), width: 300,
+    }];
+    if let Some(error) = error {
+        body.push(Body::Message { contents: Text::literal(error), width: 300 });
+    }
+    let mut inputs = Vec::new();
+    if editing && packet.body.len() <= MAX_HEX_EDIT_BYTES {
+        body.push(Body::Message { contents: Text::literal("Raw packet bytes, including packet id. Structured editing is not yet available."), width: 300 });
+        inputs.push(Input { key: "hex".into(), control: Control::Text {
+            width: 300, label: Text::literal("Bytes (hex)"), label_visible: true,
+            initial: hex(&packet.body), max_length: (MAX_HEX_EDIT_BYTES * 3) as i32,
+            multiline: Some((None, Some(130))),
+        }});
+    }
+    let actions = if editing && !inputs.is_empty() {
+        vec![
+            action("Передать", "starling:verification_replace", serial, packet.ticket, true),
+            action("Нет", "starling:verification_reject", serial, packet.ticket, false),
+            action("Поменять", "starling:verification_prompt", serial, packet.ticket, false),
+        ]
+    } else {
+        vec![
+            action("Передать", "starling:verification_send", serial, packet.ticket, false),
+            action("Нет", "starling:verification_reject", serial, packet.ticket, false),
+            action("Поменять", "starling:verification_edit", serial, packet.ticket, false),
+        ]
+    };
+    Dialog {
+        kind: Kind::MultiAction { actions, exit: None, columns: 3 },
+        title: Text::literal(if editing { "Изменить пакет" } else { "Проверка пакета" }),
+        external_title: None, can_close_with_escape: false, pause: false,
+        after_action: AfterAction::Close, body, inputs,
+    }
+}
+fn number(payload: Option<&Tag>, key: &str) -> Option<u64> {
+    match payload?.get(key)? { Tag::String(s) => s.to_string().ok()?.parse().ok(), _ => None }
+}
+impl Game<'_> {
+    /// The network never waits for this UI; movement and keepalive can pass.
+    pub(super) fn poll_verification_dialog(&mut self) {
+        if self.dialog_open() { return; }
+        let Some(remote) = self.remote.as_ref() else { return; };
+        let Some(packet) = remote.session.verification().and_then(|v| v.front()) else { return; };
+        let dialog = dialog(&packet, remote.session.serial(), false, None);
+        self.show_local_parsed_dialog(dialog);
+    }
+
+    /// Only local dialogs may dispatch these actions (checked by dialogs.rs).
+    pub(super) fn verification_dialog_click(&mut self, id: &str, payload: Option<&Tag>) {
+        let (Some(serial), Some(ticket)) = (number(payload, "session"), number(payload, "ticket")) else { return; };
+        let Some(remote) = self.remote.as_ref().filter(|r| r.session.serial() == serial) else { return; };
+        let Some(packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };
+        if id == "starling:verification_edit" || id == "starling:verification_prompt" {
+            let editing = id.ends_with("_edit");
+            let error = (editing && packet.body.len() > MAX_HEX_EDIT_BYTES).then_some("Packet too large for the current hex editor. You can send or reject it unchanged.");
+            self.show_local_parsed_dialog(dialog(&packet, serial, editing, error));
+            return;
+        }
+        let choice = match id {
+            "starling:verification_send" => Resolution::Send,
+            "starling:verification_reject" => Resolution::Reject,
+            "starling:verification_replace" => {
+                let text = match payload.and_then(|p| p.get("hex")) {
+                    Some(Tag::String(s)) => s.to_string().ok(), _ => None,
+                };
+                match text.as_deref().ok_or("Missing hex data").and_then(unhex) {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => { self.show_local_parsed_dialog(dialog(&packet, serial, true, Some(error))); return; }
+                }
+            }
+            _ => return,
+        };
+        if let Err(error) = remote.session.resolve_verification(ticket, choice) {
+            self.show_local_parsed_dialog(dialog(&packet, serial, false, Some(&error)));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hex_editor_never_accepts_invalid_or_empty_bodies() {
+        assert_eq!(unhex(&hex(&[0, 10, 255])).unwrap(), vec![0, 10, 255]);
+        assert!(unhex("").is_err());
+        assert!(unhex("0").is_err());
+        assert!(unhex("zz").is_err());
+    }
+}

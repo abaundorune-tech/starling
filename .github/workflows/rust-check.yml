@@ -44,10 +44,7 @@ jobs:
       - name: Test prepared packet interception
         run: |
           set -o pipefail
-          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib prepared_packets_are_intercepted_only_after_publication 2>&1 | tee -a /tmp/check.log
-          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib approved_packets_bypass_hook_and_stale_phase_is_rejected 2>&1 | tee -a /tmp/check.log
-          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib verification_queue_holds_one_packet_without_blocking_keepalive 2>&1 | tee -a /tmp/check.log
-          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib verified_worker_ 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::queued_writer::tests 2>&1 | tee -a /tmp/check.log
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib verification_session_approves_or_rejects_packets_once 2>&1 | tee -a /tmp/check.log
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_policy::tests 2>&1 | tee -a /tmp/check.log
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_queue::tests 2>&1 | tee -a /tmp/check.log

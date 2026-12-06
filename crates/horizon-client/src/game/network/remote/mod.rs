@@ -1166,7 +1166,15 @@ impl Game<'_> {
             ),
             None => {
                 self.extras_connecting(address, name, lan);
-                match cookies {
+                if self.settings.file.bool("verificationMode") {
+                    let control = Arc::new(horizon_client::net::verification_queue::VerificationControl::new(
+                        self.settings.file.bool("gateMovement"), true,
+                    ));
+                    Session::connect_with_verification(
+                        address, name, auth.clone(), info.clone(), lang.clone(), item_data.clone(),
+                        cookies, lan, control,
+                    )
+                } else { match cookies {
                     Some(cookies) => Session::connect_transferred(
                         address,
                         name,
@@ -1191,7 +1199,7 @@ impl Game<'_> {
                             item_data.clone(),
                         )
                     }
-                }
+                } }
             }
         };
         let player_type = super::perspective::player_type(&root);
@@ -2594,6 +2602,9 @@ impl Game<'_> {
     /// decoding holds back what follows it.
     pub(super) fn poll_remote(&mut self) -> Result<()> {
         let polled = self.poll_remote_events();
+        if polled.is_ok() {
+            self.poll_verification_dialog();
+        }
         // The block events and block changes of a piston clock start and end
         // thousands of moves at once: the collision view and the renderer
         // take them all in one sync, before the tick or frame reads them.
