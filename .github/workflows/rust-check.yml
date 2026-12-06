@@ -45,6 +45,7 @@ jobs:
         run: |
           set -o pipefail
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib prepared_packets_are_intercepted_only_after_publication 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_policy::tests 2>&1 | tee -a /tmp/check.log
       - name: Surface errors to run summary
         if: failure()
         run: |

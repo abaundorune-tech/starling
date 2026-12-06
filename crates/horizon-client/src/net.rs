@@ -8,6 +8,7 @@
 //! encrypts the connection (ClientHandshakePacketListenerImpl.handleHello).
 use crate::auth::AuthSession;
 pub mod ingress;
+pub mod verification_policy;
 mod known_packs;
 use known_packs::{fill_known_entries, select_known_packs};
 #[cfg(test)]
