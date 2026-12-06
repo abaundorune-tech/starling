@@ -9,6 +9,7 @@
 use crate::auth::AuthSession;
 pub mod ingress;
 pub mod verification_policy;
+pub mod verification_queue;
 mod known_packs;
 use known_packs::{fill_known_entries, select_known_packs};
 #[cfg(test)]

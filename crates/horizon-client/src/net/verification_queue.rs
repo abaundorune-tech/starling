@@ -1,0 +1,203 @@
+//! Bounded, nonblocking storage for outbound verification decisions.
+//!
+//! This is intentionally independent of socket IO and the UI. A networking
+//! caller must preserve the connection and protocol incarnation when submitting
+//! a released packet, and must not feed that packet through the gate again.
+use std::collections::VecDeque;
+use horizon_protocol::State;
+use super::verification_policy::{self, Decision};
+
+/// Maximum memory retained for packets awaiting a decision.
+pub const MAX_PENDING_BYTES: usize = 16 * 1024 * 1024;
+/// Prevent small packets from using unbounded per-entry overhead.
+pub const MAX_PENDING_PACKETS: usize = 1024;
+/// Maximum number of recent packets in the optional inspection history.
+pub const MAX_HISTORY_PACKETS: usize = 256;
+/// Maximum payload bytes retained in history, independent of the pending queue.
+pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+
+/// A packet waiting for a decision, including its original state and full body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingPacket {
+    /// Monotonic id within this queue; never reused.
+    pub ticket: u64,
+    /// Protocol generation supplied by the connection. A reconnect or a
+    /// configuration transition must invalidate old pending packets.
+    pub generation: u64,
+    /// The protocol state in which the body was generated.
+    pub state: State,
+    /// Packet id in the current client's protocol, not an old server's wire id.
+    pub packet_id: i32,
+    /// Full packet body including its encoded id.
+    pub body: Vec<u8>,
+}
+
+/// A history entry; large packets may be represented only by a prefix.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryEntry {
+    pub state: State,
+    pub packet_id: i32,
+    pub body_prefix: Vec<u8>,
+    pub body_len: usize,
+    pub disposition: Disposition,
+}
+
+/// The immediate result of examining a packet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    /// No decision is required; the writer may send the original body.
+    Pass,
+    /// A full copy has been retained and must not be sent yet.
+    Held(u64),
+    /// The bounded queue was full; do not send the packet silently.
+    Refused,
+}
+
+/// What the player chose for the first waiting packet.
+pub enum Resolution {
+    Send,
+    Reject,
+    /// A complete replacement body, including the encoded packet id.
+    Replace(Vec<u8>),
+}
+
+/// An explicit result prevents a stale UI action from releasing another packet.
+#[derive(Debug, PartialEq, Eq)]
+pub enum ResolveResult {
+    /// Packet to submit through the same physical writer without re-gating.
+    Release { generation: u64, state: State, body: Vec<u8> },
+    Rejected,
+    /// The queue changed since the UI displayed the packet.
+    Stale,
+    /// A replacement was empty or exceeded the queue's maximum size.
+    InvalidReplacement,
+}
+
+/// Bounded state protected externally by the caller's synchronization primitive.
+#[derive(Default)]
+pub struct VerificationQueue {
+    pending: VecDeque<PendingPacket>,
+    pending_bytes: usize,
+    next_ticket: u64,
+    history: VecDeque<HistoryEntry>,
+    history_bytes: usize,
+}
+
+impl VerificationQueue {
+    /// Classify without blocking the network worker. With history disabled this
+    /// retains only packets for which the player must make a decision.
+    pub fn inspect(&mut self, generation: u64, state: State, packet_id: i32,
+        body: &[u8], enabled: bool, gate_movement: bool, history: bool) -> Disposition {
+        let disposition = if !enabled || verification_policy::classify(state, packet_id, gate_movement) == Decision::Pass {
+            Disposition::Pass
+        } else if self.pending.len() >= MAX_PENDING_PACKETS
+            || body.len() > MAX_PENDING_BYTES.saturating_sub(self.pending_bytes)
+            || self.next_ticket == u64::MAX {
+            Disposition::Refused
+        } else {
+            self.next_ticket += 1;
+            let ticket = self.next_ticket;
+            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, body: body.to_vec() });
+            self.pending_bytes += body.len();
+            Disposition::Held(ticket)
+        };
+        if history {
+            let prefix_len = body.len().min(MAX_HISTORY_BYTES);
+            while self.history.len() >= MAX_HISTORY_PACKETS
+                || self.history_bytes.saturating_add(prefix_len) > MAX_HISTORY_BYTES {
+                if let Some(old) = self.history.pop_front() {
+                    self.history_bytes -= old.body_prefix.len();
+                } else {
+                    break;
+                }
+            }
+            self.history.push_back(HistoryEntry { state, packet_id, body_prefix: body[..prefix_len].to_vec(), body_len: body.len(), disposition });
+            self.history_bytes += prefix_len;
+        }
+        disposition
+    }
+
+    /// The oldest waiting packet. Only this packet can be resolved so that
+    /// user-controlled packets preserve their relative order.
+    pub fn front(&self) -> Option<&PendingPacket> { self.pending.front() }
+    pub fn pending_len(&self) -> usize { self.pending.len() }
+    pub fn history(&self) -> &VecDeque<HistoryEntry> { &self.history }
+    pub fn clear_history(&mut self) { self.history.clear(); self.history_bytes = 0; }
+
+    /// Reject all held packets from a disconnected or superseded connection or
+    /// protocol generation. History is kept until the caller clears it.
+    pub fn invalidate(&mut self) {
+        self.pending.clear();
+        self.pending_bytes = 0;
+    }
+
+    /// Resolve the displayed head only. Invalid replacements leave it pending.
+    pub fn resolve(&mut self, ticket: u64, choice: Resolution) -> ResolveResult {
+        if self.pending.front().is_none_or(|packet| packet.ticket != ticket) {
+            return ResolveResult::Stale;
+        }
+        if let Resolution::Replace(body) = &choice {
+            if body.is_empty() || body.len() > MAX_PENDING_BYTES {
+                return ResolveResult::InvalidReplacement;
+            }
+        }
+        let packet = self.pending.pop_front().expect("front checked");
+        self.pending_bytes -= packet.body.len();
+        match choice {
+            Resolution::Reject => ResolveResult::Rejected,
+            Resolution::Send => ResolveResult::Release { generation: packet.generation, state: packet.state, body: packet.body },
+            Resolution::Replace(body) => ResolveResult::Release { generation: packet.generation, state: packet.state, body },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_protocol::ids::play::serverbound as play;
+
+    #[test]
+    fn held_packets_do_not_block_movement_or_keepalive_and_resolve_fifo() {
+        let mut gate = VerificationQueue::default();
+        let first = gate.inspect(5, State::Play, play::CHAT, &[play::CHAT as u8, 7], true, false, true);
+        let second = gate.inspect(5, State::Play, play::INTERACT, &[play::INTERACT as u8, 8], true, false, true);
+        assert_eq!(gate.inspect(5, State::Play, play::KEEP_ALIVE, &[play::KEEP_ALIVE as u8], true, false, true), Disposition::Pass);
+        assert_eq!(gate.inspect(5, State::Play, play::MOVE_PLAYER_POS, &[play::MOVE_PLAYER_POS as u8], true, false, true), Disposition::Pass);
+        let (Disposition::Held(a), Disposition::Held(b)) = (first, second) else { panic!("packets must be held") };
+        assert_eq!(gate.resolve(b, Resolution::Send), ResolveResult::Stale);
+        assert_eq!(gate.resolve(a, Resolution::Replace(Vec::new())), ResolveResult::InvalidReplacement);
+        assert_eq!(gate.resolve(a, Resolution::Send), ResolveResult::Release { generation: 5, state: State::Play, body: vec![play::CHAT as u8, 7] });
+        assert_eq!(gate.resolve(b, Resolution::Replace(vec![play::INTERACT as u8, 9])), ResolveResult::Release { generation: 5, state: State::Play, body: vec![play::INTERACT as u8, 9] });
+        assert_eq!(gate.pending_len(), 0);
+        assert_eq!(gate.history().len(), 4);
+    }
+
+    #[test]
+    fn bounded_queue_fails_closed_and_invalidation_makes_tickets_stale() {
+        let mut gate = VerificationQueue::default();
+        for _ in 0..MAX_PENDING_PACKETS {
+            assert!(matches!(gate.inspect(1, State::Play, play::CHAT, &[1], true, false, false), Disposition::Held(_)));
+        }
+        let ticket = gate.front().unwrap().ticket;
+        assert_eq!(gate.inspect(1, State::Play, play::CHAT, &[1], true, false, false), Disposition::Refused);
+        gate.invalidate();
+        assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
+        assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], true, false, false), Disposition::Held(ticket));
+        assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], true, false, false), Disposition::Refused);
+    }
+
+    #[test]
+    fn history_is_optional_and_bounded() {
+        let mut gate = VerificationQueue::default();
+        for _ in 0..MAX_HISTORY_PACKETS + 3 {
+            gate.inspect(0, State::Play, play::MOVE_PLAYER_POS, &[1, 2], true, false, true);
+        }
+        assert_eq!(gate.history().len(), MAX_HISTORY_PACKETS);
+        gate.inspect(0, State::Play, play::KEEP_ALIVE, &vec![5; MAX_HISTORY_BYTES + 1], true, false, true);
+        assert_eq!(gate.history().len(), 1);
+        assert_eq!(gate.history()[0].body_prefix.len(), MAX_HISTORY_BYTES);
+        assert_eq!(gate.history()[0].body_len, MAX_HISTORY_BYTES + 1);
+        gate.clear_history();
+        assert!(gate.history().is_empty());
+    }
+}
