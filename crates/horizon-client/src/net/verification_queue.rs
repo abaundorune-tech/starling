@@ -14,7 +14,7 @@ pub const MAX_PENDING_PACKETS: usize = 1024;
 /// Maximum number of recent packets in the optional inspection history.
 pub const MAX_HISTORY_PACKETS: usize = 256;
 /// Maximum payload bytes retained in history, independent of the pending queue.
-pub const MAX_HISTORY_BYTES: usize = 1024 * 1024;
+pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
 /// A packet waiting for a decision, including its original state and full body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,6 +202,18 @@ impl VerificationControl {
 
     pub fn history(&self) -> Vec<HistoryEntry> {
         self.queue.lock().unwrap().history().iter().cloned().collect()
+    }
+    /// Cheap list snapshots omit packet bytes. Detail retrieval copies just one
+    /// retained entry; opening the log never clones the whole 16 MiB budget.
+    pub fn history_headers(&self) -> Vec<HistoryEntry> {
+        self.queue.lock().unwrap().history().iter().map(|entry| HistoryEntry {
+            sequence: entry.sequence, state: entry.state, packet_id: entry.packet_id,
+            wire_version: entry.wire_version, body_prefix: Vec::new(), body_len: entry.body_len,
+            disposition: entry.disposition,
+        }).collect()
+    }
+    pub fn history_entry(&self, sequence: u64) -> Option<HistoryEntry> {
+        self.queue.lock().unwrap().history().iter().find(|entry| entry.sequence == sequence).cloned()
     }
 }
 

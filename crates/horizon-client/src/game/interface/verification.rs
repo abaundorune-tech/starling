@@ -193,7 +193,7 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
         } else if packet.wire_version.is_none() && packet.body.len() <= MAX_HEX_EDIT_BYTES
             && let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) {
             traced = true;
-            body.push(Body::Message { contents: Text::literal("Поля по схеме: значения показаны в hex, NBT — в SNBT. Неизменённые байты сохраняются. Полный пакет доступен ниже; меняйте либо поля, либо его целиком."), width: 300 });
+            body.push(Body::Message { contents: Text::literal("Поля по схеме: обычные значения — текстом, неизвестные кодеки — в hex, NBT — в SNBT. Неизменённые байты сохраняются. Полный пакет доступен ниже; меняйте либо поля, либо его целиком."), width: 300 });
             for (i, row) in document.fields.into_iter().enumerate() {
                 inputs.push(field(format!("trace_{i}"), row.label, row.original));
             }
@@ -427,7 +427,7 @@ impl Game<'_> {
     pub(super) fn show_verification_history(&mut self) {
         let Some(remote) = self.remote.as_ref() else { return; };
         let Some(control) = remote.session.verification() else { return; };
-        let screen = history_list(&control.history(), remote.session.serial());
+        let screen = history_list(&control.history_headers(), remote.session.serial());
         self.show_local_parsed_dialog(screen);
     }
 
@@ -451,16 +451,15 @@ impl Game<'_> {
             let Some(control) = remote.session.verification() else { return; };
             match id {
                 "starling:verification_history_list" => {
-                    let screen = history_list(&control.history(), serial);
+                    let screen = history_list(&control.history_headers(), serial);
                     self.show_local_parsed_dialog(screen);
                 }
                 "starling:verification_history_entry" => {
                     let Some(sequence) = number(payload, "sequence") else { return; };
                     let page = number(payload, "page").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
-                    let entries = control.history();
-                    let screen = match entries.iter().find(|entry| entry.sequence == sequence) {
-                        Some(entry) => history_detail(entry, serial, page),
-                        None => history_list(&entries, serial),
+                    let screen = match control.history_entry(sequence) {
+                        Some(entry) => history_detail(&entry, serial, page),
+                        None => history_list(&control.history_headers(), serial),
                     };
                     self.show_local_parsed_dialog(screen);
                 }

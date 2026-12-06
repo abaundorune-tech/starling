@@ -1,11 +1,14 @@
 //! Byte-exact, schema-derived packet field inspection. Codecs record their
 //! ranges while decoding, so a field edit does not re-encode unrelated fields.
-use horizon_protocol::{State, buf::{FieldSpan, FieldTrace, Reader}};
+use horizon_protocol::{State, buf::{FieldSpan, FieldTrace, Reader, Writer}};
 use horizon_core::nbt::{self, Tag};
 
 const MAX_FIELDS: usize = 256;
 const MAX_FIELD_TEXT: usize = 4096;
 const MAX_TOTAL_TEXT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind { Hex, Nbt, Byte, UByte, Short, UShort, Int, Long, VarInt, VarLong, Float, Double, Bool, String }
 
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -13,7 +16,7 @@ pub struct Field {
     pub original: String,
     start: usize,
     end: usize,
-    nbt: bool,
+    kind: Kind,
 }
 pub struct Document {
     state: State,
@@ -47,6 +50,42 @@ fn unhex(s: &str) -> Result<Vec<u8>, String> {
         u8::from_str_radix(s, 16).map_err(|_| "Invalid byte".to_owned())
     }).collect()
 }
+fn scalar(codec: &str, raw: &[u8]) -> Option<(Kind, String)> {
+    let mut r = Reader::new(raw);
+    let (kind, text) = match codec {
+        "Byte" => (Kind::Byte, r.i8().ok()?.to_string()),
+        "UByte" => (Kind::UByte, r.u8().ok()?.to_string()),
+        "Short" => (Kind::Short, r.i16().ok()?.to_string()),
+        "UShort" => (Kind::UShort, r.u16().ok()?.to_string()),
+        "Int" => (Kind::Int, r.i32().ok()?.to_string()),
+        "Long" => (Kind::Long, r.i64().ok()?.to_string()),
+        "VarInt" => (Kind::VarInt, r.varint().ok()?.to_string()),
+        "VarLong" => (Kind::VarLong, r.varlong().ok()?.to_string()),
+        "Float" => (Kind::Float, r.f32().ok()?.to_string()),
+        "Double" => (Kind::Double, r.f64().ok()?.to_string()),
+        "Bool" => (Kind::Bool, r.bool().ok()?.to_string()),
+        c if c == "Str" || c == "Ident" || c.starts_with("StrN") => (Kind::String, r.string(32767).ok()?),
+        _ => return None,
+    };
+    (r.remaining() == 0).then_some((kind, text))
+}
+fn encode_scalar(kind: Kind, text: &str) -> Result<Vec<u8>, String> {
+    let mut w = Writer::new();
+    macro_rules! number { ($ty:ty, $method:ident) => {
+        w.$method(text.parse::<$ty>().map_err(|_| format!("Invalid {}", stringify!($ty)))?)
+    }; }
+    match kind {
+        Kind::Byte => number!(i8, i8), Kind::UByte => number!(u8, u8),
+        Kind::Short => number!(i16, i16), Kind::UShort => number!(u16, u16),
+        Kind::Int => number!(i32, i32), Kind::Long => number!(i64, i64),
+        Kind::VarInt => number!(i32, varint), Kind::VarLong => number!(i64, varlong),
+        Kind::Float => number!(f32, f32), Kind::Double => number!(f64, f64),
+        Kind::Bool => w.bool(text.parse::<bool>().map_err(|_| "Expected true or false")?),
+        Kind::String => w.string(text),
+        Kind::Hex | Kind::Nbt => return Err("Not a scalar".into()),
+    }
+    Ok(w.data)
+}
 fn label(spans: &[FieldSpan], index: usize) -> String {
     let mut names = Vec::new();
     let mut cursor = Some(index);
@@ -76,22 +115,21 @@ impl Document {
             let start = offset.checked_add(span.start)?;
             let end = offset.checked_add(span.end)?;
             let raw = body.get(start..end)?;
-            let mut is_nbt = false;
-            let original = if span.codec == "network_nbt" {
+            let (kind, original) = if span.codec == "network_nbt" {
                 let parsed = nbt::read_network(raw, nbt::Limits::network()).ok();
                 match parsed {
                     Some((tag, used)) if used == raw.len() => {
                         let text = crate::snbt::to_snbt(&tag);
                         let exact = nbt::parse_snbt(&text).is_ok_and(|(back, used)| used == text.len() && back == tag);
-                        if exact { is_nbt = true; text } else { hex(raw) }
+                        if exact { (Kind::Nbt, text) } else { (Kind::Hex, hex(raw)) }
                     }
-                    _ => hex(raw),
+                    _ => (Kind::Hex, hex(raw)),
                 }
-            } else { hex(raw) };
+            } else { scalar(span.codec, raw).unwrap_or_else(|| (Kind::Hex, hex(raw))) };
             if original.chars().count() > MAX_FIELD_TEXT { return None; }
             total = total.checked_add(original.len())?;
             if total > MAX_TOTAL_TEXT { return None; }
-            fields.push(Field { label: label(&trace.fields, index), original, start, end, nbt: is_nbt });
+            fields.push(Field { label: format!("{} · {:?}", label(&trace.fields, index), kind), original, start, end, kind });
         }
         if fields.is_empty() { return None; }
         Some(Self { state, body, fields })
@@ -104,13 +142,14 @@ impl Document {
         let mut body = self.body.clone();
         for (field, value) in self.fields.iter().zip(values).rev() {
             if *value == field.original { continue; }
-            let replacement = if field.nbt {
+            let replacement = if field.kind == Kind::Nbt {
                 let (tag, used) = nbt::parse_snbt(value).map_err(|e| format!("NBT: {e}"))?;
                 if !value[used..].trim().is_empty() || matches!(tag, Tag::End) {
                     return Err("Invalid NBT or trailing text".into());
                 }
                 nbt::write_network(&tag, nbt::Limits::network()).map_err(|e| format!("NBT: {e}"))?
-            } else { unhex(value)? };
+            } else if field.kind == Kind::Hex { unhex(value)? }
+            else { encode_scalar(field.kind, value)? };
             body.splice(field.start..field.end, replacement);
         }
         let mut r = Reader::new(&body);
@@ -130,7 +169,7 @@ mod tests {
             status: Tag::compound([("old", Tag::Int(1))]), size: Some([2, 3, 4]),
         }).encode();
         let document = Document::decode(State::Play, body.clone()).unwrap();
-        let nbt_index = document.fields.iter().position(|f| f.nbt).unwrap();
+        let nbt_index = document.fields.iter().position(|f| f.kind == Kind::Nbt).unwrap();
         let mut values: Vec<_> = document.fields.iter().map(|f| f.original.clone()).collect();
         values[nbt_index] = "{new:2,extra:[1,2,3]}".into();
         let bytes = document.encode(&values).unwrap();
@@ -150,7 +189,7 @@ mod tests {
         let id = document.fields.iter().position(|f| f.label.contains(" / id ")).unwrap();
         let mut values: Vec<_> = document.fields.iter().map(|f| f.original.clone()).collect();
         assert_eq!(document.encode(&values).unwrap(), body);
-        values[id] = "0a".into();
+        values[id] = "10".into();
         let edited = document.encode(&values).unwrap();
         let mut r = Reader::new(&edited);
         let id = r.varint().unwrap();
