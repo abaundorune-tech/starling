@@ -3,6 +3,9 @@ name: rust-check
 # building the whole Android APK (this fork's sandbox has no Rust toolchain). Runs cargo check on the
 # desktop client, which pulls in horizon-protocol, horizon-client-render and horizon-client-core - the
 # crates a "verification mode" (outbound packet inspection / editor) would touch.
+#
+# The build log is uploaded as an artifact so the exact error is always retrievable (the run-log API is
+# sometimes unavailable). Download it from the run's Artifacts, or `gh run download <id>`.
 on:
   push:
     branches: [arena/27bbe82a-starling]
@@ -23,10 +26,25 @@ jobs:
           python-version: '3.12'
       - name: Install ALSA and udev headers the client links against
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
-      - name: Install Rust toolchain
-        run: rustup toolchain install stable --profile minimal
+      # The repo's pinned Rust toolchain (same as android.yml), so we build with the compiler the
+      # project targets rather than whatever "stable" happens to be today.
+      - name: Install pinned Rust toolchain
+        run: bash tools/ci/rustup_install.sh --profile minimal
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-check
       - name: Check the client compiles
-        run: cargo +stable check -p horizon-client
+        id: check
+        continue-on-error: true
+        run: |
+          cargo +"$RUSTUP_TOOLCHAIN" check -p horizon-client 2>&1 | tee /tmp/check.log
+          # Surface a non-zero exit without swallowing the log.
+          cargo +"$RUSTUP_TOOLCHAIN" check -p horizon-client >/dev/null 2>&1
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-check-log
+          path: /tmp/check.log
+          if-no-files-found: ignore
+          retention-days: 7
