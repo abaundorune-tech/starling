@@ -353,6 +353,23 @@ mod tests {
     }
 
     #[test]
+    fn brand_payload_is_a_text_field_not_opaque_hex() {
+        use horizon_protocol::packets::configuration::{self, Serverbound as C};
+        let mut brand = Writer::new(); brand.string("vanilla");
+        let body = C::CustomPayload(configuration::CustomPayload { channel: "minecraft:brand".into(), data: brand.data }).encode();
+        let doc = Document::decode(State::Configuration, body.clone()).unwrap();
+        let index = doc.fields.iter().position(|f| f.label.contains("brand")).unwrap();
+        assert_eq!(doc.fields[index].original, "vanilla");
+        let mut values: Vec<_> = doc.fields.iter().map(|f| f.original.clone()).collect();
+        assert_eq!(doc.encode(&values).unwrap(), body);
+        values[index] = "custom-client".into();
+        let bytes = doc.encode(&values).unwrap();
+        let mut r = Reader::new(&bytes); let id = r.varint().unwrap();
+        let C::CustomPayload(p) = C::decode(id, r.rest()).unwrap() else { panic!("payload") };
+        assert_eq!(Reader::new(&p.data).string(32767).unwrap(), "custom-client");
+    }
+
+    #[test]
     fn decodes_positions_uuids_lists_and_optional_values_as_text() {
         let uuid = 0x00112233445566778899aabbccddeeffu128;
         let body = Serverbound::TeleportToEntity(play::TeleportToEntity { uuid }).encode();

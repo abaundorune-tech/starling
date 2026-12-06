@@ -77,6 +77,7 @@ impl<'a> Reader<'a> {
     /// Enable bounded tracing on this reader; ordinary readers never allocate it.
     pub fn enable_field_trace(&mut self) { self.trace = Some(FieldTrace::default()); }
     pub fn take_field_trace(&mut self) -> Option<FieldTrace> { self.trace.take() }
+    pub fn field_trace_enabled(&self) -> bool { self.trace.is_some() }
     /// Record a codec's byte range and nesting, without changing its decoding.
     pub fn trace_field<T>(&mut self, name: &'static str, codec: &'static str,
         read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
