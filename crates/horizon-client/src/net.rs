@@ -1939,6 +1939,8 @@ mod tests {
         let mut peer = Connection::local(server);
         peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         writer.transition_protocol(Phase::Play, &[0]).unwrap();
+        let ack_ticket = control.wait_for_synchronous_ticket().expect("transition prompt");
+        session.resolve_verification(ack_ticket, Resolution::Send).unwrap();
         peer.recv().unwrap();
         writer.send(&[play_id::CHAT as u8, 42]).unwrap();
         writer.send(&[play_id::KEEP_ALIVE as u8, 1]).unwrap();

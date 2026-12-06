@@ -297,19 +297,28 @@ impl QueuedWriter {
                             pass.and_then(|pass| if pass { writer.send_prepared(&body, &contents) } else { Ok(()) })
                         }
                         WriteJob::Transition { body, phase, generation } => {
-                            // Transition ACKs must precede every packet in the new
-                            // state. Record them but never leave the protocol
-                            // transition half-completed waiting for the UI.
-                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
-                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, false, false)
-                            });
-                            let sent = pass.and_then(|_| writer.send(&body));
-                            if sent.is_ok() {
-                                if let Some(gate) = &verification {
-                                    gate.queue.lock().unwrap().invalidate();
+                            // Invalidate old-phase decisions before displaying the ACK:
+                            // none can safely be released in the next incarnation. The
+                            // writer waits here, keeping all new-phase jobs behind the ACK.
+                            let action = if let Some(gate) = &verification {
+                                gate.queue.lock().unwrap().invalidate();
+                                let state = match worker_phase.1 {
+                                    Phase::Configuration => horizon_protocol::State::Configuration,
+                                    Phase::Play => horizon_protocol::State::Play,
+                                };
+                                match horizon_protocol::buf::Reader::new(&body).varint() {
+                                    Ok(id) => gate.inspect_early(state, id, &body, None),
+                                    Err(error) => horizon_protocol::connection::OutboundAction::Fail(error.to_string()),
                                 }
-                                worker_phase = (generation, phase);
-                            }
+                            } else { horizon_protocol::connection::OutboundAction::Send };
+                            use horizon_protocol::connection::OutboundAction;
+                            let sent = match action {
+                                OutboundAction::Send => writer.send(&body),
+                                OutboundAction::Modify(replacement) => writer.send(&replacement),
+                                OutboundAction::Drop => Err(Error::new("transition acknowledgement rejected")),
+                                OutboundAction::Fail(message) => Err(Error::new(message)),
+                            };
+                            if sent.is_ok() { worker_phase = (generation, phase); }
                             sent
                         }
                         WriteJob::Approved { body, prepared } => {

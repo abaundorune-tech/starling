@@ -146,6 +146,8 @@ fn verified_worker_preserves_phase_and_prepared_packet_route() {
     peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let ack = [horizon_protocol::ids::configuration::serverbound::FINISH_CONFIGURATION as u8];
     queue.transition_protocol(Phase::Play, &ack).unwrap();
+    let ack_ticket = gate.wait_for_synchronous_ticket().expect("transition prompt");
+    gate.resolve_early(ack_ticket, &Resolution::Send).unwrap().unwrap();
     assert_eq!(peer.recv().unwrap(), (i32::from(ack[0]), vec![]));
     queue.prepare_payload(vec![play::CHAT as u8, 12], &PayloadId("test:raw".into())).unwrap().publish().unwrap();
     queue.send(&[play::KEEP_ALIVE as u8, 13]).unwrap();
@@ -161,8 +163,27 @@ fn verified_worker_preserves_phase_and_prepared_packet_route() {
 }
 
 #[test]
+fn verified_transition_waits_for_decision_and_reject_closes_connection() {
+    use super::super::verification_queue::{VerificationControl, Resolution};
+    use horizon_protocol::ids::configuration::serverbound as config;
+    let (a, b) = Pipe::pair();
+    let (_, physical) = Connection::local(a).split();
+    let gate = Arc::new(VerificationControl::new(false, true));
+    let queue = QueuedWriter::new_with_verification(physical, Some(gate.clone())).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_millis(30))).unwrap();
+    queue.transition_protocol(Phase::Play, &[config::FINISH_CONFIGURATION as u8]).unwrap();
+    let ticket = gate.wait_for_synchronous_ticket().expect("transition prompt");
+    assert!(peer.recv().is_err(), "ACK was written before approval");
+    gate.resolve_early(ticket, &Resolution::Reject).unwrap().unwrap();
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    assert!(peer.recv().is_err(), "rejected ACK must never be sent");
+    queue.shutdown();
+}
+
+#[test]
 fn verified_worker_invalidates_old_packets_on_phase_transition() {
-    use super::super::verification_queue::VerificationControl;
+    use super::super::verification_queue::{VerificationControl, Resolution};
     use horizon_protocol::ids::{play::serverbound as play, configuration::serverbound as config};
     let (a, b) = Pipe::pair();
     let (_, physical) = Connection::local(a).split();
@@ -171,6 +192,8 @@ fn verified_worker_invalidates_old_packets_on_phase_transition() {
     let mut peer = Connection::local(b);
     peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     queue.transition_protocol(Phase::Play, &[config::FINISH_CONFIGURATION as u8]).unwrap();
+    let ack_ticket = gate.wait_for_synchronous_ticket().expect("transition prompt");
+    gate.resolve_early(ack_ticket, &Resolution::Send).unwrap().unwrap();
     peer.recv().unwrap();
     queue.send(&[play::CHAT as u8, 9]).unwrap();
     queue.send(&[play::KEEP_ALIVE as u8, 3]).unwrap();
@@ -178,6 +201,8 @@ fn verified_worker_invalidates_old_packets_on_phase_transition() {
     let old = gate.front().unwrap();
     queue.transition_protocol(Phase::Configuration, &[play::CONFIGURATION_ACKNOWLEDGED as u8]).unwrap();
     assert!(queue.release_approved(old.generation, Phase::Play, old.body, false).is_err());
+    let ack_ticket = gate.wait_for_synchronous_ticket().expect("transition prompt");
+    gate.resolve_early(ack_ticket, &Resolution::Send).unwrap().unwrap();
     assert_eq!(peer.recv().unwrap().0, play::CONFIGURATION_ACKNOWLEDGED);
     queue.send(&[config::KEEP_ALIVE as u8, 4]).unwrap();
     assert_eq!(peer.recv().unwrap().0, config::KEEP_ALIVE);

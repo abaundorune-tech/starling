@@ -160,6 +160,14 @@ impl VerificationControl {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn wait_for_synchronous_ticket(&self) -> Option<u64> {
+        let queue = self.queue.lock().unwrap();
+        let (queue, _) = self.early_wakeup.wait_timeout_while(queue, std::time::Duration::from_secs(10),
+            |q| q.early_ticket.is_none() && !q.cancelled).unwrap();
+        queue.early_ticket
+    }
+
     /// Complete an early write while preserving ownership of the physical socket
     /// on the network thread. None means this is a queued-writer ticket.
     pub(crate) fn resolve_early(&self, ticket: u64, choice: &Resolution) -> Option<Result<(), String>> {
