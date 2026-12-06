@@ -1393,17 +1393,17 @@ fn read_stack(r: &mut Reader, delimited: bool) -> Result<Option<Stack>> {
     for _ in 0..positive {
         let raw = r.varint()?;
         let read = if delimited {
-            let len = r.count(r.remaining())?;
-            let mut component_reader = Reader::new(r.bytes(len)?);
-            let read = read_added(raw, &mut component_reader)?;
-            if read
-                .as_ref()
-                .is_some_and(|(kind, ..)| custom::contains(*kind))
-                && component_reader.remaining() != 0
-            {
-                return Err(crate::Error::new("trailing custom component data"));
-            }
-            read
+            r.trace_delimited("component", |component_reader| {
+                let read = read_added(raw, component_reader)?;
+                if read
+                    .as_ref()
+                    .is_some_and(|(kind, ..)| custom::contains(*kind))
+                    && component_reader.remaining() != 0
+                {
+                    return Err(crate::Error::new("trailing custom component data"));
+                }
+                Ok(read)
+            })?
         } else {
             read_added(raw, r)?
         };

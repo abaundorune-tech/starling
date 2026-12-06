@@ -49,6 +49,7 @@ pub struct Reader<'a> {
     pos: usize,
     payload_codecs: Option<&'a crate::packets::custom_payload::PayloadCodecs>,
     trace: Option<FieldTrace>,
+    trace_base: usize,
 }
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
@@ -57,6 +58,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             payload_codecs: None,
             trace: None,
+            trace_base: 0,
         }
     }
     /// Read using this connection's frozen custom-payload codecs.
@@ -69,6 +71,7 @@ impl<'a> Reader<'a> {
             pos: 0,
             payload_codecs: Some(codecs),
             trace: None,
+            trace_base: 0,
         }
     }
     /// Enable bounded tracing on this reader; ordinary readers never allocate it.
@@ -78,7 +81,7 @@ impl<'a> Reader<'a> {
     pub fn trace_field<T>(&mut self, name: &'static str, codec: &'static str,
         read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         if self.trace.is_none() { return read(self); }
-        let start = self.pos;
+        let start = self.trace_base + self.pos;
         let trace = self.trace.as_mut().expect("checked");
         let index = if trace.fields.len() < MAX_TRACE_FIELDS {
             let index = trace.fields.len();
@@ -92,10 +95,27 @@ impl<'a> Reader<'a> {
         let result = read(self);
         if let Some(index) = index {
             let trace = self.trace.as_mut().expect("trace remains enabled");
-            trace.fields[index].end = self.pos;
+            trace.fields[index].end = self.trace_base + self.pos;
             debug_assert_eq!(trace.stack.pop(), Some(index));
         }
         result
+    }
+    /// Decode an explicitly byte-delimited child while retaining absolute trace
+    /// offsets and its length prefix as an ancestor of any child fields.
+    pub fn trace_delimited<T>(&mut self, name: &'static str,
+        read: impl FnOnce(&mut Reader<'a>) -> Result<T>) -> Result<T> {
+        self.trace_field(name, "length_prefixed_varint", |parent| {
+            let len = parent.count(parent.remaining())?;
+            let start = parent.pos;
+            let bytes = parent.bytes(len)?;
+            let mut child = Reader::new(bytes);
+            child.payload_codecs = parent.payload_codecs;
+            child.trace_base = parent.trace_base + start;
+            child.trace = parent.trace.take();
+            let result = read(&mut child);
+            parent.trace = child.trace.take();
+            result
+        })
     }
     pub(crate) fn payload_codecs(&self) -> Option<&crate::packets::custom_payload::PayloadCodecs> {
         self.payload_codecs

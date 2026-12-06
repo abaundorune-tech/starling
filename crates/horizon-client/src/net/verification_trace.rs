@@ -22,6 +22,54 @@ pub struct Document {
     state: State,
     body: Vec<u8>,
     pub fields: Vec<Field>,
+    lengths: Vec<LengthPrefix>,
+}
+#[derive(Clone, Debug)]
+struct LengthPrefix { start: usize, content: usize, end: usize }
+struct Edit { start: usize, end: usize, replacement: Vec<u8> }
+fn length_prefixes(body: &[u8], offset: usize, trace: &FieldTrace) -> Option<Vec<LengthPrefix>> {
+    let mut lengths = Vec::new();
+    for span in trace.fields.iter().filter(|span| span.codec == "length_prefixed_varint") {
+        let start = offset.checked_add(span.start)?;
+        let end = offset.checked_add(span.end)?;
+        let mut reader = Reader::new(body.get(start..end)?);
+        let size = usize::try_from(reader.varint().ok()?).ok()?;
+        let content = start.checked_add(reader.position())?;
+        if end.checked_sub(content)? != size { return None; }
+        lengths.push(LengthPrefix { start, content, end });
+    }
+    // Inner prefixes must be recomputed first: their own size can change.
+    lengths.sort_by_key(|span| span.end - span.start);
+    Some(lengths)
+}
+fn apply_edits(body: &[u8], mut edits: Vec<Edit>, lengths: &[LengthPrefix]) -> Result<Vec<u8>, String> {
+    for span in lengths {
+        let mut size = i64::try_from(span.end - span.content).map_err(|_| "Length overflow")?;
+        let mut changed = false;
+        for edit in &edits {
+            if edit.start >= span.content && edit.end <= span.end {
+                size += i64::try_from(edit.replacement.len()).map_err(|_| "Length overflow")?
+                    - i64::try_from(edit.end - edit.start).map_err(|_| "Length overflow")?;
+                changed = true;
+            }
+        }
+        if changed {
+            let size = i32::try_from(size).map_err(|_| "Length overflow")?;
+            if size < 0 { return Err("Invalid length".into()); }
+            let mut writer = Writer::new();
+            writer.varint(size);
+            edits.push(Edit { start: span.start, end: span.content, replacement: writer.data });
+        }
+    }
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.start));
+    let mut previous = body.len();
+    let mut result = body.to_vec();
+    for edit in edits {
+        if edit.end > previous || edit.start > edit.end { return Err("Overlapping packet edits".into()); }
+        previous = edit.start;
+        result.splice(edit.start..edit.end, edit.replacement);
+    }
+    Ok(result)
 }
 fn trace(state: State, id: i32, payload: &[u8]) -> horizon_protocol::Result<FieldTrace> {
     use horizon_protocol::packets::{handshake, login, configuration, play};
@@ -105,6 +153,7 @@ impl Document {
         let offset = reader.position();
         let trace = trace(state, id, reader.rest()).ok()?;
         if trace.truncated || trace.fields.is_empty() { return None; }
+        let lengths = length_prefixes(&body, offset, &trace)?;
         let mut has_children = vec![false; trace.fields.len()];
         for span in &trace.fields { if let Some(parent) = span.parent { has_children[parent] = true; } }
         let mut fields = Vec::new();
@@ -132,15 +181,15 @@ impl Document {
             fields.push(Field { label: format!("{} · {:?}", label(&trace.fields, index), kind), original, start, end, kind });
         }
         if fields.is_empty() { return None; }
-        Some(Self { state, body, fields })
+        Some(Self { state, body, fields, lengths })
     }
 
-    /// Apply only changed leaves, in reverse byte order, and re-decode the
-    /// whole packet. Length-prefixed ancestors may reject variable-size edits.
+    /// Apply changed leaves and update traced byte-length prefixes, then
+    /// re-decode the complete packet before releasing it.
     pub fn encode(&self, values: &[String]) -> Result<Vec<u8>, String> {
         if values.len() != self.fields.len() { return Err("Missing field".into()); }
-        let mut body = self.body.clone();
-        for (field, value) in self.fields.iter().zip(values).rev() {
+        let mut edits = Vec::new();
+        for (field, value) in self.fields.iter().zip(values) {
             if *value == field.original { continue; }
             let replacement = if field.kind == Kind::Nbt {
                 let (tag, used) = nbt::parse_snbt(value).map_err(|e| format!("NBT: {e}"))?;
@@ -150,8 +199,9 @@ impl Document {
                 nbt::write_network(&tag, nbt::Limits::network()).map_err(|e| format!("NBT: {e}"))?
             } else if field.kind == Kind::Hex { unhex(value)? }
             else { encode_scalar(field.kind, value)? };
-            body.splice(field.start..field.end, replacement);
+            edits.push(Edit { start: field.start, end: field.end, replacement });
         }
+        let body = apply_edits(&self.body, edits, &self.lengths)?;
         let mut r = Reader::new(&body);
         let id = r.varint().map_err(|e| e.to_string())?;
         trace(self.state, id, r.rest()).map_err(|e| format!("Invalid edited packet: {e}"))?;
@@ -166,6 +216,7 @@ pub struct NbtDocument {
     body: Vec<u8>,
     start: usize,
     end: usize,
+    lengths: Vec<LengthPrefix>,
     root: Tag,
     original: Tag,
     pub index: usize,
@@ -179,6 +230,7 @@ impl NbtDocument {
         let offset = reader.position();
         let trace = trace(state, id, reader.rest()).ok()?;
         if trace.truncated { return None; }
+        let lengths = length_prefixes(&body, offset, &trace)?;
         let indexes: Vec<_> = trace.fields.iter().enumerate()
             .filter(|(_, span)| {
                 if span.codec != "network_nbt" || span.end <= span.start { return false; }
@@ -193,7 +245,7 @@ impl NbtDocument {
         let raw = body.get(start..end)?;
         let (root, used) = nbt::read_network(raw, nbt::Limits::network()).ok()?;
         if used != raw.len() || matches!(root, Tag::End) { return None; }
-        Some(Self { state, body, start, end, original: root.clone(), root,
+        Some(Self { state, body, start, end, lengths, original: root.clone(), root,
             index: selected, count: indexes.len(), label: label(&trace.fields, index) })
     }
     pub fn root(&self) -> &Tag { &self.root }
@@ -203,8 +255,7 @@ impl NbtDocument {
         if matches!(self.root, Tag::End) { return Err("NBT root cannot be End".into()); }
         let replacement = nbt::write_network(&self.root, nbt::Limits::network())
             .map_err(|e| format!("NBT: {e}"))?;
-        let mut body = self.body.clone();
-        body.splice(self.start..self.end, replacement);
+        let body = apply_edits(&self.body, vec![Edit { start: self.start, end: self.end, replacement }], &self.lengths)?;
         let checked = Self::decode(self.state, body.clone(), self.index)
             .ok_or("Edited packet is invalid or cannot be traced")?;
         if checked.root != self.root { return Err("NBT could not be represented exactly".into()); }
@@ -232,6 +283,34 @@ mod tests {
         let doc = Document::decode(State::Configuration, body).unwrap();
         assert!(doc.fields.iter().any(|f| f.label.contains("channel") && f.original == "example:test"));
         assert!(doc.fields.iter().any(|f| f.label.contains("data") && f.original == "07 08"));
+    }
+
+    #[test]
+    fn delimited_item_nbt_resize_updates_length_and_preserves_other_component() {
+        use horizon_protocol::item::{Stack, Component, component};
+        let mut item = Stack::new(42, 1);
+        item.added.push((component::CUSTOM_DATA, Component::Nbt(Tag::compound([("x", Tag::Int(1))]))));
+        item.added.push((component::CUSTOM_NAME, Component::Text(Tag::String("name".into()))));
+        let body = Serverbound::SetCreativeModeSlot(play::SetCreativeModeSlot { slot: 7, item: Some(item) }).encode();
+        let mut doc = NbtDocument::decode(State::Play, body.clone(), 0).unwrap();
+        assert_eq!(doc.count, 2);
+        let second_before = NbtDocument::decode(State::Play, body.clone(), 1).unwrap().root().clone();
+        assert_eq!(doc.encode().unwrap(), body);
+        *doc.root_mut() = Tag::compound([("big", Tag::String("a".repeat(200).as_str().into()))]);
+        let bigger = doc.encode().unwrap();
+        assert_eq!(NbtDocument::decode(State::Play, bigger.clone(), 1).unwrap().root(), &second_before);
+        let edited = NbtDocument::decode(State::Play, bigger.clone(), 0).unwrap();
+        assert_eq!(edited.root(), doc.root());
+        let mut r = Reader::new(&bigger); let id = r.varint().unwrap();
+        let Serverbound::SetCreativeModeSlot(packet) = Serverbound::decode(id, r.rest()).unwrap() else { panic!("creative slot") };
+        assert_eq!(packet.slot, 7);
+        let fields = Document::decode(State::Play, bigger.clone()).unwrap();
+        let target = fields.fields.iter().position(|field| field.kind == Kind::Nbt).unwrap();
+        let mut values: Vec<_> = fields.fields.iter().map(|field| field.original.clone()).collect();
+        values[target] = "{x:2}".into();
+        let shorter = fields.encode(&values).unwrap();
+        assert_eq!(NbtDocument::decode(State::Play, shorter.clone(), 1).unwrap().root(), &second_before);
+        assert_eq!(NbtDocument::decode(State::Play, shorter, 0).unwrap().root().get("x"), Some(&Tag::Int(2)));
     }
 
     #[test]
