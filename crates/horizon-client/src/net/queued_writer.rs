@@ -22,6 +22,7 @@ const PUBLICATION_OVERHEAD: usize = 512;
 enum WriteJob {
     Packet(Vec<u8>),
     Contents(Vec<u8>),
+    InspectedContents { body: Vec<u8>, contents: Vec<u8> },
     Disconnect(Vec<u8>),
 }
 
@@ -35,6 +36,9 @@ pub(crate) struct Inner {
     sender: Mutex<Option<Sender<WriteJob>>>,
     worker: Mutex<Option<JoinHandle<ConnWriter>>>,
     framing: Framing,
+    // The worker owns the writer for its lifetime; its interceptor cannot change
+    // while this queue is active. Preserve raw bodies only when it needs them.
+    inspect_prepared: bool,
     closer: Arc<Closer>,
     alive: Arc<AtomicBool>,
     retired: AtomicBool,
@@ -155,6 +159,7 @@ impl QueuedWriter {
     }
     pub(crate) fn new(mut writer: ConnWriter) -> Result<Self> {
         let framing = writer.framing();
+        let inspect_prepared = writer.has_outbound_interceptor();
         let closer = Arc::new(writer.closer()?);
         let alive = Arc::new(AtomicBool::new(true));
         let version = writer.server_version();
@@ -178,6 +183,7 @@ impl QueuedWriter {
                             WriteJob::Packet(b)
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
+                            WriteJob::InspectedContents { body, contents } => body.len().saturating_add(contents.len()),
                         };
                         writing[0].fetch_add(1, Ordering::Relaxed);
                         writing[2].store(bytes, Ordering::Relaxed);
@@ -186,6 +192,9 @@ impl QueuedWriter {
                     let result = match job {
                         WriteJob::Packet(body) | WriteJob::Disconnect(body) => writer.send(&body),
                         WriteJob::Contents(contents) => writer.send_contents(&contents),
+                        WriteJob::InspectedContents { body, contents } => {
+                            writer.send_prepared(&body, &contents)
+                        }
                     };
                     #[cfg(any(test, feature = "test-payload-probe"))]
                     {
@@ -212,6 +221,7 @@ impl QueuedWriter {
             retired: AtomicBool::new(false),
             terminal: AtomicBool::new(false),
             framing,
+            inspect_prepared,
             closer,
             alive,
             version,
@@ -326,11 +336,14 @@ impl QueuedWriter {
         if !self.alive.load(Ordering::Acquire) {
             return Err(PrepareFailure::Closed);
         }
-        let contents = self
-            .framing
-            .contents_owned(body)
-            .map_err(PrepareFailure::Encode)?;
-        self.prepare_job(WriteJob::Contents(contents))
+        let job = if self.inspect_prepared {
+            let contents = self.framing.contents(&body).map_err(PrepareFailure::Encode)?;
+            WriteJob::InspectedContents { body, contents }
+        } else {
+            let contents = self.framing.contents_owned(body).map_err(PrepareFailure::Encode)?;
+            WriteJob::Contents(contents)
+        };
+        self.prepare_job(job)
     }
     fn prepare_job(&self, job: WriteJob) -> std::result::Result<PreparedPayload, PrepareFailure> {
         if !self.alive.load(Ordering::Acquire) {
@@ -339,6 +352,9 @@ impl QueuedWriter {
         let capacity = match &job {
             WriteJob::Packet(bytes) | WriteJob::Contents(bytes) | WriteJob::Disconnect(bytes) => {
                 bytes.capacity()
+            }
+            WriteJob::InspectedContents { body, contents } => {
+                body.capacity().saturating_add(contents.capacity())
             }
         };
         let sender = self.sender.lock().unwrap();

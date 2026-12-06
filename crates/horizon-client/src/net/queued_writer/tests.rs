@@ -50,6 +50,36 @@ fn memory_payload_is_invisible_until_commit_and_keeps_large_body_exact() {
 }
 
 #[test]
+fn prepared_packets_are_intercepted_only_after_publication() {
+    use horizon_protocol::connection::OutboundAction;
+    let (a, b) = Pipe::pair();
+    let (_, mut physical) = Connection::local(a).split();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = seen.clone();
+    physical.set_outbound_interceptor(Box::new(move |id, body| {
+        observed.lock().unwrap().push((id, body.to_vec()));
+        match id {
+            1 => OutboundAction::Drop,
+            2 => OutboundAction::Modify(vec![4, 44]),
+            _ => OutboundAction::Send,
+        }
+    }));
+    let queue = QueuedWriter::new(physical).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let payload_id = PayloadId("test:raw".into());
+    let abandoned = queue.prepare_payload(vec![9, 99], &payload_id).unwrap();
+    drop(abandoned);
+    for body in [vec![1, 11], vec![2, 22], vec![3, 33]] {
+        queue.prepare_payload(body, &payload_id).unwrap().publish().unwrap();
+    }
+    assert_eq!(peer.recv().unwrap(), (4, vec![44]));
+    assert_eq!(peer.recv().unwrap(), (3, vec![33]));
+    assert_eq!(*seen.lock().unwrap(), vec![(1, vec![1, 11]), (2, vec![2, 22]), (3, vec![3, 33])]);
+    queue.shutdown();
+}
+
+#[test]
 fn abort_refunds_journal_and_buffer_space_and_shutdown_prevents_publication() {
     let (a, _b) = Pipe::pair();
     let (_, writer) = Connection::local(a).split();

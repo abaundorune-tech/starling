@@ -735,7 +735,29 @@ impl ConnWriter {
         self.send_contents(&self.contents(body)?)
     }
 
-    /// Install a hook that inspects every outbound packet before it is sent.
+    /// Whether packet bodies must be retained alongside prepared frame contents.
+    pub fn has_outbound_interceptor(&self) -> bool {
+        self.outbound_interceptor.is_some()
+    }
+
+    /// Send previously prepared contents while still consulting the interceptor.
+    /// `contents` must be the result of framing `body` with this writer's framing.
+    /// The prepared path intentionally bypasses protocol adapters, just as
+    /// `send_contents` does; a replacement is framed without translation too.
+    pub fn send_prepared(&mut self, body: &[u8], contents: &[u8]) -> Result<()> {
+        let action = self.outbound_interceptor.as_mut()
+            .map(|interceptor| interceptor(read_first_varint(body), body));
+        match action {
+            Some(OutboundAction::Drop) => Ok(()),
+            Some(OutboundAction::Modify(replaced)) => {
+                let contents = self.contents(&replaced)?;
+                self.send_contents(&contents)
+            }
+            Some(OutboundAction::Send) | None => self.send_contents(contents),
+        }
+    }
+
+    /// Install a hook for calls to `send` and `send_prepared`.
     pub fn set_outbound_interceptor(
         &mut self,
         interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
