@@ -127,9 +127,9 @@ impl Closer {
 /// What an outbound interceptor decides for a packet the client is about to send.
 ///
 /// Returned by the hook set with [`ConnWriter::set_outbound_interceptor`]: it lets
-/// a client inspect (and optionally change or drop) every server-bound packet
-/// before it leaves. This is the hook a "verification mode" uses to ask the
-/// player before sending, or to edit the bytes on the fly.
+/// a caller inspect (and optionally change or drop) packet bodies sent through
+/// [`ConnWriter::send`]. Pre-framed writes through [`ConnWriter::send_contents`]
+/// and [`ConnWriter::frame_into`] bypass this hook.
 pub enum OutboundAction {
     /// Send the (possibly unchanged) body as normal.
     Send,
@@ -368,9 +368,8 @@ impl Connection {
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
         self.writer.send(body)
     }
-    /// Install an outbound packet interceptor on this connection (see
-    /// [`OutboundAction`]): every server-bound packet the client sends passes
-    /// through the hook first.
+    /// Install an outbound packet interceptor for calls to [`Self::send`].
+    /// Pre-framed and raw writes bypass it; see [`OutboundAction`].
     pub fn set_outbound_interceptor(
         &mut self,
         interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
@@ -637,6 +636,7 @@ impl ConnWriter {
             counters: self.counters.clone(),
             adapter: None,
             older_client: None,
+            outbound_interceptor: None,
         };
         std::mem::replace(self, placeholder)
     }
@@ -1073,6 +1073,39 @@ mod tests {
                 "payload={payload_len} bytes: {median:.2} ns/packet (4 runs, 15 samples/run, 10000 packets/sample)"
             );
         }
+    }
+
+    #[test]
+    fn outbound_interceptor_send_drop_modify_and_take() {
+        let (a, b) = Pipe::pair();
+        let mut sender = Connection::local(a);
+        let mut receiver = Connection::local(b);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = seen.clone();
+        sender.set_outbound_interceptor(Box::new(move |id, body| {
+            observed.lock().unwrap().push((id, body.to_vec()));
+            match id {
+                1 => OutboundAction::Drop,
+                300 => OutboundAction::Modify(vec![2, 99]),
+                _ => OutboundAction::Send,
+            }
+        }));
+
+        sender.send(&[1, 42]).unwrap();
+        // Taking the writer transfers the hook to the actual writer, not the placeholder.
+        let mut writer = sender.writer.take();
+        writer.send(&[0xac, 0x02, 7]).unwrap();
+        writer.send(&[3, 8]).unwrap();
+        writer.clear_outbound_interceptor();
+        writer.send(&[1, 9]).unwrap();
+
+        assert_eq!(receiver.recv().unwrap(), (2, vec![99]));
+        assert_eq!(receiver.recv().unwrap(), (3, vec![8]));
+        assert_eq!(receiver.recv().unwrap(), (1, vec![9]));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(1, vec![1, 42]), (300, vec![0xac, 0x02, 7]), (3, vec![3, 8])]
+        );
     }
 
     #[test]

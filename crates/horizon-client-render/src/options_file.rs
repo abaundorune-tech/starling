@@ -235,10 +235,8 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         pb("skipMultiplayerWarning", false),
         b("hideMatchedNames", true),
         pb("joinedFirstServer", false),
-        // Verification mode (multiplayer outbound packet inspector): when on, the client
-        // intercepts the packets it sends to a server and asks before sending. See the
-        // outbound packet interceptor in horizon-protocol. `gateMovement` also gates the
-        // high-frequency movement/look/keepalive packets (off by default so play stays live).
+        // Reserved settings for the outbound packet inspector; the UI and packet
+        // gating are not wired up yet.
         pb("verificationMode", false),
         pb("gateMovement", false),
         pb("syncChunkWrites", false),

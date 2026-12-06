@@ -35,9 +35,12 @@ jobs:
           shared-key: rust-check
       - name: Check the client compiles
         run: |
+          set -o pipefail
           cargo +"$RUSTUP_TOOLCHAIN" check -p horizon-client 2>&1 | tee /tmp/check.log
-          # Preserve the exit code: the tee above hides it.
-          cargo +"$RUSTUP_TOOLCHAIN" check -p horizon-client >/dev/null 2>&1
+      - name: Test outbound interceptor
+        run: |
+          set -o pipefail
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-protocol --lib outbound_interceptor_send_drop_modify_and_take 2>&1 | tee -a /tmp/check.log
       - name: Surface errors to run summary
         if: failure()
         run: |
