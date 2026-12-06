@@ -1502,9 +1502,12 @@ packet!(ChatAck { offset: i32 => VarInt });
 pub struct ArgumentSignatures;
 impl Codec<Vec<(String, Vec<u8>)>> for ArgumentSignatures {
     fn read(r: &mut Reader) -> Result<Vec<(String, Vec<u8>)>> {
-        let n = r.count(8)?;
+        let n = r.trace_field("count", "VarInt", |r| r.count(8))?;
         (0..n)
-            .map(|_| Ok((r.string(16)?, r.bytes(256)?.to_vec())))
+            .map(|_| r.trace_field("element", "ArgumentSignature", |r| Ok((
+                r.trace_field("name", "StrN<16>", |r| r.string(16))?,
+                r.trace_field("signature", "raw_signature", |r| Ok(r.bytes(256)?.to_vec()))?,
+            ))))
             .collect()
     }
     fn write(v: &Vec<(String, Vec<u8>)>, w: &mut Writer) {
@@ -1546,9 +1549,12 @@ packet!(
 pub struct ChangedSlots;
 impl Codec<Vec<(i16, Option<Hashed>)>> for ChangedSlots {
     fn read(r: &mut Reader) -> Result<Vec<(i16, Option<Hashed>)>> {
-        let n = r.count(128)?;
+        let n = r.trace_field("count", "VarInt", |r| r.count(128))?;
         (0..n)
-            .map(|_| Ok((r.i16()?, HashedSlot::read(r)?)))
+            .map(|_| r.trace_field("element", "ChangedSlot", |r| Ok((
+                r.trace_field("slot", "Short", |r| r.i16())?,
+                r.trace_field("stack", "HashedSlot", |r| HashedSlot::read(r))?,
+            ))))
             .collect()
     }
     fn write(v: &Vec<(i16, Option<Hashed>)>, w: &mut Writer) {
@@ -1692,24 +1698,24 @@ impl Codec<SetStructureBlock> for SetStructureBlock {
     /// `ServerboundSetStructureBlockPacket(FriendlyByteBuf)`: the offsets,
     /// sizes and integrity are clamped as they are read.
     fn read(r: &mut Reader) -> Result<Self> {
-        let pos = Pos::read(r)?;
-        let update_type = r.varint()?;
-        let mode = r.varint()?;
-        let name = r.string(32767)?;
+        let pos = r.trace_field("pos", "Pos", |r| Pos::read(r))?;
+        let update_type = r.trace_field("update_type", "VarInt", |r| r.varint())?;
+        let mode = r.trace_field("mode", "VarInt", |r| r.varint())?;
+        let name = r.trace_field("name", "Str", |r| r.string(32767))?;
         let mut offset = [0; 3];
         for v in &mut offset {
-            *v = i32::from(r.i8()?).clamp(-48, 48);
+            *v = i32::from(r.trace_field("offset", "Byte", |r| r.i8())?).clamp(-48, 48);
         }
         let mut size = [0; 3];
         for v in &mut size {
-            *v = i32::from(r.i8()?).clamp(0, 48);
+            *v = i32::from(r.trace_field("size", "Byte", |r| r.i8())?).clamp(0, 48);
         }
-        let mirror = r.varint()?;
-        let rotation = r.varint()?;
-        let data = r.string(128)?;
-        let integrity = r.f32()?.clamp(0.0, 1.0);
-        let seed = r.varlong()?;
-        let flags = r.i8()?;
+        let mirror = r.trace_field("mirror", "VarInt", |r| r.varint())?;
+        let rotation = r.trace_field("rotation", "VarInt", |r| r.varint())?;
+        let data = r.trace_field("data", "StrN<128>", |r| r.string(128))?;
+        let integrity = r.trace_field("integrity", "Float", |r| r.f32())?.clamp(0.0, 1.0);
+        let seed = r.trace_field("seed", "VarLong", |r| r.varlong())?;
+        let flags = r.trace_field("flags", "Byte", |r| r.i8())?;
         Ok(Self {
             pos,
             update_type,
@@ -1773,11 +1779,11 @@ packet!(
 pub struct BookPages;
 impl Codec<Vec<String>> for BookPages {
     fn read(r: &mut Reader) -> Result<Vec<String>> {
-        let n = r.varint()?;
+        let n = r.trace_field("count", "VarInt", |r| r.varint())?;
         if !(0..=100).contains(&n) {
             return Err(Error::new(format!("{n} book pages, at most 100")));
         }
-        (0..n).map(|_| r.string(1024)).collect()
+        (0..n).map(|_| r.trace_field("element", "StrN<1024>", |r| r.string(1024))).collect()
     }
     fn write(v: &Vec<String>, w: &mut Writer) {
         List::<StrN<1024>>::write(v, w);
@@ -1799,10 +1805,10 @@ pub struct SignLines;
 impl Codec<[String; 4]> for SignLines {
     fn read(r: &mut Reader) -> Result<[String; 4]> {
         Ok([
-            r.string(384)?,
-            r.string(384)?,
-            r.string(384)?,
-            r.string(384)?,
+            r.trace_field("line", "StrN<384>", |r| r.string(384))?,
+            r.trace_field("line", "StrN<384>", |r| r.string(384))?,
+            r.trace_field("line", "StrN<384>", |r| r.string(384))?,
+            r.trace_field("line", "StrN<384>", |r| r.string(384))?,
         ])
     }
     fn write(v: &[String; 4], w: &mut Writer) {
@@ -1871,7 +1877,11 @@ packet!(UseItemOn {
 pub struct Cursor;
 impl Codec<[f32; 3]> for Cursor {
     fn read(r: &mut Reader) -> Result<[f32; 3]> {
-        Ok([r.f32()?, r.f32()?, r.f32()?])
+        Ok([
+            r.trace_field("x", "Float", |r| r.f32())?,
+            r.trace_field("y", "Float", |r| r.f32())?,
+            r.trace_field("z", "Float", |r| r.f32())?,
+        ])
     }
     fn write(v: &[f32; 3], w: &mut Writer) {
         v.iter().for_each(|f| w.f32(*f));

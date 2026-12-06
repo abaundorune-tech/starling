@@ -577,8 +577,8 @@ impl Codec<Vec<i64>> for Longs {
 pub struct List<C>(PhantomData<C>);
 impl<T, C: Codec<T>> Codec<Vec<T>> for List<C> {
     fn read(r: &mut Reader) -> Result<Vec<T>> {
-        let n = r.count(r.remaining())?;
-        (0..n).map(|_| r.trace_field("element", stringify!(C), |r| C::read(r))).collect()
+        let n = r.trace_field("count", "VarInt", |r| r.count(r.remaining()))?;
+        (0..n).map(|_| r.trace_field("element", std::any::type_name::<C>(), |r| C::read(r))).collect()
     }
     fn write(v: &Vec<T>, w: &mut Writer) {
         w.varint(v.len() as i32);
@@ -591,8 +591,8 @@ impl<T, C: Codec<T>> Codec<Vec<T>> for List<C> {
 pub struct Opt<C>(PhantomData<C>);
 impl<T, C: Codec<T>> Codec<Option<T>> for Opt<C> {
     fn read(r: &mut Reader) -> Result<Option<T>> {
-        if r.bool()? {
-            Ok(Some(C::read(r)?))
+        if r.trace_field("present", "Bool", |r| r.bool())? {
+            Ok(Some(r.trace_field("value", std::any::type_name::<C>(), |r| C::read(r))?))
         } else {
             Ok(None)
         }
@@ -619,7 +619,11 @@ impl Codec<Option<i32>> for OptVarInt {
 pub struct VarVec3i;
 impl Codec<[i32; 3]> for VarVec3i {
     fn read(r: &mut Reader) -> Result<[i32; 3]> {
-        Ok([r.varint()?, r.varint()?, r.varint()?])
+        Ok([
+            r.trace_field("x", "VarInt", |r| r.varint())?,
+            r.trace_field("y", "VarInt", |r| r.varint())?,
+            r.trace_field("z", "VarInt", |r| r.varint())?,
+        ])
     }
     fn write(v: &[i32; 3], w: &mut Writer) {
         for n in v {
@@ -631,7 +635,11 @@ impl Codec<[i32; 3]> for VarVec3i {
 pub struct Vec3d;
 impl Codec<[f64; 3]> for Vec3d {
     fn read(r: &mut Reader) -> Result<[f64; 3]> {
-        Ok([r.f64()?, r.f64()?, r.f64()?])
+        Ok([
+            r.trace_field("x", "Double", |r| r.f64())?,
+            r.trace_field("y", "Double", |r| r.f64())?,
+            r.trace_field("z", "Double", |r| r.f64())?,
+        ])
     }
     fn write(v: &[f64; 3], w: &mut Writer) {
         for c in v {

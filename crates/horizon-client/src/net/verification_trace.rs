@@ -1,6 +1,6 @@
 //! Byte-exact, schema-derived packet field inspection. Codecs record their
 //! ranges while decoding, so a field edit does not re-encode unrelated fields.
-use horizon_protocol::{State, buf::{FieldSpan, FieldTrace, Reader, Writer}};
+use horizon_protocol::{State, buf::{Codec, FieldSpan, FieldTrace, Reader, Writer}};
 use horizon_core::nbt::{self, Tag};
 
 const MAX_FIELDS: usize = 256;
@@ -8,7 +8,7 @@ const MAX_FIELD_TEXT: usize = 4096;
 const MAX_TOTAL_TEXT: usize = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind { Hex, Nbt, Byte, UByte, Short, UShort, Int, Long, VarInt, VarLong, Float, Double, Bool, String }
+enum Kind { Hex, Nbt, Byte, UByte, Short, UShort, Int, Long, VarInt, VarLong, Float, Double, Bool, String, Uuid, Pos, ChunkPos, SectionPos, OptVarInt, ByteArray }
 
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -100,6 +100,7 @@ fn unhex(s: &str) -> Result<Vec<u8>, String> {
 }
 fn scalar(codec: &str, raw: &[u8]) -> Option<(Kind, String)> {
     let mut r = Reader::new(raw);
+    let codec = codec.rsplit("::").next()?;
     let (kind, text) = match codec {
         "Byte" => (Kind::Byte, r.i8().ok()?.to_string()),
         "UByte" => (Kind::UByte, r.u8().ok()?.to_string()),
@@ -112,6 +113,18 @@ fn scalar(codec: &str, raw: &[u8]) -> Option<(Kind, String)> {
         "Float" => (Kind::Float, r.f32().ok()?.to_string()),
         "Double" => (Kind::Double, r.f64().ok()?.to_string()),
         "Bool" => (Kind::Bool, r.bool().ok()?.to_string()),
+        "Uuid" => {
+            let value = r.uuid().ok()?;
+            let text = format!("{value:032x}");
+            (Kind::Uuid, format!("{}-{}-{}-{}-{}", &text[..8], &text[8..12], &text[12..16], &text[16..20], &text[20..]))
+        }
+        "Pos" => { let p = horizon_protocol::buf::Pos::read(&mut r).ok()?; (Kind::Pos, format!("{}, {}, {}", p[0], p[1], p[2])) }
+        "ChunkPos" => { let p = horizon_protocol::buf::ChunkPos::read(&mut r).ok()?; (Kind::ChunkPos, format!("{}, {}", p[0], p[1])) }
+        "SectionPos" => { let p = horizon_protocol::buf::SectionPos::read(&mut r).ok()?; (Kind::SectionPos, format!("{}, {}, {}", p[0], p[1], p[2])) }
+        "OptVarInt" => { let v = horizon_protocol::buf::OptVarInt::read(&mut r).ok()?; (Kind::OptVarInt, v.map_or_else(|| "none".into(), |n| n.to_string())) }
+        c if c == "Bytes" || c == "BitSet" || c.starts_with("BytesN") => {
+            let bytes = r.byte_array(r.remaining()).ok()?; (Kind::ByteArray, hex(&bytes))
+        }
         c if c == "Str" || c == "Ident" || c.starts_with("StrN") => (Kind::String, r.string(32767).ok()?),
         _ => return None,
     };
@@ -130,6 +143,38 @@ fn encode_scalar(kind: Kind, text: &str) -> Result<Vec<u8>, String> {
         Kind::Float => number!(f32, f32), Kind::Double => number!(f64, f64),
         Kind::Bool => w.bool(text.parse::<bool>().map_err(|_| "Expected true or false")?),
         Kind::String => w.string(text),
+        Kind::Uuid => {
+            let compact: String = text.chars().filter(|c| *c != '-').collect();
+            if compact.len() != 32 || !compact.bytes().all(|c| c.is_ascii_hexdigit()) { return Err("Expected UUID".into()); }
+            w.uuid(u128::from_str_radix(&compact, 16).map_err(|_| "Invalid UUID")?);
+        }
+        Kind::Pos | Kind::ChunkPos | Kind::SectionPos => {
+            let parts: Vec<i32> = text.split(',').map(|part| part.trim().parse().map_err(|_| "Invalid coordinate"))
+                .collect::<Result<_, _>>()?;
+            match kind {
+                Kind::Pos if parts.len() == 3 => {
+                    let v = [parts[0], parts[1], parts[2]];
+                    if horizon_protocol::buf::unpack_block_pos(horizon_protocol::buf::pack_block_pos(v)) != v { return Err("Block position out of range".into()); }
+                    horizon_protocol::buf::Pos::write(&v, &mut w);
+                }
+                Kind::ChunkPos if parts.len() == 2 => horizon_protocol::buf::ChunkPos::write(&[parts[0], parts[1]], &mut w),
+                Kind::SectionPos if parts.len() == 3 => {
+                    let v = [parts[0], parts[1], parts[2]];
+                    horizon_protocol::buf::SectionPos::write(&v, &mut w);
+                    if horizon_protocol::buf::SectionPos::read(&mut Reader::new(&w.data)).map_err(|e| e.to_string())? != v { return Err("Section position out of range".into()); }
+                }
+                _ => return Err("Expected comma-separated coordinates".into()),
+            }
+        }
+        Kind::OptVarInt => {
+            let v = if text.trim().eq_ignore_ascii_case("none") { None } else {
+                let n: i32 = text.trim().parse().map_err(|_| "Invalid optional integer")?;
+                if n < 0 || n == i32::MAX { return Err("Optional integer out of range".into()); }
+                Some(n)
+            };
+            horizon_protocol::buf::OptVarInt::write(&v, &mut w);
+        }
+        Kind::ByteArray => w.byte_array(&unhex(text)?),
         Kind::Hex | Kind::Nbt => return Err("Not a scalar".into()),
     }
     Ok(w.data)
@@ -139,7 +184,11 @@ fn label(spans: &[FieldSpan], index: usize) -> String {
     let mut cursor = Some(index);
     while let Some(i) = cursor {
         let field = &spans[i];
-        names.push(field.name);
+        let repeated = matches!(field.name, "element" | "line" | "added" | "component_id" | "removed_component_id" | "component" | "offset" | "size");
+        if repeated {
+            let ordinal = spans[..i].iter().filter(|other| other.parent == field.parent && other.name == field.name).count();
+            names.push(format!("{}[{}]", field.name, ordinal));
+        } else { names.push(field.name.to_owned()); }
         cursor = field.parent;
     }
     names.reverse();
@@ -180,6 +229,24 @@ impl Document {
             if total > MAX_TOTAL_TEXT { return None; }
             fields.push(Field { label: format!("{} · {:?}", label(&trace.fields, index), kind), original, start, end, kind });
         }
+        // Do not silently hide bytes that hand-written codecs consumed outside
+        // traced children. Expose gaps explicitly, except managed length prefixes.
+        let mut covered: Vec<(usize, usize)> = fields.iter().map(|f| (f.start, f.end))
+            .chain(lengths.iter().map(|length| (length.start, length.content))).collect();
+        covered.sort_unstable();
+        let mut cursor = offset;
+        for (start, end) in covered.into_iter().chain(std::iter::once((body.len(), body.len()))) {
+            if start > cursor {
+                let original = hex(body.get(cursor..start)?);
+                if original.chars().count() > MAX_FIELD_TEXT { return None; }
+                total = total.checked_add(original.len())?;
+                if total > MAX_TOTAL_TEXT || fields.len() == MAX_FIELDS { return None; }
+                fields.push(Field { label: format!("Нераспознанные байты {}–{} · Hex", cursor, start),
+                    original, start: cursor, end: start, kind: Kind::Hex });
+            }
+            cursor = cursor.max(end);
+        }
+        fields.sort_by_key(|field| field.start);
         if fields.is_empty() { return None; }
         Some(Self { state, body, fields, lengths })
     }
@@ -283,6 +350,73 @@ mod tests {
         let doc = Document::decode(State::Configuration, body).unwrap();
         assert!(doc.fields.iter().any(|f| f.label.contains("channel") && f.original == "example:test"));
         assert!(doc.fields.iter().any(|f| f.label.contains("data") && f.original == "07 08"));
+    }
+
+    #[test]
+    fn decodes_positions_uuids_lists_and_optional_values_as_text() {
+        let uuid = 0x00112233445566778899aabbccddeeffu128;
+        let body = Serverbound::TeleportToEntity(play::TeleportToEntity { uuid }).encode();
+        let doc = Document::decode(State::Play, body.clone()).unwrap();
+        assert_eq!(doc.fields[0].original, "00112233-4455-6677-8899-aabbccddeeff");
+        assert_eq!(doc.encode(&[doc.fields[0].original.clone()]).unwrap(), body);
+        let changed = doc.encode(&["ffeeddcc-bbaa-9988-7766-554433221100".into()]).unwrap();
+        let mut r = Reader::new(&changed); let id = r.varint().unwrap();
+        let Serverbound::TeleportToEntity(p) = Serverbound::decode(id, r.rest()).unwrap() else { panic!("uuid") };
+        assert_eq!(p.uuid, 0xffeeddccbbaa99887766554433221100u128);
+
+        let body = Serverbound::BlockEntityTagQuery(play::BlockEntityTagQuery { transaction: 1, pos: [-7, 64, 9] }).encode();
+        let doc = Document::decode(State::Play, body).unwrap();
+        let index = doc.fields.iter().position(|field| field.label.contains(" / pos ")).unwrap();
+        assert_eq!(doc.fields[index].original, "-7, 64, 9");
+        let mut values: Vec<_> = doc.fields.iter().map(|field| field.original.clone()).collect();
+        values[index] = "42, -10, 3".into();
+        let bytes = doc.encode(&values).unwrap();
+        let mut r = Reader::new(&bytes); let id = r.varint().unwrap();
+        let Serverbound::BlockEntityTagQuery(p) = Serverbound::decode(id, r.rest()).unwrap() else { panic!("pos") };
+        assert_eq!(p.pos, [42, -10, 3]);
+        values[index] = "33554432, 0, 0".into();
+        assert!(doc.encode(&values).is_err());
+
+        let body = Serverbound::SetGameRule(play::SetGameRule { entries: vec![
+            play::GameRuleEntry { name: "example:a".into(), value: "one".into() },
+            play::GameRuleEntry { name: "example:b".into(), value: "two".into() },
+        ] }).encode();
+        let doc = Document::decode(State::Play, body.clone()).unwrap();
+        assert!(doc.fields.iter().any(|f| f.label.contains("count") && f.original == "2"));
+        assert!(doc.fields.iter().any(|f| f.label.contains("element[0]") && f.original == "one"));
+        assert!(doc.fields.iter().any(|f| f.label.contains("element[1]") && f.original == "two"));
+        let values: Vec<_> = doc.fields.iter().map(|field| field.original.clone()).collect();
+        assert_eq!(doc.encode(&values).unwrap(), body);
+
+        let body = Serverbound::SetBeacon(play::SetBeacon { primary: Some(7), secondary: None }).encode();
+        let doc = Document::decode(State::Play, body).unwrap();
+        assert!(doc.fields.iter().any(|f| f.label.contains("primary / value") && f.original == "7"));
+        assert!(doc.fields.iter().any(|f| f.label.contains("secondary / present") && f.original == "false"));
+    }
+
+    #[test]
+    fn item_components_and_hashed_slots_show_named_fields() {
+        use horizon_protocol::item::{Stack, Component, Hashed, component};
+        let mut item = Stack::new(42, 5);
+        item.added.push((component::DAMAGE, Component::Int(17)));
+        item.added.push((component::CUSTOM_DATA, Component::Nbt(Tag::compound([("key", Tag::Int(3))]))));
+        let body = Serverbound::SetCreativeModeSlot(play::SetCreativeModeSlot { slot: 2, item: Some(item) }).encode();
+        let doc = Document::decode(State::Play, body.clone()).unwrap();
+        for (name, value) in [("item_id", "42"), ("added_count", "2"), ("component_id[0]", "3"), ("value", "17")] {
+            assert!(doc.fields.iter().any(|f| f.label.contains(name) && f.original == value), "{name}");
+        }
+        assert!(!doc.fields.iter().any(|f| f.label.contains("Нераспознанные байты")));
+        let values: Vec<_> = doc.fields.iter().map(|field| field.original.clone()).collect();
+        assert_eq!(doc.encode(&values).unwrap(), body);
+
+        let hash = Hashed { item: 42, count: 5, added: vec![(3, 12345)], removed: vec![1] };
+        let body = Serverbound::ContainerClick(play::ContainerClick { container: 1, state: 2, slot: 3,
+            button: 0, input: 0, changed: vec![(3, Some(hash))], carried: None }).encode();
+        let doc = Document::decode(State::Play, body.clone()).unwrap();
+        assert!(doc.fields.iter().any(|f| f.label.contains("hash") && f.original == "12345"));
+        assert!(doc.fields.iter().any(|f| f.label.contains("removed_component_id") && f.original == "1"));
+        let values: Vec<_> = doc.fields.iter().map(|field| field.original.clone()).collect();
+        assert_eq!(doc.encode(&values).unwrap(), body);
     }
 
     #[test]

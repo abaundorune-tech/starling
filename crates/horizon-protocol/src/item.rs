@@ -421,7 +421,7 @@ impl Component {
             | REPAIR_COST
             | MAP_ID
             | MAP_POST_PROCESSING
-            | OMINOUS_BOTTLE_AMPLIFIER => Self::Int(r.varint()?),
+            | OMINOUS_BOTTLE_AMPLIFIER => Self::Int(r.trace_field("value", "VarInt", |r| r.varint())?),
             WRITABLE_BOOK_CONTENT => {
                 let n = r.count(100)?;
                 let mut pages = (0..n)
@@ -450,18 +450,18 @@ impl Component {
                 })
             }
             CHARGED_PROJECTILES | BUNDLE_CONTENTS => {
-                let n = r.count(1024)?;
-                Self::Stacks((0..n).map(|_| Template::read(r)).collect::<Result<_>>()?)
+                let n = r.trace_field("count", "VarInt", |r| r.count(1024))?;
+                Self::Stacks((0..n).map(|_| r.trace_field("element", "Template", |r| Template::read(r))).collect::<Result<_>>()?)
             }
-            DYED_COLOR => Self::Int(r.i32()?),
+            DYED_COLOR => Self::Int(r.trace_field("color", "Int", |r| r.i32())?),
             UNBREAKABLE | CREATIVE_SLOT_LOCK => Self::Unit,
-            ENCHANTMENT_GLINT_OVERRIDE => Self::Bool(r.bool()?),
+            ENCHANTMENT_GLINT_OVERRIDE => Self::Bool(r.trace_field("enabled", "Bool", |r| r.bool())?),
             CUSTOM_NAME | ITEM_NAME => Self::Text(r.nbt()?),
             CUSTOM_DATA => Self::Nbt(r.nbt()?),
-            ITEM_MODEL => Self::Ident(r.string(32767)?),
+            ITEM_MODEL => Self::Ident(r.trace_field("model", "Ident", |r| r.string(32767))?),
             LORE => {
-                let n = r.count(256)?;
-                Self::Lore((0..n).map(|_| r.nbt()).collect::<Result<_>>()?)
+                let n = r.trace_field("count", "VarInt", |r| r.count(256))?;
+                Self::Lore((0..n).map(|_| r.trace_field("element", "Nbt", |r| r.nbt())).collect::<Result<_>>()?)
             }
             // SuspiciousStewEffects.Entry.STREAM_CODEC: MobEffect.STREAM_CODEC
             // (the registry id), then the duration, both varints.
@@ -474,10 +474,13 @@ impl Component {
                 )
             }
             ENCHANTMENTS | STORED_ENCHANTMENTS => {
-                let n = r.count(r.remaining())?;
+                let n = r.trace_field("count", "VarInt", |r| r.count(r.remaining()))?;
                 Self::Enchantments(
                     (0..n)
-                        .map(|_| Ok((r.varint()?, r.varint()?)))
+                        .map(|_| r.trace_field("element", "Enchantment", |r| Ok((
+                            r.trace_field("enchantment_id", "VarInt", |r| r.varint())?,
+                            r.trace_field("level", "VarInt", |r| r.varint())?,
+                        ))))
                         .collect::<Result<_>>()?,
                 )
             }
@@ -500,7 +503,7 @@ impl Component {
             ATTACK_RANGE => {
                 let mut values = [0.0f32; 6];
                 for v in &mut values {
-                    *v = r.f32()?;
+                    *v = r.trace_field("element", "Float", |r| r.f32())?;
                 }
                 Self::AttackRange(values)
             }
@@ -960,7 +963,7 @@ impl WirePatch {
 fn read_removed(r: &mut Reader, negative: usize) -> Result<Vec<i32>> {
     let mut removed = Vec::with_capacity(negative.min(64));
     for _ in 0..negative {
-        let raw = r.varint()?;
+        let raw = r.trace_field("removed_component_id", "VarInt", |r| r.varint())?;
         if ids::dropped_component(raw).is_none() {
             removed.push(ids::component(raw));
         }
@@ -1381,17 +1384,17 @@ fn read_stack(r: &mut Reader, delimited: bool) -> Result<Option<Stack>> {
     if v1_21_4::reading() {
         return v1_21_4::read_stack(r);
     }
-    let count = r.varint()?;
+    let count = r.trace_field("count", "VarInt", |r| r.varint())?;
     if count <= 0 {
         return Ok(None);
     }
-    let item = ids::item(r.varint()?);
-    let positive = r.count(65536)?;
-    let negative = r.count(65536)?;
+    let item = ids::item(r.trace_field("item_id", "VarInt", |r| r.varint())?);
+    let positive = r.trace_field("added_count", "VarInt", |r| r.count(65536))?;
+    let negative = r.trace_field("removed_count", "VarInt", |r| r.count(65536))?;
     let mut added = Vec::with_capacity(positive.min(64));
     let mut values = Vec::with_capacity(positive.min(64));
     for _ in 0..positive {
-        let raw = r.varint()?;
+        let raw = r.trace_field("component_id", "VarInt", |r| r.varint())?;
         let read = if delimited {
             r.trace_delimited("component", |component_reader| {
                 let read = read_added(raw, component_reader)?;
@@ -1405,7 +1408,7 @@ fn read_stack(r: &mut Reader, delimited: bool) -> Result<Option<Stack>> {
                 Ok(read)
             })?
         } else {
-            read_added(raw, r)?
+            r.trace_field("component", "Component", |r| read_added(raw, r))?
         };
         if let Some((kind, component, value)) = read {
             values.push(value);
@@ -1488,13 +1491,13 @@ impl Codec<Stack> for Template {
         if ids::quirks().count_first_templates {
             return read_stack(r, false)?.ok_or_else(|| crate::Error::new("empty item template"));
         }
-        let item = ids::item(r.varint()?);
-        let count = r.varint()?;
-        let positive = r.count(65536)?;
-        let negative = r.count(65536)?;
+        let item = ids::item(r.trace_field("item_id", "VarInt", |r| r.varint())?);
+        let count = r.trace_field("count", "VarInt", |r| r.varint())?;
+        let positive = r.trace_field("added_count", "VarInt", |r| r.count(65536))?;
+        let negative = r.trace_field("removed_count", "VarInt", |r| r.count(65536))?;
         let mut added = Vec::with_capacity(positive.min(64));
         for _ in 0..positive {
-            let raw = r.varint()?;
+            let raw = r.trace_field("component_id", "VarInt", |r| r.varint())?;
             if let Some((kind, component, _)) = read_added(raw, r)? {
                 added.push((kind, component));
             }
@@ -1538,17 +1541,20 @@ impl Hashed {
 pub struct HashedSlot;
 impl Codec<Option<Hashed>> for HashedSlot {
     fn read(r: &mut Reader) -> Result<Option<Hashed>> {
-        if !r.bool()? {
+        if !r.trace_field("present", "Bool", |r| r.bool())? {
             return Ok(None);
         }
-        let item = r.varint()?;
-        let count = r.varint()?;
-        let n = r.count(256)?;
+        let item = r.trace_field("item_id", "VarInt", |r| r.varint())?;
+        let count = r.trace_field("count", "VarInt", |r| r.varint())?;
+        let n = r.trace_field("added_count", "VarInt", |r| r.count(256))?;
         let added = (0..n)
-            .map(|_| Ok((r.varint()?, r.i32()?)))
+            .map(|_| r.trace_field("added", "HashedComponent", |r| Ok((
+                r.trace_field("component_id", "VarInt", |r| r.varint())?,
+                r.trace_field("hash", "Int", |r| r.i32())?,
+            ))))
             .collect::<Result<_>>()?;
-        let n = r.count(256)?;
-        let removed = (0..n).map(|_| r.varint()).collect::<Result<_>>()?;
+        let n = r.trace_field("removed_count", "VarInt", |r| r.count(256))?;
+        let removed = (0..n).map(|_| r.trace_field("removed_component_id", "VarInt", |r| r.varint())).collect::<Result<_>>()?;
         Ok(Some(Hashed {
             item,
             count,
