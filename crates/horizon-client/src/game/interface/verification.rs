@@ -324,7 +324,8 @@ fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usi
         ("stay", "Сохранить изменения"), ("open", "Открыть узел по номеру"),
         ("up", "На уровень выше"), ("prev", "Предыдущая страница"),
         ("next", "Следующая страница"), ("add", "Добавить узел из SNBT"),
-        ("delete", "Удалить текущий узел"), ("select_nbt", "Выбрать NBT по номеру"), ("raw", "Байты пакета"),
+        ("delete", "Удалить текущий узел"), ("select_nbt", "Выбрать NBT по номеру"),
+        ("fields", "Поля пакета"), ("raw", "Байты пакета"),
     ].into_iter().enumerate().map(|(i, (id, text))| (id.to_owned(), Some(Text::literal(text)), i == 0)).collect();
     inputs.push(Input { key: "tree_op".into(), control: Control::SingleOption {
         width: 300, options, label: Text::literal("Действие"), label_visible: true,
@@ -493,7 +494,12 @@ impl Game<'_> {
         }
         let (Some(serial), Some(ticket)) = (number(payload, "session"), number(payload, "ticket")) else { return; };
         let Some(remote) = self.remote.as_ref().filter(|r| r.session.serial() == serial) else { return; };
-        let Some(packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };
+        let Some(mut packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };
+        // Structured field dialogs can be opened after editing an NBT tree.
+        // Decode and apply against that staged body, not the initial packet.
+        if matches!(id, "starling:verification_typed" | "starling:verification_simple" | "starling:verification_trace" | "starling:verification_replace") {
+            if let Some(draft) = packet.draft.take() { packet.body = draft; }
+        }
         if id == "starling:verification_edit" || id == "starling:verification_prompt" {
             let editing = id.ends_with("_edit");
             if editing && packet.wire_version.is_none()
@@ -512,7 +518,7 @@ impl Game<'_> {
             let indexes = submitted_text(payload, "path").and_then(|p| tree_path(&p)).unwrap_or_default();
             let page = number(payload, "page").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
             let nbt_index = number(payload, "nbt_index").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
-            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, usize, bool), String> {
+            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, usize, bool, bool), String> {
                 let mut browser = Browser::decode_index(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone(), nbt_index).ok_or("Invalid packet")?;
                 let path = if browser.root().is_some() { browser.path(&indexes)? } else if indexes.is_empty() { Vec::new() } else { return Err("Invalid NBT path".into()); };
                 if browser.id().is_some() {
@@ -527,6 +533,7 @@ impl Game<'_> {
                 let pages = browser.child_count(&path).max(1).div_ceil(TREE_PAGE);
                 let mut next_page = page.min(pages - 1);
                 let mut raw = false;
+                let mut fields = false;
                 let mut next_nbt = nbt_index;
                 // Navigation commands are applied only by the change button;
                 // the send button sends the displayed value and current draft.
@@ -556,18 +563,19 @@ impl Game<'_> {
                             if selected >= count { return Err("Invalid NBT index".into()); }
                             next_nbt = selected; next_path.clear(); next_page = 0;
                         }
+                        "fields" => fields = true,
                         "raw" => raw = true,
                         _ => return Err("Unknown action".into()),
                     }
                 }
-                Ok((browser.encode()?, next_path, next_page, next_nbt, raw))
+                Ok((browser.encode()?, next_path, next_page, next_nbt, raw, fields))
             })();
             match result {
                 Err(error) => if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(&error)) {
                     restore_tree_inputs(&mut screen, payload);
                     self.show_local_parsed_dialog(screen);
                 },
-                Ok((body, next_path, next_page, next_nbt, raw)) => {
+                Ok((body, next_path, next_page, next_nbt, raw, fields)) => {
                     if let Err(error) = remote.session.verification().unwrap().stage_body(ticket, body.clone()) {
                         if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(error)) {
                             restore_tree_inputs(&mut screen, payload);
@@ -582,6 +590,13 @@ impl Game<'_> {
                         }
                     } else if let Some(updated) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) {
                         if raw { self.show_local_parsed_dialog(raw_page_dialog(&updated, serial, 0, None, None)); }
+                        else if fields {
+                            let mut editable = updated;
+                            if let Some(draft) = editable.draft.take() { editable.body = draft; }
+                            if editable.body.len() > MAX_HEX_EDIT_BYTES && typed_document(&editable).is_none() {
+                                self.show_local_parsed_dialog(raw_page_dialog(&editable, serial, 0, None, None));
+                            } else { self.show_local_parsed_dialog(dialog(&editable, serial, true, None)); }
+                        }
                         else if let Some(screen) = tree_dialog(&updated, serial, &next_path, next_page, next_nbt, None) { self.show_local_parsed_dialog(screen); }
                     }
                 }
