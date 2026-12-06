@@ -7200,6 +7200,19 @@ mod tests {
     const NONE: EffectiveOutput = EffectiveOutput::NONE;
 
     #[test]
+    fn verification_options_toggle_and_survive_settings_serialization() {
+        let mut settings = Settings::default();
+        assert!(!settings.file.bool("verificationMode"));
+        assert!(!settings.file.bool("gateMovement"));
+        Opt::VerificationMode.cycle(&mut settings, false, [800, 600]);
+        Opt::GateMovement.cycle(&mut settings, false, [800, 600]);
+        assert!(settings.to_file().bool("verificationMode"));
+        assert!(settings.to_file().bool("gateMovement"));
+        assert!(settings.serialize().contains("verificationMode:true"));
+        assert!(settings.serialize().contains("gateMovement:true"));
+    }
+
+    #[test]
     fn pack_options_leave_with_a_change_and_with_nothing_after_its_undo() {
         use crate::settings_shell::Screen as _;
         let mut s = Settings::default();

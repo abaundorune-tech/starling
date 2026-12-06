@@ -276,8 +276,9 @@ impl Session {
         )
     }
     /// Start an experimental, explicitly opted-in verified connection. The
-    /// current gateway covers packets queued after login; pre-login traffic and
-    /// adapter-generated wire packets are not yet exposed to verification.
+    /// current gateway covers packets queued after login; synchronous pre-login
+    /// traffic is recorded but not held, and adapter-generated wire packets are
+    /// not yet exposed to verification.
     pub fn connect_with_verification(
         address: &str,
         name: &str,
@@ -1073,6 +1074,23 @@ fn run(
         (host, port, c)
     };
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
+    // Login is still synchronous and cannot safely wait for a UI decision.
+    // Record those bodies as pass-through, with the exact state; the queued
+    // verification gateway takes over after login.
+    let early_phase = Arc::new(std::sync::atomic::AtomicU8::new(0));
+    if let Some(control) = &verification {
+        let control = control.clone();
+        let phase = early_phase.clone();
+        c.set_outbound_interceptor(Box::new(move |id, body| {
+            let state = match phase.load(Ordering::Acquire) {
+                0 => horizon_protocol::State::Handshake,
+                1 => horizon_protocol::State::Login,
+                _ => horizon_protocol::State::Configuration,
+            };
+            control.queue.lock().unwrap().inspect(0, state, id, body, false, false, control.gate_movement, control.record_history);
+            horizon_protocol::connection::OutboundAction::Send
+        }));
+    }
     let e = |e: horizon_protocol::Error| Reason::plain(connection_lost(e, lang));
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {
@@ -1088,6 +1106,7 @@ fn run(
         .encode(),
     )
     .map_err(e)?;
+    early_phase.store(1, Ordering::Release);
     // Vanilla's login sends the account's profile id, or the offline one.
     let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
     c.send(
@@ -1183,6 +1202,7 @@ fn run(
             login::Clientbound::Unknown(..) => {}
         }
     };
+    early_phase.store(2, Ordering::Release);
     status(send, &tr(lang, "connect.joining"));
     // ClientHandshakePacketListenerImpl.handleLoginFinished: the brand, then
     // the client information.
@@ -1197,6 +1217,9 @@ fn run(
     .map_err(e)?;
     c.send(&cfg::Serverbound::ClientInformation(info).encode())
         .map_err(e)?;
+    if verification.is_some() {
+        c.clear_outbound_interceptor();
+    }
     let (mut reader, writer) = c.split();
     *shared_writer.lock().unwrap() =
         Some(QueuedWriter::new_with_verification(writer, verification).map_err(|error| Reason::plain(error.to_string()))?);
