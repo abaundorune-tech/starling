@@ -11,6 +11,7 @@ pub mod ingress;
 pub mod verification_nbt;
 pub mod verification_nbt_fields;
 pub mod verification_packet;
+pub mod verification_trace;
 pub mod verification_policy;
 pub mod verification_queue;
 mod known_packs;

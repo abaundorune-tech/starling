@@ -51,6 +51,7 @@ jobs:
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_nbt::tests 2>&1 | tee -a /tmp/check.log
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_nbt_fields::tests 2>&1 | tee -a /tmp/check.log
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_packet::tests 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::verification_trace::tests 2>&1 | tee -a /tmp/check.log
       - name: Test verification UI helpers and settings
         run: |
           set -o pipefail

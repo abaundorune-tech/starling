@@ -7,6 +7,7 @@ use horizon_client::{
         verification_queue::{HistoryEntry, PendingPacket, Resolution},
         verification_nbt_fields::{self, Field},
         verification_packet::PacketDocument,
+        verification_trace,
     },
     text::Text,
 };
@@ -166,6 +167,7 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
     let mut inputs = Vec::new();
     let mut typed = false;
     let mut simple = false;
+    let mut traced = false;
     if editing {
         if let Some((doc, rows)) = typed_document(packet) {
             typed = true;
@@ -187,6 +189,18 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
             for (i, (label, value)) in fields.into_iter().enumerate() {
                 inputs.push(field(format!("simple_{i}"), label, value));
             }
+        } else if packet.wire_version.is_none() && packet.body.len() <= MAX_HEX_EDIT_BYTES
+            && let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) {
+            traced = true;
+            body.push(Body::Message { contents: Text::literal("Поля по схеме: значения показаны в hex, NBT — в SNBT. Неизменённые байты сохраняются. Полный пакет доступен ниже; меняйте либо поля, либо его целиком."), width: 300 });
+            for (i, row) in document.fields.into_iter().enumerate() {
+                inputs.push(field(format!("trace_{i}"), row.label, row.original));
+            }
+            inputs.push(Input { key: "trace_raw".into(), control: Control::Text {
+                width: 300, label: Text::literal("Весь пакет (hex)"), label_visible: true,
+                initial: hex(&packet.body), max_length: (MAX_HEX_EDIT_BYTES * 3) as i32,
+                multiline: Some((None, Some(130))),
+            }});
         } else if packet.body.len() <= MAX_HEX_EDIT_BYTES {
             body.push(Body::Message { contents: Text::literal("Raw packet bytes, including packet id. This packet's structured schema is not yet available."), width: 300 });
             inputs.push(Input { key: "hex".into(), control: Control::Text {
@@ -198,7 +212,7 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
     }
     let actions = if editing && !inputs.is_empty() {
         vec![
-            action("Передать", if typed { "starling:verification_typed" } else if simple { "starling:verification_simple" } else { "starling:verification_replace" }, serial, packet.ticket, true),
+            action("Передать", if typed { "starling:verification_typed" } else if simple { "starling:verification_simple" } else if traced { "starling:verification_trace" } else { "starling:verification_replace" }, serial, packet.ticket, true),
             action("Нет", "starling:verification_reject", serial, packet.ticket, false),
             action("Поменять", "starling:verification_prompt", serial, packet.ticket, false),
         ]
@@ -424,6 +438,26 @@ impl Game<'_> {
                     Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, error, payload)); return; }
                 }
             }
+            "starling:verification_trace" => {
+                let Some(document) = verification_trace::Document::decode(packet.state, packet.body.clone()) else { return; };
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let mut values = Vec::with_capacity(document.fields.len());
+                    for i in 0..document.fields.len() {
+                        values.push(submitted_text(payload, &format!("trace_{i}")).ok_or("Missing field")?);
+                    }
+                    let fields_changed = values.iter().zip(&document.fields).any(|(value, row)| value != &row.original);
+                    let raw = submitted_text(payload, "trace_raw").ok_or("Missing packet bytes")?;
+                    let raw_body = unhex(&raw).map_err(str::to_owned)?;
+                    if fields_changed && raw_body != packet.body {
+                        return Err("Change either packet fields or raw bytes, not both".into());
+                    }
+                    if raw_body != packet.body { Ok(raw_body) } else { document.encode(&values) }
+                })();
+                match result {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, &error, payload)); return; }
+                }
+            }
             "starling:verification_simple" => {
                 let Some((decoded, fields)) = simple_packet(&packet) else { return; };
                 let result = (|| -> Result<Vec<u8>, String> {
@@ -476,7 +510,7 @@ impl Game<'_> {
             _ => return,
         };
         if let Err(error) = remote.session.resolve_verification(ticket, choice) {
-            let editing = matches!(id, "starling:verification_typed" | "starling:verification_simple" | "starling:verification_replace");
+            let editing = matches!(id, "starling:verification_typed" | "starling:verification_simple" | "starling:verification_trace" | "starling:verification_replace");
             let screen = if editing { edit_error_dialog(&packet, serial, &error, payload) }
                 else { dialog(&packet, serial, false, Some(&error)) };
             self.show_local_parsed_dialog(screen);

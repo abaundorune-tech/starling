@@ -22,11 +22,33 @@ pub fn check_network_nbt(tag: &Tag) -> Result<()> {
     Reader::new(&bytes).nbt().map(drop)
 }
 
+/// One byte-exact field recorded by an opt-in packet decode trace. Offsets are
+/// relative to the payload passed to the reader, not including the packet id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldSpan {
+    pub name: &'static str,
+    pub codec: &'static str,
+    pub start: usize,
+    pub end: usize,
+    pub parent: Option<usize>,
+}
+
+/// A bounded decode trace; `truncated` means the remaining fields were not
+/// recorded. Decoding itself is unchanged and still enforces its normal limits.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct FieldTrace {
+    pub fields: Vec<FieldSpan>,
+    pub truncated: bool,
+    stack: Vec<usize>,
+}
+const MAX_TRACE_FIELDS: usize = 8192;
+
 /// A cursor over a received packet body.
 pub struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
     payload_codecs: Option<&'a crate::packets::custom_payload::PayloadCodecs>,
+    trace: Option<FieldTrace>,
 }
 impl<'a> Reader<'a> {
     pub fn new(data: &'a [u8]) -> Self {
@@ -34,6 +56,7 @@ impl<'a> Reader<'a> {
             data,
             pos: 0,
             payload_codecs: None,
+            trace: None,
         }
     }
     /// Read using this connection's frozen custom-payload codecs.
@@ -45,7 +68,34 @@ impl<'a> Reader<'a> {
             data,
             pos: 0,
             payload_codecs: Some(codecs),
+            trace: None,
         }
+    }
+    /// Enable bounded tracing on this reader; ordinary readers never allocate it.
+    pub fn enable_field_trace(&mut self) { self.trace = Some(FieldTrace::default()); }
+    pub fn take_field_trace(&mut self) -> Option<FieldTrace> { self.trace.take() }
+    /// Record a codec's byte range and nesting, without changing its decoding.
+    pub fn trace_field<T>(&mut self, name: &'static str, codec: &'static str,
+        read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        if self.trace.is_none() { return read(self); }
+        let start = self.pos;
+        let trace = self.trace.as_mut().expect("checked");
+        let index = if trace.fields.len() < MAX_TRACE_FIELDS {
+            let index = trace.fields.len();
+            trace.fields.push(FieldSpan { name, codec, start, end: start, parent: trace.stack.last().copied() });
+            trace.stack.push(index);
+            Some(index)
+        } else {
+            trace.truncated = true;
+            None
+        };
+        let result = read(self);
+        if let Some(index) = index {
+            let trace = self.trace.as_mut().expect("trace remains enabled");
+            trace.fields[index].end = self.pos;
+            debug_assert_eq!(trace.stack.pop(), Some(index));
+        }
+        result
     }
     pub(crate) fn payload_codecs(&self) -> Option<&crate::packets::custom_payload::PayloadCodecs> {
         self.payload_codecs
@@ -191,11 +241,13 @@ impl<'a> Reader<'a> {
     }
     /// A network NBT tag (NbtIo.readAnyTag without a root name); `End` means none.
     pub fn nbt(&mut self) -> Result<Tag> {
-        let limits = nbt::Limits::network();
-        let (tag, used) = nbt::read_network(&self.data[self.pos..], limits)
-            .map_err(|e| Error::new(format!("NBT: {e}")))?;
-        self.pos += used;
-        Ok(tag)
+        self.trace_field("NBT", "network_nbt", |reader| {
+            let limits = nbt::Limits::network();
+            let (tag, used) = nbt::read_network(&reader.data[reader.pos..], limits)
+                .map_err(|e| Error::new(format!("NBT: {e}")))?;
+            reader.pos += used;
+            Ok(tag)
+        })
     }
     pub fn long_array(&mut self) -> Result<Vec<i64>> {
         let n = self.count(self.remaining() / 8)?;
@@ -506,7 +558,7 @@ pub struct List<C>(PhantomData<C>);
 impl<T, C: Codec<T>> Codec<Vec<T>> for List<C> {
     fn read(r: &mut Reader) -> Result<Vec<T>> {
         let n = r.count(r.remaining())?;
-        (0..n).map(|_| C::read(r)).collect()
+        (0..n).map(|_| r.trace_field("element", stringify!(C), |r| C::read(r))).collect()
     }
     fn write(v: &Vec<T>, w: &mut Writer) {
         w.varint(v.len() as i32);
@@ -728,7 +780,7 @@ macro_rules! packet {
         impl $crate::buf::Codec<$name> for $name {
             #[allow(unused_variables)]
             fn read(r: &mut $crate::buf::Reader) -> $crate::Result<$name> {
-                Ok($name { $($field: <$codec as $crate::buf::Codec<$ty>>::read(r)?),* })
+                Ok($name { $($field: r.trace_field(stringify!($field), stringify!($codec), |r| <$codec as $crate::buf::Codec<$ty>>::read(r))?),* })
             }
             #[allow(unused_variables)]
             fn write(v: &$name, w: &mut $crate::buf::Writer) {
