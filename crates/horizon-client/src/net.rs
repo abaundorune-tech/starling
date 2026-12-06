@@ -275,10 +275,8 @@ impl Session {
             address, name, auth, info, lang, None, None, resources, false, None,
         )
     }
-    /// Start an experimental, explicitly opted-in verified connection. The
-    /// current gateway covers packets queued after login; synchronous pre-login
-    /// traffic is recorded but not held, and adapter-generated wire packets are
-    /// not yet exposed to verification.
+    /// Start an explicitly opted-in verified connection. The network thread
+    /// waits for decisions during login; the render thread never blocks.
     pub fn connect_with_verification(
         address: &str,
         name: &str,
@@ -304,6 +302,7 @@ impl Session {
         use verification_queue::{Resolution, ResolveResult};
         use horizon_protocol::payload_negotiation::Phase;
         let control = self.verification.as_ref().ok_or_else(|| "Verification is not enabled".to_owned())?;
+        if let Some(result) = control.resolve_early(ticket, &choice) { return result; }
         let writer = self.writer.lock().unwrap();
         let mut queue = control.queue.lock().unwrap();
         let packet = queue.front().ok_or_else(|| "No packet is waiting".to_owned())?;
@@ -473,9 +472,10 @@ impl Session {
                     lan,
                     &thread_recorder,
                     &thread_payloads,
-                    thread_verification,
+                    thread_verification.clone(),
                 )
             });
+            if let Some(control) = &thread_verification { control.cancel(); }
             thread_payloads.close();
             thread_far.cancel();
             let from_server = result.is_ok();
@@ -758,6 +758,7 @@ impl Session {
     /// doesn't wake a read already waiting, so joining it held the window until
     /// the server dropped the connection, many seconds later.
     pub fn disconnect(&mut self) {
+        if let Some(control) = &self.verification { control.cancel(); }
         self.payloads.close();
         if let Some(w) = self.writer.lock().unwrap().take() {
             w.shutdown();
@@ -1074,9 +1075,10 @@ fn run(
         (host, port, c)
     };
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
-    // Login is still synchronous and cannot safely wait for a UI decision.
-    // Record those bodies as pass-through, with the exact state; the queued
-    // verification gateway takes over after login.
+    // Before the queued writer exists, the network thread owns the socket and
+    // can wait for a local decision without stalling the render thread. A
+    // rejected protocol-critical packet aborts the connection instead of
+    // advancing the encryption or protocol state as if it had been sent.
     let early_phase = Arc::new(std::sync::atomic::AtomicU8::new(0));
     if let Some(control) = &verification {
         let control = control.clone();
@@ -1087,8 +1089,18 @@ fn run(
                 1 => horizon_protocol::State::Login,
                 _ => horizon_protocol::State::Configuration,
             };
-            control.queue.lock().unwrap().inspect(0, state, id, body, false, false, control.gate_movement, control.record_history);
-            horizon_protocol::connection::OutboundAction::Send
+            control.inspect_early(state, id, body, None)
+        }));
+        let control = verification.as_ref().unwrap().clone();
+        let phase = early_phase.clone();
+        let version = c.writer.server_version();
+        c.writer.set_adapter_extra_interceptor(Box::new(move |id, body| {
+            let state = match phase.load(Ordering::Acquire) {
+                0 => horizon_protocol::State::Handshake,
+                1 => horizon_protocol::State::Login,
+                _ => horizon_protocol::State::Configuration,
+            };
+            control.inspect_early(state, id, body, Some(version))
         }));
     }
     let e = |e: horizon_protocol::Error| Reason::plain(connection_lost(e, lang));
@@ -1219,6 +1231,7 @@ fn run(
         .map_err(e)?;
     if verification.is_some() {
         c.clear_outbound_interceptor();
+        c.writer.clear_adapter_extra_interceptor();
     }
     let (mut reader, writer) = c.split();
     *shared_writer.lock().unwrap() =

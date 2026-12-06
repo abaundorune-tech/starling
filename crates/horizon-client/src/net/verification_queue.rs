@@ -3,7 +3,7 @@
 //! This is intentionally independent of socket IO and the UI. A networking
 //! caller must preserve the connection and protocol incarnation when submitting
 //! a released packet, and must not feed that packet through the gate again.
-use std::{collections::VecDeque, sync::Mutex};
+use std::{collections::VecDeque, sync::{Condvar, Mutex}};
 use horizon_protocol::State;
 use super::verification_policy::{self, Decision};
 
@@ -30,6 +30,8 @@ pub struct PendingPacket {
     pub packet_id: i32,
     /// Set when the body is an adapter-generated packet in old wire numbering.
     pub wire_version: Option<horizon_protocol::adapter::ServerVersion>,
+    /// Synchronous pre-writer packet: rejecting it aborts the connection.
+    pub early: bool,
     /// Whether the packet came from the pre-framed payload path.
     pub prepared: bool,
     /// Full packet body including its encoded id.
@@ -86,12 +88,13 @@ pub enum ResolveResult {
 /// Logging is explicit because packet data can contain sensitive information.
 pub struct VerificationControl {
     pub(crate) queue: Mutex<VerificationQueue>,
+    early_wakeup: Condvar,
     pub gate_movement: bool,
     pub record_history: bool,
 }
 impl VerificationControl {
     pub fn new(gate_movement: bool, record_history: bool) -> Self {
-        Self { queue: Mutex::new(VerificationQueue::default()), gate_movement, record_history }
+        Self { queue: Mutex::new(VerificationQueue::default()), early_wakeup: Condvar::new(), gate_movement, record_history }
     }
     /// A copy of the first waiting packet suitable for a UI snapshot.
     pub fn front(&self) -> Option<PendingPacket> {
@@ -112,6 +115,73 @@ impl VerificationControl {
         Ok(draft.clone())
     }
 
+    /// Synchronous handshake/login writes happen on the network thread, before
+    /// a QueuedWriter exists. Wait here (never on the render thread) so the
+    /// real writer retains framing, encryption and adapter ordering.
+    pub(crate) fn inspect_early(&self, state: State, id: i32, body: &[u8],
+        wire_version: Option<horizon_protocol::adapter::ServerVersion>) -> horizon_protocol::connection::OutboundAction {
+        use horizon_protocol::connection::OutboundAction;
+        let mut queue = self.queue.lock().unwrap();
+        if queue.cancelled { return OutboundAction::Fail("connection cancelled".into()); }
+        let decision = queue.inspect_with_wire(0, state, id, body, wire_version.is_some(), true,
+            self.gate_movement, self.record_history, wire_version,
+            wire_version.map_or(id, |version| version.serverbound_id_up(state, id).unwrap_or(-1)));
+        let ticket = match decision {
+            Disposition::Pass => return OutboundAction::Send,
+            Disposition::Refused => return OutboundAction::Fail("outbound verification queue is full".into()),
+            Disposition::Held(ticket) => ticket,
+        };
+        queue.early_ticket = Some(ticket);
+        if let Some(packet) = queue.pending.back_mut() { packet.early = true; }
+        self.early_wakeup.notify_all();
+        loop {
+            if queue.cancelled { return OutboundAction::Fail("connection cancelled".into()); }
+            if let Some(result) = queue.early_result.take() {
+                queue.early_ticket = None;
+                return match result {
+                    ResolveResult::Release { body: approved, .. } if approved == body => OutboundAction::Send,
+                    ResolveResult::Release { body: approved, .. } => OutboundAction::Modify(approved),
+                    // Rejecting an early protocol packet must stop the connection:
+                    // continuing would advance encryption or protocol state as if sent.
+                    _ => OutboundAction::Fail("connection packet rejected".into()),
+                };
+            }
+            queue = self.early_wakeup.wait(queue).unwrap();
+        }
+    }
+
+    /// Complete an early write while preserving ownership of the physical socket
+    /// on the network thread. None means this is a queued-writer ticket.
+    pub(crate) fn resolve_early(&self, ticket: u64, choice: &Resolution) -> Option<Result<(), String>> {
+        let mut queue = self.queue.lock().unwrap();
+        if queue.early_ticket != Some(ticket) { return None; }
+        if queue.cancelled || queue.early_result.is_some() { return Some(Err("Connection is no longer active".into())); }
+        let choice = match choice {
+            Resolution::Send => Resolution::Send,
+            Resolution::Reject => Resolution::Reject,
+            Resolution::Replace(body) => Resolution::Replace(body.clone()),
+        };
+        let result = queue.resolve(ticket, choice);
+        match result {
+            ResolveResult::InvalidReplacement => Some(Err("Invalid packet body".into())),
+            ResolveResult::Stale => Some(Err("Packet is no longer current".into())),
+            result => {
+                queue.early_result = Some(result);
+                self.early_wakeup.notify_all();
+                Some(Ok(()))
+            }
+        }
+    }
+
+    /// Wake a pending synchronous write when the session is abandoned.
+    pub(crate) fn cancel(&self) {
+        let mut queue = self.queue.lock().unwrap();
+        queue.cancelled = true;
+        queue.invalidate();
+        queue.early_result = None;
+        self.early_wakeup.notify_all();
+    }
+
     pub fn history(&self) -> Vec<HistoryEntry> {
         self.queue.lock().unwrap().history().iter().cloned().collect()
     }
@@ -126,6 +196,9 @@ pub struct VerificationQueue {
     history: VecDeque<HistoryEntry>,
     history_bytes: usize,
     next_history_sequence: u64,
+    early_ticket: Option<u64>,
+    early_result: Option<ResolveResult>,
+    cancelled: bool,
 }
 
 impl VerificationQueue {
@@ -150,7 +223,7 @@ impl VerificationQueue {
         } else {
             self.next_ticket += 1;
             let ticket = self.next_ticket;
-            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, prepared, body: body.to_vec(), draft: None });
+            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, early: false, prepared, body: body.to_vec(), draft: None });
             self.pending_bytes += body.len();
             Disposition::Held(ticket)
         };
@@ -209,6 +282,57 @@ impl VerificationQueue {
 mod tests {
     use super::*;
     use horizon_protocol::ids::play::serverbound as play;
+
+    fn await_early(control: &VerificationControl) -> u64 {
+        let queue = control.queue.lock().unwrap();
+        let (queue, wait) = control.early_wakeup.wait_timeout_while(queue, std::time::Duration::from_secs(5),
+            |q| q.early_ticket.is_none()).unwrap();
+        assert!(!wait.timed_out(), "early packet did not arrive");
+        queue.early_ticket.unwrap()
+    }
+
+    #[test]
+    fn synchronous_early_packet_waits_and_sends_only_approved_body() {
+        use std::{sync::Arc, thread};
+        use horizon_protocol::connection::{Connection, Pipe};
+        let control = Arc::new(VerificationControl::new(false, true));
+        let (a, b) = Pipe::pair();
+        let gate = control.clone();
+        let worker = thread::spawn(move || {
+            let mut c = Connection::local(a);
+            c.set_outbound_interceptor(Box::new(move |id, body| gate.inspect_early(State::Login, id, body, None)));
+            c.send(&[2, 11]).unwrap();
+        });
+        let mut peer = Connection::local(b);
+        peer.reader.set_read_timeout(Some(std::time::Duration::from_millis(50))).unwrap();
+        let ticket = await_early(&control);
+        assert!(control.front().unwrap().early);
+        assert!(peer.recv().is_err(), "packet must not be sent without approval");
+        assert!(control.resolve_early(ticket, &Resolution::Replace(vec![])).unwrap().is_err());
+        assert_eq!(control.front().unwrap().ticket, ticket);
+        control.resolve_early(ticket, &Resolution::Replace(vec![2, 12])).unwrap().unwrap();
+        peer.reader.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        assert_eq!(peer.recv().unwrap(), (2, vec![12]));
+        worker.join().unwrap();
+        assert_eq!(control.pending_len(), 0);
+        assert!(control.resolve_early(ticket, &Resolution::Send).is_none());
+    }
+
+    #[test]
+    fn synchronous_early_rejection_and_cancellation_wake_the_writer() {
+        use std::{sync::Arc, thread};
+        use horizon_protocol::connection::OutboundAction;
+        for reject in [false, true] {
+            let control = Arc::new(VerificationControl::new(false, false));
+            let worker_control = control.clone();
+            let worker = thread::spawn(move || worker_control.inspect_early(State::Handshake, 0, &[0], None));
+            let ticket = await_early(&control);
+            if reject { control.resolve_early(ticket, &Resolution::Reject).unwrap().unwrap(); }
+            else { control.cancel(); }
+            assert!(matches!(worker.join().unwrap(), OutboundAction::Fail(_)));
+            assert_eq!(control.pending_len(), 0);
+        }
+    }
 
     #[test]
     fn held_packets_do_not_block_movement_or_keepalive_and_resolve_fifo() {

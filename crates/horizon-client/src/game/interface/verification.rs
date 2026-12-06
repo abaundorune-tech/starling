@@ -145,6 +145,8 @@ fn field(key: String, label: String, value: String) -> Input {
 }
 fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str>) -> Dialog {
     let names = match packet.state {
+        horizon_protocol::State::Handshake => horizon_protocol::ids::handshake::serverbound::NAMES,
+        horizon_protocol::State::Login => horizon_protocol::ids::login::serverbound::NAMES,
         horizon_protocol::State::Configuration => horizon_protocol::ids::configuration::serverbound::NAMES,
         horizon_protocol::State::Play => horizon_protocol::ids::play::serverbound::NAMES,
         _ => &[],
@@ -155,6 +157,9 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
     let mut body = vec![Body::Message {
         contents: Text::literal(format!("{name} · {:?} · {} bytes", packet.state, packet.body.len())), width: 300,
     }];
+    if packet.early {
+        body.push(Body::Message { contents: Text::literal("Пакет подключения: отказ завершит подключение; изменение служебных данных может нарушить протокол. Сервер может отключить за ожидание."), width: 300 });
+    }
     if let Some(error) = error {
         body.push(Body::Message { contents: Text::literal(error), width: 300 });
     }
@@ -334,7 +339,7 @@ impl Game<'_> {
         self.show_local_parsed_dialog(screen);
     }
 
-    /// The network never waits for this UI; movement and keepalive can pass.
+    /// Login waits on its network thread; post-login movement and keepalive can pass.
     pub(super) fn poll_verification_dialog(&mut self) {
         if self.dialog_open() { return; }
         let Some(remote) = self.remote.as_ref() else { return; };
