@@ -34,6 +34,8 @@ pub struct PendingPacket {
     pub prepared: bool,
     /// Full packet body including its encoded id.
     pub body: Vec<u8>,
+    /// An unsent, same-size paged raw edit. The original remains intact.
+    pub draft: Option<Vec<u8>>,
 }
 
 /// A history entry; large packets may be represented only by a prefix.
@@ -96,6 +98,20 @@ impl VerificationControl {
         self.queue.lock().unwrap().front().cloned()
     }
     pub fn pending_len(&self) -> usize { self.queue.lock().unwrap().pending_len() }
+    /// Stage a fixed-size page without modifying the original packet. Only the
+    /// current ticket can be changed, and invalid edits are transactional.
+    pub fn stage_page(&self, ticket: u64, start: usize, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let mut queue = self.queue.lock().unwrap();
+        let packet = queue.pending.front_mut().filter(|p| p.ticket == ticket).ok_or("Packet is no longer current")?;
+        let end = start.checked_add(bytes.len()).ok_or("Invalid page")?;
+        if bytes.is_empty() || start >= packet.body.len() || end > packet.body.len() {
+            return Err("Invalid page");
+        }
+        let draft = packet.draft.get_or_insert_with(|| packet.body.clone());
+        draft[start..end].copy_from_slice(bytes);
+        Ok(draft.clone())
+    }
+
     pub fn history(&self) -> Vec<HistoryEntry> {
         self.queue.lock().unwrap().history().iter().cloned().collect()
     }
@@ -134,7 +150,7 @@ impl VerificationQueue {
         } else {
             self.next_ticket += 1;
             let ticket = self.next_ticket;
-            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, prepared, body: body.to_vec() });
+            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, prepared, body: body.to_vec(), draft: None });
             self.pending_bytes += body.len();
             Disposition::Held(ticket)
         };
@@ -222,6 +238,20 @@ mod tests {
         assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
         assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(ticket));
         assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], false, true, false, false), Disposition::Refused);
+    }
+
+    #[test]
+    fn paged_draft_never_changes_original_and_stale_ticket_is_refused() {
+        let control = VerificationControl::new(false, false);
+        let result = control.queue.lock().unwrap().inspect(1, State::Play, play::CHAT, &[1, 2, 3, 4], false, true, false, false);
+        let Disposition::Held(ticket) = result else { panic!("expected hold") };
+        assert!(control.stage_page(ticket + 1, 0, &[7]).is_err());
+        assert!(control.stage_page(ticket, usize::MAX, &[7]).is_err());
+        assert_eq!(control.stage_page(ticket, 1, &[8, 9]).unwrap(), vec![1, 8, 9, 4]);
+        let pending = control.front().unwrap();
+        assert_eq!(pending.body, vec![1, 2, 3, 4]);
+        assert_eq!(pending.draft, Some(vec![1, 8, 9, 4]));
+        assert!(matches!(control.queue.lock().unwrap().resolve(ticket, Resolution::Send), ResolveResult::Release { body, .. } if body == vec![1, 2, 3, 4]));
     }
 
     #[test]

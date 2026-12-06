@@ -55,7 +55,7 @@ jobs:
         run: |
           set -o pipefail
           cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-render --lib verification_options_toggle_and_survive_settings_serialization 2>&1 | tee -a /tmp/check.log
-          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client --lib hex_editor_never_accepts_invalid_or_empty_bodies 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client --lib game::interface::verification::tests 2>&1 | tee -a /tmp/check.log
       - name: Surface errors to run summary
         if: failure()
         run: |
