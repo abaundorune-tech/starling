@@ -9,7 +9,7 @@ use horizon_client::{
     Result,
     clipboard::EditShortcut,
     confirm_screen::Confirm,
-    dialog::{AfterAction, Body, Click, Control, Dialog, InputValue, Kind},
+    dialog::{Action, AfterAction, Body, Click, Control, Dialog, InputValue, Kind},
     dialog_screen::{BOX, Layout, Part, WARNING_SPRITES, text_height, waiting_button},
     font::Font,
     hud::{HudBatch, rgba},
@@ -148,6 +148,28 @@ impl Game<'_> {
     pub(super) fn dialog_open(&self) -> bool {
         let d = &self.dialogs;
         d.open.is_some() || d.waiting.is_some() || d.warning
+    }
+    /// Close a local packet-decision screen when its connection or ticket was
+    /// invalidated. Otherwise a non-escapable stale prompt would trap input.
+    pub(super) fn close_stale_verification_dialog(&mut self, current: Option<(u64, u64)>) {
+        let shown = self.dialogs.open.as_ref().filter(|o| o.local).and_then(|open| {
+            open.dialog.buttons().into_iter().find_map(|button| {
+                let (id, payload) = match button.action.as_ref()? {
+                    Action::Static(Click::Custom { id, payload }) => (id, payload.as_ref()),
+                    Action::Custom { id, additions } => (id, additions.as_ref()),
+                    _ => return None,
+                };
+                if !id.starts_with("starling:verification_") || id.starts_with("starling:verification_history_") { return None; }
+                let number = |key: &str| match payload?.get(key)? {
+                    Tag::String(s) => s.to_string().ok()?.parse::<u64>().ok(), _ => None,
+                };
+                Some((number("session"), number("ticket")))
+            })
+        });
+        if let Some((session, ticket)) = shown
+            && session.zip(ticket) != current {
+            self.clear_dialog();
+        }
     }
     /// What tells one dialog screen from another for a controller's focus: a new dialog is a
     /// new screen, and so are the warning and waiting screens.

@@ -6,6 +6,7 @@ use horizon_client::{
     net::{
         verification_queue::{HistoryEntry, PendingPacket, Resolution},
         verification_nbt_fields::{self, Field},
+        verification_nbt_browser::Browser,
         verification_packet::PacketDocument,
         verification_trace,
     },
@@ -245,6 +246,83 @@ fn edit_error_dialog(packet: &PendingPacket, serial: u64, error: &str, payload: 
 fn number(payload: Option<&Tag>, key: &str) -> Option<u64> {
     match payload?.get(key)? { Tag::String(s) => s.to_string().ok()?.parse().ok(), _ => None }
 }
+// NBT cursor. Exactly three decision buttons remain visible; the operation
+// selector and child index navigate or modify the tree when "Поменять" is used.
+const TREE_PAGE: usize = 32;
+fn tree_path(text: &str) -> Option<Vec<usize>> {
+    if text.is_empty() { return Some(Vec::new()); }
+    let path: Vec<_> = text.split(',').map(str::parse::<usize>).collect::<Result<_, _>>().ok()?;
+    (path.len() <= 512).then_some(path)
+}
+fn tree_path_text(path: &[usize]) -> String {
+    path.iter().map(usize::to_string).collect::<Vec<_>>().join(",")
+}
+fn tree_action(label: &str, id: &str, serial: u64, ticket: u64, path: &[usize], page: usize, inputs: bool) -> Button {
+    let payload = Some(Tag::compound([
+        ("session", Tag::String(serial.to_string().as_str().into())),
+        ("ticket", Tag::String(ticket.to_string().as_str().into())),
+        ("path", Tag::String(tree_path_text(path).as_str().into())),
+        ("page", Tag::String(page.to_string().as_str().into())),
+    ]));
+    Button { label: Text::literal(label), tooltip: None, width: 100,
+        action: Some(if inputs { Action::Custom { id: id.into(), additions: payload } }
+            else { Action::Static(Click::Custom { id: id.into(), payload }) }),
+    }
+}
+fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usize, error: Option<&str>) -> Option<Dialog> {
+    let browser = Browser::decode(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone())?;
+    let path = if browser.root().is_some() { browser.path(indexes).ok()? } else if indexes.is_empty() { Vec::new() } else { return None; };
+    let count = browser.child_count(&path);
+    let pages = count.max(1).div_ceil(TREE_PAGE);
+    let page = page.min(pages - 1);
+    let mut message = format!("Путь по индексам: [{}] · {}\nСтраница {}/{}.\n", tree_path_text(indexes), browser.summary(&path), page + 1, pages);
+    for child in browser.children(&path, page * TREE_PAGE, TREE_PAGE) {
+        message.push_str(&child.chars().take(180).collect::<String>()); message.push('\n');
+    }
+    let mut body = vec![Body::Message { contents: Text::literal(message), width: 300 },
+        Body::Message { contents: Text::literal("Выбери действие и нажми «Поменять». Изменённое значение сохраняется в черновик. «Передать» отправляет черновик, «Нет» отменяет пакет."), width: 300 }];
+    if let Some(error) = error { body.push(Body::Message { contents: Text::literal(error), width: 300 }); }
+    let mut inputs = vec![field("tree_id".into(), "id".into(), browser.id().to_owned())];
+    if let Some(scalar) = browser.scalar(&path) {
+        inputs.push(Input { key: "tree_value".into(), control: Control::Text {
+            width: 300, label: Text::literal("Значение узла"), label_visible: true,
+            initial: scalar.original, max_length: 131072, multiline: Some((None, Some(80))),
+        }});
+    }
+    if browser.is_container(&path) || browser.root().is_none() {
+        inputs.push(field("tree_index".into(), "Номер дочернего узла / ключ для добавления".into(), String::new()));
+        inputs.push(Input { key: "tree_snbt".into(), control: Control::Text {
+            width: 300, label: Text::literal("Новый узел (SNBT)"), label_visible: true,
+            initial: String::new(), max_length: 131072, multiline: Some((None, Some(60))),
+        }});
+    }
+    let options = [
+        ("stay", "Сохранить изменения"), ("open", "Открыть узел по номеру"),
+        ("up", "На уровень выше"), ("prev", "Предыдущая страница"),
+        ("next", "Следующая страница"), ("add", "Добавить узел из SNBT"),
+        ("delete", "Удалить текущий узел"), ("raw", "Байты пакета"),
+    ].into_iter().enumerate().map(|(i, (id, text))| (id.to_owned(), Some(Text::literal(text)), i == 0)).collect();
+    inputs.push(Input { key: "tree_op".into(), control: Control::SingleOption {
+        width: 300, options, label: Text::literal("Действие"), label_visible: true,
+    }});
+    Some(Dialog { kind: Kind::MultiAction { actions: vec![
+        tree_action("Передать", "starling:verification_tree_send", serial, packet.ticket, indexes, page, true),
+        tree_action("Нет", "starling:verification_reject", serial, packet.ticket, indexes, page, false),
+        tree_action("Поменять", "starling:verification_tree_change", serial, packet.ticket, indexes, page, true),
+    ], exit: None, columns: 3 }, title: Text::literal("Дерево NBT"), external_title: None,
+        can_close_with_escape: false, pause: false, after_action: AfterAction::Close, body, inputs })
+}
+fn restore_tree_inputs(dialog: &mut Dialog, payload: Option<&Tag>) {
+    for input in &mut dialog.inputs {
+        if let Some(value) = submitted_text(payload, &input.key) {
+            match &mut input.control {
+                Control::Text { initial, .. } => *initial = value,
+                Control::SingleOption { options, .. } => for (id, _, initial) in options { *initial = id == &value; },
+                _ => {}
+            }
+        }
+    }
+}
 // Large opaque packets use bounded fixed-size pages. Edits remain a draft until
 // the final send, and rejection always discards both draft and original.
 const RAW_PAGE_BYTES: usize = 512;
@@ -355,10 +433,13 @@ impl Game<'_> {
 
     /// Login waits on its network thread; post-login movement and keepalive can pass.
     pub(super) fn poll_verification_dialog(&mut self) {
+        let current = self.remote.as_ref().and_then(|remote| {
+            remote.session.verification().and_then(|v| v.front()).map(|packet| (remote.session.serial(), packet))
+        });
+        self.close_stale_verification_dialog(current.as_ref().map(|(serial, packet)| (*serial, packet.ticket)));
         if self.dialog_open() { return; }
-        let Some(remote) = self.remote.as_ref() else { return; };
-        let Some(packet) = remote.session.verification().and_then(|v| v.front()) else { return; };
-        let dialog = dialog(&packet, remote.session.serial(), false, None);
+        let Some((serial, packet)) = current else { return; };
+        let dialog = dialog(&packet, serial, false, None);
         self.show_local_parsed_dialog(dialog);
     }
 
@@ -392,10 +473,85 @@ impl Game<'_> {
         let Some(packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };
         if id == "starling:verification_edit" || id == "starling:verification_prompt" {
             let editing = id.ends_with("_edit");
+            if editing && packet.wire_version.is_none()
+                && let Some(tree) = tree_dialog(&packet, serial, &[], 0, None) {
+                self.show_local_parsed_dialog(tree);
+                return;
+            }
             if editing && packet.body.len() > MAX_HEX_EDIT_BYTES && typed_document(&packet).is_none() {
                 self.show_local_parsed_dialog(raw_page_dialog(&packet, serial, 0, None, None));
             } else {
                 self.show_local_parsed_dialog(dialog(&packet, serial, editing, None));
+            }
+            return;
+        }
+        if matches!(id, "starling:verification_tree_send" | "starling:verification_tree_change") {
+            let indexes = submitted_text(payload, "path").and_then(|p| tree_path(&p)).unwrap_or_default();
+            let page = number(payload, "page").and_then(|p| usize::try_from(p).ok()).unwrap_or(0);
+            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, bool), String> {
+                let mut browser = Browser::decode(packet.state, packet.draft.as_ref().unwrap_or(&packet.body).clone()).ok_or("Invalid packet")?;
+                let path = if browser.root().is_some() { browser.path(&indexes)? } else if indexes.is_empty() { Vec::new() } else { return Err("Invalid NBT path".into()); };
+                let click_id = submitted_text(payload, "tree_id").ok_or("Missing id")?;
+                browser.update_id(&click_id);
+                if let Some(field) = browser.scalar(&path) {
+                    let value = submitted_text(payload, "tree_value").ok_or("Missing value")?;
+                    browser.update_scalar(&field, &value)?;
+                }
+                let mut next_path = indexes.clone();
+                let pages = browser.child_count(&path).max(1).div_ceil(TREE_PAGE);
+                let mut next_page = page.min(pages - 1);
+                let mut raw = false;
+                // Navigation commands are applied only by the change button;
+                // the send button sends the displayed value and current draft.
+                if id == "starling:verification_tree_change" {
+                    let op = submitted_text(payload, "tree_op").ok_or("Missing action")?;
+                    match op.as_str() {
+                        "stay" => {},
+                        "open" => {
+                            let index: usize = submitted_text(payload, "tree_index").ok_or("Enter a child index")?.parse().map_err(|_| "Invalid child index")?;
+                            next_path.push(index);
+                            browser.path(&next_path)?;
+                            next_page = 0;
+                        }
+                        "up" => { next_path.pop(); next_page = 0; }
+                        "prev" => next_page = next_page.saturating_sub(1),
+                        "next" => next_page = (next_page + 1).min(pages - 1),
+                        "add" => {
+                            let key = submitted_text(payload, "tree_index").ok_or("Missing key or index")?;
+                            let value = submitted_text(payload, "tree_snbt").ok_or("Missing new node")?;
+                            browser.insert(&path, &key, &value)?;
+                            next_page = 0;
+                        }
+                        "delete" => { browser.delete(&path)?; next_path.pop(); next_page = 0; }
+                        "raw" => raw = true,
+                        _ => return Err("Unknown action".into()),
+                    }
+                }
+                Ok((browser.encode()?, next_path, next_page, raw))
+            })();
+            match result {
+                Err(error) => if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, Some(&error)) {
+                    restore_tree_inputs(&mut screen, payload);
+                    self.show_local_parsed_dialog(screen);
+                },
+                Ok((body, next_path, next_page, raw)) => {
+                    if let Err(error) = remote.session.verification().unwrap().stage_body(ticket, body.clone()) {
+                        if let Some(mut screen) = tree_dialog(&packet, serial, &indexes, page, Some(error)) {
+                            restore_tree_inputs(&mut screen, payload);
+                            self.show_local_parsed_dialog(screen);
+                        }
+                        return;
+                    }
+                    if id == "starling:verification_tree_send" {
+                        if let Err(error) = remote.session.resolve_verification(ticket, Resolution::Replace(body)) {
+                            let updated = remote.session.verification().and_then(|v| v.front()).unwrap_or(packet);
+                            if let Some(screen) = tree_dialog(&updated, serial, &indexes, page, Some(&error)) { self.show_local_parsed_dialog(screen); }
+                        }
+                    } else if let Some(updated) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) {
+                        if raw { self.show_local_parsed_dialog(raw_page_dialog(&updated, serial, 0, None, None)); }
+                        else if let Some(screen) = tree_dialog(&updated, serial, &next_path, next_page, None) { self.show_local_parsed_dialog(screen); }
+                    }
+                }
             }
             return;
         }
@@ -521,6 +677,23 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tree_dialog_is_bounded_and_has_three_decisions_even_for_large_lists() {
+        use horizon_protocol::{State, packets::{configuration, play}};
+        let body = play::Serverbound::CustomClickAction(configuration::CustomClickAction {
+            id: "example:click".into(), payload: Some(Tag::List((0..600).map(Tag::Int).collect())),
+        }).encode();
+        let packet = PendingPacket { ticket: 7, generation: 1, state: State::Play, packet_id: 0,
+            wire_version: None, early: false, prepared: false, body, draft: None };
+        let dialog = tree_dialog(&packet, 5, &[], 0, None).unwrap();
+        assert_eq!(dialog.buttons().len(), 3);
+        assert!(dialog.body.len() < 5);
+        assert!(tree_path("1,2,3").is_some());
+        assert!(tree_path("1,no").is_none());
+        assert!(tree_dialog(&packet, 5, &[599], 0, None).is_some());
+        assert!(tree_dialog(&packet, 5, &[600], 0, None).is_none());
+    }
+
     #[test]
     fn named_sign_and_book_fields_roundtrip_and_check_ranges() {
         use horizon_protocol::{buf::Reader, packets::play::{self, Serverbound as S}};

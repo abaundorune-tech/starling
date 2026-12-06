@@ -101,13 +101,23 @@ impl VerificationControl {
         self.queue.lock().unwrap().front().cloned()
     }
     pub fn pending_len(&self) -> usize { self.queue.lock().unwrap().pending_len() }
+    /// Stage a validated, complete edited body for the current ticket, leaving
+    /// its original untouched. A draft can never exceed the pending byte cap.
+    pub fn stage_body(&self, ticket: u64, body: Vec<u8>) -> Result<(), &'static str> {
+        if body.is_empty() || body.len() > MAX_PENDING_BYTES { return Err("Invalid packet body"); }
+        let mut queue = self.queue.lock().unwrap();
+        let packet = queue.pending.front_mut().filter(|p| p.ticket == ticket).ok_or("Packet is no longer current")?;
+        packet.draft = Some(body);
+        Ok(())
+    }
     /// Stage a fixed-size page without modifying the original packet. Only the
     /// current ticket can be changed, and invalid edits are transactional.
     pub fn stage_page(&self, ticket: u64, start: usize, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
         let mut queue = self.queue.lock().unwrap();
         let packet = queue.pending.front_mut().filter(|p| p.ticket == ticket).ok_or("Packet is no longer current")?;
         let end = start.checked_add(bytes.len()).ok_or("Invalid page")?;
-        if bytes.is_empty() || start >= packet.body.len() || end > packet.body.len() {
+        let length = packet.draft.as_ref().map_or(packet.body.len(), Vec::len);
+        if bytes.is_empty() || start >= length || end > length {
             return Err("Invalid page");
         }
         let draft = packet.draft.get_or_insert_with(|| packet.body.clone());
@@ -362,6 +372,17 @@ mod tests {
         assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
         assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(ticket));
         assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], false, true, false, false), Disposition::Refused);
+    }
+
+    #[test]
+    fn resized_structural_draft_can_be_edited_in_pages_without_altering_original() {
+        let control = VerificationControl::new(false, false);
+        let result = control.queue.lock().unwrap().inspect(1, State::Play, play::CHAT, &[1, 2], false, true, false, false);
+        let Disposition::Held(ticket) = result else { panic!("expected hold") };
+        control.stage_body(ticket, vec![1, 2, 3, 4]).unwrap();
+        assert_eq!(control.stage_page(ticket, 2, &[8, 9]).unwrap(), vec![1, 2, 8, 9]);
+        assert_eq!(control.front().unwrap().body, vec![1, 2]);
+        assert!(control.stage_body(ticket + 1, vec![1]).is_err());
     }
 
     #[test]
