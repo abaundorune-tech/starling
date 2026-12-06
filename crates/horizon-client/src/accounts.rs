@@ -113,7 +113,10 @@ pub fn store() -> Arc<dyn SecretStore> {
 
 /// Hand `account`'s session to the game: online-mode servers join with it, worlds open with its
 /// name.
-fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
+fn make_session(
+    account: &Account,
+    secrets: &starling_account::Secrets,
+) -> Result<crate::auth::AuthSession, String> {
     let uuid = account
         .uuid_u128()
         .ok_or("The Minecraft profile has no valid UUID.")?;
@@ -126,8 +129,24 @@ fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result
         }
     };
     session.xuid = secrets.xuid().map(str::to_owned);
-    crate::auth::set_current(session);
+    Ok(session)
+}
+
+fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
+    crate::auth::set_current(make_session(account, secrets)?);
     Ok(())
+}
+
+/// Obtain a separate saved account's session without switching the active account. Renewal
+/// can perform network requests, so call this on a worker thread, not the window thread.
+pub fn session_for_account(key: &str) -> Result<Arc<crate::auth::AuthSession>, String> {
+    let (account, secrets) = starling_account::session_for_account(
+        &Endpoints::live(),
+        store().as_ref(),
+        &dir(),
+        key,
+    )?;
+    Ok(Arc::new(make_session(&account, &secrets)?))
 }
 
 /// Where the game's account is: what the account screen shows.

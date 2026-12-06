@@ -281,6 +281,26 @@ mod tests {
         assert!(list.add(&store, ms, &esec).is_err());
     }
     #[test]
+    fn a_separate_session_never_switches_the_active_profile() {
+        let dir = Scratch::new();
+        let store = MemoryStore::default();
+        let (account, secrets) = entry(Provider::Ely);
+        let mut list = Accounts::default();
+        list.add(&store, account.clone(), &secrets).unwrap();
+        list.save(&dir.0).unwrap();
+        add_offline(&dir.0, "Leader").unwrap();
+
+        let (helper, secret) =
+            session_for_account(&Endpoints::live(), &store, &dir.0, &account.key()).unwrap();
+        assert_eq!(helper, account);
+        assert_eq!(secret.access_token(), "private-Ely");
+        assert_eq!(Accounts::load(&dir.0).player().unwrap().name(), "Leader");
+        assert!(session_for_account(&Endpoints::live(), &store, &dir.0, "offline:Leader").is_err());
+        assert!(session_for_account(&Endpoints::live(), &store, &dir.0, "missing").is_err());
+        assert_eq!(Accounts::load(&dir.0).player().unwrap().name(), "Leader");
+    }
+
+    #[test]
     fn a_cancelled_selection_waiting_for_storage_cannot_overwrite_a_later_choice() {
         let dir = Scratch::new();
         add_offline(&dir.0, "First").unwrap();

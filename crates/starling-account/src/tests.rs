@@ -464,6 +464,35 @@ fn the_session_renews_and_saves_itself() {
 }
 
 #[test]
+#[ignore = "daily"]
+fn renewing_a_separate_account_keeps_the_selected_profile() {
+    let (_, ep) = mock(|_| {});
+    let dir = std::env::temp_dir().join(format!("starling-helper-renew-{}", std::process::id()));
+    let store = MemoryStore::default();
+    let mut accounts = Accounts::default();
+    let stale = Secrets {
+        provider: Provider::Microsoft,
+        refresh_token: "ms-refresh-1".into(),
+        minecraft_token: "old".into(),
+        minecraft_expires_at: 0,
+        xuid: None,
+    };
+    accounts.add(&store, notch(), &stale).unwrap();
+    accounts.save(&dir).unwrap();
+    add_offline(&dir, "Leader").unwrap();
+
+    let (helper, secrets) = session_for_account(&ep, &store, &dir, UUID).unwrap();
+    assert_eq!(helper.name, "Notch");
+    assert_eq!(secrets.access_token(), "mc-token");
+    assert_eq!(Accounts::load(&dir).player().unwrap().name(), "Leader");
+    let stored: Secrets = serde_json::from_str(&store.get(UUID).unwrap().unwrap()).unwrap();
+    assert_eq!(stored.refresh_token, "ms-refresh-2");
+    let text = std::fs::read_to_string(dir.join("accounts.json")).unwrap();
+    assert!(!text.contains("mc-token") && !text.contains("ms-refresh"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn the_app_is_starlings_and_asks_for_two_scopes() {
     if std::env::var_os("STARLING_MSA_CLIENT_ID").is_none() {
         assert_eq!(client_id().as_deref(), Some(CLIENT_ID));

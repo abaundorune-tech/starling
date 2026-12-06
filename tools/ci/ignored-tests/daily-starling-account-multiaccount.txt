@@ -1,0 +1,1 @@
+starling-account tests::renewing_a_separate_account_keeps_the_selected_profile lib daily network

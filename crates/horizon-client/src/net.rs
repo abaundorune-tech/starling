@@ -15,6 +15,7 @@ pub mod verification_packet;
 pub mod verification_trace;
 pub mod verification_policy;
 pub mod verification_queue;
+mod connection_cancel;
 mod known_packs;
 use known_packs::{fill_known_entries, select_known_packs};
 #[cfg(test)]
@@ -215,6 +216,8 @@ pub struct Session {
     payload_events: ingress::Producer<Event>,
     payloads: Arc<crate::raw_payloads::Transport>,
     writer: Arc<Mutex<Option<QueuedWriter>>>,
+    /// Closes the socket even while login has not installed a queued writer yet.
+    cancellation: Arc<connection_cancel::ConnectionCancel>,
     verification: Option<Arc<verification_queue::VerificationControl>>,
     /// The connection is in configuration (else in play). Changed only
     /// with `writer` locked, as the packet that switches is sent.
@@ -401,6 +404,7 @@ impl Session {
             payload_events: _send,
             events,
             writer: Arc::new(Mutex::new(None)),
+            cancellation: Arc::default(),
             verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -437,6 +441,8 @@ impl Session {
             .unwrap_or_else(|_| crate::raw_payloads::Transport::empty());
         let thread_payloads = payloads.clone();
         let writer = Arc::new(Mutex::new(None));
+        let cancellation = Arc::new(connection_cancel::ConnectionCancel::default());
+        let thread_cancellation = cancellation.clone();
         let configuring = Arc::new(AtomicBool::new(true));
         let counters = Arc::new(Mutex::new(None));
         // Connection.initiateServerboundPlayConnection: a transfer's
@@ -465,6 +471,7 @@ impl Session {
                     &lang,
                     &send,
                     &thread_writer,
+                    &thread_cancellation,
                     &thread_configuring,
                     &thread_counters,
                     &thread_cookies,
@@ -477,6 +484,7 @@ impl Session {
                     thread_verification.clone(),
                 )
             });
+            thread_cancellation.cancel();
             if let Some(control) = &thread_verification { control.cancel(); }
             thread_payloads.close();
             thread_far.cancel();
@@ -506,6 +514,7 @@ impl Session {
             payload_events,
             payloads,
             writer,
+            cancellation,
             verification,
             configuring,
             thread,
@@ -760,6 +769,7 @@ impl Session {
     /// doesn't wake a read already waiting, so joining it held the window until
     /// the server dropped the connection, many seconds later.
     pub fn disconnect(&mut self) {
+        self.cancellation.cancel();
         if let Some(control) = &self.verification { control.cancel(); }
         self.payloads.close();
         if let Some(w) = self.writer.lock().unwrap().take() {
@@ -1028,6 +1038,7 @@ fn run(
     lang: &Language,
     send: &ingress::Producer<Event>,
     shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
+    cancellation: &connection_cancel::ConnectionCancel,
     configuring: &Arc<AtomicBool>,
     shared_counters: &Mutex<Option<Arc<Counters>>>,
     cookies: &Cookies,
@@ -1040,7 +1051,9 @@ fn run(
     verification: Option<Arc<verification_queue::VerificationControl>>,
 ) -> Result<Reason, Reason> {
     let (host, port, mut c) = if let Some(pipe) = local {
-        (address.to_owned(), 0, Connection::local(pipe))
+        let c = Connection::local(pipe);
+        cancellation.install(&c).map_err(Reason::plain)?;
+        (address.to_owned(), 0, c)
     } else {
         let (host, port, token) = match address.strip_prefix(FRIEND) {
             Some(code) => join_friend(code, lang, send)?,
@@ -1062,6 +1075,7 @@ fn run(
         let (mut c, host, port) =
             connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
                 .map_err(Reason::plain)?;
+        cancellation.install(&c).map_err(Reason::plain)?;
         // The tunnel's port takes only the client that sends its token first.
         if !token.is_empty() {
             c.writer
@@ -1911,6 +1925,37 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
+    fn disconnect_during_login_closes_the_connection_before_a_writer_exists() {
+        let (root, data) = empty_item_data("cancel-login");
+        let (client, server) = horizon_protocol::connection::Pipe::pair();
+        let mut session = Session::connect_local(
+            client,
+            "helper",
+            None,
+            cfg::ClientInformation::new(8),
+            Arc::new(Language::new()),
+            data,
+        );
+        let mut peer = Connection::local(server);
+        peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        // Wait until the handshake and hello are on the wire: the client is now waiting
+        // for login while no queued writer exists.
+        peer.recv().unwrap();
+        peer.recv().unwrap();
+        assert!(session.writer.lock().unwrap().is_none());
+        let thread = session.thread.take().unwrap();
+        session.disconnect();
+        assert!(peer.recv().is_err());
+        let (finished, done) = channel();
+        std::thread::spawn(move || {
+            let _ = finished.send(thread.join());
+        });
+        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap().is_ok());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn verification_session_login_gates_packets_on_real_connection() {
         use verification_queue::{Resolution, VerificationControl};
         use horizon_protocol::{State, ids};
@@ -1962,6 +2007,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(writer.clone()))),
+            cancellation: Arc::default(),
             verification: Some(control.clone()),
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -2750,6 +2796,7 @@ mod tests {
                 payload_events: event_channel().0,
                 payloads: crate::raw_payloads::Transport::empty(),
                 writer: writer.clone(),
+                cancellation: Arc::default(),
                 verification: None,
                 configuring: Arc::new(AtomicBool::new(false)),
                 thread: Some(thread),
@@ -2860,6 +2907,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            cancellation: Arc::default(),
             verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -2905,6 +2953,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            cancellation: Arc::default(),
             verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
@@ -3208,6 +3257,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            cancellation: Arc::default(),
             verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,

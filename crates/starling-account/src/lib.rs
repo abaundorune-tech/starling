@@ -742,6 +742,39 @@ pub fn session(
     let Some(account) = accounts.selected().cloned() else {
         return Ok(None);
     };
+    renew_account(ep, store, dir, &mut accounts, account).map(Some)
+}
+
+/// Obtain a saved account's session without changing the selected profile. This can block on
+/// network renewal and must not be called on the window thread. The account lock serializes
+/// renewal with profile changes so a rotated refresh token cannot be lost to another operation.
+/// Offline profiles have no authenticated session and are deliberately not accepted here.
+pub fn session_for_account(
+    ep: &Endpoints,
+    store: &dyn SecretStore,
+    dir: &Path,
+    key: &str,
+) -> Result<(Account, Secrets), String> {
+    let _lock = account_lock();
+    let mut accounts = Accounts::load(dir);
+    let account = accounts
+        .accounts
+        .iter()
+        .find(|a| a.key() == key)
+        .cloned()
+        .ok_or("starling.account.error.missing")?;
+    renew_account(ep, store, dir, &mut accounts, account)
+}
+
+/// Caller holds the account lock. `Accounts::add` selects its argument, so restore the
+/// selection before saving when renewing an account other than the active one.
+fn renew_account(
+    ep: &Endpoints,
+    store: &dyn SecretStore,
+    dir: &Path,
+    accounts: &mut Accounts,
+    account: Account,
+) -> Result<(Account, Secrets), String> {
     let secrets: Secrets = store
         .get(&account.key())?
         .and_then(|s| serde_json::from_str(&s).ok())
@@ -756,13 +789,22 @@ pub fn session(
     } else {
         String::new()
     };
-    let before = secrets.minecraft_token.clone();
+    let before = secrets.clone();
     let (renewed, secrets) = fresh(ep, &client_id, &account, secrets)?;
-    if renewed != account || secrets.minecraft_token != before {
+    if renewed != account
+        || secrets.minecraft_token != before.minecraft_token
+        || secrets.refresh_token != before.refresh_token
+        || secrets.minecraft_expires_at != before.minecraft_expires_at
+        || secrets.xuid != before.xuid
+    {
+        let selected = accounts.selected.clone();
+        let offline_selected = accounts.offline_selected.clone();
         accounts.add(store, renewed.clone(), &secrets)?;
+        accounts.selected = selected;
+        accounts.offline_selected = offline_selected;
         accounts.save(dir)?;
     }
-    Ok(Some((renewed, secrets)))
+    Ok((renewed, secrets))
 }
 
 /// Sign out the selected account (its secrets leave the store): the game plays offline.

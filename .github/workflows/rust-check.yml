@@ -37,6 +37,13 @@ jobs:
         run: |
           set -o pipefail
           cargo +"$RUSTUP_TOOLCHAIN" check -p horizon-client 2>&1 | tee /tmp/check.log
+      - name: Test multi-account foundations
+        run: |
+          set -o pipefail
+          cargo +"$RUSTUP_TOOLCHAIN" test -p starling-account --lib a_separate_session_never_switches_the_active_profile 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p starling-account --lib renewing_a_separate_account_keeps_the_selected_profile -- --ignored 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib net::connection_cancel::tests 2>&1 | tee -a /tmp/check.log
+          cargo +"$RUSTUP_TOOLCHAIN" test -p horizon-client-lib --lib disconnect_during_login_closes_the_connection_before_a_writer_exists -- --ignored 2>&1 | tee -a /tmp/check.log
       - name: Test outbound interceptor
         run: |
           set -o pipefail
