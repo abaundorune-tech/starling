@@ -3,7 +3,11 @@
 use super::Game;
 use horizon_client::{
     dialog::{Action, AfterAction, Body, Button, Click, Control, Dialog, Input, Kind},
-    net::verification_queue::{PendingPacket, Resolution},
+    net::{
+        verification_queue::{PendingPacket, Resolution},
+        verification_nbt_fields::{self, Field},
+        verification_packet::PacketDocument,
+    },
     text::Text,
 };
 use horizon_core::nbt::Tag;
@@ -48,6 +52,22 @@ fn action(label: &str, id: &str, serial: u64, ticket: u64, with_inputs: bool) ->
         }),
     }
 }
+fn typed_document(packet: &PendingPacket) -> Option<(PacketDocument, Vec<Field>)> {
+    let document = PacketDocument::decode(packet.state, packet.body.clone()).ok()?;
+    let click = document.custom_click()?;
+    if click.id.chars().count() > 4096 { return None; }
+    let rows = match &click.payload {
+        Some(tag) => verification_nbt_fields::fields(tag, 256, 4096).ok()?,
+        None => Vec::new(),
+    };
+    Some((document, rows))
+}
+fn field(key: String, label: String, value: String) -> Input {
+    Input { key, control: Control::Text {
+        width: 300, label: Text::literal(label), label_visible: true,
+        initial: value, max_length: 4096, multiline: None,
+    }}
+}
 fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str>) -> Dialog {
     let names = match packet.state {
         horizon_protocol::State::Configuration => horizon_protocol::ids::configuration::serverbound::NAMES,
@@ -62,17 +82,27 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
         body.push(Body::Message { contents: Text::literal(error), width: 300 });
     }
     let mut inputs = Vec::new();
-    if editing && packet.body.len() <= MAX_HEX_EDIT_BYTES {
-        body.push(Body::Message { contents: Text::literal("Raw packet bytes, including packet id. Structured editing is not yet available."), width: 300 });
-        inputs.push(Input { key: "hex".into(), control: Control::Text {
-            width: 300, label: Text::literal("Bytes (hex)"), label_visible: true,
-            initial: hex(&packet.body), max_length: (MAX_HEX_EDIT_BYTES * 3) as i32,
-            multiline: Some((None, Some(130))),
-        }});
+    let mut typed = false;
+    if editing {
+        if let Some((doc, rows)) = typed_document(packet) {
+            typed = true;
+            body.push(Body::Message { contents: Text::literal("Custom click: fields and NBT leaves"), width: 300 });
+            inputs.push(field("click_id".into(), "id".into(), doc.custom_click().unwrap().id.clone()));
+            for (i, row) in rows.into_iter().enumerate() {
+                inputs.push(field(format!("field_{i}"), row.label, row.original));
+            }
+        } else if packet.body.len() <= MAX_HEX_EDIT_BYTES {
+            body.push(Body::Message { contents: Text::literal("Raw packet bytes, including packet id. This packet's structured schema is not yet available."), width: 300 });
+            inputs.push(Input { key: "hex".into(), control: Control::Text {
+                width: 300, label: Text::literal("Bytes (hex)"), label_visible: true,
+                initial: hex(&packet.body), max_length: (MAX_HEX_EDIT_BYTES * 3) as i32,
+                multiline: Some((None, Some(130))),
+            }});
+        }
     }
     let actions = if editing && !inputs.is_empty() {
         vec![
-            action("Передать", "starling:verification_replace", serial, packet.ticket, true),
+            action("Передать", if typed { "starling:verification_typed" } else { "starling:verification_replace" }, serial, packet.ticket, true),
             action("Нет", "starling:verification_reject", serial, packet.ticket, false),
             action("Поменять", "starling:verification_prompt", serial, packet.ticket, false),
         ]
@@ -89,6 +119,18 @@ fn dialog(packet: &PendingPacket, serial: u64, editing: bool, error: Option<&str
         external_title: None, can_close_with_escape: false, pause: false,
         after_action: AfterAction::Close, body, inputs,
     }
+}
+fn submitted_text(payload: Option<&Tag>, key: &str) -> Option<String> {
+    match payload?.get(key)? { Tag::String(s) => s.to_string().ok(), _ => None }
+}
+fn edit_error_dialog(packet: &PendingPacket, serial: u64, error: &str, payload: Option<&Tag>) -> Dialog {
+    let mut result = dialog(packet, serial, true, Some(error));
+    for input in &mut result.inputs {
+        if let (Some(value), Control::Text { initial, .. }) = (submitted_text(payload, &input.key), &mut input.control) {
+            *initial = value;
+        }
+    }
+    result
 }
 fn number(payload: Option<&Tag>, key: &str) -> Option<u64> {
     match payload?.get(key)? { Tag::String(s) => s.to_string().ok()?.parse().ok(), _ => None }
@@ -110,7 +152,7 @@ impl Game<'_> {
         let Some(packet) = remote.session.verification().and_then(|v| v.front()).filter(|p| p.ticket == ticket) else { return; };
         if id == "starling:verification_edit" || id == "starling:verification_prompt" {
             let editing = id.ends_with("_edit");
-            let error = (editing && packet.body.len() > MAX_HEX_EDIT_BYTES).then_some("Packet too large for the current hex editor. You can send or reject it unchanged.");
+            let error = (editing && packet.body.len() > MAX_HEX_EDIT_BYTES && typed_document(&packet).is_none()).then_some("Packet too large for the current editor. You can send or reject it unchanged.");
             self.show_local_parsed_dialog(dialog(&packet, serial, editing, error));
             return;
         }
@@ -118,18 +160,44 @@ impl Game<'_> {
             "starling:verification_send" => Resolution::Send,
             "starling:verification_reject" => Resolution::Reject,
             "starling:verification_replace" => {
-                let text = match payload.and_then(|p| p.get("hex")) {
-                    Some(Tag::String(s)) => s.to_string().ok(), _ => None,
-                };
+                let text = submitted_text(payload, "hex");
                 match text.as_deref().ok_or("Missing hex data").and_then(unhex) {
                     Ok(body) => Resolution::Replace(body),
-                    Err(error) => { self.show_local_parsed_dialog(dialog(&packet, serial, true, Some(error))); return; }
+                    Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, error, payload)); return; }
+                }
+            }
+            "starling:verification_typed" => {
+                let Some((mut document, rows)) = typed_document(&packet) else { return; };
+                let updated = (|| -> Result<Vec<u8>, String> {
+                    let id = submitted_text(payload, "click_id").ok_or("Missing id")?;
+                    let fields_unchanged = rows.iter().enumerate().all(|(i, row)| {
+                        submitted_text(payload, &format!("field_{i}")).as_deref() == Some(row.original.as_str())
+                    });
+                    if fields_unchanged && document.custom_click().is_some_and(|click| click.id == id) {
+                        return document.encode().map_err(|e| e.to_string());
+                    }
+                    let click = document.custom_click_mut().ok_or("Missing packet schema")?;
+                    click.id = id;
+                    if let Some(root) = click.payload.as_mut() {
+                        for (i, row) in rows.iter().enumerate() {
+                            let value = submitted_text(payload, &format!("field_{i}")).ok_or("Missing NBT field")?;
+                            verification_nbt_fields::apply(root, row, &value).map_err(|e| format!("{}: {e}", row.label))?;
+                        }
+                    }
+                    document.encode().map_err(|e| e.to_string())
+                })();
+                match updated {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => { self.show_local_parsed_dialog(edit_error_dialog(&packet, serial, &error, payload)); return; }
                 }
             }
             _ => return,
         };
         if let Err(error) = remote.session.resolve_verification(ticket, choice) {
-            self.show_local_parsed_dialog(dialog(&packet, serial, false, Some(&error)));
+            let editing = matches!(id, "starling:verification_typed" | "starling:verification_replace");
+            let screen = if editing { edit_error_dialog(&packet, serial, &error, payload) }
+                else { dialog(&packet, serial, false, Some(&error)) };
+            self.show_local_parsed_dialog(screen);
         }
     }
 }
