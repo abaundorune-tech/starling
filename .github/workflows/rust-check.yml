@@ -1,0 +1,32 @@
+name: rust-check
+# Quick compile check of the client crates on GitHub's runners, so Rust changes can be verified without
+# building the whole Android APK (this fork's sandbox has no Rust toolchain). Runs cargo check on the
+# desktop client, which pulls in horizon-protocol, horizon-client-render and horizon-client-core - the
+# crates a "verification mode" (outbound packet inspection / editor) would touch.
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  # No telemetry pings / uploads during checks (docs/telemetry.md).
+  HORIZON_TELEMETRY_URL: "off"
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install ALSA and udev headers the client links against
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: rust-check
+      - name: Check the client compiles
+        run: cargo +stable check -p horizon-client

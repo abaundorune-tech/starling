@@ -124,6 +124,38 @@ impl Closer {
     }
 }
 
+/// What an outbound interceptor decides for a packet the client is about to send.
+///
+/// Returned by the hook set with [`ConnWriter::set_outbound_interceptor`]: it lets
+/// a client inspect (and optionally change or drop) every server-bound packet
+/// before it leaves. This is the hook a "verification mode" uses to ask the
+/// player before sending, or to edit the bytes on the fly.
+pub enum OutboundAction {
+    /// Send the (possibly unchanged) body as normal.
+    Send,
+    /// Drop the packet: do not send it.
+    Drop,
+    /// Replace the body with the given bytes and send those instead.
+    Modify(Vec<u8>),
+}
+
+/// Read the first VarInt from `bytes` (a packet's id); returns 0 if `bytes` is empty.
+fn read_first_varint(bytes: &[u8]) -> i32 {
+    let mut value: i32 = 0;
+    let mut shift = 0;
+    for &b in bytes {
+        value |= ((b & 0x7F) as i32) << shift;
+        if b & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+        if shift >= 32 {
+            return value;
+        }
+    }
+    value
+}
+
 pub struct ConnWriter {
     memory: bool,
     stream: Stream,
@@ -134,6 +166,9 @@ pub struct ConnWriter {
     adapter: Option<Arc<crate::adapter::Session>>,
     /// Set on a server for a client of an older release: what is sent is renumbered.
     older_client: Option<Arc<crate::adapter::ClientSession>>,
+    /// Optional hook inspecting every outbound packet; see [`OutboundAction`].
+    /// `None` (the default) leaves sending unchanged.
+    pub outbound_interceptor: Option<Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>>,
 }
 /// `InetAddress.getByName` under Java's default `java.net.preferIPv6Addresses=false`: IPv4
 /// addresses first, whatever order the system resolver gives (macOS lists IPv6 first). Vanilla
@@ -287,6 +322,7 @@ impl Connection {
                 counters,
                 adapter: None,
                 older_client: None,
+                outbound_interceptor: None,
             },
         })
     }
@@ -331,6 +367,19 @@ impl Connection {
     }
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
         self.writer.send(body)
+    }
+    /// Install an outbound packet interceptor on this connection (see
+    /// [`OutboundAction`]): every server-bound packet the client sends passes
+    /// through the hook first.
+    pub fn set_outbound_interceptor(
+        &mut self,
+        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
+    ) {
+        self.writer.set_outbound_interceptor(interceptor);
+    }
+    /// Remove any outbound packet interceptor.
+    pub fn clear_outbound_interceptor(&mut self) {
+        self.writer.clear_outbound_interceptor();
     }
     pub fn recv(&mut self) -> Result<(i32, Vec<u8>)> {
         self.reader.recv()
@@ -649,8 +698,25 @@ impl ConnWriter {
             Some(client) => Ok(client.clientbound(body)?.map(std::borrow::Cow::Owned)),
         }
     }
-    /// Send one packet body (VarInt id + payload).
+    /// Send one packet body (VarInt id + payload), consulting the outbound
+    /// interceptor first when one is set (see [`OutboundAction`]).
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
+        // Compute the interceptor's decision up front, owning the result so no
+        // borrow of `self` outlives the (possibly dropped) closure.
+        let action = self
+            .outbound_interceptor
+            .as_mut()
+            .map(|interceptor| interceptor(read_first_varint(body), body));
+        match action {
+            Some(OutboundAction::Drop) => return Ok(()),
+            Some(OutboundAction::Modify(replaced)) => return self.send_inner(&replaced),
+            Some(OutboundAction::Send) | None => {}
+        }
+        self.send_inner(body)
+    }
+
+    /// The actual send path, run after any interceptor has had its say.
+    fn send_inner(&mut self, body: &[u8]) -> Result<()> {
         if self.older_client.is_some() {
             return match self.for_client(body)? {
                 Some(body) => self.send_contents(&self.contents(&body)?),
@@ -667,6 +733,19 @@ impl ConnWriter {
             return Ok(());
         }
         self.send_contents(&self.contents(body)?)
+    }
+
+    /// Install a hook that inspects every outbound packet before it is sent.
+    pub fn set_outbound_interceptor(
+        &mut self,
+        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
+    ) {
+        self.outbound_interceptor = Some(interceptor);
+    }
+
+    /// Remove any outbound interceptor, restoring normal sending.
+    pub fn clear_outbound_interceptor(&mut self) {
+        self.outbound_interceptor = None;
     }
     /// Send a frame whose contents [`Self::contents`] made for this transport.
     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
