@@ -211,6 +211,7 @@ pub struct Session {
     payload_events: ingress::Producer<Event>,
     payloads: Arc<crate::raw_payloads::Transport>,
     writer: Arc<Mutex<Option<QueuedWriter>>>,
+    verification: Option<Arc<verification_queue::VerificationControl>>,
     /// The connection is in configuration (else in play). Changed only
     /// with `writer` locked, as the packet that switches is sent.
     configuring: Arc<AtomicBool>,
@@ -269,9 +270,64 @@ impl Session {
         resources: Arc<ItemData>,
     ) -> Self {
         Self::start(
-            address, name, auth, info, lang, None, None, resources, false,
+            address, name, auth, info, lang, None, None, resources, false, None,
         )
     }
+    /// Start an experimental, explicitly opted-in verified connection. The
+    /// current gateway covers packets queued after login; pre-login traffic and
+    /// adapter-generated wire packets are not yet exposed to verification.
+    pub fn connect_with_verification(
+        address: &str,
+        name: &str,
+        auth: Option<Arc<AuthSession>>,
+        info: cfg::ClientInformation,
+        lang: Arc<Language>,
+        resources: Arc<ItemData>,
+        cookies: Option<Cookies>,
+        lan: bool,
+        verification: Arc<verification_queue::VerificationControl>,
+    ) -> Self {
+        Self::start(address, name, auth, info, lang, None, cookies, resources, lan, Some(verification))
+    }
+
+    /// The verification queue, if this session was explicitly created with one.
+    pub fn verification(&self) -> Option<&Arc<verification_queue::VerificationControl>> {
+        self.verification.as_ref()
+    }
+
+    /// Resolve the oldest packet. A failed enqueue leaves it available for retry;
+    /// an answer can never be sent on a different connection or protocol phase.
+    pub fn resolve_verification(&self, ticket: u64, choice: verification_queue::Resolution) -> Result<(), String> {
+        use verification_queue::{Resolution, ResolveResult};
+        use horizon_protocol::payload_negotiation::Phase;
+        let control = self.verification.as_ref().ok_or_else(|| "Verification is not enabled".to_owned())?;
+        let writer = self.writer.lock().unwrap();
+        let mut queue = control.queue.lock().unwrap();
+        let packet = queue.front().ok_or_else(|| "No packet is waiting".to_owned())?;
+        if packet.ticket != ticket { return Err("Packet is no longer current".into()); }
+        if !matches!(choice, Resolution::Reject) {
+            let body = match &choice {
+                Resolution::Send => packet.body.clone(),
+                Resolution::Replace(body) if !body.is_empty() && body.len() <= verification_queue::MAX_PENDING_BYTES => body.clone(),
+                Resolution::Replace(_) => return Err("Invalid packet body".into()),
+                Resolution::Reject => unreachable!(),
+            };
+            let phase = match packet.state {
+                horizon_protocol::State::Configuration => Phase::Configuration,
+                horizon_protocol::State::Play => Phase::Play,
+                _ => return Err("Unsupported packet phase".into()),
+            };
+            writer.as_ref().ok_or_else(|| "Disconnected".to_owned())?
+                .release_approved(packet.generation, phase, body, packet.prepared)
+                .map_err(|error| error.to_string())?;
+        }
+        match queue.resolve(ticket, choice) {
+            ResolveResult::Rejected | ResolveResult::Release { .. } => Ok(()),
+            ResolveResult::Stale => Err("Packet is no longer current".into()),
+            ResolveResult::InvalidReplacement => Err("Invalid packet body".into()),
+        }
+    }
+
     /// `ClientHandshakePacketListenerImpl.handleHello`: LAN entries can continue
     /// after session authentication fails; the server still decides whether to admit them.
     /// Only for entries selected from LAN discovery, not addresses classified by IP.
@@ -283,7 +339,7 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
     ) -> Self {
-        Self::start(address, name, auth, info, lang, None, None, resources, true)
+        Self::start(address, name, auth, info, lang, None, None, resources, true, None)
     }
     /// `ConnectScreen.startConnecting` for a `transfer`: the cookies the
     /// server stored carry to the new connection (`TransferState`).
@@ -306,6 +362,7 @@ impl Session {
             Some(cookies),
             resources,
             false,
+            None,
         )
     }
     /// Join an integrated server through memory (`Connection.connectToLocalServer`). The
@@ -330,6 +387,7 @@ impl Session {
             None,
             resources,
             false,
+            None,
         )
     }
     /// A lightweight session for studio replay playback without background network IO.
@@ -339,6 +397,7 @@ impl Session {
             payload_events: _send,
             events,
             writer: Arc::new(Mutex::new(None)),
+            verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             payloads: crate::raw_payloads::Transport::empty(),
@@ -362,6 +421,7 @@ impl Session {
         cookies: Option<Cookies>,
         resources: Arc<ItemData>,
         lan: bool,
+        verification: Option<Arc<verification_queue::VerificationControl>>,
     ) -> Self {
         let (send, events) = event_channel();
         let payload_events = send.clone();
@@ -382,6 +442,7 @@ impl Session {
         let (thread_writer, thread_counters, thread_cookies) =
             (writer.clone(), counters.clone(), cookies.clone());
         let thread_configuring = configuring.clone();
+        let thread_verification = verification.clone();
         let far = Arc::new(crate::lod_net::Inbox::default());
         let thread_far = far.clone();
         let recorder = Arc::new(Mutex::new(None));
@@ -409,6 +470,7 @@ impl Session {
                     lan,
                     &thread_recorder,
                     &thread_payloads,
+                    thread_verification,
                 )
             });
             thread_payloads.close();
@@ -439,6 +501,7 @@ impl Session {
             payload_events,
             payloads,
             writer,
+            verification,
             configuring,
             thread,
             address: address.to_owned(),
@@ -968,6 +1031,7 @@ fn run(
     lan: bool,
     recorder: &RecorderSlot,
     payloads: &Arc<crate::raw_payloads::Transport>,
+    verification: Option<Arc<verification_queue::VerificationControl>>,
 ) -> Result<Reason, Reason> {
     let (host, port, mut c) = if let Some(pipe) = local {
         (address.to_owned(), 0, Connection::local(pipe))
@@ -1133,7 +1197,7 @@ fn run(
         .map_err(e)?;
     let (mut reader, writer) = c.split();
     *shared_writer.lock().unwrap() =
-        Some(QueuedWriter::new(writer).map_err(|error| Reason::plain(error.to_string()))?);
+        Some(QueuedWriter::new_with_verification(writer, verification).map_err(|error| Reason::plain(error.to_string()))?);
     let registries = match configure(
         &mut reader,
         shared_writer,
@@ -2559,6 +2623,7 @@ mod tests {
                 payload_events: event_channel().0,
                 payloads: crate::raw_payloads::Transport::empty(),
                 writer: writer.clone(),
+                verification: None,
                 configuring: Arc::new(AtomicBool::new(false)),
                 thread: Some(thread),
                 address: "local".into(),
@@ -2668,6 +2733,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             address: "local".into(),
@@ -2712,6 +2778,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             address: "local".into(),
@@ -3014,6 +3081,7 @@ mod tests {
             payload_events: event_channel().0,
             payloads: crate::raw_payloads::Transport::empty(),
             writer: Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap()))),
+            verification: None,
             configuring: Arc::new(AtomicBool::new(false)),
             thread: None,
             address: "local".into(),

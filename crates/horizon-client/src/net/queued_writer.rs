@@ -19,11 +19,38 @@ use std::thread::JoinHandle;
 const CAPACITY: usize = 16 * 1024 * 1024;
 // Covers the pending transaction journal record as well as the queue's own node.
 const PUBLICATION_OVERHEAD: usize = 512;
+
+fn inspect_verification(
+    verification: &super::verification_queue::VerificationControl,
+    generation: u64,
+    phase: Phase,
+    body: &[u8],
+    prepared: bool,
+    gate: bool,
+) -> Result<bool> {
+    use super::verification_queue::Disposition;
+    let state = match phase {
+        Phase::Configuration => horizon_protocol::State::Configuration,
+        Phase::Play => horizon_protocol::State::Play,
+    };
+    let id = horizon_protocol::buf::Reader::new(body).varint()?;
+    let decision = verification.queue.lock().unwrap().inspect(
+        generation, state, id, body, prepared, gate,
+        verification.gate_movement, verification.record_history,
+    );
+    match decision {
+        Disposition::Pass => Ok(true),
+        Disposition::Held(_) => Ok(false),
+        Disposition::Refused => Err(Error::new("outbound verification queue is full")),
+    }
+}
+
 enum WriteJob {
     Packet(Vec<u8>),
     Contents(Vec<u8>),
     InspectedContents { body: Vec<u8>, contents: Vec<u8> },
     Approved { body: Vec<u8>, prepared: bool },
+    Transition { body: Vec<u8>, phase: Phase, generation: u64 },
     Disconnect(Vec<u8>),
 }
 
@@ -120,7 +147,22 @@ impl QueuedWriter {
             .0
             .checked_add(1)
             .ok_or_else(|| Error::new("network phase incarnation exhausted"))?;
-        self.send(ack)?;
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(Error::new("client writer disconnected"));
+        }
+        let body = ack.to_vec();
+        let capacity = body.capacity();
+        let sender = self.sender.lock().unwrap();
+        let queue = sender.as_ref().ok_or_else(|| Error::new("writer retired"))?;
+        match queue.try_send(WriteJob::Transition { body, phase: protocol, generation }, capacity) {
+            Ok(()) => {},
+            Err(TrySendError::Full(_)) => {
+                self.alive.store(false, Ordering::Release);
+                self.closer.close();
+                return Err(Error::new("client writer backpressure"));
+            }
+            Err(TrySendError::Disconnected(_)) => return Err(Error::new("client writer disconnected")),
+        }
         *phase = (generation, protocol);
         Ok(())
     }
@@ -158,9 +200,15 @@ impl QueuedWriter {
             payload,
         })
     }
-    pub(crate) fn new(mut writer: ConnWriter) -> Result<Self> {
+    pub(crate) fn new(writer: ConnWriter) -> Result<Self> {
+        Self::new_with_verification(writer, None)
+    }
+    pub(crate) fn new_with_verification(
+        mut writer: ConnWriter,
+        verification: Option<Arc<super::verification_queue::VerificationControl>>,
+    ) -> Result<Self> {
         let framing = writer.framing();
-        let inspect_prepared = writer.has_outbound_interceptor();
+        let inspect_prepared = writer.has_outbound_interceptor() || verification.is_some();
         let closer = Arc::new(writer.closer()?);
         let alive = Arc::new(AtomicBool::new(true));
         let version = writer.server_version();
@@ -176,6 +224,9 @@ impl QueuedWriter {
         let worker = std::thread::Builder::new()
             .name("horizon-net-write".into())
             .spawn(move || {
+                // The phase marker travels in the same FIFO as writes. Reading
+                // the producer-side phase here would mislabel queued packets.
+                let mut worker_phase = (0, Phase::Configuration);
                 while let Ok(job) = receiver.recv() {
                     let disconnect = matches!(&job, WriteJob::Disconnect(_));
                     #[cfg(any(test, feature = "test-payload-probe"))]
@@ -185,17 +236,42 @@ impl QueuedWriter {
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
                             WriteJob::InspectedContents { body, contents } => body.len().saturating_add(contents.len()),
-                            WriteJob::Approved { body, .. } => body.len(),
+                            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => body.len(),
                         };
                         writing[0].fetch_add(1, Ordering::Relaxed);
                         writing[2].store(bytes, Ordering::Relaxed);
                         writing[3].store(1, Ordering::Relaxed);
                     }
                     let result = match job {
-                        WriteJob::Packet(body) | WriteJob::Disconnect(body) => writer.send(&body),
+                        WriteJob::Packet(body) => {
+                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
+                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, false, true)
+                            });
+                            pass.and_then(|pass| if pass { writer.send(&body) } else { Ok(()) })
+                        }
+                        WriteJob::Disconnect(body) => writer.send(&body),
                         WriteJob::Contents(contents) => writer.send_contents(&contents),
                         WriteJob::InspectedContents { body, contents } => {
-                            writer.send_prepared(&body, &contents)
+                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
+                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, true, true)
+                            });
+                            pass.and_then(|pass| if pass { writer.send_prepared(&body, &contents) } else { Ok(()) })
+                        }
+                        WriteJob::Transition { body, phase, generation } => {
+                            // Transition ACKs must precede every packet in the new
+                            // state. Record them but never leave the protocol
+                            // transition half-completed waiting for the UI.
+                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
+                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, false, false)
+                            });
+                            let sent = pass.and_then(|_| writer.send(&body));
+                            if sent.is_ok() {
+                                if let Some(gate) = &verification {
+                                    gate.queue.lock().unwrap().invalidate();
+                                }
+                                worker_phase = (generation, phase);
+                            }
+                            sent
                         }
                         WriteJob::Approved { body, prepared } => {
                             if prepared {
@@ -218,6 +294,9 @@ impl QueuedWriter {
                         writer.shutdown();
                         break;
                     }
+                }
+                if let Some(gate) = &verification {
+                    gate.queue.lock().unwrap().invalidate();
                 }
                 writer
             })
@@ -397,7 +476,7 @@ impl QueuedWriter {
             WriteJob::InspectedContents { body, contents } => {
                 body.capacity().saturating_add(contents.capacity())
             }
-            WriteJob::Approved { body, .. } => body.capacity(),
+            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => body.capacity(),
         };
         let sender = self.sender.lock().unwrap();
         let permit = sender

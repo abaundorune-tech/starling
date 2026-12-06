@@ -3,7 +3,7 @@
 //! This is intentionally independent of socket IO and the UI. A networking
 //! caller must preserve the connection and protocol incarnation when submitting
 //! a released packet, and must not feed that packet through the gate again.
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Mutex};
 use horizon_protocol::State;
 use super::verification_policy::{self, Decision};
 
@@ -73,6 +73,27 @@ pub enum ResolveResult {
     Stale,
     /// A replacement was empty or exceeded the queue's maximum size.
     InvalidReplacement,
+}
+
+/// Shared state of one verification-enabled physical connection.
+/// Logging is explicit because packet data can contain sensitive information.
+pub struct VerificationControl {
+    pub(crate) queue: Mutex<VerificationQueue>,
+    pub gate_movement: bool,
+    pub record_history: bool,
+}
+impl VerificationControl {
+    pub fn new(gate_movement: bool, record_history: bool) -> Self {
+        Self { queue: Mutex::new(VerificationQueue::default()), gate_movement, record_history }
+    }
+    /// A copy of the first waiting packet suitable for a UI snapshot.
+    pub fn front(&self) -> Option<PendingPacket> {
+        self.queue.lock().unwrap().front().cloned()
+    }
+    pub fn pending_len(&self) -> usize { self.queue.lock().unwrap().pending_len() }
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        self.queue.lock().unwrap().history().iter().cloned().collect()
+    }
 }
 
 /// Bounded state protected externally by the caller's synchronization primitive.

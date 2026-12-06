@@ -135,6 +135,57 @@ fn verification_queue_holds_one_packet_without_blocking_keepalive() {
 }
 
 #[test]
+fn verified_worker_preserves_phase_and_prepared_packet_route() {
+    use super::super::verification_queue::{VerificationControl, Resolution, ResolveResult};
+    use horizon_protocol::{State, ids::play::serverbound as play};
+    let (a, b) = Pipe::pair();
+    let (_, physical) = Connection::local(a).split();
+    let gate = Arc::new(VerificationControl::new(false, true));
+    let queue = QueuedWriter::new_with_verification(physical, Some(gate.clone())).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let ack = [horizon_protocol::ids::configuration::serverbound::FINISH_CONFIGURATION as u8];
+    queue.transition_protocol(Phase::Play, &ack).unwrap();
+    assert_eq!(peer.recv().unwrap(), (i32::from(ack[0]), vec![]));
+    queue.prepare_payload(vec![play::CHAT as u8, 12], &PayloadId("test:raw".into())).unwrap().publish().unwrap();
+    queue.send(&[play::KEEP_ALIVE as u8, 13]).unwrap();
+    assert_eq!(peer.recv().unwrap(), (play::KEEP_ALIVE, vec![13]));
+    let waiting = gate.front().unwrap();
+    assert_eq!((waiting.generation, waiting.state, waiting.prepared), (1, State::Play, true));
+    queue.release_approved(waiting.generation, Phase::Play, waiting.body.clone(), waiting.prepared).unwrap();
+    assert!(matches!(gate.queue.lock().unwrap().resolve(waiting.ticket, Resolution::Send), ResolveResult::Release { .. }));
+    assert_eq!(peer.recv().unwrap(), (play::CHAT, vec![12]));
+    assert_eq!(gate.pending_len(), 0);
+    assert_eq!(gate.history().len(), 3);
+    queue.shutdown();
+}
+
+#[test]
+fn verified_worker_invalidates_old_packets_on_phase_transition() {
+    use super::super::verification_queue::VerificationControl;
+    use horizon_protocol::ids::{play::serverbound as play, configuration::serverbound as config};
+    let (a, b) = Pipe::pair();
+    let (_, physical) = Connection::local(a).split();
+    let gate = Arc::new(VerificationControl::new(false, false));
+    let queue = QueuedWriter::new_with_verification(physical, Some(gate.clone())).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    queue.transition_protocol(Phase::Play, &[config::FINISH_CONFIGURATION as u8]).unwrap();
+    peer.recv().unwrap();
+    queue.send(&[play::CHAT as u8, 9]).unwrap();
+    queue.send(&[play::KEEP_ALIVE as u8, 3]).unwrap();
+    peer.recv().unwrap();
+    let old = gate.front().unwrap();
+    queue.transition_protocol(Phase::Configuration, &[play::CONFIGURATION_ACKNOWLEDGED as u8]).unwrap();
+    assert!(queue.release_approved(old.generation, Phase::Play, old.body, false).is_err());
+    assert_eq!(peer.recv().unwrap().0, play::CONFIGURATION_ACKNOWLEDGED);
+    queue.send(&[config::KEEP_ALIVE as u8, 4]).unwrap();
+    assert_eq!(peer.recv().unwrap().0, config::KEEP_ALIVE);
+    assert_eq!(gate.pending_len(), 0);
+    queue.shutdown();
+}
+
+#[test]
 fn abort_refunds_journal_and_buffer_space_and_shutdown_prevents_publication() {
     let (a, _b) = Pipe::pair();
     let (_, writer) = Connection::local(a).split();
