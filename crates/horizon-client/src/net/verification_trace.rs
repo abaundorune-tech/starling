@@ -183,8 +183,11 @@ mod tests {
 
     #[test]
     fn schema_trace_exposes_and_edits_nbt_inside_a_serverbound_packet() {
-        let body = Serverbound::TestInstanceBlockStatus(play::TestInstanceBlockStatus {
-            status: Tag::compound([("old", Tag::Int(1))]), size: Some([2, 3, 4]),
+        let body = Serverbound::TestInstanceBlockAction(play::TestInstanceBlockAction {
+            pos: [1, 2, 3], action: 2, data: play::TestInstanceData {
+                test: None, size: [2, 3, 4], rotation: 0, ignore_entities: false,
+                status: 1, error_message: Some(Tag::compound([("old", Tag::Int(1))])),
+            },
         }).encode();
         let document = Document::decode(State::Play, body.clone()).unwrap();
         let nbt_index = document.fields.iter().position(|f| f.kind == Kind::Nbt).unwrap();
@@ -193,9 +196,9 @@ mod tests {
         let bytes = document.encode(&values).unwrap();
         let mut r = Reader::new(&bytes);
         let id = r.varint().unwrap();
-        let Serverbound::TestInstanceBlockStatus(decoded) = Serverbound::decode(id, r.rest()).unwrap() else { panic!("status") };
-        assert_eq!(decoded.status.get("new"), Some(&Tag::Int(2)));
-        assert_eq!(decoded.size, Some([2, 3, 4]));
+        let Serverbound::TestInstanceBlockAction(decoded) = Serverbound::decode(id, r.rest()).unwrap() else { panic!("action") };
+        assert_eq!(decoded.data.error_message.unwrap().get("new"), Some(&Tag::Int(2)));
+        assert_eq!(decoded.data.size, [2, 3, 4]);
         values[nbt_index] = "{broken:".into();
         assert!(document.encode(&values).is_err());
     }
