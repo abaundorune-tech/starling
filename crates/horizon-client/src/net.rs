@@ -9,6 +9,7 @@
 use crate::auth::AuthSession;
 pub mod ingress;
 pub mod verification_nbt;
+pub mod verification_packet;
 pub mod verification_policy;
 pub mod verification_queue;
 mod known_packs;
@@ -1868,6 +1869,53 @@ mod tests {
         std::fs::write(root.join("items.json"), "{}").unwrap();
         let data = crate::test_resources::item_data(&root, DataLoadOrigin::ClientPreload).unwrap();
         (root, data)
+    }
+
+    #[test]
+    fn verification_session_approves_or_rejects_packets_once() {
+        use verification_queue::{Resolution, VerificationControl};
+        use horizon_protocol::{payload_negotiation::Phase, ids::play::serverbound as play_id};
+        let (client, server) = horizon_protocol::connection::Pipe::pair();
+        let (_, writer) = Connection::local(client).split();
+        let control = Arc::new(VerificationControl::new(false, true));
+        let writer = QueuedWriter::new_with_verification(writer, Some(control.clone())).unwrap();
+        let (_producer, events) = event_channel();
+        let session = Session {
+            events,
+            payload_events: event_channel().0,
+            payloads: crate::raw_payloads::Transport::empty(),
+            writer: Arc::new(Mutex::new(Some(writer.clone()))),
+            verification: Some(control.clone()),
+            configuring: Arc::new(AtomicBool::new(false)),
+            thread: None,
+            address: "test".into(),
+            name: "test".into(),
+            counters: Arc::new(Mutex::new(None)),
+            cookies: Cookies::default(),
+            debug: false,
+            far: Arc::default(),
+            recorder: Arc::new(Mutex::new(None)),
+            serial: next_serial(),
+        };
+        let mut peer = Connection::local(server);
+        peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        writer.transition_protocol(Phase::Play, &[0]).unwrap();
+        peer.recv().unwrap();
+        writer.send(&[play_id::CHAT as u8, 42]).unwrap();
+        writer.send(&[play_id::KEEP_ALIVE as u8, 1]).unwrap();
+        assert_eq!(peer.recv().unwrap().0, play_id::KEEP_ALIVE);
+        let waiting = control.front().unwrap();
+        assert!(session.resolve_verification(waiting.ticket, Resolution::Replace(vec![])).is_err());
+        assert_eq!(control.pending_len(), 1);
+        session.resolve_verification(waiting.ticket, Resolution::Replace(vec![play_id::CHAT as u8, 43])).unwrap();
+        assert!(session.resolve_verification(waiting.ticket, Resolution::Send).is_err());
+        assert_eq!(peer.recv().unwrap(), (play_id::CHAT, vec![43]));
+        writer.send(&[play_id::CHAT as u8, 44]).unwrap();
+        writer.send(&[play_id::KEEP_ALIVE as u8, 2]).unwrap();
+        peer.recv().unwrap();
+        let waiting = control.front().unwrap();
+        session.resolve_verification(waiting.ticket, Resolution::Reject).unwrap();
+        assert_eq!(control.pending_len(), 0);
     }
 
     #[test]
