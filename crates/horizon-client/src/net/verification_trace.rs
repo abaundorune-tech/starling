@@ -286,6 +286,22 @@ mod tests {
     }
 
     #[test]
+    fn nested_length_prefixes_resize_across_varint_boundaries() {
+        // Outer length = inner prefix + 125 bytes; both prefixes grow when the
+        // inner content crosses 127, and both shrink again on the next edit.
+        let mut original = vec![126, 125]; original.extend(std::iter::repeat_n(7, 125));
+        let lengths = vec![LengthPrefix { start: 1, content: 2, end: 127 }, LengthPrefix { start: 0, content: 1, end: 127 }];
+        let expanded = apply_edits(&original, vec![Edit { start: 2, end: 127, replacement: vec![9; 130] }], &lengths).unwrap();
+        let mut r = Reader::new(&expanded);
+        assert_eq!(r.varint().unwrap(), 132);
+        assert_eq!(r.varint().unwrap(), 130);
+        assert_eq!(r.rest(), &[9; 130]);
+        let shrunk = apply_edits(&expanded, vec![Edit { start: 4, end: expanded.len(), replacement: vec![5; 3] }],
+            &[LengthPrefix { start: 2, content: 4, end: expanded.len() }, LengthPrefix { start: 0, content: 2, end: expanded.len() }]).unwrap();
+        assert_eq!(shrunk, [4, 3, 5, 5, 5]);
+    }
+
+    #[test]
     fn delimited_item_nbt_resize_updates_length_and_preserves_other_component() {
         use horizon_protocol::item::{Stack, Component, component};
         let mut item = Stack::new(42, 1);

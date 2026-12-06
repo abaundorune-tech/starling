@@ -762,6 +762,22 @@ mod tests {
     }
 
     #[test]
+    fn traced_item_nbt_dialog_selects_multiple_roots() {
+        use horizon_protocol::{State, item::{Stack, Component, component}, packets::play};
+        let mut item = Stack::new(42, 1);
+        item.added.push((component::CUSTOM_DATA, Component::Nbt(Tag::compound([("x", Tag::Int(1))]))));
+        item.added.push((component::CUSTOM_NAME, Component::Text(Tag::String("name".into()))));
+        let body = play::Serverbound::SetCreativeModeSlot(play::SetCreativeModeSlot { slot: 7, item: Some(item) }).encode();
+        let packet = PendingPacket { ticket: 7, generation: 1, state: State::Play, packet_id: 0,
+            wire_version: None, early: false, prepared: false, body, draft: None };
+        let dialog = tree_dialog(&packet, 5, &[], 0, 0, None).unwrap();
+        assert!(dialog.inputs.iter().any(|input| input.key == "tree_nbt_index"));
+        assert!(!dialog.inputs.iter().any(|input| input.key == "tree_id"));
+        assert!(tree_dialog(&packet, 5, &[], 0, 1, None).is_some());
+        assert!(tree_dialog(&packet, 5, &[], 0, 2, None).is_none());
+    }
+
+    #[test]
     fn named_sign_and_book_fields_roundtrip_and_check_ranges() {
         use horizon_protocol::{buf::Reader, packets::play::{self, Serverbound as S}};
         let sign = S::SignUpdate(play::SignUpdate { pos: [1, 64, -3], front: true,
