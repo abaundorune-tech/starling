@@ -282,7 +282,10 @@ fn tree_dialog(packet: &PendingPacket, serial: u64, indexes: &[usize], page: usi
     let mut body = vec![Body::Message { contents: Text::literal(message), width: 300 },
         Body::Message { contents: Text::literal("Выбери действие и нажми «Поменять». Изменённое значение сохраняется в черновик. «Передать» отправляет черновик, «Нет» отменяет пакет."), width: 300 }];
     if let Some(error) = error { body.push(Body::Message { contents: Text::literal(error), width: 300 }); }
-    let mut inputs = vec![field("tree_id".into(), "id".into(), browser.id().to_owned())];
+    let mut inputs = vec![Input { key: "tree_id".into(), control: Control::Text {
+        width: 300, label: Text::literal("id"), label_visible: true,
+        initial: browser.id().to_owned(), max_length: 65536, multiline: None,
+    }}];
     if let Some(scalar) = browser.scalar(&path) {
         inputs.push(Input { key: "tree_value".into(), control: Control::Text {
             width: 300, label: Text::literal("Значение узла"), label_visible: true,

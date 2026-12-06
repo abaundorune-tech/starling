@@ -1911,6 +1911,44 @@ mod tests {
     }
 
     #[test]
+    fn verification_session_login_gates_packets_on_real_connection() {
+        use verification_queue::{Resolution, VerificationControl};
+        use horizon_protocol::{State, ids};
+        let (root, data) = empty_item_data("verified-login");
+        let (client, server) = horizon_protocol::connection::Pipe::pair();
+        let control = Arc::new(VerificationControl::new(false, true));
+        let mut session = Session::start("local", "tester", None, cfg::ClientInformation::new(8),
+            Arc::new(Language::new()), Some(client), None, data, false, Some(control.clone()));
+        let mut peer = Connection::local(server);
+        peer.reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let approve = |state: State, id: i32| {
+            let ticket = control.wait_for_synchronous_ticket().expect("packet prompt");
+            let packet = control.front().expect("pending packet");
+            assert_eq!((packet.ticket, packet.state, packet.packet_id), (ticket, state, id));
+            session.resolve_verification(ticket, Resolution::Send).unwrap();
+        };
+        approve(State::Handshake, ids::handshake::serverbound::INTENTION);
+        assert_eq!(peer.recv().unwrap().0, ids::handshake::serverbound::INTENTION);
+        approve(State::Login, ids::login::serverbound::HELLO);
+        assert_eq!(peer.recv().unwrap().0, ids::login::serverbound::HELLO);
+        peer.send(&login::Clientbound::LoginFinished(login::LoginFinished {
+            profile: login::GameProfile { uuid: 1, name: "tester".into(), properties: vec![] }, session: 0,
+        }).encode()).unwrap();
+        approve(State::Login, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
+        assert_eq!(peer.recv().unwrap().0, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
+        approve(State::Configuration, ids::configuration::serverbound::CUSTOM_PAYLOAD);
+        assert_eq!(peer.recv().unwrap().0, ids::configuration::serverbound::CUSTOM_PAYLOAD);
+        approve(State::Configuration, ids::configuration::serverbound::CLIENT_INFORMATION);
+        assert_eq!(peer.recv().unwrap().0, ids::configuration::serverbound::CLIENT_INFORMATION);
+        drop(approve);
+        peer.writer.shutdown();
+        let thread = session.thread.take();
+        session.disconnect();
+        if let Some(thread) = thread { thread.join().unwrap(); }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn verification_session_approves_or_rejects_packets_once() {
         use verification_queue::{Resolution, VerificationControl};
         use horizon_protocol::{payload_negotiation::Phase, ids::play::serverbound as play_id};
