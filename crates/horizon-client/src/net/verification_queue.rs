@@ -28,6 +28,8 @@ pub struct PendingPacket {
     pub state: State,
     /// Packet id in the current client's protocol, not an old server's wire id.
     pub packet_id: i32,
+    /// Whether the packet came from the pre-framed payload path.
+    pub prepared: bool,
     /// Full packet body including its encoded id.
     pub body: Vec<u8>,
 }
@@ -65,7 +67,7 @@ pub enum Resolution {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ResolveResult {
     /// Packet to submit through the same physical writer without re-gating.
-    Release { generation: u64, state: State, body: Vec<u8> },
+    Release { generation: u64, state: State, prepared: bool, body: Vec<u8> },
     Rejected,
     /// The queue changed since the UI displayed the packet.
     Stale,
@@ -87,7 +89,7 @@ impl VerificationQueue {
     /// Classify without blocking the network worker. With history disabled this
     /// retains only packets for which the player must make a decision.
     pub fn inspect(&mut self, generation: u64, state: State, packet_id: i32,
-        body: &[u8], enabled: bool, gate_movement: bool, history: bool) -> Disposition {
+        body: &[u8], prepared: bool, enabled: bool, gate_movement: bool, history: bool) -> Disposition {
         let disposition = if !enabled || verification_policy::classify(state, packet_id, gate_movement) == Decision::Pass {
             Disposition::Pass
         } else if self.pending.len() >= MAX_PENDING_PACKETS
@@ -97,7 +99,7 @@ impl VerificationQueue {
         } else {
             self.next_ticket += 1;
             let ticket = self.next_ticket;
-            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, body: body.to_vec() });
+            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, prepared, body: body.to_vec() });
             self.pending_bytes += body.len();
             Disposition::Held(ticket)
         };
@@ -145,8 +147,8 @@ impl VerificationQueue {
         self.pending_bytes -= packet.body.len();
         match choice {
             Resolution::Reject => ResolveResult::Rejected,
-            Resolution::Send => ResolveResult::Release { generation: packet.generation, state: packet.state, body: packet.body },
-            Resolution::Replace(body) => ResolveResult::Release { generation: packet.generation, state: packet.state, body },
+            Resolution::Send => ResolveResult::Release { generation: packet.generation, state: packet.state, prepared: packet.prepared, body: packet.body },
+            Resolution::Replace(body) => ResolveResult::Release { generation: packet.generation, state: packet.state, prepared: packet.prepared, body },
         }
     }
 }
@@ -159,15 +161,15 @@ mod tests {
     #[test]
     fn held_packets_do_not_block_movement_or_keepalive_and_resolve_fifo() {
         let mut gate = VerificationQueue::default();
-        let first = gate.inspect(5, State::Play, play::CHAT, &[play::CHAT as u8, 7], true, false, true);
-        let second = gate.inspect(5, State::Play, play::INTERACT, &[play::INTERACT as u8, 8], true, false, true);
-        assert_eq!(gate.inspect(5, State::Play, play::KEEP_ALIVE, &[play::KEEP_ALIVE as u8], true, false, true), Disposition::Pass);
-        assert_eq!(gate.inspect(5, State::Play, play::MOVE_PLAYER_POS, &[play::MOVE_PLAYER_POS as u8], true, false, true), Disposition::Pass);
+        let first = gate.inspect(5, State::Play, play::CHAT, &[play::CHAT as u8, 7], false, true, false, true);
+        let second = gate.inspect(5, State::Play, play::INTERACT, &[play::INTERACT as u8, 8], false, true, false, true);
+        assert_eq!(gate.inspect(5, State::Play, play::KEEP_ALIVE, &[play::KEEP_ALIVE as u8], false, true, false, true), Disposition::Pass);
+        assert_eq!(gate.inspect(5, State::Play, play::MOVE_PLAYER_POS, &[play::MOVE_PLAYER_POS as u8], false, true, false, true), Disposition::Pass);
         let (Disposition::Held(a), Disposition::Held(b)) = (first, second) else { panic!("packets must be held") };
         assert_eq!(gate.resolve(b, Resolution::Send), ResolveResult::Stale);
         assert_eq!(gate.resolve(a, Resolution::Replace(Vec::new())), ResolveResult::InvalidReplacement);
-        assert_eq!(gate.resolve(a, Resolution::Send), ResolveResult::Release { generation: 5, state: State::Play, body: vec![play::CHAT as u8, 7] });
-        assert_eq!(gate.resolve(b, Resolution::Replace(vec![play::INTERACT as u8, 9])), ResolveResult::Release { generation: 5, state: State::Play, body: vec![play::INTERACT as u8, 9] });
+        assert_eq!(gate.resolve(a, Resolution::Send), ResolveResult::Release { generation: 5, state: State::Play, prepared: false, body: vec![play::CHAT as u8, 7] });
+        assert_eq!(gate.resolve(b, Resolution::Replace(vec![play::INTERACT as u8, 9])), ResolveResult::Release { generation: 5, state: State::Play, prepared: false, body: vec![play::INTERACT as u8, 9] });
         assert_eq!(gate.pending_len(), 0);
         assert_eq!(gate.history().len(), 4);
     }
@@ -176,24 +178,24 @@ mod tests {
     fn bounded_queue_fails_closed_and_invalidation_makes_tickets_stale() {
         let mut gate = VerificationQueue::default();
         for _ in 0..MAX_PENDING_PACKETS {
-            assert!(matches!(gate.inspect(1, State::Play, play::CHAT, &[1], true, false, false), Disposition::Held(_)));
+            assert!(matches!(gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(_)));
         }
         let ticket = gate.front().unwrap().ticket;
-        assert_eq!(gate.inspect(1, State::Play, play::CHAT, &[1], true, false, false), Disposition::Refused);
+        assert_eq!(gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Refused);
         gate.invalidate();
         assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
-        assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], true, false, false), Disposition::Held(ticket));
-        assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], true, false, false), Disposition::Refused);
+        assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(ticket));
+        assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], false, true, false, false), Disposition::Refused);
     }
 
     #[test]
     fn history_is_optional_and_bounded() {
         let mut gate = VerificationQueue::default();
         for _ in 0..MAX_HISTORY_PACKETS + 3 {
-            gate.inspect(0, State::Play, play::MOVE_PLAYER_POS, &[1, 2], true, false, true);
+            gate.inspect(0, State::Play, play::MOVE_PLAYER_POS, &[1, 2], false, true, false, true);
         }
         assert_eq!(gate.history().len(), MAX_HISTORY_PACKETS);
-        gate.inspect(0, State::Play, play::KEEP_ALIVE, &vec![5; MAX_HISTORY_BYTES + 1], true, false, true);
+        gate.inspect(0, State::Play, play::KEEP_ALIVE, &vec![5; MAX_HISTORY_BYTES + 1], false, true, false, true);
         assert_eq!(gate.history().len(), 1);
         assert_eq!(gate.history()[0].body_prefix.len(), MAX_HISTORY_BYTES);
         assert_eq!(gate.history()[0].body_len, MAX_HISTORY_BYTES + 1);

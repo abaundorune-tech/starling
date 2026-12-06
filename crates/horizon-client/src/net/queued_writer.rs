@@ -23,6 +23,7 @@ enum WriteJob {
     Packet(Vec<u8>),
     Contents(Vec<u8>),
     InspectedContents { body: Vec<u8>, contents: Vec<u8> },
+    Approved { body: Vec<u8>, prepared: bool },
     Disconnect(Vec<u8>),
 }
 
@@ -184,6 +185,7 @@ impl QueuedWriter {
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
                             WriteJob::InspectedContents { body, contents } => body.len().saturating_add(contents.len()),
+                            WriteJob::Approved { body, .. } => body.len(),
                         };
                         writing[0].fetch_add(1, Ordering::Relaxed);
                         writing[2].store(bytes, Ordering::Relaxed);
@@ -194,6 +196,13 @@ impl QueuedWriter {
                         WriteJob::Contents(contents) => writer.send_contents(&contents),
                         WriteJob::InspectedContents { body, contents } => {
                             writer.send_prepared(&body, &contents)
+                        }
+                        WriteJob::Approved { body, prepared } => {
+                            if prepared {
+                                writer.send_prepared_approved(&body)
+                            } else {
+                                writer.send_approved(&body)
+                            }
                         }
                     };
                     #[cfg(any(test, feature = "test-payload-probe"))]
@@ -292,6 +301,38 @@ impl QueuedWriter {
             Err(TrySendError::Disconnected(_)) => Err(Error::new("client writer disconnected")),
         }
     }
+    /// Enqueue a user-approved packet on this exact writer, only while the
+    /// protocol incarnation in which it was captured remains active. The phase
+    /// lock orders this publication against transition ACKs. `prepared` retains
+    /// the original payload path's adapter-bypass semantics.
+    pub(crate) fn release_approved(
+        &self,
+        generation: u64,
+        protocol: Phase,
+        body: Vec<u8>,
+        prepared: bool,
+    ) -> Result<()> {
+        let phase = self.phase.lock().unwrap();
+        if *phase != (generation, protocol) {
+            return Err(Error::new("verification packet belongs to a stale protocol phase"));
+        }
+        if body.is_empty() {
+            return Err(Error::new("verification packet body is empty"));
+        }
+        // Reject malformed oversized edits before they can terminate the writer.
+        self.framing.contents(&body)?;
+        let sender = self.sender.lock().unwrap();
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(Error::new("client writer disconnected"));
+        }
+        let queue = sender.as_ref().ok_or_else(|| Error::new("writer retired"))?;
+        let capacity = body.capacity();
+        queue.try_send(WriteJob::Approved { body, prepared }, capacity).map_err(|error| match error {
+            TrySendError::Full(_) => Error::new("client writer backpressure"),
+            TrySendError::Disconnected(_) => Error::new("client writer disconnected"),
+        })
+    }
+
     pub(crate) fn disconnect(&self, body: Vec<u8>) {
         let mut sender = self.sender.lock().unwrap();
         self.terminal.store(true, Ordering::Release);
@@ -356,6 +397,7 @@ impl QueuedWriter {
             WriteJob::InspectedContents { body, contents } => {
                 body.capacity().saturating_add(contents.capacity())
             }
+            WriteJob::Approved { body, .. } => body.capacity(),
         };
         let sender = self.sender.lock().unwrap();
         let permit = sender

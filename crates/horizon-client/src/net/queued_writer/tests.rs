@@ -80,6 +80,61 @@ fn prepared_packets_are_intercepted_only_after_publication() {
 }
 
 #[test]
+fn approved_packets_bypass_hook_and_stale_phase_is_rejected() {
+    use horizon_protocol::connection::OutboundAction;
+    let (a, b) = Pipe::pair();
+    let (_, mut physical) = Connection::local(a).split();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = seen.clone();
+    physical.set_outbound_interceptor(Box::new(move |id, _| {
+        observed.lock().unwrap().push(id);
+        OutboundAction::Drop
+    }));
+    let queue = QueuedWriter::new(physical).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    queue.send(&[1, 1]).unwrap();
+    assert!(queue.release_approved(1, Phase::Configuration, vec![2], false).is_err());
+    queue.release_approved(0, Phase::Configuration, vec![2, 22], false).unwrap();
+    queue.release_approved(0, Phase::Configuration, vec![3, 33], true).unwrap();
+    assert_eq!(peer.recv().unwrap(), (2, vec![22]));
+    assert_eq!(peer.recv().unwrap(), (3, vec![33]));
+    assert_eq!(*seen.lock().unwrap(), vec![1]);
+    queue.shutdown();
+}
+
+#[test]
+fn verification_queue_holds_one_packet_without_blocking_keepalive() {
+    use super::super::verification_queue::{Disposition, Resolution, ResolveResult, VerificationQueue};
+    use horizon_protocol::{State, connection::OutboundAction, ids::play::serverbound as play};
+    let (a, b) = Pipe::pair();
+    let (_, mut physical) = Connection::local(a).split();
+    let pending = Arc::new(Mutex::new(VerificationQueue::default()));
+    let intercept = pending.clone();
+    physical.set_outbound_interceptor(Box::new(move |id, body| {
+        match intercept.lock().unwrap().inspect(1, State::Play, id, body, false, true, false, true) {
+            Disposition::Pass => OutboundAction::Send,
+            Disposition::Held(_) | Disposition::Refused => OutboundAction::Drop,
+        }
+    }));
+    let queue = QueuedWriter::new(physical).unwrap();
+    let mut peer = Connection::local(b);
+    peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    queue.transition_protocol(Phase::Play, &[play::KEEP_ALIVE as u8, 0]).unwrap();
+    assert_eq!(peer.recv().unwrap(), (play::KEEP_ALIVE, vec![0]));
+    queue.send(&[play::CHAT as u8, 42]).unwrap();
+    queue.send(&[play::KEEP_ALIVE as u8, 7]).unwrap();
+    assert_eq!(peer.recv().unwrap(), (play::KEEP_ALIVE, vec![7]));
+    let ticket = pending.lock().unwrap().front().unwrap().ticket;
+    let released = pending.lock().unwrap().resolve(ticket, Resolution::Send);
+    let ResolveResult::Release { generation, body, prepared, .. } = released else { panic!("packet not released") };
+    queue.release_approved(generation, Phase::Play, body, prepared).unwrap();
+    assert_eq!(peer.recv().unwrap(), (play::CHAT, vec![42]));
+    assert_eq!(pending.lock().unwrap().pending_len(), 0);
+    queue.shutdown();
+}
+
+#[test]
 fn abort_refunds_journal_and_buffer_space_and_shutdown_prevents_publication() {
     let (a, _b) = Pipe::pair();
     let (_, writer) = Connection::local(a).split();

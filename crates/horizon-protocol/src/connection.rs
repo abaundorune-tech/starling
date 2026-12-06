@@ -715,6 +715,20 @@ impl ConnWriter {
         self.send_inner(body)
     }
 
+    /// Send an already approved packet without invoking the interceptor again.
+    /// Only use for an explicit decision on this connection's current protocol
+    /// incarnation. The normal adapter and framing path is still applied.
+    pub fn send_approved(&mut self, body: &[u8]) -> Result<()> {
+        self.send_inner(body)
+    }
+
+    /// Send an already approved packet from the pre-framed payload path.
+    /// Like `send_prepared`, this deliberately does not invoke legacy adapters.
+    pub fn send_prepared_approved(&mut self, body: &[u8]) -> Result<()> {
+        let contents = self.contents(body)?;
+        self.send_contents(&contents)
+    }
+
     /// The actual send path, run after any interceptor has had its say.
     fn send_inner(&mut self, body: &[u8]) -> Result<()> {
         if self.older_client.is_some() {
