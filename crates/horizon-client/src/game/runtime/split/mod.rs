@@ -689,6 +689,21 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Drop the camera before the visible game tries to recreate a lost device. Keeping
+        // the extra renderer alive could retain the old Android device through recovery.
+        if matches!(event, WindowEvent::RedrawRequested) && self.helpers.camera.is_some() {
+            let lost = if let Some(key) = self.visible.clone() {
+                self.helpers.with_game(&key, |game| {
+                    game.renderer.as_ref().is_some_and(|renderer| renderer.device_lost())
+                }).unwrap_or(false)
+            } else {
+                self.host.renderer.as_ref().is_some_and(|renderer| renderer.device_lost())
+            };
+            if lost {
+                self.helpers.stop_camera();
+                self.host.multiaccount.camera = None;
+            }
+        }
         if self.suspended {
             if matches!(event, WindowEvent::CloseRequested) {
                 self.helpers.disconnect_all();
