@@ -185,7 +185,7 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
         return DriveStatus::Stopped;
     }
     if game.screen != super::super::Screen::Playing || game.title.is_some()
-        || game.screen_over_playing() || game.error.is_some()
+        || game.screen_over_playing() || game.error.is_some() || !game.clone_movement_ready()
     {
         game.multiaccount_motion = Some(Keys::default());
         game.left = false;

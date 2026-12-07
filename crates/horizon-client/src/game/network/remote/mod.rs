@@ -2574,6 +2574,14 @@ impl Game<'_> {
             .unwrap_or_default()
     }
     /// The names in the server's player list, sorted.
+    /// Match the gates the remote movement tick actually uses, so the menu does not
+    /// claim that a clone is moving while its chunk or loading screen is still pending.
+    pub(super) fn clone_movement_ready(&self) -> bool {
+        let (Some(remote), Some(player)) = (&self.remote, &self.player) else { return false; };
+        remote.loaded_sent && !remote.level_load.is_active()
+            && self.streaming.is_lit((player.position.x.floor() as i32) >> 4, (player.position.z.floor() as i32) >> 4)
+    }
+
     /// Find a tracked leader on this connection. UUID is preferred; proxies may rewrite it,
     /// so a unique name from the server's current player list is a conservative fallback.
     pub(super) fn clone_leader_position(&self, profile: u128, name: &str) -> Option<[f64; 3]> {
