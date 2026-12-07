@@ -18,7 +18,7 @@ on:
   # rather than rebuilding the large APK on every feature commit.
   push:
     branches: [arena/27bbe82a-starling]
-    paths: [.github/workflows/android.yml]
+    paths: [.github/workflows/android.yml, '.github/actions/preview-upload/**']
   workflow_dispatch:
     inputs:
       keep_symbols:
