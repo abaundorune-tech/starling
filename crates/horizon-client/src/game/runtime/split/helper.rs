@@ -72,6 +72,7 @@ pub(super) struct Helper {
     owner: super::leader::Lease,
     mode: super::super::multiaccount::BotMode,
     plan: FollowPlan,
+    drive_status: super::bot::DriveStatus,
 }
 
 /// The connection instance, not just its address: a reconnect to the same server is a new leader.
@@ -89,9 +90,11 @@ fn options_directory(key: &str) -> Option<String> {
 }
 
 /// A single event-loop snapshot. Mirror mode uses the clone's own crosshair and inventory.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct LeaderInput {
     profile: u128,
+    name: String,
+    playing: bool,
     keys: horizon_client::sprint::Keys,
     yaw: f32,
     pitch: f32,
@@ -115,7 +118,7 @@ pub(super) fn leader_input(game: &Game<'_>) -> Option<LeaderInput> {
         jump: held(Action::Jump), shift: held(Action::Sneak),
         sprint: held(Action::Sprint), ..Default::default()
     }.with_stick(game.pad_move().filter(|_| playing));
-    Some(LeaderInput { profile: remote.profile, keys, yaw: game.yaw, pitch: game.pitch,
+    Some(LeaderInput { profile: remote.profile, name: remote.profile_name.clone(), playing, keys, yaw: game.yaw, pitch: game.pitch,
         selected: game.selected, attack: playing && game.left, use_item: playing && game.right })
 }
 
@@ -153,15 +156,16 @@ fn supported_step(game: &Game<'_>, dir: [f64; 2]) -> bool {
     true
 }
 
-fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, leader: Option<LeaderInput>, plan: &mut FollowPlan) {
+fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, leader: Option<LeaderInput>, same_route: bool, plan: &mut FollowPlan) -> super::bot::DriveStatus {
     use super::super::multiaccount::BotMode;
     use horizon_client::sprint::Keys;
+    use super::bot::DriveStatus;
     game.multiaccount_motion = None;
     if mode == BotMode::Stop {
         game.left = false;
         game.right = false;
         plan.next = None;
-        return;
+        return DriveStatus::Stopped;
     }
     if game.screen != super::super::Screen::Playing || game.title.is_some()
         || game.screen_over_playing() || game.error.is_some()
@@ -169,17 +173,25 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
         game.multiaccount_motion = Some(Keys::default());
         game.left = false;
         game.right = false;
-        return;
+        return DriveStatus::WaitingClone;
     }
     // The leader must actually be tracked by this connection, not merely be on the same proxy.
-    let target = leader.and_then(|leader| {
-        let remote = game.remote.as_ref()?;
-        let id = remote.level_players.iter().find(|(_, uuid)| **uuid == leader.profile)?.0;
-        let tracked = remote.entities.get(id)?;
-        Some((leader, tracked.position))
-    });
+    let Some(leader) = leader else {
+        game.multiaccount_motion = Some(Keys::default());
+        game.left = false;
+        game.right = false;
+        return DriveStatus::WaitingLeader;
+    };
+    // Name fallback is only permitted on the same explicit connection route.
+    let Some(target) = game.clone_leader_position(leader.profile, if same_route { &leader.name } else { "" }) else {
+        game.multiaccount_motion = Some(Keys::default());
+        game.left = false;
+        game.right = false;
+        return DriveStatus::LeaderNotVisible;
+    };
+    let mut reason = DriveStatus::WaitingClone;
     let mut output = Keys::default();
-    if let (Some((leader, target)), Some(player)) = (target, game.player.as_ref()) {
+    if let Some(player) = game.player.as_ref() {
         let from = [player.position.x, player.position.y, player.position.z];
         let desired = match mode {
             BotMode::Follow => {
@@ -187,9 +199,12 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
                 let start = [from[0].floor() as i32, from[2].floor() as i32];
                 let end = [target[0].floor() as i32, target[2].floor() as i32];
                 let dist = (target[0] - from[0]).hypot(target[2] - from[2]);
-                if dist <= 2.5 || dist > 32.0 || (target[1] - from[1]).abs() > 1.0 {
-                    plan.next = None;
-                    None
+                if !dist.is_finite() || dist > 32.0 {
+                    plan.next = None; reason = DriveStatus::TooFar; None
+                } else if (target[1] - from[1]).abs() > 1.0 {
+                    plan.next = None; reason = DriveStatus::DifferentHeight; None
+                } else if dist <= 2.5 {
+                    plan.next = None; reason = DriveStatus::CloseEnough; None
                 } else {
                     let now = Instant::now();
                     let reached = plan.next.is_some_and(|next| {
@@ -199,6 +214,7 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
                         plan.next = super::bot::next_step(start, end, |p| safe_column(game, p[0], y, p[1]));
                         plan.refresh = Some(now + std::time::Duration::from_millis(350));
                     }
+                    if plan.next.is_none() { reason = DriveStatus::NoPath; }
                     plan.next.and_then(|next| {
                         let dx = next[0] as f64 + 0.5 - from[0];
                         let dz = next[1] as f64 + 0.5 - from[2];
@@ -212,15 +228,20 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
         };
         if let Some((yaw, pitch, keys)) = desired {
             let [left, forward] = keys.direction();
-            if super::bot::direction(yaw, left, forward).is_none_or(|dir| supported_step(game, dir)) {
+            // Exact movement mirroring must allow jumping and airborne movement. Safety
+            // checks remain for autonomous following; mirror is under explicit user control.
+            if mode == BotMode::Mirror || super::bot::direction(yaw, left, forward).is_none_or(|dir| supported_step(game, dir)) {
                 let dyaw = (yaw - game.yaw + 180.0).rem_euclid(360.0) - 180.0;
                 let dpitch = pitch - game.pitch;
                 game.turn_player(f64::from(dyaw) / 0.15, f64::from(dpitch) / 0.15);
                 output = keys;
-            }
+                reason = if mode == BotMode::Mirror {
+                    if leader.playing { DriveStatus::Mirroring } else { DriveStatus::LeaderMenu }
+                } else { DriveStatus::Following };
+            } else { reason = DriveStatus::Blocked; }
         }
     }
-    let mirror = if mode == BotMode::Mirror { target.map(|(leader, _)| leader) } else { None };
+    let mirror = if mode == BotMode::Mirror { Some(leader) } else { None };
     if let Some(leader) = mirror {
         game.selected = leader.selected.min(8);
         if let Some(remote) = game.remote.as_mut() {
@@ -235,6 +256,7 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
         game.right = false;
     }
     game.multiaccount_motion = Some(output);
+    reason
 }
 
 impl Helper {
@@ -263,6 +285,8 @@ impl Helper {
         }
         self.mode = next;
     }
+
+    pub(super) fn drive_status(&self) -> super::bot::DriveStatus { self.drive_status }
 
     pub(super) fn mode(&self) -> super::super::multiaccount::BotMode {
         self.mode
@@ -671,8 +695,10 @@ impl Helper {
         if self.running.is_some() {
             let mode = self.mode;
             let mut plan = std::mem::take(&mut self.plan);
+            let mut drive_status = super::bot::DriveStatus::Stopped;
             let result = self.with_running(|game, clock, had_connection| {
-                drive_clone(game, if is_group_leader { super::super::multiaccount::BotMode::Stop } else { mode }, control, &mut plan);
+                let same_route = leader_for_group.is_some_and(|leader| super::leader::same_route(leader.route(), game.server_address()));
+                drive_status = drive_clone(game, if is_group_leader { super::super::multiaccount::BotMode::Stop } else { mode }, control, same_route, &mut plan);
                 if !is_group_leader
                     && leader_for_group
                         .filter(|leader| {
@@ -705,6 +731,7 @@ impl Helper {
                 (next, finished)
             });
             self.plan = plan;
+            self.drive_status = drive_status;
             if let Some((next, finished)) = result {
                 if finished {
                     self.stop();
@@ -972,6 +999,7 @@ mod tests {
             owner: super::super::leader::Lease::default(),
             mode: Default::default(),
             plan: Default::default(),
+            drive_status: Default::default(),
         };
         helper.stop();
         assert!(cancelled.load(Ordering::Acquire));

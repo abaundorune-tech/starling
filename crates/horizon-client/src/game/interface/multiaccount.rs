@@ -141,6 +141,8 @@ impl Command {
 pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
     pub(super) modes: BTreeMap<String, BotMode>,
+    pub(super) drive_status: BTreeMap<String, super::split::bot::DriveStatus>,
+    pub(super) inventories: BTreeMap<String, Vec<Option<(std::sync::Arc<str>, u32)>>>,
     pub(super) commands: VecDeque<Command>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(super) leader: Option<u64>,
@@ -450,15 +452,52 @@ impl Game<'_> {
                 }),
                 width: 240,
             });
-            body.push(Body::Message { contents: text("starling.multiaccount.mirror_warning"), width: 240 });
-            for (label, action) in [
-                ("starling.multiaccount.follow", "starling:multiaccount_follow"),
-                ("starling.multiaccount.mirror", "starling:multiaccount_mirror"),
-                ("starling.multiaccount.stand", "starling:multiaccount_stand"),
-                ("starling.multiaccount.send", "starling:multiaccount_message"),
-            ] {
-                actions.push(button(text(label), action, serial, Some(key), page));
+            if mode != BotMode::Stop {
+                use super::split::bot::DriveStatus::*;
+                let reason = self.multiaccount.drive_status.get(key).copied().unwrap_or_default();
+                let status = match reason {
+                    Stopped => "starling.multiaccount.drive_pending",
+                    WaitingClone => "starling.multiaccount.drive_wait_clone",
+                    WaitingLeader => "starling.multiaccount.drive_wait_leader",
+                    LeaderNotVisible => "starling.multiaccount.drive_not_visible",
+                    LeaderMenu => "starling.multiaccount.drive_leader_menu",
+                    TooFar => "starling.multiaccount.drive_too_far",
+                    DifferentHeight => "starling.multiaccount.drive_height",
+                    CloseEnough => "starling.multiaccount.drive_close",
+                    NoPath => "starling.multiaccount.drive_no_path",
+                    Blocked => "starling.multiaccount.drive_blocked",
+                    Following => "starling.multiaccount.drive_following",
+                    Mirroring => "starling.multiaccount.drive_mirroring",
+                };
+                body.push(Body::Message { contents: text(status), width: 240 });
             }
+            body.push(Body::Message { contents: text("starling.multiaccount.mirror_warning"), width: 240 });
+            for (label, selected_label, action, selected) in [
+                ("starling.multiaccount.follow", "starling.multiaccount.follow_selected", "starling:multiaccount_follow", mode == BotMode::Follow),
+                ("starling.multiaccount.mirror", "starling.multiaccount.mirror_selected", "starling:multiaccount_mirror", mode == BotMode::Mirror),
+                ("starling.multiaccount.stand", "starling.multiaccount.stand_selected", "starling:multiaccount_stand", mode == BotMode::Stop),
+                ("starling.multiaccount.send", "starling.multiaccount.send", "starling:multiaccount_message", false),
+            ] {
+                actions.push(button(text(if selected { selected_label } else { label }), action, serial, Some(key), page));
+            }
+            actions.push(button(text("starling.multiaccount.refresh"), "starling:multiaccount_account", serial, Some(key), page));
+        }
+        if let Some(inventory) = self.multiaccount.inventories.get(key) {
+            let mut hotbar = String::new();
+            for (slot, item) in inventory.iter().take(9).enumerate() {
+                if slot > 0 { hotbar.push_str("  "); }
+                if let Some((id, count)) = item {
+                    let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
+                    let item_key = format!("item.{ns}.{name}");
+                    let block_key = format!("block.{ns}.{name}");
+                    let display = horizon_client::lang::get_or(&item_key, &horizon_client::lang::get_or(&block_key, name));
+                    hotbar.push_str(&format!("{}:{}×{}", slot + 1, display, count));
+                } else {
+                    hotbar.push_str(&format!("{}:–", slot + 1));
+                }
+            }
+            body.push(Body::Message { contents: text("starling.multiaccount.hotbar"), width: 240 });
+            body.push(Body::Message { contents: Text::literal(hotbar), width: 240 });
         }
         if choices.view {
             actions.push(button(
@@ -553,8 +592,9 @@ impl Game<'_> {
         &mut self,
         title: Text,
         body: Vec<Body>,
-        actions: Vec<Button>,
+        mut actions: Vec<Button>,
     ) {
+        for action in &mut actions { action.width = 116; }
         let exit = Button {
             label: text("gui.done"),
             tooltip: None,
@@ -565,7 +605,7 @@ impl Game<'_> {
             kind: Kind::MultiAction {
                 actions,
                 exit: Some(exit),
-                columns: 1,
+                columns: 2,
             },
             title,
             external_title: None,
@@ -730,7 +770,9 @@ impl Game<'_> {
                 if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) || self.multiaccount.leader_key.as_deref() == Some(key.as_str()) { return; }
                 let mode = match id { "starling:multiaccount_follow" => BotMode::Follow, "starling:multiaccount_mirror" => BotMode::Mirror, _ => BotMode::Stop };
                 self.multiaccount.modes.insert(key.clone(), mode);
-                self.multiaccount.commands.push_back(Command::Control { key, leader: serial, mode });
+                self.multiaccount.commands.push_back(Command::Control { key: key.clone(), leader: serial, mode });
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                self.show_multiaccount_account_dialog(&key, page, serial);
             }
             "starling:multiaccount_page" => {
                 let page = field(payload, "page")

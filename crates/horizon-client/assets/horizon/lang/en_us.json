@@ -1651,5 +1651,22 @@
   "starling.multiaccount.is_leader": "This account is the group leader.",
   "starling.multiaccount.view_host": "View original account",
   "starling.multiaccount.inventory": "Open clone inventory",
-  "starling.multiaccount.mirror_warning": "Mirroring attacks and uses items from the clone’s position; blocks and items may change."
+  "starling.multiaccount.mirror_warning": "Mirroring attacks and uses items from the clone’s position; blocks and items may change.",
+  "starling.multiaccount.follow_selected": "▶ Follow",
+  "starling.multiaccount.mirror_selected": "▶ Mirror",
+  "starling.multiaccount.stand_selected": "▶ Stand",
+  "starling.multiaccount.refresh": "Refresh status",
+  "starling.multiaccount.hotbar": "Clone hotbar (snapshot):",
+  "starling.multiaccount.drive_pending": "Applying command…",
+  "starling.multiaccount.drive_wait_clone": "Clone is loading or has a screen open.",
+  "starling.multiaccount.drive_wait_leader": "Waiting for the leader connection.",
+  "starling.multiaccount.drive_not_visible": "Clone cannot see the leader. Check server, world and distance.",
+  "starling.multiaccount.drive_leader_menu": "Close the leader menu to mirror movement.",
+  "starling.multiaccount.drive_too_far": "Leader is too far away (over 32 blocks).",
+  "starling.multiaccount.drive_height": "Leader is at a different height; no route yet.",
+  "starling.multiaccount.drive_close": "Clone is already close to the leader.",
+  "starling.multiaccount.drive_no_path": "No safe level path found.",
+  "starling.multiaccount.drive_blocked": "Stopped by an obstacle or unsafe surface.",
+  "starling.multiaccount.drive_following": "Clone is following the leader.",
+  "starling.multiaccount.drive_mirroring": "Clone is mirroring the leader."
 }

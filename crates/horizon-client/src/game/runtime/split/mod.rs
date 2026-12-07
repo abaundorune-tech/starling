@@ -716,6 +716,8 @@ impl ApplicationHandler for Split<'_> {
             let leader = self.group_leader_serial();
             if self.helpers.guard_serial(leader) && self.host.multiaccount.commands.is_empty() {
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
             }
             return;
@@ -871,6 +873,8 @@ impl ApplicationHandler for Split<'_> {
             }
             self.helpers.stop_all();
             self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
             self.host.multiaccount.switch_failed = false;
             self.host.multiaccount.promote_failed = false;
@@ -1024,6 +1028,8 @@ impl ApplicationHandler for Split<'_> {
                     self.helpers.stop(&key);
                     self.host.multiaccount.status.remove(&key);
                     self.host.multiaccount.modes.remove(&key);
+                    self.host.multiaccount.drive_status.remove(&key);
+                    self.host.multiaccount.inventories.remove(&key);
                 }
                 super::multiaccount::Command::StopAll { .. } => {
                     if self.visible.is_some()
@@ -1036,6 +1042,8 @@ impl ApplicationHandler for Split<'_> {
                     }
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     leader = helper::Helper::leader_serial(&self.host);
@@ -1074,6 +1082,8 @@ impl ApplicationHandler for Split<'_> {
                 }
                 self.helpers.stop_all();
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                 self.host.multiaccount.leader_key = None;
                 self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
@@ -1107,6 +1117,8 @@ impl ApplicationHandler for Split<'_> {
                 if leader_lost {
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
@@ -1141,6 +1153,8 @@ impl ApplicationHandler for Split<'_> {
                 }
                 self.helpers.stop_all();
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                 self.host.multiaccount.leader_key = None;
                 self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
@@ -1187,6 +1201,8 @@ impl ApplicationHandler for Split<'_> {
                     self.helpers.disconnect_all();
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
@@ -1207,6 +1223,8 @@ impl ApplicationHandler for Split<'_> {
                     self.helpers.disconnect_all();
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.drive_status.clear();
+                    self.host.multiaccount.inventories.clear();
                     self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);

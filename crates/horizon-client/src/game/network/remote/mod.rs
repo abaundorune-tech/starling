@@ -2567,6 +2567,17 @@ impl Game<'_> {
             .unwrap_or_default()
     }
     /// The names in the server's player list, sorted.
+    /// Find a tracked leader on this connection. UUID is preferred; proxies may rewrite it,
+    /// so a unique name from the server's current player list is a conservative fallback.
+    pub(super) fn clone_leader_position(&self, profile: u128, name: &str) -> Option<[f64; 3]> {
+        let remote = self.remote.as_ref()?;
+        let id = super::split::bot::leader_entity(profile, name,
+            remote.level_players.iter().map(|(&id, &uuid)|
+                (id, uuid, remote.players.get(&uuid).map(String::as_str))
+            ))?;
+        remote.entities.get(&id).map(|tracked| tracked.position)
+    }
+
     pub(super) fn remote_online_names(&self) -> Option<Vec<String>> {
         let r = self.remote.as_ref()?;
         let mut names: Vec<String> = r.players.values().cloned().collect();

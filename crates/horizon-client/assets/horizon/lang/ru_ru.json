@@ -1361,5 +1361,22 @@
   "starling.calibrate.leave_world": "Для калибровки выйдите из мира в главное меню.",
   "starling.calibrate.loading": "Калибровка: открывается тестовый мир…",
   "starling.calibrate.running": "Калибровка %s/%s · осталось около %s · не касайтесь экрана · кнопка «Назад» остановит",
-  "starling.launcher.button": "Лаунчер"
+  "starling.launcher.button": "Лаунчер",
+  "starling.multiaccount.follow_selected": "▶ Следовать",
+  "starling.multiaccount.mirror_selected": "▶ Повторять",
+  "starling.multiaccount.stand_selected": "▶ Стоять",
+  "starling.multiaccount.refresh": "Обновить состояние",
+  "starling.multiaccount.hotbar": "Панель клона (снимок):",
+  "starling.multiaccount.drive_pending": "Ожидание применения команды…",
+  "starling.multiaccount.drive_wait_clone": "Клон ещё загружается или у него открыт экран.",
+  "starling.multiaccount.drive_wait_leader": "Ожидание подключения ведущего.",
+  "starling.multiaccount.drive_not_visible": "Клон не видит ведущего. Проверьте сервер, мир и расстояние.",
+  "starling.multiaccount.drive_leader_menu": "Закройте меню ведущего, чтобы повторять движения.",
+  "starling.multiaccount.drive_too_far": "Ведущий слишком далеко (более 32 блоков).",
+  "starling.multiaccount.drive_height": "Ведущий на другой высоте; маршрут пока не найден.",
+  "starling.multiaccount.drive_close": "Клон уже рядом с ведущим.",
+  "starling.multiaccount.drive_no_path": "Нет безопасного пути по ровной поверхности.",
+  "starling.multiaccount.drive_blocked": "Движение остановлено: препятствие или опасная поверхность.",
+  "starling.multiaccount.drive_following": "Клон следует за ведущим.",
+  "starling.multiaccount.drive_mirroring": "Клон повторяет ведущего."
 }

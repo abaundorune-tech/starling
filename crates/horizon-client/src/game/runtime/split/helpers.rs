@@ -16,6 +16,7 @@ pub(super) struct Helpers {
     /// Renewal may hold the account store lock and cannot be cancelled mid-request.
     /// Serialize workers, not connections: other requested accounts wait their turn.
     worker_running: Arc<AtomicBool>,
+    inventory_at: Option<Instant>,
 }
 
 /// Distinct saved providers may still name the same Minecraft player.
@@ -141,9 +142,19 @@ impl Helpers {
         self.entries.iter().any(|entry| entry.helper.active())
     }
 
-    pub(super) fn sync_status(&self, state: &mut super::super::multiaccount::State) {
-        for entry in &self.entries {
+    pub(super) fn sync_status(&mut self, state: &mut super::super::multiaccount::State) {
+        let update_inventory = self.inventory_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
+        if update_inventory { self.inventory_at = Some(Instant::now()); }
+        for entry in &mut self.entries {
+            if update_inventory {
+                let inventory = entry.helper.with_running(|game, _, _| game.inventory.iter().take(9).map(|item|
+                    item.as_ref().map(|stack| (stack.item.clone(), stack.count))
+                ).collect());
+                if let Some(inventory) = inventory { state.inventories.insert(entry.key.clone(), inventory); }
+                else { state.inventories.remove(&entry.key); }
+            }
             state.modes.insert(entry.key.clone(), entry.helper.mode());
+            state.drive_status.insert(entry.key.clone(), entry.helper.drive_status());
             if let Some(status) = state.status.get_mut(&entry.key) {
                 entry.helper.sync_status(status);
             } else {
@@ -188,7 +199,7 @@ impl Helpers {
                 res,
                 leader,
                 owner_key == Some(current.key.as_str()),
-                control,
+                control.clone(),
                 taken,
             ) {
                 earliest = Some(earliest.map_or(next, |old| old.min(next)));

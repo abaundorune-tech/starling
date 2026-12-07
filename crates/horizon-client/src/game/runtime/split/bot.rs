@@ -156,3 +156,54 @@ mod path_tests {
         assert!(count < 1100);
     }
 }
+
+/// Short, non-sensitive reason a requested mode is not driving this clone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DriveStatus {
+    #[default]
+    Stopped,
+    WaitingClone,
+    WaitingLeader,
+    LeaderNotVisible,
+    LeaderMenu,
+    TooFar,
+    DifferentHeight,
+    CloseEnough,
+    NoPath,
+    Blocked,
+    Following,
+    Mirroring,
+}
+
+/// Resolve an entity by its exact UUID first, or a single, server-listed matching name.
+/// Never guess between two name matches; callers must additionally require the same route.
+pub(crate) fn leader_entity<'a>(
+    profile: u128,
+    name: &str,
+    entities: impl Iterator<Item = (i32, u128, Option<&'a str>)>,
+) -> Option<i32> {
+    let mut exact = None;
+    let mut named = None;
+    let mut ambiguous = false;
+    for (id, uuid, listed_name) in entities {
+        if uuid == profile { exact = Some(id); }
+        if !name.is_empty() && listed_name.is_some_and(|n| n.eq_ignore_ascii_case(name)) {
+            if named.is_some() { ambiguous = true; }
+            named = Some(id);
+        }
+    }
+    exact.or_else(|| if ambiguous { None } else { named })
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::leader_entity;
+    #[test]
+    fn only_unambiguous_listed_names_can_cover_a_proxy_uuid_change() {
+        let entries = [(1, 20, Some("Leader")), (2, 30, Some("Other"))];
+        assert_eq!(leader_entity(30, "Leader", entries.into_iter()), Some(2));
+        assert_eq!(leader_entity(99, "leader", entries.into_iter()), Some(1));
+        assert_eq!(leader_entity(99, "Leader", [(1, 20, Some("Leader")), (2, 21, Some("LEADER"))].into_iter()), None);
+        assert_eq!(leader_entity(99, "Leader", [(1, 20, None)].into_iter()), None);
+    }
+}
