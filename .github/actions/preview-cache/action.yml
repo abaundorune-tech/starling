@@ -1,0 +1,7 @@
+name: Cache Android build dependencies
+description: Reuse public Cargo downloads and Android compilation artifacts
+runs:
+  using: node20
+  main: restore.js
+  post: save.js
+  post-if: always()

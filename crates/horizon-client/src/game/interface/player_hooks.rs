@@ -10,6 +10,7 @@ use horizon_client::join_seq::JoinList;
 use horizon_client::mesher::Vertex;
 use horizon_client::mobs::anim::{self, BodyPose, PooledPoses, Poses};
 use horizon_client::mobs::{Mob, Part, Polygon, render};
+#[path = "player_hooks/dispatch.rs"]
 pub(in crate::game) mod dispatch;
 use horizon_hooks::players::{
     Bone, CameraView, Frame, Gear, Kind, Light, Look, Mesh, Motion, PartPoses, Particle, Pass,

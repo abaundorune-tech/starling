@@ -5,6 +5,7 @@
   "description": "Upload preview build files using GitHub's official artifact library",
   "dependencies": {
     "@actions/artifact": "2.3.2",
+    "@actions/cache": "4.0.5",
     "@actions/core": "1.11.1"
   }
 }

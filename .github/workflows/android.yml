@@ -18,7 +18,7 @@ on:
   # rather than rebuilding the large APK on every feature commit.
   push:
     branches: [arena/27bbe82a-starling]
-    paths: [.github/workflows/android.yml, '.github/actions/preview-upload/**']
+    paths: [.github/workflows/android.yml, '.github/actions/preview-upload/**', '.github/actions/preview-cache/**']
   workflow_dispatch:
     inputs:
       keep_symbols:
@@ -90,6 +90,9 @@ jobs:
           # Rust Horizon pins (tools/ci/rust-version); rust-src: build_apk.py builds the std with the game.
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target ${{ matrix.target }}
           cargo install cargo-ndk --version 3.5.4 --locked
+
+      - name: Restore Android build cache
+        uses: ./.github/actions/preview-cache
 
       - name: Build the native library
         env:
