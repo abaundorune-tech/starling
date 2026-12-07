@@ -166,6 +166,8 @@ impl Split<'_> {
     /// The process host owns the window when no helper is displayed; it is not necessarily
     /// the account designated as leader.
     pub(super) fn show_host(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.helpers.stop_camera();
+        self.host.multiaccount.camera = None;
         let Some(key) = self.visible.clone() else {
             return Ok(());
         };

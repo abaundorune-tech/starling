@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           if test -f "$RUNNER_TEMP/camera-client-check.log"; then
-            python3 .github/actions/preview-upload/diagnose.py "$RUNNER_TEMP/camera-client-check.log"
+            python3 tools/ci/report_camera_check.py "$RUNNER_TEMP/camera-client-check.log"
           fi
       - name: Test camera frame rate policy
         run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture

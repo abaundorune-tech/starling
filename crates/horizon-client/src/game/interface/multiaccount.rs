@@ -146,6 +146,7 @@ pub(super) struct State {
     pub(super) dashboard_key: Option<String>,
     /// Only the selected account's most recent camera frame, on the visible device.
     pub(super) camera: Option<(String, std::sync::Arc<horizon_client::hud::pictures::Picture>)>,
+    pub(super) camera_failed: Option<String>,
     pub(super) commands: VecDeque<Command>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(super) leader: Option<u64>,
@@ -424,6 +425,7 @@ impl Game<'_> {
         };
         if self.multiaccount.dashboard_key.as_deref() != Some(key) {
             self.multiaccount.camera = None;
+            self.multiaccount.camera_failed = None;
         }
         self.multiaccount.dashboard_key = Some(key.to_owned());
         let status = self.multiaccount.status.get(key).unwrap_or(&Status::Idle);

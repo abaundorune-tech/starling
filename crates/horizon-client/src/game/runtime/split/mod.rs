@@ -1110,6 +1110,7 @@ impl ApplicationHandler for Split<'_> {
                 }
                 return;
             }
+            self.sync_dashboard_camera();
             let snapshot = self.group_leader_snapshot(true);
             let owner_key = self.host.multiaccount.leader_key.clone();
             let next_helpers = self.helpers.update(
@@ -1134,6 +1135,7 @@ impl ApplicationHandler for Split<'_> {
                 return;
             }
             self.helpers.sync_status(&mut self.host.multiaccount);
+            self.sync_dashboard_camera();
             let next = next_helpers.into_iter().chain(next_host).min();
             if let Some(next) = next {
                 use winit::event_loop::ControlFlow;
@@ -1179,7 +1181,7 @@ impl ApplicationHandler for Split<'_> {
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;
                 }
-                self.helpers.sync_camera(&mut self.host);
+                self.sync_dashboard_camera();
                 let snapshot = self.group_leader_snapshot(true);
                 let owner_key = self.host.multiaccount.leader_key.clone();
                 let next = self.helpers.update(
@@ -1199,7 +1201,7 @@ impl ApplicationHandler for Split<'_> {
                     return;
                 }
                 self.helpers.sync_status(&mut self.host.multiaccount);
-                self.helpers.sync_camera(&mut self.host);
+                self.sync_dashboard_camera();
                 if let Some(next) = next {
                     use winit::event_loop::ControlFlow;
                     match event_loop.control_flow() {

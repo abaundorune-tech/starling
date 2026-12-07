@@ -430,6 +430,7 @@ impl Game<'_> {
         if !account_details {
             self.multiaccount.dashboard_key = None;
             self.multiaccount.camera = None;
+            self.multiaccount.camera_failed = None;
         }
         let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
         let font = &self.gui.atlas.font;
@@ -525,11 +526,13 @@ impl Game<'_> {
         self.dialogs = DialogState::default();
         self.multiaccount.dashboard_key = None;
         self.multiaccount.camera = None;
+        self.multiaccount.camera_failed = None;
     }
 
     fn dialog_closed(&mut self) {
         self.multiaccount.dashboard_key = None;
         self.multiaccount.camera = None;
+        self.multiaccount.camera_failed = None;
         if self.player.is_some() && self.screen == super::Screen::Playing && self.title.is_none() {
             self.capture(true);
         }
@@ -820,7 +823,9 @@ impl Game<'_> {
             if let Some((_, picture)) = camera {
                 batch.picture_handle(picture.clone(), x, y, width, height, u32::MAX);
             } else {
-                let label = Text::translate("starling.multiaccount.camera_waiting", &[]).plain();
+                let failed = self.multiaccount.camera_failed.as_deref() == self.multiaccount.dashboard_key.as_deref();
+                let key = if failed { "starling.multiaccount.camera_failed" } else { "starling.multiaccount.camera_waiting" };
+                let label = Text::translate(key, &[]).plain();
                 let text_x = x + (width - atlas.font.width(&label)) / 2.0;
                 batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, rgba(190, 198, 210, 255), true);
             }

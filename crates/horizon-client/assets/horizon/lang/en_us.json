@@ -1651,6 +1651,7 @@
   "starling.multiaccount.vitals": "Health / food: %s",
   "starling.multiaccount.position": "Position: %s",
   "starling.multiaccount.server": "Server: %s",
+  "starling.multiaccount.camera_failed": "Camera unavailable",
   "starling.multiaccount.camera_waiting": "Starting camera…",
   "starling.multiaccount.inventory_readonly": "Inventory (read-only)",
   "starling.multiaccount.inventory_small": "Widen the screen to see the inventory."
