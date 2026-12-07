@@ -238,6 +238,13 @@ impl Game<'_> {
         let d = &self.dialogs;
         d.open.is_some() || d.waiting.is_some() || d.warning
     }
+    /// Only a locally created account card can keep a background camera alive.
+    pub(super) fn local_multiaccount_card_open(&self) -> bool {
+        self.dialogs.open.as_ref().is_some_and(|open| open.local && open.dialog.buttons().iter().any(|button| matches!(
+            &button.action,
+            Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
+        )))
+    }
     /// Close a local packet-decision screen when its connection or ticket was
     /// invalidated. Otherwise a non-escapable stale prompt would trap input.
     pub(super) fn close_stale_verification_dialog(&mut self, current: Option<(u64, u64)>) {

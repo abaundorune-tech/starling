@@ -120,8 +120,8 @@ impl Split<'_> {
     pub(super) fn sync_dashboard_camera(&mut self) {
         if let Some(visible) = self.visible.clone() {
             let borrowed = self.helpers.with_game(&visible, |game| {
-                let enabled = game.window.is_some() && game.pack_reload.is_none()
-                    && !game.pending_pack_reload && !game.options.headless;
+                let enabled = game.local_multiaccount_card_open() && game.window.is_some()
+                    && game.pack_reload.is_none() && !game.pending_pack_reload && !game.options.headless;
                 (game.window.clone(), game.renderer.take(), enabled)
             });
             let Some((window, renderer, enabled)) = borrowed else {
@@ -132,7 +132,7 @@ impl Split<'_> {
             self.helpers.sync_camera(&mut self.host.multiaccount, window, renderer.as_ref(), enabled);
             self.helpers.with_game(&visible, |game| game.renderer = renderer);
         } else {
-            let enabled = self.host.dialog_open() && !self.host.options.headless
+            let enabled = self.host.local_multiaccount_card_open() && !self.host.options.headless
                 && self.host.pack_reload.is_none() && !self.host.pending_pack_reload;
             self.helpers.sync_camera(
                 &mut self.host.multiaccount, self.host.window.clone(), self.host.renderer.as_ref(), enabled,
