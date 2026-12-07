@@ -26,6 +26,21 @@ def function(path, name):
     return text[start:end]
 
 
+# Check the policy is actually wired into frame preparation and focus handling. The separate
+# resource/display-dependent frame test exercises the resulting Frame itself.
+render = function('crates/horizon-client/src/game.rs', 'render_with')
+assert 'preview_frame_overlays(preview)' in render
+assert 'if draw_interface {' in render and 'HudBatch::new(size, self.settings.gui_scale_inputs())' in render
+assert 'if draw_interface && debug_crosshair_drawn(' in render
+assert 'if title || preview {' in render
+assert 'if blur_menus { self.menu_blur() } else { None }' in render
+assert 'if blur_menus {' in render and '(false, false)' in render
+assert 'hud.patches.append(&mut self.map_patches)' in render
+assert 'hud.patches.append(self.text_patches.get_mut())' in render
+focus = function('crates/horizon-client/src/game/interface/pointer_capture.rs', 'pause_if_inactive')
+assert 'focus_pause_allowed(self.options.no_pause, self.multiaccount_background)' in focus
+assert 'options.no_pause = true;' in (root / 'crates/horizon-client/src/game/runtime/split/helper.rs').read_text()
+
 functions = [
     ('crates/starling-account/src/profiles.rs', 'valid_offline_name'),
     ('crates/horizon-client/src/game/interface/multiaccount.rs', 'available_profiles'),
@@ -65,7 +80,23 @@ code += 'pub ' + function('crates/horizon-protocol/src/servers.rs', 'parse_addre
 code += function('crates/horizon-protocol/src/servers.rs', 'parse_port') + '\n} }\n'
 code += '\n'.join(function(*item) for item in functions[1:])
 code += '\nuse std::time::{Duration, Instant};\n' + function('crates/horizon-client/src/game.rs', 'preview_should_draw') + '\n'
+code += function('crates/horizon-client/src/game.rs', 'preview_frame_overlays') + '\n'
+code += function('crates/horizon-client/src/game/interface/pointer_capture.rs', 'focus_pause_allowed') + '\n'
 code += r"""
+#[test]
+fn camera_hides_the_interface_and_menu_blur_without_changing_regular_views() {
+    assert_eq!(preview_frame_overlays(true), (false, false));
+    assert_eq!(preview_frame_overlays(false), (true, true));
+}
+
+#[test]
+fn focus_pause_stays_enabled_for_visible_host_but_not_background_sessions() {
+    assert!(focus_pause_allowed(false, false));
+    assert!(!focus_pause_allowed(false, true));
+    assert!(!focus_pause_allowed(true, false));
+    assert!(!focus_pause_allowed(true, true));
+}
+
 #[test]
 fn preview_renders_are_limited_without_delaying_simulation() {
     let now = Instant::now();

@@ -989,6 +989,12 @@ fn preview_should_draw(next: &mut Option<Instant>, now: Instant) -> bool {
     true
 }
 
+/// The account preview is a world view, not a second interactive game screen.
+/// Keep both the screen/HUD and its menu blur out of that frame only.
+fn preview_frame_overlays(preview: bool) -> (bool, bool) {
+    (!preview, !preview)
+}
+
 struct Game<'a> {
     /// Shared with an integrated server; `collision` and `motion` borrow from it.
     res: Arc<Resources>,
@@ -8230,6 +8236,20 @@ impl Game<'_> {
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
+        let preview = self.preview_next.is_some();
+        // Never show a loading/transition screen in the camera; keep the last world frame
+        // until the account is ready again. Do not close or answer its server prompts.
+        if preview
+            && (self.pending_entry.is_some()
+                || self.integrated_starting.is_some()
+                || self.pack_reload.is_some()
+                || self.title.is_some()
+                || self.player.is_none()
+                || self.remote_loading())
+        {
+            return Ok(false);
+        }
+        let (draw_interface, blur_menus) = preview_frame_overlays(preview);
         self.begin_frame_draws();
         let prepare = spans::guard("prepare");
         let mut pr = spans::laps();
@@ -8434,7 +8454,12 @@ impl Game<'_> {
                 .facts()
                 .get(self.world.block(block[0], block[1], block[2]))
                 .solid_render;
-        let (menu_blur_cache, kept_menu) = self.menu_blur_cache();
+        let (menu_blur_cache, kept_menu) = if blur_menus {
+            self.menu_blur_cache()
+        } else {
+            self.menu_blur_kept = false;
+            (false, false)
+        };
         // The cave culling search runs on its worker while the frame is prepared.
         if cave_culling
             && self.title.is_none()
@@ -8590,7 +8615,7 @@ impl Game<'_> {
         let at = camera.to_array();
         // GameRenderer.render3dHud: the debug crosshair, first person with the HUD shown.
         let mut crosshair = horizon_client::gizmos::Gizmos::default();
-        if debug_crosshair_drawn(
+        if draw_interface && debug_crosshair_drawn(
             self.debug_crosshair(),
             self.camera_type.is_first_person(),
             self.ui.hide_gui,
@@ -8686,7 +8711,7 @@ impl Game<'_> {
             Vec::new()
         };
         pr.lap("pr_outline");
-        let title = self.shows_panorama();
+        let title = !preview && self.shows_panorama();
         let (yaw, pitch) = if title {
             // PanoramaRenderer: the title cube spins at 0.1 degrees per tick, pitched 10 degrees.
             (
@@ -8751,10 +8776,17 @@ impl Game<'_> {
         let _projection_frame = (!title).then(|| self.activate_projection_frame());
         pr.lap("pr_projection");
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
-        let mut hud = horizon_client::spans::time("hud", || self.hud(size));
-        self.flush_ime(&mut hud);
-        self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
-        self.resolve_inline_profiles(&hud.inline_profiles);
+        let mut hud = if draw_interface {
+            let mut hud = horizon_client::spans::time("hud", || self.hud(size));
+            self.flush_ime(&mut hud);
+            self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
+            self.resolve_inline_profiles(&hud.inline_profiles);
+            hud
+        } else {
+            // No HUD, touch controls, chat, menus, dialogs, or mod GUI in the preview.
+            // World-generated map and glyph patches are still appended below.
+            HudBatch::new(size, self.settings.gui_scale_inputs())
+        };
         pr.lap("pr_hud");
         self.locator_camera =
             (!title).then_some((camera.to_array(), view_yaw, view_pitch, fov_degrees));
@@ -8877,7 +8909,7 @@ impl Game<'_> {
         }
         pr.lap("pr_hand");
         let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
-        let screen = if title {
+        let screen = if title || preview {
             Vec::new()
         } else {
             let scale = self
@@ -9079,7 +9111,7 @@ impl Game<'_> {
             boss_darken: self
                 .boss_overlay
                 .darken_amount(self.clock.fraction() as f32),
-            menu_blur: self.menu_blur(),
+            menu_blur: if blur_menus { self.menu_blur() } else { None },
             menu_blur_cache,
             post_effects: horizon_client::post_chain::Request {
                 effects: &requested_post_effects,

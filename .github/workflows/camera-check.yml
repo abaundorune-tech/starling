@@ -59,6 +59,18 @@ jobs:
           if test -f "$RUNNER_TEMP/camera-client-check.log"; then
             python3 tools/ci/report_camera_check.py "$RUNNER_TEMP/camera-client-check.log"
           fi
+      - name: Check game regression tests compile
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p horizon-client --tests 2>&1 | tee "$RUNNER_TEMP/camera-client-tests-check.log"
+      - name: Report test compilation errors
+        if: failure()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/camera-client-tests-check.log"; then
+            python3 tools/ci/report_camera_check.py "$RUNNER_TEMP/camera-client-tests-check.log"
+          fi
       - name: Test camera frame rate policy
         run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture
       - name: Test live picture and offscreen GPU copies
