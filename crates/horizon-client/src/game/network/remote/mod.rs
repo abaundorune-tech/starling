@@ -93,13 +93,6 @@ mod tables;
 
 pub(super) use super::villager_client::builtin_registries;
 
-/// A clone override enters after the normal stick conversion, so it must obey the
-/// same server mode or prediction disagrees with the input packet.
-fn clone_server_keys(mut keys: Keys, quantized: bool) -> Keys {
-    if quantized { keys.analog = None; }
-    keys
-}
-
 mod chat_queue;
 
 /// `ChatType`'s two decorations: how a message shows in the chat, and what the narrator says of it.
@@ -2574,25 +2567,6 @@ impl Game<'_> {
             .unwrap_or_default()
     }
     /// The names in the server's player list, sorted.
-    /// Match the gates the remote movement tick actually uses, so the menu does not
-    /// claim that a clone is moving while its chunk or loading screen is still pending.
-    pub(super) fn clone_movement_ready(&self) -> bool {
-        let (Some(remote), Some(player)) = (&self.remote, &self.player) else { return false; };
-        remote.loaded_sent && !remote.level_load.is_active()
-            && self.streaming.is_lit((player.position.x.floor() as i32) >> 4, (player.position.z.floor() as i32) >> 4)
-    }
-
-    /// Find a tracked leader on this connection. UUID is preferred; proxies may rewrite it,
-    /// so a unique name from the server's current player list is a conservative fallback.
-    pub(super) fn clone_leader_position(&self, profile: u128, name: &str) -> Option<[f64; 3]> {
-        let remote = self.remote.as_ref()?;
-        let id = super::split::bot::leader_entity(profile, name,
-            remote.level_players.iter().map(|(&id, &uuid)|
-                (id, uuid, remote.players.get(&uuid).map(String::as_str))
-            ))?;
-        remote.entities.get(&id).map(|tracked| tracked.position)
-    }
-
     pub(super) fn remote_online_names(&self) -> Option<Vec<String>> {
         let r = self.remote.as_ref()?;
         let mut names: Vec<String> = r.players.values().cloned().collect();
@@ -7329,14 +7303,6 @@ impl Game<'_> {
         if steer.is_some() {
             (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
             keys.analog = None;
-        }
-        // Only background clones may receive automation; the visible game always uses
-        // its own input, and screens/loading still suppress movement.
-        if self.options.headless && self.split_account_key.is_some() {
-            if let Some(automated) = self.multiaccount_motion {
-                let automated = clone_server_keys(automated, mode != ServerStick::Analog);
-                keys = if playing { automated } else { Keys::default() };
-            }
         }
         let keys = self.mod_movement_keys(keys);
         if let Some(r) = self.remote.as_mut() {

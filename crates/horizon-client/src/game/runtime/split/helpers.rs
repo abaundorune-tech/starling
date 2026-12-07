@@ -90,18 +90,6 @@ impl Helpers {
             .with_running(|game, _, _| operation(game))
     }
 
-    pub(super) fn set_mode(&mut self, key: &str, mode: super::super::multiaccount::BotMode) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
-            entry.helper.set_mode(mode);
-        }
-    }
-
-    pub(super) fn stop_movement(&mut self) {
-        for entry in &mut self.entries {
-            entry.helper.set_mode(Default::default());
-        }
-    }
-
     /// Close every connection before attempting any graphics recovery.
     pub(super) fn disconnect_all(&mut self) {
         for entry in &mut self.entries {
@@ -146,21 +134,27 @@ impl Helpers {
         let update_inventory = self.inventory_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         if update_inventory { self.inventory_at = Some(Instant::now()); }
         for entry in &mut self.entries {
-            if update_inventory {
-                let inventory = entry.helper.with_running(|game, _, _| game.inventory.iter().take(9).map(|item|
-                    item.as_ref().map(|stack| (stack.item.clone(), stack.count))
-                ).collect());
-                if let Some(inventory) = inventory { state.inventories.insert(entry.key.clone(), inventory); }
-                else { state.inventories.remove(&entry.key); }
+            let status = state.status.entry(entry.key.clone()).or_default();
+            entry.helper.sync_status(status);
+            if !matches!(status, super::super::multiaccount::Status::Online(_)) {
+                state.snapshots.remove(&entry.key);
+                continue;
             }
-            state.modes.insert(entry.key.clone(), entry.helper.mode());
-            state.drive_status.insert(entry.key.clone(), entry.helper.drive_status());
-            if let Some(status) = state.status.get_mut(&entry.key) {
-                entry.helper.sync_status(status);
-            } else {
-                let mut status = super::super::multiaccount::Status::default();
-                entry.helper.sync_status(&mut status);
-                state.status.insert(entry.key.clone(), status);
+            if update_inventory {
+                let snapshot = entry.helper.with_running(|game, _, _| {
+                    let player = game.player.as_ref()?;
+                    Some(super::super::multiaccount::AccountSnapshot {
+                        hotbar: game.inventory.iter().take(9).map(|item|
+                            item.as_ref().map(|stack| (stack.item.clone(), stack.count))
+                        ).collect(),
+                        position: [player.position.x, player.position.y, player.position.z],
+                        health: player.health.health(),
+                        food: player.health.food.food,
+                        server: game.server_address().map(str::to_owned),
+                    })
+                }).flatten();
+                if let Some(snapshot) = snapshot { state.snapshots.insert(entry.key.clone(), snapshot); }
+                else { state.snapshots.remove(&entry.key); }
             }
         }
     }
@@ -171,7 +165,6 @@ impl Helpers {
         res: &mut Option<&'static Arc<super::super::Resources>>,
         visible: Option<&str>,
         leader: Option<&super::leader::Snapshot>,
-        control: Option<helper::LeaderInput>,
         owner_key: Option<&str>,
     ) -> Option<Instant> {
         if self.guard_serial(leader.map(|snapshot| snapshot.serial)) {
@@ -199,7 +192,6 @@ impl Helpers {
                 res,
                 leader,
                 owner_key == Some(current.key.as_str()),
-                control.clone(),
                 taken,
             ) {
                 earliest = Some(earliest.map_or(next, |old| old.min(next)));

@@ -94,15 +94,6 @@ fn failure_key(status: &Status) -> Option<&'static str> {
     })
 }
 
-/// Explicit modes. Mirror can interact with the world using the clone's own inventory.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum BotMode {
-    #[default]
-    Stop,
-    Follow,
-    Mirror,
-}
-
 pub(super) enum Command {
     Start {
         key: String,
@@ -110,7 +101,6 @@ pub(super) enum Command {
         address: Option<String>,
     },
     Create { name: String, leader: u64, address: Option<String> },
-    Control { key: String, leader: u64, mode: BotMode },
     Send { key: String, leader: u64, message: String },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
@@ -125,7 +115,6 @@ impl Command {
         let leader = match self {
             Self::Start { leader, .. }
             | Self::Create { leader, .. }
-            | Self::Control { leader, .. }
             | Self::Send { leader, .. }
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
@@ -137,12 +126,20 @@ impl Command {
     }
 }
 
+/// Read-only, periodically refreshed information from this account's own connection.
+#[derive(Clone)]
+pub(super) struct AccountSnapshot {
+    pub(super) hotbar: Vec<Option<(std::sync::Arc<str>, u32)>>,
+    pub(super) position: [f64; 3],
+    pub(super) health: f32,
+    pub(super) food: i32,
+    pub(super) server: Option<String>,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
-    pub(super) modes: BTreeMap<String, BotMode>,
-    pub(super) drive_status: BTreeMap<String, super::split::bot::DriveStatus>,
-    pub(super) inventories: BTreeMap<String, Vec<Option<(std::sync::Arc<str>, u32)>>>,
+    pub(super) snapshots: BTreeMap<String, AccountSnapshot>,
     pub(super) commands: VecDeque<Command>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(super) leader: Option<u64>,
@@ -220,9 +217,9 @@ fn field(payload: Option<&Tag>, name: &str) -> Option<String> {
 impl Game<'_> {
     /// Local chat control. The reserved prefix is never sent to the server.
     pub(super) fn multiaccount_chat_command(&mut self, message: &str) -> bool {
-        use super::split::bot::{chat_command, ChatCommand};
+        use super::split::chat_commands::{chat_command, ChatCommand};
         let Some(command) = chat_command(message) else { return false };
-        let help = "§bStarling: /starclone <ник> follow | mirror | stop | say <текст> | cmd <команда>";
+        let help = "§bStarling: /starclone <ник> say <текст> | cmd <команда>";
         if !self.external_server() {
             self.chat_line(Text::literal(help));
             return true;
@@ -230,7 +227,7 @@ impl Game<'_> {
         let serial = self.multiaccount.leader.or_else(|| self.remote.as_ref().map(|r| r.session.serial()));
         let Some(serial) = serial else { return true };
         let name = match &command {
-            ChatCommand::Mode { name, .. } | ChatCommand::Send { name, .. } => *name,
+            ChatCommand::Send { name, .. } => *name,
             ChatCommand::Help | ChatCommand::Invalid => {
                 self.chat_line(Text::literal(help));
                 return true;
@@ -247,11 +244,6 @@ impl Game<'_> {
             return true;
         };
         match command {
-            ChatCommand::Mode { action, .. } => {
-                let mode = match action { "follow" => BotMode::Follow, "mirror" => BotMode::Mirror, _ => BotMode::Stop };
-                self.multiaccount.modes.insert(key.clone(), mode);
-                self.multiaccount.commands.push_back(Command::Control { key, leader: serial, mode });
-            }
             ChatCommand::Send { command: false, text, .. } if text.starts_with('/') => {
                 self.chat_line(Text::literal("Starling: для команды сервера используйте cmd, а не say."));
             }
@@ -296,6 +288,12 @@ impl Game<'_> {
             None,
             requested_page,
         )];
+        let online = self.multiaccount.status.values().filter(|status| matches!(status, Status::Online(_))).count();
+        body.push(Body::Message {
+            contents: Text::translate("starling.multiaccount.online_count", &[Text::literal(online.to_string())]),
+            width: 240,
+        });
+        actions.push(button(text("starling.multiaccount.refresh"), "starling:multiaccount_page", serial, None, requested_page));
         if self.multiaccount.switch_failed {
             body.push(Body::Message {
                 contents: text("starling.multiaccount.view_failed"),
@@ -443,48 +441,20 @@ impl Game<'_> {
             && self.multiaccount.leader_key.as_deref() != Some(key)
             && self.split_account_key.as_deref() != Some(key)
         {
-            let mode = self.multiaccount.modes.get(key).copied().unwrap_or_default();
-            body.push(Body::Message {
-                contents: text(match mode {
-                    BotMode::Stop => "starling.multiaccount.mode_stop",
-                    BotMode::Follow => "starling.multiaccount.mode_follow",
-                    BotMode::Mirror => "starling.multiaccount.mode_mirror",
-                }),
-                width: 240,
-            });
-            if mode != BotMode::Stop {
-                use super::split::bot::DriveStatus::*;
-                let reason = self.multiaccount.drive_status.get(key).copied().unwrap_or_default();
-                let status = match reason {
-                    Stopped => "starling.multiaccount.drive_pending",
-                    WaitingClone => "starling.multiaccount.drive_wait_clone",
-                    WaitingLeader => "starling.multiaccount.drive_wait_leader",
-                    LeaderNotVisible => "starling.multiaccount.drive_not_visible",
-                    LeaderMenu => "starling.multiaccount.drive_leader_menu",
-                    TooFar => "starling.multiaccount.drive_too_far",
-                    DifferentHeight => "starling.multiaccount.drive_height",
-                    CloseEnough => "starling.multiaccount.drive_close",
-                    NoPath => "starling.multiaccount.drive_no_path",
-                    Blocked => "starling.multiaccount.drive_blocked",
-                    Following => "starling.multiaccount.drive_following",
-                    Mirroring => "starling.multiaccount.drive_mirroring",
-                };
-                body.push(Body::Message { contents: text(status), width: 240 });
-            }
-            body.push(Body::Message { contents: text("starling.multiaccount.mirror_warning"), width: 240 });
-            for (label, selected_label, action, selected) in [
-                ("starling.multiaccount.follow", "starling.multiaccount.follow_selected", "starling:multiaccount_follow", mode == BotMode::Follow),
-                ("starling.multiaccount.mirror", "starling.multiaccount.mirror_selected", "starling:multiaccount_mirror", mode == BotMode::Mirror),
-                ("starling.multiaccount.stand", "starling.multiaccount.stand_selected", "starling:multiaccount_stand", mode == BotMode::Stop),
-                ("starling.multiaccount.send", "starling.multiaccount.send", "starling:multiaccount_message", false),
-            ] {
-                actions.push(button(text(if selected { selected_label } else { label }), action, serial, Some(key), page));
-            }
+            actions.push(button(text("starling.multiaccount.send"), "starling:multiaccount_message", serial, Some(key), page));
             actions.push(button(text("starling.multiaccount.refresh"), "starling:multiaccount_account", serial, Some(key), page));
         }
-        if let Some(inventory) = self.multiaccount.inventories.get(key) {
+        if matches!(status, Status::Online(_)) {
+        if let Some(snapshot) = self.multiaccount.snapshots.get(key) {
+            let info = format!("{:.1}  •  {} / 20", snapshot.health, snapshot.food);
+            body.push(Body::Message { contents: Text::translate("starling.multiaccount.vitals", &[Text::literal(info)]), width: 240 });
+            let [x, y, z] = snapshot.position;
+            body.push(Body::Message { contents: Text::translate("starling.multiaccount.position", &[Text::literal(format!("{x:.1}, {y:.1}, {z:.1}"))]), width: 240 });
+            if let Some(server) = &snapshot.server {
+                body.push(Body::Message { contents: Text::translate("starling.multiaccount.server", &[Text::literal(server.clone())]), width: 240 });
+            }
             let mut hotbar = String::new();
-            for (slot, item) in inventory.iter().take(9).enumerate() {
+            for (slot, item) in snapshot.hotbar.iter().take(9).enumerate() {
                 if slot > 0 { hotbar.push_str("  "); }
                 if let Some((id, count)) = item {
                     let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
@@ -498,6 +468,7 @@ impl Game<'_> {
             }
             body.push(Body::Message { contents: text("starling.multiaccount.hotbar"), width: 240 });
             body.push(Body::Message { contents: Text::literal(hotbar), width: 240 });
+        }
         }
         if choices.view {
             actions.push(button(
@@ -764,15 +735,6 @@ impl Game<'_> {
                     return;
                 }
                 self.multiaccount.commands.push_back(Command::Send { key, leader: serial, message });
-            }
-            "starling:multiaccount_follow" | "starling:multiaccount_mirror" | "starling:multiaccount_stand" => {
-                let Some(key) = field(payload, "account") else { return; };
-                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) || self.multiaccount.leader_key.as_deref() == Some(key.as_str()) { return; }
-                let mode = match id { "starling:multiaccount_follow" => BotMode::Follow, "starling:multiaccount_mirror" => BotMode::Mirror, _ => BotMode::Stop };
-                self.multiaccount.modes.insert(key.clone(), mode);
-                self.multiaccount.commands.push_back(Command::Control { key: key.clone(), leader: serial, mode });
-                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
-                self.show_multiaccount_account_dialog(&key, page, serial);
             }
             "starling:multiaccount_page" => {
                 let page = field(payload, "page")

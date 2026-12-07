@@ -35,13 +35,6 @@ impl Split<'_> {
         }
     }
 
-    pub(super) fn group_leader_input(&mut self) -> Option<helper::LeaderInput> {
-        match self.host.multiaccount.leader_key.as_deref() {
-            None => helper::leader_input(&self.host),
-            Some(key) => self.helpers.with_game(key, |game| helper::leader_input(game)).flatten(),
-        }
-    }
-
     pub(super) fn group_leader_serial(&mut self) -> Option<u64> {
         self.group_leader_snapshot(false)
             .map(|leader| leader.serial)
