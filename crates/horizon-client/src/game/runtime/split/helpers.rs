@@ -57,7 +57,7 @@ impl Helpers {
         self.owner.transition(expected, next)
     }
 
-    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>) {
+    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>, create: bool) {
         if self.owner.owner() != Some(leader) && !self.change_owner(None, Some(leader)) {
             // A stale request cannot change the owner of existing sessions.
             return;
@@ -65,7 +65,7 @@ impl Helpers {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
             // Never restart or replace a live connection from a stale menu action.
             if !entry.helper.active() {
-                entry.helper.request(key, leader, address);
+                entry.helper.request(key, leader, address, create);
             }
             return;
         }
@@ -73,7 +73,7 @@ impl Helpers {
             .find(|seat| self.entries.iter().all(|e| e.seat != *seat))
             .expect("available background seat");
         let mut helper = helper::Helper::new(self.worker_running.clone(), seat, self.owner.clone());
-        helper.request(key.clone(), leader, address);
+        helper.request(key.clone(), leader, address, create);
         self.entries.push(Entry { key, seat, helper });
     }
 
@@ -87,6 +87,18 @@ impl Helpers {
             .find(|entry| entry.key == key)?
             .helper
             .with_running(|game, _, _| operation(game))
+    }
+
+    pub(super) fn set_mode(&mut self, key: &str, mode: super::super::multiaccount::BotMode) {
+        if let Some(entry) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            entry.helper.set_mode(mode);
+        }
+    }
+
+    pub(super) fn stop_movement(&mut self) {
+        for entry in &mut self.entries {
+            entry.helper.set_mode(Default::default());
+        }
     }
 
     /// Close every connection before attempting any graphics recovery.
@@ -131,6 +143,7 @@ impl Helpers {
 
     pub(super) fn sync_status(&self, state: &mut super::super::multiaccount::State) {
         for entry in &self.entries {
+            state.modes.insert(entry.key.clone(), entry.helper.mode());
             if let Some(status) = state.status.get_mut(&entry.key) {
                 entry.helper.sync_status(status);
             } else {
@@ -147,6 +160,7 @@ impl Helpers {
         res: &mut Option<&'static Arc<super::super::Resources>>,
         visible: Option<&str>,
         leader: Option<&super::leader::Snapshot>,
+        control: Option<helper::LeaderInput>,
         owner_key: Option<&str>,
     ) -> Option<Instant> {
         if self.guard_serial(leader.map(|snapshot| snapshot.serial)) {
@@ -174,6 +188,7 @@ impl Helpers {
                 res,
                 leader,
                 owner_key == Some(current.key.as_str()),
+                control,
                 taken,
             ) {
                 earliest = Some(earliest.map_or(next, |old| old.min(next)));
@@ -230,12 +245,12 @@ mod tests {
     fn requests_for_multiple_accounts_have_distinct_seats_and_stop_independently() {
         let mut helpers = Helpers::default();
         for i in 0..8 {
-            helpers.request(format!("account{i}"), 7, None);
+            helpers.request(format!("account{i}"), 7, None, false);
         }
         assert_eq!(helpers.entries.len(), 8);
         let seats: std::collections::HashSet<_> = helpers.entries.iter().map(|e| e.seat).collect();
         assert_eq!(seats.len(), 8);
-        helpers.request("account1".into(), 7, None);
+        helpers.request("account1".into(), 7, None, false);
         assert_eq!(helpers.entries.len(), 8);
         helpers.stop("account1");
         assert_eq!(helpers.entries.len(), 7);
@@ -245,7 +260,7 @@ mod tests {
                 .iter()
                 .any(|e| e.key == "account2" && e.helper.active())
         );
-        helpers.request("account9".into(), 7, None);
+        helpers.request("account9".into(), 7, None, false);
         assert_eq!(helpers.entries.len(), 8);
         let seats: std::collections::HashSet<_> = helpers.entries.iter().map(|e| e.seat).collect();
         assert_eq!(seats.len(), 8);
@@ -258,7 +273,7 @@ mod tests {
         for replacement in [None, Some(8)] {
             let mut helpers = Helpers::default();
             for i in 0..8 {
-                helpers.request(format!("account{i}"), 7, None);
+                helpers.request(format!("account{i}"), 7, None, false);
             }
             assert!(!helpers.guard_serial(Some(7)));
             assert!(helpers.guard_serial(replacement));
@@ -269,8 +284,8 @@ mod tests {
     #[test]
     fn owner_transition_rejects_stale_actions_and_cancels_queued_work() {
         let mut helpers = Helpers::default();
-        helpers.request("first".into(), 7, None);
-        helpers.request("second".into(), 7, None);
+        helpers.request("first".into(), 7, None, false);
+        helpers.request("second".into(), 7, None, false);
         assert!(!helpers.change_owner(Some(6), Some(8)));
         assert!(helpers.active());
         assert!(helpers.change_owner(Some(7), Some(8)));
@@ -283,9 +298,9 @@ mod tests {
                 super::super::super::multiaccount::Failure::LeaderChanged
             )
         )));
-        helpers.request("first".into(), 7, None);
+        helpers.request("first".into(), 7, None, false);
         assert!(!helpers.active(), "old owner cannot restart a helper");
-        helpers.request("first".into(), 8, None);
+        helpers.request("first".into(), 8, None, false);
         assert!(helpers.active());
         assert!(!helpers.guard_serial(Some(8)));
     }
@@ -293,9 +308,9 @@ mod tests {
     #[test]
     fn owner_transition_is_rejected_before_cancelling_any_mismatched_member() {
         let mut helpers = Helpers::default();
-        helpers.request("first".into(), 7, None);
+        helpers.request("first".into(), 7, None, false);
         let mut stale = helper::Helper::default();
-        stale.request("stale".into(), 6, None);
+        stale.request("stale".into(), 6, None, false);
         helpers.entries.push(Entry {
             key: "stale".into(),
             seat: 2,

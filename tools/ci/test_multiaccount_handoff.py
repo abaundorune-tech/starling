@@ -131,3 +131,7 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'leader.rs').write_text(leader.replace('pub(super)', 'pub(crate)'))
     subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'leader.rs'), '-o', str(path / 'leader-tests')], check=True)
     subprocess.run([str(path / 'leader-tests')], check=True)
+    bot = (root / 'crates/horizon-client/src/game/runtime/split/bot.rs').read_text()
+    (path / 'bot.rs').write_text(bot.replace('pub(super)', 'pub(crate)'))
+    subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'bot.rs'), '-o', str(path / 'bot-tests')], check=True)
+    subprocess.run([str(path / 'bot-tests')], check=True)

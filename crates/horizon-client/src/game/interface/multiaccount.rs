@@ -94,12 +94,24 @@ fn failure_key(status: &Status) -> Option<&'static str> {
     })
 }
 
+/// Only non-destructive movement is automated; attacks, use and inventory are not mirrored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum BotMode {
+    #[default]
+    Stop,
+    Follow,
+    Mirror,
+}
+
 pub(super) enum Command {
     Start {
         key: String,
         leader: u64,
         address: Option<String>,
     },
+    Create { name: String, leader: u64, address: Option<String> },
+    Control { key: String, leader: u64, mode: BotMode },
+    Send { key: String, leader: u64, message: String },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
@@ -111,6 +123,9 @@ impl Command {
     pub(super) fn belongs_to(&self, current: Option<u64>) -> bool {
         let leader = match self {
             Self::Start { leader, .. }
+            | Self::Create { leader, .. }
+            | Self::Control { leader, .. }
+            | Self::Send { leader, .. }
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
             | Self::View { leader, .. }
@@ -123,6 +138,7 @@ impl Command {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
+    pub(super) modes: BTreeMap<String, BotMode>,
     pub(super) commands: VecDeque<Command>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(super) leader: Option<u64>,
@@ -198,6 +214,53 @@ fn field(payload: Option<&Tag>, name: &str) -> Option<String> {
 }
 
 impl Game<'_> {
+    /// Local chat control. The reserved prefix is never sent to the server.
+    pub(super) fn multiaccount_chat_command(&mut self, message: &str) -> bool {
+        use super::split::bot::{chat_command, ChatCommand};
+        let Some(command) = chat_command(message) else { return false };
+        let help = "§bStarling: /starclone <ник> follow | mirror | stop | say <текст> | cmd <команда>";
+        if !self.external_server() {
+            self.chat_line(Text::literal(help));
+            return true;
+        }
+        let serial = self.multiaccount.leader.or_else(|| self.remote.as_ref().map(|r| r.session.serial()));
+        let Some(serial) = serial else { return true };
+        let name = match &command {
+            ChatCommand::Mode { name, .. } | ChatCommand::Send { name, .. } => *name,
+            ChatCommand::Help | ChatCommand::Invalid => {
+                self.chat_line(Text::literal(help));
+                return true;
+            }
+        };
+        let mut found = self.multiaccount.status.iter().filter_map(|(key, status)| match status {
+            Status::Online(player) if player.eq_ignore_ascii_case(name) => Some(key.clone()),
+            _ => None,
+        });
+        let key = found.next();
+        let unique = found.next().is_none();
+        let Some(key) = key.filter(|key| unique && self.multiaccount.leader_key.as_deref() != Some(key.as_str()) && self.split_account_key.as_deref() != Some(key.as_str())) else {
+            self.chat_line(Text::literal("Starling: подключённый фоновый клон с таким ником не найден или выбор неоднозначен."));
+            return true;
+        };
+        match command {
+            ChatCommand::Mode { action, .. } => {
+                let mode = match action { "follow" => BotMode::Follow, "mirror" => BotMode::Mirror, _ => BotMode::Stop };
+                self.multiaccount.modes.insert(key.clone(), mode);
+                self.multiaccount.commands.push_back(Command::Control { key, leader: serial, mode });
+            }
+            ChatCommand::Send { command: false, text, .. } if text.starts_with('/') => {
+                self.chat_line(Text::literal("Starling: для команды сервера используйте cmd, а не say."));
+            }
+            ChatCommand::Send { command, text, .. } => {
+                let message = if command { format!("/{}", text.trim_start_matches('/')) } else { text.to_owned() };
+                self.multiaccount.commands.push_back(Command::Send { key, leader: serial, message });
+            }
+            _ => {}
+        }
+        self.chat_line(Text::literal("Starling: действие поставлено в очередь."));
+        true
+    }
+
     /// The list is metadata only. Account keys select a session; no tokens enter the dialog.
     pub(super) fn show_multiaccount_dialog(&mut self, requested_page: usize) {
         let Some(remote) = self.remote.as_ref() else {
@@ -222,7 +285,13 @@ impl Game<'_> {
             contents: text("starling.multiaccount.intro"),
             width: 240,
         }];
-        let mut actions = Vec::new();
+        let mut actions = vec![button(
+            text("starling.multiaccount.add_profile"),
+            "starling:multiaccount_add",
+            serial,
+            None,
+            requested_page,
+        )];
         if self.multiaccount.switch_failed {
             body.push(Body::Message {
                 contents: text("starling.multiaccount.view_failed"),
@@ -234,6 +303,20 @@ impl Game<'_> {
                 contents: text("starling.multiaccount.promote_failed"),
                 width: 240,
             });
+        }
+        // A just-created profile can still be saving, or saving may have failed.
+        // Show its status even before it appears in the persisted profile list.
+        for (key, status) in self.multiaccount.status.iter().filter(|(key, _)| {
+            key.starts_with("offline:") && !accounts.iter().any(|player| player.key().as_str() == key.as_str())
+        }).take(5) {
+            let name = key.strip_prefix("offline:").unwrap_or(key);
+            body.push(Body::Message {
+                contents: Text::translate(status_key(status), &[Text::literal(name.to_owned())]),
+                width: 240,
+            });
+            if let Some(reason) = failure_key(status) {
+                body.push(Body::Message { contents: text(reason), width: 240 });
+            }
         }
         if accounts.is_empty() {
             body.push(Body::Message {
@@ -352,6 +435,28 @@ impl Game<'_> {
             });
         }
         let mut actions = Vec::new();
+        if matches!(status, Status::Online(_))
+            && self.multiaccount.leader_key.as_deref() != Some(key)
+            && self.split_account_key.as_deref() != Some(key)
+        {
+            let mode = self.multiaccount.modes.get(key).copied().unwrap_or_default();
+            body.push(Body::Message {
+                contents: text(match mode {
+                    BotMode::Stop => "starling.multiaccount.mode_stop",
+                    BotMode::Follow => "starling.multiaccount.mode_follow",
+                    BotMode::Mirror => "starling.multiaccount.mode_mirror",
+                }),
+                width: 240,
+            });
+            for (label, action) in [
+                ("starling.multiaccount.follow", "starling:multiaccount_follow"),
+                ("starling.multiaccount.mirror", "starling:multiaccount_mirror"),
+                ("starling.multiaccount.stand", "starling:multiaccount_stand"),
+                ("starling.multiaccount.send", "starling:multiaccount_message"),
+            ] {
+                actions.push(button(text(label), action, serial, Some(key), page));
+            }
+        }
         if choices.view {
             actions.push(button(
                 Text::translate(
@@ -466,6 +571,34 @@ impl Game<'_> {
         });
     }
 
+    /// Local forms carry their connection and profile in immutable additions, never from a server.
+    fn show_multiaccount_form(&mut self, serial: u64, key: Option<&str>, page: usize, adding: bool, invalid: bool) {
+        let (title, help, label, action, input_key, limit) = if adding {
+            ("starling.multiaccount.add_profile", "starling.multiaccount.add_help", "starling.multiaccount.nickname", "starling:multiaccount_create", "nickname", 16)
+        } else {
+            ("starling.multiaccount.send", "starling.multiaccount.send_help", "starling.multiaccount.message_label", "starling:multiaccount_send", "message", 256)
+        };
+        let mut body = vec![Body::Message { contents: text(help), width: 240 }];
+        if invalid {
+            body.push(Body::Message { contents: text("starling.multiaccount.input_invalid"), width: 240 });
+        }
+        let submit = Button {
+            label: text(if adding { "starling.multiaccount.add_connect" } else { "starling.multiaccount.send" }),
+            tooltip: None,
+            width: 200,
+            action: Some(Action::Custom { id: action.into(), additions: Some(payload(serial, key, page)) }),
+        };
+        self.show_local_parsed_dialog(Dialog {
+            kind: Kind::MultiAction { actions: vec![submit, button(text("starling.multiaccount.back"), if adding { "starling:multiaccount_page" } else { "starling:multiaccount_account" }, serial, key, page)], exit: None, columns: 1 },
+            title: text(title), external_title: None, can_close_with_escape: true,
+            pause: false, after_action: AfterAction::Close, body,
+            inputs: vec![Input { key: input_key.into(), control: Control::Text {
+                width: 240, label: text(label), label_visible: true,
+                initial: String::new(), max_length: limit, multiline: None,
+            }}],
+        });
+    }
+
     /// A separate connection can start at a hub or another address chosen locally.
     fn show_multiaccount_address_dialog(
         &mut self,
@@ -550,6 +683,49 @@ impl Game<'_> {
             return;
         }
         match id {
+            "starling:multiaccount_add" => {
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                self.show_multiaccount_form(serial, None, page, true, false);
+            }
+            "starling:multiaccount_create" => {
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                let name = field(payload, "nickname").unwrap_or_default();
+                let name = name.trim();
+                if !starling_account::valid_offline_name(name)
+                    || horizon_client::accounts::profiles().players().iter().any(|player| player.name().eq_ignore_ascii_case(name))
+                    || self.options.player_name().eq_ignore_ascii_case(name)
+                {
+                    self.show_multiaccount_form(serial, None, page, true, true);
+                    return;
+                }
+                let key = format!("offline:{name}");
+                self.multiaccount.status.insert(key, Status::Preparing);
+                self.multiaccount.commands.push_back(Command::Create { name: name.to_owned(), leader: serial, address: None });
+            }
+            "starling:multiaccount_message" => {
+                let Some(key) = field(payload, "account") else { return; };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) { return; }
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                self.show_multiaccount_form(serial, Some(&key), page, false, false);
+            }
+            "starling:multiaccount_send" => {
+                let Some(key) = field(payload, "account") else { return; };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) { return; }
+                let message = field(payload, "message").unwrap_or_default();
+                if message.trim().is_empty() || message.chars().any(char::is_control) {
+                    let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                    self.show_multiaccount_form(serial, Some(&key), page, false, true);
+                    return;
+                }
+                self.multiaccount.commands.push_back(Command::Send { key, leader: serial, message });
+            }
+            "starling:multiaccount_follow" | "starling:multiaccount_mirror" | "starling:multiaccount_stand" => {
+                let Some(key) = field(payload, "account") else { return; };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) || self.multiaccount.leader_key.as_deref() == Some(key.as_str()) { return; }
+                let mode = match id { "starling:multiaccount_follow" => BotMode::Follow, "starling:multiaccount_mirror" => BotMode::Mirror, _ => BotMode::Stop };
+                self.multiaccount.modes.insert(key.clone(), mode);
+                self.multiaccount.commands.push_back(Command::Control { key, leader: serial, mode });
+            }
             "starling:multiaccount_page" => {
                 let page = field(payload, "page")
                     .and_then(|s| s.parse().ok())

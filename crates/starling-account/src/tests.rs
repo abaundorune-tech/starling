@@ -500,3 +500,19 @@ fn the_app_is_starlings_and_asks_for_two_scopes() {
     assert_eq!(SCOPE, "XboxLive.signin offline_access");
     assert!(Endpoints::live().microsoft.contains("/consumers/"));
 }
+
+#[test]
+fn saving_a_helper_preserves_the_selected_profile_and_rejects_duplicates() {
+    let dir = std::env::temp_dir().join(format!("starling-offline-helper-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    add_offline(&dir, "Leader").unwrap();
+    save_offline_if(&dir, "Helper_1", &|| false).unwrap();
+    let accounts = Accounts::load(&dir);
+    assert_eq!(accounts.player().unwrap().name(), "Leader");
+    assert!(accounts.players().iter().any(|p| p.name() == "Helper_1"));
+    assert!(save_offline_if(&dir, "helper_1", &|| false).is_err());
+    assert!(save_offline_if(&dir, "../bad", &|| false).is_err());
+    assert!(save_offline_if(&dir, "Cancelled", &|| true).is_err());
+    assert!(!Accounts::load(&dir).players().iter().any(|p| p.name() == "Cancelled"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

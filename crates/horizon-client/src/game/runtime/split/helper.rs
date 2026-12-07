@@ -15,6 +15,7 @@ struct Requested {
     leader: u64,
     key: String,
     address: Option<String>,
+    create: bool,
 }
 
 /// A saved profile's connection identity; offline profiles have no credentials.
@@ -69,6 +70,7 @@ pub(super) struct Helper {
     /// Stable and distinct from the other background sessions while this helper exists.
     seat: usize,
     owner: super::leader::Lease,
+    mode: super::super::multiaccount::BotMode,
 }
 
 /// The connection instance, not just its address: a reconnect to the same server is a new leader.
@@ -83,6 +85,90 @@ fn options_directory(key: &str) -> Option<String> {
     }
     (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
         .then(|| key.to_owned())
+}
+
+/// A single event-loop snapshot: never copy inventory, attacks or commands.
+#[derive(Clone, Copy)]
+pub(super) struct LeaderInput {
+    profile: u128,
+    keys: horizon_client::sprint::Keys,
+    yaw: f32,
+    pitch: f32,
+}
+
+pub(super) fn leader_input(game: &Game<'_>) -> Option<LeaderInput> {
+    use horizon_client::actions::Action;
+    let remote = game.remote.as_ref()?;
+    game.player.as_ref()?;
+    if game.title.is_some() || game.screen != super::super::Screen::Playing
+        || game.screen_over_playing() || game.dialog_open()
+    {
+        return None;
+    }
+    let held = |action| game.keys.held(action);
+    let keys = horizon_client::sprint::Keys {
+        forward: held(Action::Forward), backward: held(Action::Back),
+        left: held(Action::Left), right: held(Action::Right),
+        jump: held(Action::Jump), shift: held(Action::Sneak),
+        sprint: held(Action::Sprint), ..Default::default()
+    }.with_stick(game.pad_move());
+    Some(LeaderInput { profile: remote.profile, keys, yaw: game.yaw, pitch: game.pitch })
+}
+
+/// A conservative local check; this is not pathfinding and cannot guarantee safety.
+fn supported_step(game: &Game<'_>, dir: [f64; 2]) -> bool {
+    let Some(player) = game.player.as_ref() else { return false };
+    if !player.ground.on_ground { return false; }
+    let y = player.position.y.floor() as i32;
+    for side in [-0.25, 0.0, 0.25] {
+        let x = (player.position.x + dir[0] * 0.85 - dir[1] * side).floor() as i32;
+        let z = (player.position.z + dir[1] * 0.85 + dir[0] * side).floor() as i32;
+        if !game.world.chunks.contains_key(&(x >> 4, z >> 4))
+            || game.collision_empty([x, y - 1, z])
+            || !game.collision_empty([x, y, z])
+            || !game.collision_empty([x, y + 1, z])
+        { return false; }
+    }
+    true
+}
+
+fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, leader: Option<LeaderInput>) {
+    use super::super::multiaccount::BotMode;
+    use horizon_client::sprint::Keys;
+    game.multiaccount_motion = None;
+    if mode == BotMode::Stop { return; }
+    if game.screen != super::super::Screen::Playing || game.title.is_some()
+        || game.screen_over_playing() || game.error.is_some()
+    {
+        game.multiaccount_motion = Some(Keys::default());
+        return;
+    }
+    // The leader must actually be tracked by this connection, not merely be on the same proxy.
+    let target = leader.and_then(|leader| {
+        let remote = game.remote.as_ref()?;
+        let id = remote.level_players.iter().find(|(_, uuid)| **uuid == leader.profile)?.0;
+        let tracked = remote.entities.get(id)?;
+        Some((leader, tracked.position))
+    });
+    let mut output = Keys::default();
+    if let (Some((leader, target)), Some(player)) = (target, game.player.as_ref()) {
+        let from = [player.position.x, player.position.y, player.position.z];
+        let desired = match mode {
+            BotMode::Follow => super::bot::follow_yaw(from, target).map(|yaw| (yaw, game.pitch, Keys { forward: true, ..Default::default() })),
+            BotMode::Mirror => Some((leader.yaw, leader.pitch, leader.keys)),
+            BotMode::Stop => None,
+        };
+        if let Some((yaw, pitch, keys)) = desired {
+            let [left, forward] = keys.direction();
+            if super::bot::direction(yaw, left, forward).is_none_or(|dir| supported_step(game, dir)) {
+                let dyaw = (yaw - game.yaw + 180.0).rem_euclid(360.0) - 180.0;
+                let dpitch = pitch - game.pitch;
+                game.turn_player(f64::from(dyaw) / 0.15, f64::from(dpitch) / 0.15);
+                output = keys;
+            }
+        }
+    }
+    game.multiaccount_motion = Some(output);
 }
 
 impl Helper {
@@ -101,6 +187,14 @@ impl Helper {
 
     pub(super) fn identity(&self) -> Option<(u128, &str)> {
         self.running.as_ref().map(|r| (r.uuid, r.name.as_str()))
+    }
+
+    pub(super) fn set_mode(&mut self, mode: super::super::multiaccount::BotMode) {
+        self.mode = if self.running.is_some() { mode } else { Default::default() };
+    }
+
+    pub(super) fn mode(&self) -> super::super::multiaccount::BotMode {
+        self.mode
     }
 
     /// Run one operation in this session's own UI/input context. Window-event routing can
@@ -124,7 +218,7 @@ impl Helper {
     }
 
     /// A user choice replaces no running helper; the UI exposes Stop first.
-    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>) {
+    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>, create: bool) {
         if self.owner.owner() != Some(leader) && !self.owner.transition(None, Some(leader)) {
             return;
         }
@@ -133,6 +227,7 @@ impl Helper {
             leader,
             key,
             address,
+            create,
         });
     }
 
@@ -252,6 +347,7 @@ impl Helper {
         self.requested = None;
         self.pending = None;
         self.failure = None;
+        self.mode = Default::default();
         if let Some(mut running) = self.running.take() {
             if let Some(mut remote) = running.game.remote.take() {
                 remote.session.disconnect();
@@ -294,6 +390,7 @@ impl Helper {
         res: &mut Option<&'static Arc<super::super::Resources>>,
         leader_for_group: Option<&super::leader::Snapshot>,
         is_group_leader: bool,
+        control: Option<LeaderInput>,
         is_taken: impl Fn(u128, &str) -> bool,
     ) -> Option<Instant> {
         if self.requested.is_none() && self.pending.is_none() && self.running.is_none() {
@@ -326,6 +423,7 @@ impl Helper {
                 return None;
             };
             let key = requested.key;
+            let create = requested.create;
             if host.settings.file.bool("verificationMode") {
                 self.failure = Some(super::super::multiaccount::Failure::VerificationEnabled);
                 return None;
@@ -343,6 +441,7 @@ impl Helper {
                     leader,
                     key,
                     address: Some(address),
+                    create,
                 });
                 return Some(Instant::now() + Duration::from_millis(100));
             };
@@ -364,6 +463,11 @@ impl Helper {
                     let prepare = || {
                         if worker_cancel.load(Ordering::Acquire) {
                             return Err(WorkerError::Cancelled);
+                        }
+                        if create {
+                            let name = worker_key.strip_prefix("offline:").ok_or(WorkerError::Authorization)?;
+                            horizon_client::accounts::save_offline_helper(name, &|| worker_cancel.load(Ordering::Acquire))
+                                .map_err(|_| WorkerError::Authorization)?;
                         }
                         let player = horizon_client::accounts::profiles()
                             .players()
@@ -494,7 +598,9 @@ impl Helper {
             }
         }
         if self.running.is_some() {
+            let mode = self.mode;
             let result = self.with_running(|game, clock, had_connection| {
+                drive_clone(game, if is_group_leader { super::super::multiaccount::BotMode::Stop } else { mode }, control);
                 if !is_group_leader
                     && leader_for_group
                         .filter(|leader| {
@@ -692,7 +798,7 @@ mod tests {
         use super::super::super::multiaccount::Status;
         let mut helper = Helper::default();
         let mut status = Status::Failed(super::super::super::multiaccount::Failure::Connection);
-        helper.request("another".into(), 42, None);
+        helper.request("another".into(), 42, None, false);
         helper.sync_status(&mut status);
         assert_eq!(status, Status::Preparing);
         assert!(helper.active());
@@ -706,7 +812,7 @@ mod tests {
     fn leader_loss_or_reconnect_cancels_a_request_before_auth_starts() {
         for replacement in [None, Some(43)] {
             let mut helper = Helper::default();
-            helper.request("another".into(), 42, None);
+            helper.request("another".into(), 42, None, false);
             assert!(!helper.cancel_if_leader_changed(Some(42)));
             assert!(helper.cancel_if_leader_changed(replacement));
             assert!(!helper.active());
@@ -763,7 +869,7 @@ mod tests {
         let mut status = Status::Idle;
         helper.sync_status(&mut status);
         assert_eq!(status, Status::Failed(Failure::LeaderChanged));
-        helper.request("another".into(), 43, None);
+        helper.request("another".into(), 43, None, false);
         assert!(helper.active());
     }
 
@@ -777,6 +883,7 @@ mod tests {
                 leader: 42,
                 key: "another".into(),
                 address: None,
+                create: false,
             }),
             pending: Some(Pending {
                 leader: 42,
@@ -790,6 +897,7 @@ mod tests {
             worker_running: Arc::new(AtomicBool::new(false)),
             seat: 1,
             owner: super::super::leader::Lease::default(),
+            mode: Default::default(),
         };
         helper.stop();
         assert!(cancelled.load(Ordering::Acquire));

@@ -1147,6 +1147,8 @@ struct Game<'a> {
     multiaccount: multiaccount::State,
     /// Logical connection identity survives only an explicit server transfer chain.
     multiaccount_transfer_serial: Option<u64>,
+    /// Movement supplied by an explicitly enabled background clone mode.
+    multiaccount_motion: Option<horizon_client::sprint::Keys>,
     /// Splitscreen: this player's own Microsoft account session (one of the launcher's other
     /// accounts), in place of the process's (P1's) for its connections and skin.
     split_auth: Option<std::sync::Arc<horizon_client::auth::AuthSession>>,
@@ -10932,6 +10934,7 @@ impl<'a> Game<'a> {
             split_hud: Default::default(),
             multiaccount: Default::default(),
             multiaccount_transfer_serial: None,
+            multiaccount_motion: None,
             split_auth: None,
             split_account_key: None,
             multiaccount_background: false,

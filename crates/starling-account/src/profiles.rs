@@ -107,6 +107,23 @@ pub fn add_offline_if(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> R
     list.selected = None;
     list.save(dir)
 }
+/// Save an offline profile without changing the account currently playing.
+pub fn save_offline_if(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if !valid_offline_name(name) {
+        return Err("starling.account.error.name_error".into());
+    }
+    let _lock = account_lock();
+    if cancelled() {
+        return Err("starling.account.error.cancelled".into());
+    }
+    let mut list = Accounts::load(dir);
+    if list.players().iter().any(|player| player.name().eq_ignore_ascii_case(name)) {
+        return Err("starling.account.error.duplicate".into());
+    }
+    list.offline.push(name.to_owned());
+    list.save(dir)
+}
+
 pub fn select_profile(dir: &Path, key: &str) -> Result<(), String> {
     select_profile_if(dir, key, &|| false)
 }

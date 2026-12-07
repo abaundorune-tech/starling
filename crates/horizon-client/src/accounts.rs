@@ -228,6 +228,14 @@ pub fn profiles() -> starling_account::Accounts {
         .clone()
 }
 
+/// Add a helper profile without changing the globally selected player or its session.
+/// Called on the helper preparation worker, never on the rendering thread.
+pub fn save_offline_helper(name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    starling_account::save_offline_if(&dir(), name, cancelled)?;
+    shared().profiles = Some(starling_account::Accounts::load(&dir()));
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 pub fn reflect_cape(key: &str, cape: Option<String>) {
     let mut state = shared();

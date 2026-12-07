@@ -50,6 +50,7 @@ use winit::{
 };
 
 mod auth_worker;
+pub(super) mod bot;
 mod display;
 mod frames;
 mod helper;
@@ -715,6 +716,7 @@ impl ApplicationHandler for Split<'_> {
             let leader = self.group_leader_serial();
             if self.helpers.guard_serial(leader) && self.host.multiaccount.commands.is_empty() {
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
             }
             return;
         }
@@ -869,6 +871,7 @@ impl ApplicationHandler for Split<'_> {
             }
             self.helpers.stop_all();
             self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
             self.host.multiaccount.switch_failed = false;
             self.host.multiaccount.promote_failed = false;
             // A lost designated helper leaves the original host as the fallback, if it
@@ -914,13 +917,38 @@ impl ApplicationHandler for Split<'_> {
                     leader: selected,
                     address,
                 } if !on => {
-                    self.helpers.request(key, selected, address);
+                    self.helpers.request(key, selected, address, false);
                 }
                 super::multiaccount::Command::Start { key, .. } => {
                     self.host
                         .multiaccount
                         .status
                         .insert(key, super::multiaccount::Status::SplitActive);
+                }
+                super::multiaccount::Command::Create { name, leader: selected, address } => {
+                    let key = format!("offline:{name}");
+                    if on {
+                        self.host.multiaccount.status.insert(key, super::multiaccount::Status::SplitActive);
+                    } else {
+                        self.helpers.request(key, selected, address, true);
+                    }
+                }
+                super::multiaccount::Command::Control { key, mode, .. } => {
+                    if self.host.multiaccount.leader_key.as_deref() != Some(key.as_str()) {
+                        self.helpers.set_mode(&key, mode);
+                    }
+                }
+                super::multiaccount::Command::Send { key, message, .. } => {
+                    if self.visible.as_deref() != Some(key.as_str()) {
+                        self.helpers.with_game(&key, |game| {
+                            if game.player.is_some() && game.remote.is_some() {
+                                let normalized = horizon_client::chat::normalize_chat_message(&message);
+                                if !normalized.is_empty() && game.chat_abilities().allows(&normalized) {
+                                    game.send_chat_from_screen(&normalized);
+                                }
+                            }
+                        });
+                    }
                 }
                 super::multiaccount::Command::Promote {
                     key,
@@ -932,6 +960,8 @@ impl ApplicationHandler for Split<'_> {
                     }
                     match self.promote_leader(expected, key.as_deref()) {
                         Ok(next) => {
+                            self.helpers.stop_movement();
+                            self.host.multiaccount.modes.clear();
                             leader = Some(next);
                             self.host.multiaccount.promote_failed = false;
                             // A newly designated owner deserves its own window-recovery attempt.
@@ -949,6 +979,12 @@ impl ApplicationHandler for Split<'_> {
                         continue;
                     }
                     let result = self.show_account(key.as_deref(), event_loop);
+                    if result.is_ok() {
+                        if let Some(key) = key.as_deref() {
+                            self.helpers.set_mode(key, Default::default());
+                            self.host.multiaccount.modes.remove(key);
+                        }
+                    }
                     self.host.multiaccount.switch_failed = result.is_err();
                     if let Err(error) = result {
                         log::warn!("Starling: could not switch the visible account: {error}");
@@ -968,6 +1004,7 @@ impl ApplicationHandler for Split<'_> {
                     }
                     self.helpers.stop(&key);
                     self.host.multiaccount.status.remove(&key);
+                    self.host.multiaccount.modes.remove(&key);
                 }
                 super::multiaccount::Command::StopAll { .. } => {
                     if self.visible.is_some()
@@ -980,6 +1017,7 @@ impl ApplicationHandler for Split<'_> {
                     }
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     leader = helper::Helper::leader_serial(&self.host);
                     self.host.multiaccount.leader = leader;
@@ -1017,6 +1055,7 @@ impl ApplicationHandler for Split<'_> {
                 }
                 self.helpers.stop_all();
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                 self.host.multiaccount.leader_key = None;
                 self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                 return;
@@ -1049,6 +1088,7 @@ impl ApplicationHandler for Split<'_> {
                 if leader_lost {
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                 } else {
@@ -1064,11 +1104,13 @@ impl ApplicationHandler for Split<'_> {
             }
             let snapshot = self.group_leader_snapshot(true);
             let owner_key = self.host.multiaccount.leader_key.clone();
+            let control = self.group_leader_input();
             let next_helpers = self.helpers.update(
                 &mut self.host,
                 &mut self.res,
                 Some(&key),
                 snapshot.as_ref(),
+                control,
                 owner_key.as_deref(),
             );
             if self.group_leader_serial() != leader {
@@ -1080,6 +1122,7 @@ impl ApplicationHandler for Split<'_> {
                 }
                 self.helpers.stop_all();
                 self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                 self.host.multiaccount.leader_key = None;
                 self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                 return;
@@ -1125,23 +1168,27 @@ impl ApplicationHandler for Split<'_> {
                     self.helpers.disconnect_all();
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;
                 }
                 let snapshot = self.group_leader_snapshot(true);
                 let owner_key = self.host.multiaccount.leader_key.clone();
+                let control = self.group_leader_input();
                 let next = self.helpers.update(
                     &mut self.host,
                     &mut self.res,
                     None,
                     snapshot.as_ref(),
+                    control,
                     owner_key.as_deref(),
                 );
                 if self.group_leader_serial() != leader {
                     self.helpers.disconnect_all();
                     self.helpers.stop_all();
                     self.host.multiaccount.status.clear();
+                    self.host.multiaccount.modes.clear();
                     self.host.multiaccount.leader_key = None;
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;

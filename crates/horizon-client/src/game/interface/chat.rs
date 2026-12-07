@@ -1372,7 +1372,14 @@ impl Game<'_> {
     /// so a control-socket `chat` cannot send what the player's setting hides.
     pub(super) fn handle_chat_input(&mut self, message: &str) {
         let message = normalize_chat_message(message);
-        if message.is_empty() || !self.chat_abilities().allows(&message) {
+        if message.is_empty() {
+            return;
+        }
+        if self.multiaccount_chat_command(&message) {
+            self.ui.chat.add_recent(&message);
+            return;
+        }
+        if !self.chat_abilities().allows(&message) {
             return;
         }
         self.ui.chat.add_recent(&message);

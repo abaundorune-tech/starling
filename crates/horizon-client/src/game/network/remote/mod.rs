@@ -7304,6 +7304,13 @@ impl Game<'_> {
             (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
             keys.analog = None;
         }
+        // Only background clones may receive automation; the visible game always uses
+        // its own input, and screens/loading still suppress movement.
+        if self.options.headless && self.split_account_key.is_some() {
+            if let Some(automated) = self.multiaccount_motion {
+                keys = if playing { automated } else { Keys::default() };
+            }
+        }
         let keys = self.mod_movement_keys(keys);
         if let Some(r) = self.remote.as_mut() {
             r.steer_yaw = steer;
