@@ -167,10 +167,10 @@ impl Helpers {
             if visible == Some(current.key.as_str()) {
                 continue;
             }
-            let taken = |auth: &horizon_client::auth::AuthSession| {
+            let taken = |uuid: u128, name: &str| {
                 before.iter().chain(after.iter()).any(|e| {
                     e.helper.identity().is_some_and(|identity| {
-                        duplicate_identity(identity, (auth.uuid, &auth.name))
+                        duplicate_identity(identity, (uuid, name))
                     })
                 })
             };

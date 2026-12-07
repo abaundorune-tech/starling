@@ -163,7 +163,11 @@ impl Game<'_> {
         profile_scope::select(
             self.split_account_key.as_deref(),
             horizon_client::accounts::player_name,
-            |_| self.auth().map(|auth| auth.name.clone()),
+            |key| self.auth().map(|auth| auth.name.clone()).or_else(|| {
+                key.strip_prefix("offline:")
+                    .filter(|name| starling_account::valid_offline_name(name))
+                    .map(str::to_owned)
+            }),
         )
     }
 

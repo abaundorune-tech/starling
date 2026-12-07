@@ -127,6 +127,24 @@ pub(super) struct State {
     pub(super) switch_failed: bool,
 }
 
+/// Never offer the currently playing profile or malformed offline names.
+fn available_profiles(
+    accounts: &starling_account::Accounts,
+    active: Option<&str>,
+) -> Vec<starling_account::Player> {
+    accounts
+        .players()
+        .into_iter()
+        .filter(|player| {
+            active != Some(player.key().as_str())
+                && match player {
+                    starling_account::Player::Offline(name) => starling_account::valid_offline_name(name),
+                    starling_account::Player::Account(_) => true,
+                }
+        })
+        .collect()
+}
+
 fn text(key: &str) -> Text {
     Text::translate(key, &[])
 }
@@ -180,11 +198,7 @@ impl Game<'_> {
             remote.session.serial()
         };
         let active = horizon_client::accounts::player_key();
-        let accounts: Vec<_> = horizon_client::accounts::profiles()
-            .accounts
-            .into_iter()
-            .filter(|account| active.as_deref() != Some(account.key().as_str()))
-            .collect();
+        let accounts = available_profiles(&horizon_client::accounts::profiles(), active.as_deref());
         let mut body = vec![Body::Message {
             contents: text("starling.multiaccount.intro"),
             width: 240,
@@ -220,7 +234,7 @@ impl Game<'_> {
                         } else {
                             status_key(status)
                         },
-                        &[Text::literal(account.name.clone())],
+                        &[Text::literal(account.name().to_owned())],
                     ),
                     "starling:multiaccount_account",
                     serial,
@@ -285,17 +299,17 @@ impl Game<'_> {
     /// Keep account operations in their own screen; every operation is checked again on click.
     fn show_multiaccount_account_dialog(&mut self, key: &str, page: usize, serial: u64) {
         let active = horizon_client::accounts::player_key();
-        let Some(account) = horizon_client::accounts::profiles()
-            .accounts
+        let Some(account) =
+            available_profiles(&horizon_client::accounts::profiles(), active.as_deref())
             .into_iter()
-            .find(|account| account.key() == key && active.as_deref() != Some(key))
+            .find(|account| account.key() == key)
         else {
             self.show_multiaccount_dialog(page);
             return;
         };
         let status = self.multiaccount.status.get(key).unwrap_or(&Status::Idle);
         let choices = account_actions(status, self.split_account_key.as_deref() == Some(key));
-        let name = account.name;
+        let name = account.name().to_owned();
         let mut body = vec![Body::Message {
             contents: Text::translate(status_key(status), &[Text::literal(name.clone())]),
             width: 240,
@@ -467,11 +481,9 @@ impl Game<'_> {
                     return;
                 }
                 let active = horizon_client::accounts::player_key();
-                if active.as_deref() == Some(key.as_str())
-                    || !horizon_client::accounts::profiles()
-                        .accounts
-                        .iter()
-                        .any(|a| a.key() == key)
+                if !available_profiles(&horizon_client::accounts::profiles(), active.as_deref())
+                    .iter()
+                    .any(|a| a.key() == key)
                 {
                     return;
                 }
@@ -565,6 +577,22 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_profiles_are_selectable_but_active_or_invalid_ones_are_not() {
+        let accounts = starling_account::Accounts {
+            offline: vec!["Leader".into(), "Guest_2".into(), "../bad".into()],
+            ..Default::default()
+        };
+        let choices = available_profiles(&accounts, Some("offline:Leader"));
+        assert_eq!(
+            choices.iter().map(|p| p.key()).collect::<Vec<_>>(),
+            ["offline:Guest_2"]
+        );
+        assert!(!available_profiles(&accounts, Some("offline:Guest_2"))
+            .iter()
+            .any(|p| p.key() == "offline:Guest_2"));
+    }
 
     #[test]
     fn account_actions_follow_live_status_and_visible_seat() {

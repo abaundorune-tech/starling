@@ -91,6 +91,9 @@ jobs:
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target ${{ matrix.target }}
           cargo install cargo-ndk --version 3.5.4 --locked
 
+      - name: Test multiaccount handoff policies
+        run: python3 tools/ci/test_multiaccount_handoff.py
+
       - name: Restore Android build cache
         uses: ./.github/actions/preview-cache
 

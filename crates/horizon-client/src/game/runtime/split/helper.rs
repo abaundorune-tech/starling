@@ -16,9 +16,16 @@ struct Requested {
     key: String,
 }
 
-/// Both are prepared off the window thread and belong to the same pack generation.
+/// A saved profile's connection identity; offline profiles have no credentials.
+struct Identity {
+    name: String,
+    uuid: u128,
+    auth: Option<Arc<AuthSession>>,
+}
+
+/// Both identity and resources are prepared off the window thread.
 struct Prepared {
-    auth: Arc<AuthSession>,
+    identity: Identity,
     cpu: super::super::GameCpuResources,
     gui: UiResources,
 }
@@ -66,6 +73,15 @@ pub(super) struct Helper {
 /// The connection instance, not just its address: a reconnect to the same server is a new leader.
 fn same_leader(expected: u64, current: Option<u64>) -> bool {
     current == Some(expected)
+}
+
+/// Offline names occupy a separate namespace from the legacy alphanumeric account folders.
+fn options_directory(key: &str) -> Option<String> {
+    if let Some(name) = key.strip_prefix("offline:") {
+        return starling_account::valid_offline_name(name).then(|| format!("offline_{name}"));
+    }
+    (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .then(|| key.to_owned())
 }
 
 impl Helper {
@@ -268,7 +284,7 @@ impl Helper {
         res: &mut Option<&'static Arc<super::super::Resources>>,
         leader_for_group: Option<&super::leader::Snapshot>,
         is_group_leader: bool,
-        is_taken: impl Fn(&AuthSession) -> bool,
+        is_taken: impl Fn(u128, &str) -> bool,
     ) -> Option<Instant> {
         if self.requested.is_none() && self.pending.is_none() && self.running.is_none() {
             return None;
@@ -330,8 +346,34 @@ impl Helper {
                         if worker_cancel.load(Ordering::Acquire) {
                             return Err(WorkerError::Cancelled);
                         }
-                        let auth = horizon_client::accounts::session_for_account(&worker_key)
-                            .map_err(|_| WorkerError::Authorization)?;
+                        let player = horizon_client::accounts::profiles()
+                            .players()
+                            .into_iter()
+                            .find(|player| player.key() == worker_key)
+                            .ok_or(WorkerError::Authorization)?;
+                        let identity = match player {
+                            starling_account::Player::Offline(name)
+                                if starling_account::valid_offline_name(&name) =>
+                            {
+                                Identity {
+                                    uuid: horizon_protocol::crypto::offline_uuid(&name),
+                                    name,
+                                    auth: None,
+                                }
+                            }
+                            starling_account::Player::Offline(_) => {
+                                return Err(WorkerError::Authorization);
+                            }
+                            starling_account::Player::Account(_) => {
+                                let auth = horizon_client::accounts::session_for_account(&worker_key)
+                                    .map_err(|_| WorkerError::Authorization)?;
+                                Identity {
+                                    name: auth.name.clone(),
+                                    uuid: auth.uuid,
+                                    auth: Some(auth),
+                                }
+                            }
+                        };
                         if worker_cancel.load(Ordering::Acquire) {
                             return Err(WorkerError::Cancelled);
                         }
@@ -346,7 +388,7 @@ impl Helper {
                         if worker_cancel.load(Ordering::Acquire) {
                             return Err(WorkerError::Cancelled);
                         }
-                        Ok(Prepared { auth, cpu, gui })
+                        Ok(Prepared { identity, cpu, gui })
                     };
                     let _ = send.send(prepare());
                 });
@@ -388,7 +430,9 @@ impl Helper {
                             self.failure =
                                 Some(super::super::multiaccount::Failure::ResourcesChanged);
                         }
-                        Ok(prepared) if is_taken(&prepared.auth) => {
+                        Ok(prepared)
+                            if is_taken(prepared.identity.uuid, &prepared.identity.name) =>
+                        {
                             self.failure = Some(super::super::multiaccount::Failure::Duplicate);
                         }
                         Ok(prepared) => {
@@ -482,14 +526,14 @@ impl Helper {
         address: &str,
         prepared: Prepared,
     ) -> Result<Running> {
-        let Prepared { auth, cpu, gui } = prepared;
+        let Prepared { identity, cpu, gui } = prepared;
         if owner.owner() != Some(leader) {
             return Err("the helper group owner changed".into());
         }
         if host
             .auth()
-            .is_some_and(|a| a.uuid == auth.uuid || a.name.eq_ignore_ascii_case(&auth.name))
-            || host.options.player_name().eq_ignore_ascii_case(&auth.name)
+            .is_some_and(|a| a.uuid == identity.uuid || a.name.eq_ignore_ascii_case(&identity.name))
+            || host.options.player_name().eq_ignore_ascii_case(&identity.name)
         {
             return Err("helper account is already the leader".into());
         }
@@ -497,7 +541,7 @@ impl Helper {
             .remote_online_names()
             .unwrap_or_default()
             .iter()
-            .any(|name| name.eq_ignore_ascii_case(&auth.name))
+            .any(|name| name.eq_ignore_ascii_case(&identity.name))
         {
             return Err("helper account is already on the server".into());
         }
@@ -509,18 +553,16 @@ impl Helper {
         }
         let shared = (*res).ok_or("no resources")?;
         // Even malformed local profile data must not escape the background options folder.
-        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err("invalid account key".into());
-        }
+        let directory = options_directory(key).ok_or("invalid account key")?;
         let options_file = std::env::current_dir()?
             .join("splitscreen/.background")
-            .join(key)
+            .join(directory)
             .join("options.txt");
         std::fs::create_dir_all(options_file.parent().ok_or("bad options path")?)?;
         let mut options = host.options.clone();
         options.world = None;
         options.server = None;
-        options.player_name = Some(auth.name.clone());
+        options.player_name = Some(identity.name.clone());
         options.frames = None;
         options.world_frames = None;
         options.screenshot_after = None;
@@ -566,12 +608,12 @@ impl Helper {
             )?
             .ok_or("background game did not start")?;
             let mut game = Box::new(game);
-            game.split_auth = Some(auth.clone());
+            game.split_auth = identity.auth.clone();
             game.split_account_key = Some(key.to_owned());
             game.keyboard_mouse = false;
             game.pad.feed = Some(horizon_client::gamepad::PadState::default());
             game.set_screen(super::super::Screen::Playing);
-            game.connect_server(address, &auth.name)?;
+            game.connect_server(address, &identity.name)?;
             game
         };
         let now = Instant::now();
@@ -581,8 +623,8 @@ impl Helper {
         let had_connection = game.remote.is_some();
         Ok(Running {
             leader: owner,
-            name: auth.name.clone(),
-            uuid: auth.uuid,
+            name: identity.name,
+            uuid: identity.uuid,
             game,
             options: options_file,
             widgets: helper_widgets,
@@ -595,6 +637,18 @@ impl Helper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn helper_options_paths_are_safe_and_keep_existing_online_folders() {
+        assert_eq!(options_directory("abc123").as_deref(), Some("abc123"));
+        assert_eq!(options_directory("offline:Guest_2").as_deref(), Some("offline_Guest_2"));
+        for key in [
+            "", "../x", "offline:../x", "offline:", "offline:x/y", "offline:x\\y",
+            "offline:abcdefghijklmnopq", "offline_Guest_2",
+        ] {
+            assert_eq!(options_directory(key), None, "{key}");
+        }
+    }
 
     #[test]
     fn helper_stops_for_a_lost_or_replaced_leader_even_at_the_same_server() {
