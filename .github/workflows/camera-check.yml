@@ -9,6 +9,10 @@ on:
       - 'crates/horizon-client-render/src/gfx/compositor.rs'
       - 'crates/horizon-client-render/src/hud/pictures.rs'
       - 'crates/horizon-client-render/src/hud/coverage_tests.rs'
+      - 'crates/horizon-client-render/src/gfx.rs'
+      - 'crates/horizon-client/src/game.rs'
+      - 'crates/horizon-client/src/game/**'
+      - 'tools/ci/test_multiaccount_handoff.py'
   workflow_dispatch:
 
 permissions:
@@ -43,6 +47,18 @@ jobs:
           bash tools/ci/rustup_install.sh --profile minimal
       - name: Test multi-account policy
         run: python3 tools/ci/test_multiaccount_handoff.py
+      - name: Check game and camera integration compiles
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo check -p horizon-client --lib 2>&1 | tee "$RUNNER_TEMP/camera-client-check.log"
+      - name: Report compilation errors
+        if: failure()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/camera-client-check.log"; then
+            python3 .github/actions/preview-upload/diagnose.py "$RUNNER_TEMP/camera-client-check.log"
+          fi
       - name: Test camera frame rate policy
         run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture
       - name: Test live picture and offscreen GPU copies

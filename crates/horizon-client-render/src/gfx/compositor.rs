@@ -152,6 +152,11 @@ impl Renderer {
         )
     }
 
+    /// Whether two renderers can exchange GPU resources without crossing devices.
+    pub fn shares_device_with(&self, other: &Renderer) -> bool {
+        !self.device_lost() && !other.device_lost() && self.device == other.device
+    }
+
     /// The last offscreen frame (`--offscreen`), for the compositor.
     pub fn offscreen_frame(&self) -> Option<&wgpu::Texture> {
         self.offscreen.as_ref()

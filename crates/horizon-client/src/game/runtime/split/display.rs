@@ -63,6 +63,8 @@ impl Split<'_> {
     }
 
     pub(super) fn show_helper(&mut self, key: &str, event_loop: &ActiveEventLoop) -> Result<()> {
+        self.helpers.stop_camera();
+        self.host.multiaccount.camera = None;
         if self.visible.is_some()
             || !self.surfaces.is_empty()
             || self.offscreen

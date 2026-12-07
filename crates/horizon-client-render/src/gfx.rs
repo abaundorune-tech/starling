@@ -2954,6 +2954,7 @@ impl Renderer {
     pub async fn new(
         window: Arc<Window>,
         offscreen: bool,
+        offscreen_size: Option<[u32; 2]>,
         sprite_pixels: &[u8],
         sprite_size: u32,
         sprite_minimum_size: u32,
@@ -3042,7 +3043,12 @@ impl Renderer {
         let info = adapter.get_info();
         surface_setup::log_sprite_split(&info, split, layers);
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
-        let size = window.inner_size();
+        // A small offscreen camera must never first allocate full-window frame targets.
+        let size = if offscreen {
+            offscreen_size.map_or_else(|| window.inner_size(), |[w, h]| winit::dpi::PhysicalSize::new(w, h))
+        } else {
+            window.inner_size()
+        };
         let max_side = device.limits().max_texture_dimension_2d;
         let configured = match (&surface, configured) {
             (Some(_), Some(configured)) => Some(configured),

@@ -1014,6 +1014,9 @@ struct Game<'a> {
     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
     integrated_starting: Option<integrated::Starting>,
     world_renderer_ready: bool,
+    /// A background camera keeps ticking at 20 Hz, but renders at most eight frames a second.
+    preview_next: Option<Instant>,
+    preview_frame_ready: bool,
     collision: &'a BlockCollisionRegistry<'a>,
     motion: &'a MotionResources,
     /// This world's frozen damage definitions and reloadable tag snapshot.
@@ -7537,6 +7540,8 @@ impl Game<'_> {
         if self.options.paced_by_split {
             return Err("the graphics device was lost during split-screen play".into());
         }
+        // Pictures owned by the old device cannot be bound by its replacement.
+        self.multiaccount.camera = None;
         let now = Instant::now();
         if self
             .last_device_recovery
@@ -10496,7 +10501,12 @@ impl Game<'_> {
                     self.advance_flight();
                     self.tick_world_icon();
                     let ticked = Instant::now();
-                    let rendered = self.render_and_flip(elapsed)?;
+                    let draw = self.preview_next.is_none_or(|next| now >= next);
+                    if draw && self.preview_next.is_some() {
+                        self.preview_next = Some(now + Duration::from_millis(125));
+                    }
+                    let rendered = if draw { self.render_and_flip(elapsed)? } else { false };
+                    self.preview_frame_ready = self.preview_next.is_some() && rendered;
                     self.native_frame_end()?;
                     // The frame's spans, taken every frame they are recorded so they never
                     // pile up: the slow-frame line's.
@@ -10852,6 +10862,8 @@ impl<'a> Game<'a> {
             dialogs: Default::default(),
             integrated_starting: None,
             world_renderer_ready: false,
+            preview_next: None,
+            preview_frame_ready: false,
             collision: res.collision(),
             motion: res.motion(),
             health_resources: res.motion().health.clone(),

@@ -50,6 +50,7 @@ use winit::{
 };
 
 mod auth_worker;
+mod camera;
 pub(super) mod chat_commands;
 mod display;
 mod frames;
@@ -661,6 +662,8 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.helpers.stop_camera();
+        self.host.multiaccount.camera = None;
         self.suspended = true;
         if self.visible.is_some() {
             self.with_visible(|game| {
@@ -1176,6 +1179,7 @@ impl ApplicationHandler for Split<'_> {
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;
                 }
+                self.helpers.sync_camera(&mut self.host);
                 let snapshot = self.group_leader_snapshot(true);
                 let owner_key = self.host.multiaccount.leader_key.clone();
                 let next = self.helpers.update(
@@ -1195,6 +1199,7 @@ impl ApplicationHandler for Split<'_> {
                     return;
                 }
                 self.helpers.sync_status(&mut self.host.multiaccount);
+                self.helpers.sync_camera(&mut self.host);
                 if let Some(next) = next {
                     use winit::event_loop::ControlFlow;
                     match event_loop.control_flow() {

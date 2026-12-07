@@ -17,6 +17,7 @@ pub(super) struct Helpers {
     /// Serialize workers, not connections: other requested accounts wait their turn.
     worker_running: Arc<AtomicBool>,
     inventory_at: Option<Instant>,
+    pub(super) camera: Option<super::camera::Camera>,
 }
 
 /// Distinct saved providers may still name the same Minecraft player.
@@ -98,6 +99,9 @@ impl Helpers {
     }
 
     pub(super) fn stop(&mut self, key: &str) {
+        if self.camera.as_ref().is_some_and(|camera| camera.key == key) {
+            self.stop_camera();
+        }
         if let Some(index) = self.entries.iter().position(|e| e.key == key) {
             let mut entry = self.entries.remove(index);
             entry.helper.stop();
@@ -105,6 +109,7 @@ impl Helpers {
     }
 
     pub(super) fn stop_all(&mut self) {
+        self.stop_camera();
         for entry in &mut self.entries {
             entry.helper.stop();
         }

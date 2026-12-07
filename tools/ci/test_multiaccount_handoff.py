@@ -165,6 +165,7 @@ enum Body { Message { contents: Text }, Item { item: () } }
 struct Layout { area: [f32; 4], content: f32, body: Vec<Part> }
 impl Layout { fn new(_: &Dialog, _: &Font, _: (f32,f32)) -> Self { Self {area:[0.0;4], content:0.0, body: vec![]} } }
 '''.replace('#[derive(Clone)] struct Text;', '#[derive(Clone, Debug)] struct Text;')
+layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_camera_rect')
 layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_dashboard_layout')
 layout += r'''
 #[test]

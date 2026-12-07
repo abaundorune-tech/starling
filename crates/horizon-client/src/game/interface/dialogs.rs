@@ -146,6 +146,25 @@ fn warning_texts() -> (Text, Text, [Text; 2]) {
 /// On wider screens the account list is beside the details; on narrow screens it
 /// stacks above them. Both layouts use the existing dialog hit-testing and scrolling.
 /// This layout is used only for locally opened dialogs with our selector actions.
+fn multiaccount_camera_rect(dialog: &Dialog, w: f32) -> Option<[f32; 4]> {
+    // Only online account cards reserve a camera, alongside their inventory.
+    if !dialog.body.iter().any(|item| matches!(item, Body::Item { .. })) { return None; }
+    let Kind::MultiAction { actions, .. } = &dialog.kind else { return None; };
+    let selectors = actions.iter().filter(|button| matches!(
+        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
+    )).count();
+    if selectors == 0 || w < 200.0 { return None; }
+    let panel_w = (w - 16.0).min(720.0);
+    let wide = w >= 430.0;
+    let left_w = if wide { (panel_w * 0.30).clamp(125.0, 180.0) } else { panel_w };
+    let x = (w - panel_w) / 2.0;
+    let right_x = if wide { x + left_w + 12.0 } else { x };
+    let right_w = if wide { panel_w - left_w - 12.0 } else { panel_w };
+    let y = if wide { 8.0 } else { 16.0 + selectors.div_ceil(2) as f32 * 24.0 };
+    let width = (right_w - 16.0).min(240.0);
+    Some([right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0])
+}
+
 fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<Layout> {
     if w < 200.0 || !dialog.inputs.is_empty() { return None; }
     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None; };
@@ -171,6 +190,9 @@ fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32
     }
     let left_y = 8.0 + selectors.div_ceil(if wide { 1 } else { 2 }) as f32 * 24.0;
     let mut y = if wide { 8.0 } else { left_y + 8.0 };
+    if let Some([_, _, _, height]) = multiaccount_camera_rect(dialog, w) {
+        y += height + 8.0;
+    }
     let mut item_count = 0usize;
     for (index, item) in dialog.body.iter().enumerate() {
         match item {
@@ -405,7 +427,10 @@ impl Game<'_> {
             &button.action,
             Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
         ));
-        if !account_details { self.multiaccount.dashboard_key = None; }
+        if !account_details {
+            self.multiaccount.dashboard_key = None;
+            self.multiaccount.camera = None;
+        }
         let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
         let font = &self.gui.atlas.font;
         let fields = dialog
@@ -499,10 +524,12 @@ impl Game<'_> {
     pub(super) fn close_dialogs(&mut self) {
         self.dialogs = DialogState::default();
         self.multiaccount.dashboard_key = None;
+        self.multiaccount.camera = None;
     }
 
     fn dialog_closed(&mut self) {
         self.multiaccount.dashboard_key = None;
+        self.multiaccount.camera = None;
         if self.player.is_some() && self.screen == super::Screen::Playing && self.title.is_none() {
             self.capture(true);
         }
@@ -783,6 +810,22 @@ impl Game<'_> {
         }
         let [ax, ay, aw, ah] = layout.area;
         open.scroll.clamp(ay, ay + ah, layout.content);
+        if dashboard && let Some([x, top, width, height]) = multiaccount_camera_rect(&open.dialog, w) {
+            let y = ay + top - open.scroll.amount;
+            let start = batch.vertices.len();
+            batch.fill(atlas, x, y, width, height, rgba(4, 8, 14, 255));
+            let camera = self.multiaccount.camera.as_ref().filter(|(key, _)| {
+                self.multiaccount.dashboard_key.as_deref() == Some(key.as_str())
+            });
+            if let Some((_, picture)) = camera {
+                batch.picture_handle(picture.clone(), x, y, width, height, u32::MAX);
+            } else {
+                let label = Text::translate("starling.multiaccount.camera_waiting", &[]).plain();
+                let text_x = x + (width - atlas.font.width(&label)) / 2.0;
+                batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, rgba(190, 198, 210, 255), true);
+            }
+            batch.clip_since(start, ax, ay, ax + aw, ay + ah);
+        }
         // DialogScreen: titled by its dialog; a new dialog is a new screen.
         widgets::begin_screen(|| {
             let title = open.dialog.title.plain();
