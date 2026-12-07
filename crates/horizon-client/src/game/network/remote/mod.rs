@@ -1167,39 +1167,51 @@ impl Game<'_> {
             None => {
                 self.extras_connecting(address, name, lan);
                 if self.settings.file.bool("verificationMode") {
-                    let control = Arc::new(horizon_client::net::verification_queue::VerificationControl::new(
-                        self.settings.file.bool("gateMovement"), true,
-                    ));
+                    let control = Arc::new(
+                        horizon_client::net::verification_queue::VerificationControl::new(
+                            self.settings.file.bool("gateMovement"),
+                            true,
+                        ),
+                    );
                     Session::connect_with_verification(
-                        address, name, auth.clone(), info.clone(), lang.clone(), item_data.clone(),
-                        cookies, lan, control,
-                    )
-                } else { match cookies {
-                    Some(cookies) => Session::connect_transferred(
                         address,
                         name,
                         auth.clone(),
                         info.clone(),
                         lang.clone(),
-                        cookies,
                         item_data.clone(),
-                    ),
-                    None => {
-                        let connect = if lan {
-                            Session::connect_lan
-                        } else {
-                            Session::connect
-                        };
-                        connect(
+                        cookies,
+                        lan,
+                        control,
+                    )
+                } else {
+                    match cookies {
+                        Some(cookies) => Session::connect_transferred(
                             address,
                             name,
                             auth.clone(),
                             info.clone(),
                             lang.clone(),
+                            cookies,
                             item_data.clone(),
-                        )
+                        ),
+                        None => {
+                            let connect = if lan {
+                                Session::connect_lan
+                            } else {
+                                Session::connect
+                            };
+                            connect(
+                                address,
+                                name,
+                                auth.clone(),
+                                info.clone(),
+                                lang.clone(),
+                                item_data.clone(),
+                            )
+                        }
                     }
-                } }
+                }
             }
         };
         let player_type = super::perspective::player_type(&root);
@@ -6381,7 +6393,8 @@ impl Game<'_> {
         }
         // An offline name's skin from the launcher, where neither the server
         // nor an account gives the local player one.
-        if !resolved.iter().any(|(u, _)| *u == local)
+        if self.split_account_key.is_none()
+            && !resolved.iter().any(|(u, _)| *u == local)
             && let Some((rgba, is_slim)) = horizon_client::skins::offline_skin()
         {
             const OFFLINE: &str = "horizon/offline_skin";
@@ -6394,7 +6407,8 @@ impl Game<'_> {
             resolved.push((local, OFFLINE.into()));
         }
         // An offline name's cape from the launcher, where the profile has none.
-        if !capes.contains_key(&local)
+        if self.split_account_key.is_none()
+            && !capes.contains_key(&local)
             && let Some(rgba) = horizon_client::skins::offline_cape()
         {
             const OFFLINE: &str = "capes/offline";

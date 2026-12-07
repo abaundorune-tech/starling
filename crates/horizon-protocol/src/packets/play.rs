@@ -1504,10 +1504,16 @@ impl Codec<Vec<(String, Vec<u8>)>> for ArgumentSignatures {
     fn read(r: &mut Reader) -> Result<Vec<(String, Vec<u8>)>> {
         let n = r.trace_field("count", "VarInt", |r| r.count(8))?;
         (0..n)
-            .map(|_| r.trace_field("element", "ArgumentSignature", |r| Ok((
-                r.trace_field("name", "StrN<16>", |r| r.string(16))?,
-                r.trace_field("signature", "raw_signature", |r| Ok(r.bytes(256)?.to_vec()))?,
-            ))))
+            .map(|_| {
+                r.trace_field("element", "ArgumentSignature", |r| {
+                    Ok((
+                        r.trace_field("name", "StrN<16>", |r| r.string(16))?,
+                        r.trace_field("signature", "raw_signature", |r| {
+                            Ok(r.bytes(256)?.to_vec())
+                        })?,
+                    ))
+                })
+            })
             .collect()
     }
     fn write(v: &Vec<(String, Vec<u8>)>, w: &mut Writer) {
@@ -1551,10 +1557,14 @@ impl Codec<Vec<(i16, Option<Hashed>)>> for ChangedSlots {
     fn read(r: &mut Reader) -> Result<Vec<(i16, Option<Hashed>)>> {
         let n = r.trace_field("count", "VarInt", |r| r.count(128))?;
         (0..n)
-            .map(|_| r.trace_field("element", "ChangedSlot", |r| Ok((
-                r.trace_field("slot", "Short", |r| r.i16())?,
-                r.trace_field("stack", "HashedSlot", |r| HashedSlot::read(r))?,
-            ))))
+            .map(|_| {
+                r.trace_field("element", "ChangedSlot", |r| {
+                    Ok((
+                        r.trace_field("slot", "Short", |r| r.i16())?,
+                        r.trace_field("stack", "HashedSlot", |r| HashedSlot::read(r))?,
+                    ))
+                })
+            })
             .collect()
     }
     fn write(v: &Vec<(i16, Option<Hashed>)>, w: &mut Writer) {
@@ -1713,7 +1723,9 @@ impl Codec<SetStructureBlock> for SetStructureBlock {
         let mirror = r.trace_field("mirror", "VarInt", |r| r.varint())?;
         let rotation = r.trace_field("rotation", "VarInt", |r| r.varint())?;
         let data = r.trace_field("data", "StrN<128>", |r| r.string(128))?;
-        let integrity = r.trace_field("integrity", "Float", |r| r.f32())?.clamp(0.0, 1.0);
+        let integrity = r
+            .trace_field("integrity", "Float", |r| r.f32())?
+            .clamp(0.0, 1.0);
         let seed = r.trace_field("seed", "VarLong", |r| r.varlong())?;
         let flags = r.trace_field("flags", "Byte", |r| r.i8())?;
         Ok(Self {
@@ -1783,7 +1795,9 @@ impl Codec<Vec<String>> for BookPages {
         if !(0..=100).contains(&n) {
             return Err(Error::new(format!("{n} book pages, at most 100")));
         }
-        (0..n).map(|_| r.trace_field("element", "StrN<1024>", |r| r.string(1024))).collect()
+        (0..n)
+            .map(|_| r.trace_field("element", "StrN<1024>", |r| r.string(1024)))
+            .collect()
     }
     fn write(v: &Vec<String>, w: &mut Writer) {
         List::<StrN<1024>>::write(v, w);

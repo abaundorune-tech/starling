@@ -520,6 +520,7 @@ impl Game<'_> {
             15 => self.open_social(true),
             30 => self.open_split_settings(),
             32 => self.show_verification_history(),
+            33 => self.show_multiaccount_dialog(0),
             // The world saves and the game ends as Quit does; the app starts again in the
             // launcher (android::finish_and_exit).
             31 => {
@@ -549,7 +550,8 @@ impl Game<'_> {
     /// The pause menu's full-width rows above Options: Splitscreen's settings, then the pages
     /// crates registered for the pause menu (`horizon_hooks::pages`), by their title.
     fn pause_rows(&self) -> impl Iterator<Item = (&'static str, u8)> {
-        let split = self.options.split_guest || self.split_hud.menu;
+        let split =
+            (self.options.split_guest && self.split_account_key.is_none()) || self.split_hud.menu;
         let pages = horizon_hooks::pages::engine::all().iter().enumerate();
         let added = pages
             .filter(|(i, page)| {
@@ -561,8 +563,18 @@ impl Game<'_> {
             .then_some((SPLIT_SETTINGS, 30))
             .into_iter()
             .chain(added)
-            .chain(self.remote.as_ref().and_then(|remote| remote.session.verification())
-                .map(|_| ("starling.verification.history", 32)))
+            .chain(
+                self.remote
+                    .as_ref()
+                    .and_then(|remote| remote.session.verification())
+                    .map(|_| ("starling.verification.history", 32)),
+            )
+            .chain(
+                (horizon_client::accounts::in_game()
+                    && self.external_server()
+                    && (!self.options.split_guest || self.split_account_key.is_some()))
+                .then_some(("starling.multiaccount.title", 33)),
+            )
             .chain(
                 (cfg!(target_os = "android") && !self.options.split_guest)
                     .then_some((LAUNCHER, 31)),

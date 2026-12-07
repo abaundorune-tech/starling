@@ -421,7 +421,9 @@ impl Component {
             | REPAIR_COST
             | MAP_ID
             | MAP_POST_PROCESSING
-            | OMINOUS_BOTTLE_AMPLIFIER => Self::Int(r.trace_field("value", "VarInt", |r| r.varint())?),
+            | OMINOUS_BOTTLE_AMPLIFIER => {
+                Self::Int(r.trace_field("value", "VarInt", |r| r.varint())?)
+            }
             WRITABLE_BOOK_CONTENT => {
                 let n = r.count(100)?;
                 let mut pages = (0..n)
@@ -451,17 +453,27 @@ impl Component {
             }
             CHARGED_PROJECTILES | BUNDLE_CONTENTS => {
                 let n = r.trace_field("count", "VarInt", |r| r.count(1024))?;
-                Self::Stacks((0..n).map(|_| r.trace_field("element", "Template", |r| Template::read(r))).collect::<Result<_>>()?)
+                Self::Stacks(
+                    (0..n)
+                        .map(|_| r.trace_field("element", "Template", |r| Template::read(r)))
+                        .collect::<Result<_>>()?,
+                )
             }
             DYED_COLOR => Self::Int(r.trace_field("color", "Int", |r| r.i32())?),
             UNBREAKABLE | CREATIVE_SLOT_LOCK => Self::Unit,
-            ENCHANTMENT_GLINT_OVERRIDE => Self::Bool(r.trace_field("enabled", "Bool", |r| r.bool())?),
+            ENCHANTMENT_GLINT_OVERRIDE => {
+                Self::Bool(r.trace_field("enabled", "Bool", |r| r.bool())?)
+            }
             CUSTOM_NAME | ITEM_NAME => Self::Text(r.nbt()?),
             CUSTOM_DATA => Self::Nbt(r.nbt()?),
             ITEM_MODEL => Self::Ident(r.trace_field("model", "Ident", |r| r.string(32767))?),
             LORE => {
                 let n = r.trace_field("count", "VarInt", |r| r.count(256))?;
-                Self::Lore((0..n).map(|_| r.trace_field("element", "Nbt", |r| r.nbt())).collect::<Result<_>>()?)
+                Self::Lore(
+                    (0..n)
+                        .map(|_| r.trace_field("element", "Nbt", |r| r.nbt()))
+                        .collect::<Result<_>>()?,
+                )
             }
             // SuspiciousStewEffects.Entry.STREAM_CODEC: MobEffect.STREAM_CODEC
             // (the registry id), then the duration, both varints.
@@ -477,10 +489,14 @@ impl Component {
                 let n = r.trace_field("count", "VarInt", |r| r.count(r.remaining()))?;
                 Self::Enchantments(
                     (0..n)
-                        .map(|_| r.trace_field("element", "Enchantment", |r| Ok((
-                            r.trace_field("enchantment_id", "VarInt", |r| r.varint())?,
-                            r.trace_field("level", "VarInt", |r| r.varint())?,
-                        ))))
+                        .map(|_| {
+                            r.trace_field("element", "Enchantment", |r| {
+                                Ok((
+                                    r.trace_field("enchantment_id", "VarInt", |r| r.varint())?,
+                                    r.trace_field("level", "VarInt", |r| r.varint())?,
+                                ))
+                            })
+                        })
                         .collect::<Result<_>>()?,
                 )
             }
@@ -1548,13 +1564,19 @@ impl Codec<Option<Hashed>> for HashedSlot {
         let count = r.trace_field("count", "VarInt", |r| r.varint())?;
         let n = r.trace_field("added_count", "VarInt", |r| r.count(256))?;
         let added = (0..n)
-            .map(|_| r.trace_field("added", "HashedComponent", |r| Ok((
-                r.trace_field("component_id", "VarInt", |r| r.varint())?,
-                r.trace_field("hash", "Int", |r| r.i32())?,
-            ))))
+            .map(|_| {
+                r.trace_field("added", "HashedComponent", |r| {
+                    Ok((
+                        r.trace_field("component_id", "VarInt", |r| r.varint())?,
+                        r.trace_field("hash", "Int", |r| r.i32())?,
+                    ))
+                })
+            })
             .collect::<Result<_>>()?;
         let n = r.trace_field("removed_count", "VarInt", |r| r.count(256))?;
-        let removed = (0..n).map(|_| r.trace_field("removed_component_id", "VarInt", |r| r.varint())).collect::<Result<_>>()?;
+        let removed = (0..n)
+            .map(|_| r.trace_field("removed_component_id", "VarInt", |r| r.varint()))
+            .collect::<Result<_>>()?;
         Ok(Some(Hashed {
             item,
             count,

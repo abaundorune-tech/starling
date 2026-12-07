@@ -155,6 +155,11 @@ pub struct Saved(
     (Vec<ScrollArea>, Vec<ScrollArea>),
     (Vec<FocusLink>, Vec<FocusLink>),
     (Vec<[f32; 4]>, Vec<[f32; 4]>),
+    Cursor,
+    bool,
+    (Narration, Narration),
+    bool,
+    Option<[f32; 4]>,
 );
 
 /// This thread's buttons and targets, leaving none.
@@ -168,6 +173,11 @@ pub fn take() -> Saved {
         SCROLL_AREAS.take(),
         FOCUS_LINKS.take(),
         STEPPERS.take(),
+        CURSOR.take(),
+        NARRATING.take(),
+        NARRATION.take(),
+        NARRATE_NOW.take(),
+        FOCUS.take(),
     )
 }
 
@@ -181,6 +191,11 @@ pub fn put(saved: Saved) {
     ACTIONS.set(saved.2);
     ACTION_GLYPHS.set(saved.3);
     ACTION_SCREENS.set(saved.4);
+    CURSOR.set(saved.8);
+    NARRATING.set(saved.9);
+    NARRATION.set(saved.10);
+    NARRATE_NOW.set(saved.11);
+    FOCUS.set(saved.12);
 }
 
 /// A button's job on its screen. A screen declares it ([`crate::ui::action_button`]) and the
@@ -1397,6 +1412,46 @@ mod tests {
             enabled: true,
             kind: Kind::Button,
         }
+    }
+
+    #[test]
+    fn saved_context_isolates_cursor_and_narration_between_sessions() {
+        let _original = take();
+        set_narrating(true);
+        begin_screen(|| ScreenInfo::new("leader", "Leader"));
+        set_narration_focus(Some([1.0, 2.0, 3.0, 4.0]));
+        narrate_now();
+        request_cursor(Cursor::Ibeam);
+        let leader = take();
+
+        assert!(!narrating());
+        assert_eq!(take_cursor(), Cursor::Arrow);
+        assert!(!take_narrate_now());
+        assert!(!narration_focused([1.0, 2.0, 3.0, 4.0]));
+        set_narrating(true);
+        begin_screen(|| ScreenInfo::new("helper", "Helper"));
+        set_narration_focus(Some([5.0, 6.0, 7.0, 8.0]));
+        request_cursor(Cursor::PointingHand);
+        let helper = take();
+
+        put(leader);
+        assert!(narrating());
+        assert_eq!(take_cursor(), Cursor::Ibeam);
+        assert!(take_narrate_now());
+        assert!(narration_focused([1.0, 2.0, 3.0, 4.0]));
+        end_frame(1);
+        assert_eq!(take_last_narration().screen.unwrap().title, "Leader");
+        let _leader = take();
+
+        put(helper);
+        assert!(narrating());
+        assert_eq!(take_cursor(), Cursor::PointingHand);
+        assert!(!take_narrate_now());
+        assert!(narration_focused([5.0, 6.0, 7.0, 8.0]));
+        end_frame(1);
+        assert_eq!(take_last_narration().screen.unwrap().title, "Helper");
+        let _ = take();
+        put(_original);
     }
 
     #[test]

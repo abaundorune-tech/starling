@@ -75,18 +75,36 @@ impl<'a> Reader<'a> {
         }
     }
     /// Enable bounded tracing on this reader; ordinary readers never allocate it.
-    pub fn enable_field_trace(&mut self) { self.trace = Some(FieldTrace::default()); }
-    pub fn take_field_trace(&mut self) -> Option<FieldTrace> { self.trace.take() }
-    pub fn field_trace_enabled(&self) -> bool { self.trace.is_some() }
+    pub fn enable_field_trace(&mut self) {
+        self.trace = Some(FieldTrace::default());
+    }
+    pub fn take_field_trace(&mut self) -> Option<FieldTrace> {
+        self.trace.take()
+    }
+    pub fn field_trace_enabled(&self) -> bool {
+        self.trace.is_some()
+    }
     /// Record a codec's byte range and nesting, without changing its decoding.
-    pub fn trace_field<T>(&mut self, name: &'static str, codec: &'static str,
-        read: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        if self.trace.is_none() { return read(self); }
+    pub fn trace_field<T>(
+        &mut self,
+        name: &'static str,
+        codec: &'static str,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if self.trace.is_none() {
+            return read(self);
+        }
         let start = self.trace_base + self.pos;
         let trace = self.trace.as_mut().expect("checked");
         let index = if trace.fields.len() < MAX_TRACE_FIELDS {
             let index = trace.fields.len();
-            trace.fields.push(FieldSpan { name, codec, start, end: start, parent: trace.stack.last().copied() });
+            trace.fields.push(FieldSpan {
+                name,
+                codec,
+                start,
+                end: start,
+                parent: trace.stack.last().copied(),
+            });
             trace.stack.push(index);
             Some(index)
         } else {
@@ -103,8 +121,11 @@ impl<'a> Reader<'a> {
     }
     /// Decode an explicitly byte-delimited child while retaining absolute trace
     /// offsets and its length prefix as an ancestor of any child fields.
-    pub fn trace_delimited<T>(&mut self, name: &'static str,
-        read: impl FnOnce(&mut Reader<'a>) -> Result<T>) -> Result<T> {
+    pub fn trace_delimited<T>(
+        &mut self,
+        name: &'static str,
+        read: impl FnOnce(&mut Reader<'a>) -> Result<T>,
+    ) -> Result<T> {
         self.trace_field(name, "length_prefixed_varint", |parent| {
             let len = parent.count(parent.remaining())?;
             let start = parent.pos;
@@ -579,7 +600,9 @@ pub struct List<C>(PhantomData<C>);
 impl<T, C: Codec<T>> Codec<Vec<T>> for List<C> {
     fn read(r: &mut Reader) -> Result<Vec<T>> {
         let n = r.trace_field("count", "VarInt", |r| r.count(r.remaining()))?;
-        (0..n).map(|_| r.trace_field("element", std::any::type_name::<C>(), |r| C::read(r))).collect()
+        (0..n)
+            .map(|_| r.trace_field("element", std::any::type_name::<C>(), |r| C::read(r)))
+            .collect()
     }
     fn write(v: &Vec<T>, w: &mut Writer) {
         w.varint(v.len() as i32);
@@ -593,7 +616,11 @@ pub struct Opt<C>(PhantomData<C>);
 impl<T, C: Codec<T>> Codec<Option<T>> for Opt<C> {
     fn read(r: &mut Reader) -> Result<Option<T>> {
         if r.trace_field("present", "Bool", |r| r.bool())? {
-            Ok(Some(r.trace_field("value", std::any::type_name::<C>(), |r| C::read(r))?))
+            Ok(Some(r.trace_field(
+                "value",
+                std::any::type_name::<C>(),
+                |r| C::read(r),
+            )?))
         } else {
             Ok(None)
         }

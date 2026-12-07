@@ -611,6 +611,14 @@ impl Game<'_> {
         self.pad_cancel_menu(event_loop);
     }
 
+    /// A fullscreen account handoff transfers every physical controller, unlike split focus.
+    pub(super) fn pad_handoff(&mut self, event_loop: &dyn EventLoopCtl) {
+        self.pad_cancel_inputs(event_loop);
+        self.pad.in_use = false;
+        self.pad.release_hardware();
+        self.pad.feed = Some(PadState::default());
+    }
+
     pub(super) fn pad_yield_input(&mut self, event_loop: &dyn EventLoopCtl) {
         if self.pad.in_use {
             self.pad.in_use = false;

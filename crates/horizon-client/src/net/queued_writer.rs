@@ -35,8 +35,14 @@ fn inspect_verification(
     };
     let id = horizon_protocol::buf::Reader::new(body).varint()?;
     let decision = verification.queue.lock().unwrap().inspect(
-        generation, state, id, body, prepared, gate,
-        verification.gate_movement, verification.record_history,
+        generation,
+        state,
+        id,
+        body,
+        prepared,
+        gate,
+        verification.gate_movement,
+        verification.record_history,
     );
     match decision {
         Disposition::Pass => Ok(true),
@@ -48,9 +54,19 @@ fn inspect_verification(
 enum WriteJob {
     Packet(Vec<u8>),
     Contents(Vec<u8>),
-    InspectedContents { body: Vec<u8>, contents: Vec<u8> },
-    Approved { body: Vec<u8>, prepared: bool },
-    Transition { body: Vec<u8>, phase: Phase, generation: u64 },
+    InspectedContents {
+        body: Vec<u8>,
+        contents: Vec<u8>,
+    },
+    Approved {
+        body: Vec<u8>,
+        prepared: bool,
+    },
+    Transition {
+        body: Vec<u8>,
+        phase: Phase,
+        generation: u64,
+    },
     Disconnect(Vec<u8>),
 }
 
@@ -154,15 +170,26 @@ impl QueuedWriter {
         let body = ack.to_vec();
         let capacity = body.capacity();
         let sender = self.sender.lock().unwrap();
-        let queue = sender.as_ref().ok_or_else(|| Error::new("writer retired"))?;
-        match queue.try_send(WriteJob::Transition { body, phase: protocol, generation }, capacity) {
-            Ok(()) => {},
+        let queue = sender
+            .as_ref()
+            .ok_or_else(|| Error::new("writer retired"))?;
+        match queue.try_send(
+            WriteJob::Transition {
+                body,
+                phase: protocol,
+                generation,
+            },
+            capacity,
+        ) {
+            Ok(()) => {}
             Err(TrySendError::Full(_)) => {
                 self.alive.store(false, Ordering::Release);
                 self.closer.close();
                 return Err(Error::new("client writer backpressure"));
             }
-            Err(TrySendError::Disconnected(_)) => return Err(Error::new("client writer disconnected")),
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(Error::new("client writer disconnected"));
+            }
         }
         *phase = (generation, protocol);
         Ok(())
@@ -238,8 +265,12 @@ impl QueuedWriter {
                             WriteJob::Packet(b)
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
-                            WriteJob::InspectedContents { body, contents } => body.len().saturating_add(contents.len()),
-                            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => body.len(),
+                            WriteJob::InspectedContents { body, contents } => {
+                                body.len().saturating_add(contents.len())
+                            }
+                            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => {
+                                body.len()
+                            }
                         };
                         writing[0].fetch_add(1, Ordering::Relaxed);
                         writing[2].store(bytes, Ordering::Relaxed);
@@ -256,38 +287,63 @@ impl QueuedWriter {
                             Phase::Play => horizon_protocol::State::Play,
                         };
                         let source = match &job {
-                            WriteJob::Packet(body) | WriteJob::Approved { body, prepared: false }
-                            | WriteJob::Transition { body, .. } | WriteJob::Disconnect(body) =>
-                                horizon_protocol::buf::Reader::new(body).varint().ok(),
+                            WriteJob::Packet(body)
+                            | WriteJob::Approved {
+                                body,
+                                prepared: false,
+                            }
+                            | WriteJob::Transition { body, .. }
+                            | WriteJob::Disconnect(body) => {
+                                horizon_protocol::buf::Reader::new(body).varint().ok()
+                            }
                             _ => None,
                         };
                         let enabled = !matches!(&job, WriteJob::Transition { .. });
                         writer.set_adapter_extra_interceptor(Box::new(move |wire_id, body| {
-                            use horizon_protocol::connection::OutboundAction;
                             use super::verification_queue::Disposition;
+                            use horizon_protocol::connection::OutboundAction;
                             // Legacy sneak commands accompany PLAYER_INPUT; treat them
                             // as movement rather than prompting on every input tick.
                             let classification_id = if state == horizon_protocol::State::Play
-                                && source == Some(horizon_protocol::ids::play::serverbound::PLAYER_INPUT) {
+                                && source
+                                    == Some(horizon_protocol::ids::play::serverbound::PLAYER_INPUT)
+                            {
                                 source.unwrap()
                             } else {
                                 version.serverbound_id_up(state, wire_id).unwrap_or(-1)
                             };
                             let decision = gate.queue.lock().unwrap().inspect_with_wire(
-                                generation, state, wire_id, body, true, enabled,
-                                gate.gate_movement, gate.record_history, Some(version), classification_id,
+                                generation,
+                                state,
+                                wire_id,
+                                body,
+                                true,
+                                enabled,
+                                gate.gate_movement,
+                                gate.record_history,
+                                Some(version),
+                                classification_id,
                             );
                             match decision {
                                 Disposition::Pass => OutboundAction::Send,
                                 Disposition::Held(_) => OutboundAction::Drop,
-                                Disposition::Refused => OutboundAction::Fail("outbound verification queue is full".into()),
+                                Disposition::Refused => OutboundAction::Fail(
+                                    "outbound verification queue is full".into(),
+                                ),
                             }
                         }));
                     }
                     let result = match job {
                         WriteJob::Packet(body) => {
                             let pass = verification.as_ref().map_or(Ok(true), |gate| {
-                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, false, true)
+                                inspect_verification(
+                                    gate,
+                                    worker_phase.0,
+                                    worker_phase.1,
+                                    &body,
+                                    false,
+                                    true,
+                                )
                             });
                             pass.and_then(|pass| if pass { writer.send(&body) } else { Ok(()) })
                         }
@@ -295,11 +351,28 @@ impl QueuedWriter {
                         WriteJob::Contents(contents) => writer.send_contents(&contents),
                         WriteJob::InspectedContents { body, contents } => {
                             let pass = verification.as_ref().map_or(Ok(true), |gate| {
-                                inspect_verification(gate, worker_phase.0, worker_phase.1, &body, true, true)
+                                inspect_verification(
+                                    gate,
+                                    worker_phase.0,
+                                    worker_phase.1,
+                                    &body,
+                                    true,
+                                    true,
+                                )
                             });
-                            pass.and_then(|pass| if pass { writer.send_prepared(&body, &contents) } else { Ok(()) })
+                            pass.and_then(|pass| {
+                                if pass {
+                                    writer.send_prepared(&body, &contents)
+                                } else {
+                                    Ok(())
+                                }
+                            })
                         }
-                        WriteJob::Transition { body, phase, generation } => {
+                        WriteJob::Transition {
+                            body,
+                            phase,
+                            generation,
+                        } => {
                             // Invalidate old-phase decisions before displaying the ACK:
                             // none can safely be released in the next incarnation. The
                             // writer waits here, keeping all new-phase jobs behind the ACK.
@@ -311,17 +384,27 @@ impl QueuedWriter {
                                 };
                                 match horizon_protocol::buf::Reader::new(&body).varint() {
                                     Ok(id) => gate.inspect_early(state, id, &body, None),
-                                    Err(error) => horizon_protocol::connection::OutboundAction::Fail(error.to_string()),
+                                    Err(error) => {
+                                        horizon_protocol::connection::OutboundAction::Fail(
+                                            error.to_string(),
+                                        )
+                                    }
                                 }
-                            } else { horizon_protocol::connection::OutboundAction::Send };
+                            } else {
+                                horizon_protocol::connection::OutboundAction::Send
+                            };
                             use horizon_protocol::connection::OutboundAction;
                             let sent = match action {
                                 OutboundAction::Send => writer.send(&body),
                                 OutboundAction::Modify(replacement) => writer.send(&replacement),
-                                OutboundAction::Drop => Err(Error::new("transition acknowledgement rejected")),
+                                OutboundAction::Drop => {
+                                    Err(Error::new("transition acknowledgement rejected"))
+                                }
                                 OutboundAction::Fail(message) => Err(Error::new(message)),
                             };
-                            if sent.is_ok() { worker_phase = (generation, phase); }
+                            if sent.is_ok() {
+                                worker_phase = (generation, phase);
+                            }
                             sent
                         }
                         WriteJob::Approved { body, prepared } => {
@@ -407,7 +490,9 @@ impl QueuedWriter {
             return;
         }
         self.alive.store(false, Ordering::Release);
-        if let Some(gate) = &self.verification { gate.cancel(); }
+        if let Some(gate) = &self.verification {
+            gate.cancel();
+        }
         if !self.retired.load(Ordering::Acquire) {
             self.closer.close();
         }
@@ -446,7 +531,9 @@ impl QueuedWriter {
     ) -> Result<()> {
         let phase = self.phase.lock().unwrap();
         if *phase != (generation, protocol) {
-            return Err(Error::new("verification packet belongs to a stale protocol phase"));
+            return Err(Error::new(
+                "verification packet belongs to a stale protocol phase",
+            ));
         }
         if body.is_empty() {
             return Err(Error::new("verification packet body is empty"));
@@ -457,12 +544,16 @@ impl QueuedWriter {
         if !self.alive.load(Ordering::Acquire) {
             return Err(Error::new("client writer disconnected"));
         }
-        let queue = sender.as_ref().ok_or_else(|| Error::new("writer retired"))?;
+        let queue = sender
+            .as_ref()
+            .ok_or_else(|| Error::new("writer retired"))?;
         let capacity = body.capacity();
-        queue.try_send(WriteJob::Approved { body, prepared }, capacity).map_err(|error| match error {
-            TrySendError::Full(_) => Error::new("client writer backpressure"),
-            TrySendError::Disconnected(_) => Error::new("client writer disconnected"),
-        })
+        queue
+            .try_send(WriteJob::Approved { body, prepared }, capacity)
+            .map_err(|error| match error {
+                TrySendError::Full(_) => Error::new("client writer backpressure"),
+                TrySendError::Disconnected(_) => Error::new("client writer disconnected"),
+            })
     }
 
     pub(crate) fn disconnect(&self, body: Vec<u8>) {
@@ -510,10 +601,16 @@ impl QueuedWriter {
             return Err(PrepareFailure::Closed);
         }
         let job = if self.inspect_prepared {
-            let contents = self.framing.contents(&body).map_err(PrepareFailure::Encode)?;
+            let contents = self
+                .framing
+                .contents(&body)
+                .map_err(PrepareFailure::Encode)?;
             WriteJob::InspectedContents { body, contents }
         } else {
-            let contents = self.framing.contents_owned(body).map_err(PrepareFailure::Encode)?;
+            let contents = self
+                .framing
+                .contents_owned(body)
+                .map_err(PrepareFailure::Encode)?;
             WriteJob::Contents(contents)
         };
         self.prepare_job(job)
@@ -553,7 +650,9 @@ mod tests;
 impl Drop for Inner {
     fn drop(&mut self) {
         if !self.retired.load(Ordering::Acquire) && !self.terminal.load(Ordering::Acquire) {
-            if let Some(gate) = &self.verification { gate.cancel(); }
+            if let Some(gate) = &self.verification {
+                gate.cancel();
+            }
             self.closer.close();
         }
     }

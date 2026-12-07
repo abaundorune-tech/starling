@@ -118,7 +118,8 @@ mod tests {
         let mut ctl = HeadlessLoop::new(now);
         let soon = now + Duration::from_millis(4);
         assert_eq!(
-            ctl.step(now, |loop_ctl| loop_ctl.set_control_flow(ControlFlow::WaitUntil(soon))),
+            ctl.step(now, |loop_ctl| loop_ctl
+                .set_control_flow(ControlFlow::WaitUntil(soon))),
             Some(soon)
         );
         assert_eq!(ctl.step(soon, |loop_ctl| loop_ctl.exit()), None);

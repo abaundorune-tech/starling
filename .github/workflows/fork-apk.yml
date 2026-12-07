@@ -2,8 +2,8 @@ name: Fork APK build
 
 # Build Starling for Android on GitHub's runners (full internet + preinstalled Android SDK),
 # as a personal fork. Produces a "Starling Preview" APK (io.github.juanluci.starling.preview)
-# installed BESIDE the official release, in its own StarlingPreview folder, debug-signed with a
-# key the build makes for itself (no secrets required). The APK holds no game files: players
+# installed BESIDE the official release, in its own StarlingPreview folder. A persistent private
+# signing key is supplied through repository secrets; never regenerate it on a runner. The APK holds no game files: players
 # prepare those from their own copy of Minecraft: Java Edition on first launch.
 #
 # How to run:
@@ -82,14 +82,34 @@ jobs:
         with:
           shared-key: fork-android-${{ matrix.abi }}
 
-      - name: Build the APK (Starling Preview, debug-signed)
+      - name: Build the native library
         env:
           ABI: ${{ matrix.abi }}
-          VARIANT: --preview
-          PROFILE: quick
         run: |
-          python packaging/android/build_apk.py --abi "$ABI" --profile "$PROFILE" $VARIANT \
+          python packaging/android/build_apk.py --abi "$ABI" --profile quick --preview --library-only \
             ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+
+      - name: Package and sign Starling Preview
+        env:
+          ABI: ${{ matrix.abi }}
+          STARLING_PREVIEW_KEYSTORE_B64: ${{ secrets.STARLING_PREVIEW_KEYSTORE_B64 }}
+          HORIZON_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          HORIZON_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          HORIZON_ANDROID_KEY_ALIAS: starling-preview
+        run: |
+          set -eu
+          if [ -z "$STARLING_PREVIEW_KEYSTORE_B64" ] || [ -z "$HORIZON_ANDROID_STORE_PASSWORD" ]; then
+            echo 'Missing Starling Preview signing secrets; refusing to create a new incompatible key.' >&2
+            exit 1
+          fi
+          export HORIZON_ANDROID_KEYSTORE="$RUNNER_TEMP/starling-preview.p12"
+          umask 077
+          printf '%s' "$STARLING_PREVIEW_KEYSTORE_B64" | base64 --decode > "$HORIZON_ANDROID_KEYSTORE"
+          unset STARLING_PREVIEW_KEYSTORE_B64
+          trap 'rm -f "$HORIZON_ANDROID_KEYSTORE"' EXIT
+          python packaging/android/build_apk.py --abi "$ABI" --profile quick --preview --no-build \
+            ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs target/android/starling-preview-*.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

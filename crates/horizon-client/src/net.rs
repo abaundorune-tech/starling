@@ -7,16 +7,16 @@
 //! (crate::auth): the login joins the server through the session service and
 //! encrypts the connection (ClientHandshakePacketListenerImpl.handleHello).
 use crate::auth::AuthSession;
+mod connection_cancel;
 pub mod ingress;
+mod known_packs;
 pub mod verification_nbt;
 pub mod verification_nbt_browser;
 pub mod verification_nbt_fields;
 pub mod verification_packet;
-pub mod verification_trace;
 pub mod verification_policy;
 pub mod verification_queue;
-mod connection_cancel;
-mod known_packs;
+pub mod verification_trace;
 use known_packs::{fill_known_entries, select_known_packs};
 #[cfg(test)]
 #[path = "net/mod_packet_tests.rs"]
@@ -293,7 +293,18 @@ impl Session {
         lan: bool,
         verification: Arc<verification_queue::VerificationControl>,
     ) -> Self {
-        Self::start(address, name, auth, info, lang, None, cookies, resources, lan, Some(verification))
+        Self::start(
+            address,
+            name,
+            auth,
+            info,
+            lang,
+            None,
+            cookies,
+            resources,
+            lan,
+            Some(verification),
+        )
     }
 
     /// The verification queue, if this session was explicitly created with one.
@@ -303,19 +314,36 @@ impl Session {
 
     /// Resolve the oldest packet. A failed enqueue leaves it available for retry;
     /// an answer can never be sent on a different connection or protocol phase.
-    pub fn resolve_verification(&self, ticket: u64, choice: verification_queue::Resolution) -> Result<(), String> {
-        use verification_queue::{Resolution, ResolveResult};
+    pub fn resolve_verification(
+        &self,
+        ticket: u64,
+        choice: verification_queue::Resolution,
+    ) -> Result<(), String> {
         use horizon_protocol::payload_negotiation::Phase;
-        let control = self.verification.as_ref().ok_or_else(|| "Verification is not enabled".to_owned())?;
-        if let Some(result) = control.resolve_early(ticket, &choice) { return result; }
+        use verification_queue::{Resolution, ResolveResult};
+        let control = self
+            .verification
+            .as_ref()
+            .ok_or_else(|| "Verification is not enabled".to_owned())?;
+        if let Some(result) = control.resolve_early(ticket, &choice) {
+            return result;
+        }
         let writer = self.writer.lock().unwrap();
         let mut queue = control.queue.lock().unwrap();
-        let packet = queue.front().ok_or_else(|| "No packet is waiting".to_owned())?;
-        if packet.ticket != ticket { return Err("Packet is no longer current".into()); }
+        let packet = queue
+            .front()
+            .ok_or_else(|| "No packet is waiting".to_owned())?;
+        if packet.ticket != ticket {
+            return Err("Packet is no longer current".into());
+        }
         if !matches!(choice, Resolution::Reject) {
             let body = match &choice {
                 Resolution::Send => packet.body.clone(),
-                Resolution::Replace(body) if !body.is_empty() && body.len() <= verification_queue::MAX_PENDING_BYTES => body.clone(),
+                Resolution::Replace(body)
+                    if !body.is_empty() && body.len() <= verification_queue::MAX_PENDING_BYTES =>
+                {
+                    body.clone()
+                }
                 Resolution::Replace(_) => return Err("Invalid packet body".into()),
                 Resolution::Reject => unreachable!(),
             };
@@ -324,7 +352,9 @@ impl Session {
                 horizon_protocol::State::Play => Phase::Play,
                 _ => return Err("Unsupported packet phase".into()),
             };
-            writer.as_ref().ok_or_else(|| "Disconnected".to_owned())?
+            writer
+                .as_ref()
+                .ok_or_else(|| "Disconnected".to_owned())?
                 .release_approved(packet.generation, phase, body, packet.prepared)
                 .map_err(|error| error.to_string())?;
         }
@@ -346,7 +376,9 @@ impl Session {
         lang: Arc<Language>,
         resources: Arc<ItemData>,
     ) -> Self {
-        Self::start(address, name, auth, info, lang, None, None, resources, true, None)
+        Self::start(
+            address, name, auth, info, lang, None, None, resources, true, None,
+        )
     }
     /// `ConnectScreen.startConnecting` for a `transfer`: the cookies the
     /// server stored carry to the new connection (`TransferState`).
@@ -485,7 +517,9 @@ impl Session {
                 )
             });
             thread_cancellation.cancel();
-            if let Some(control) = &thread_verification { control.cancel(); }
+            if let Some(control) = &thread_verification {
+                control.cancel();
+            }
             thread_payloads.close();
             thread_far.cancel();
             let from_server = result.is_ok();
@@ -770,7 +804,9 @@ impl Session {
     /// the server dropped the connection, many seconds later.
     pub fn disconnect(&mut self) {
         self.cancellation.cancel();
-        if let Some(control) = &self.verification { control.cancel(); }
+        if let Some(control) = &self.verification {
+            control.cancel();
+        }
         self.payloads.close();
         if let Some(w) = self.writer.lock().unwrap().take() {
             w.shutdown();
@@ -1110,14 +1146,15 @@ fn run(
         let control = verification.as_ref().unwrap().clone();
         let phase = early_phase.clone();
         let version = c.writer.server_version();
-        c.writer.set_adapter_extra_interceptor(Box::new(move |id, body| {
-            let state = match phase.load(Ordering::Acquire) {
-                0 => horizon_protocol::State::Handshake,
-                1 => horizon_protocol::State::Login,
-                _ => horizon_protocol::State::Configuration,
-            };
-            control.inspect_early(state, id, body, Some(version))
-        }));
+        c.writer
+            .set_adapter_extra_interceptor(Box::new(move |id, body| {
+                let state = match phase.load(Ordering::Acquire) {
+                    0 => horizon_protocol::State::Handshake,
+                    1 => horizon_protocol::State::Login,
+                    _ => horizon_protocol::State::Configuration,
+                };
+                control.inspect_early(state, id, body, Some(version))
+            }));
     }
     let e = |e: horizon_protocol::Error| Reason::plain(connection_lost(e, lang));
     c.send(
@@ -1250,8 +1287,10 @@ fn run(
         c.writer.clear_adapter_extra_interceptor();
     }
     let (mut reader, writer) = c.split();
-    *shared_writer.lock().unwrap() =
-        Some(QueuedWriter::new_with_verification(writer, verification).map_err(|error| Reason::plain(error.to_string()))?);
+    *shared_writer.lock().unwrap() = Some(
+        QueuedWriter::new_with_verification(writer, verification)
+            .map_err(|error| Reason::plain(error.to_string()))?,
+    );
     let registries = match configure(
         &mut reader,
         shared_writer,
@@ -1938,7 +1977,9 @@ mod tests {
             data,
         );
         let mut peer = Connection::local(server);
-        peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        peer.reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         // Wait until the handshake and hello are on the wire: the client is now waiting
         // for login while no queued writer exists.
         peer.recv().unwrap();
@@ -1957,46 +1998,94 @@ mod tests {
 
     #[test]
     fn verification_session_login_gates_packets_on_real_connection() {
-        use verification_queue::{Resolution, VerificationControl};
         use horizon_protocol::{State, ids};
+        use verification_queue::{Resolution, VerificationControl};
         let (root, data) = empty_item_data("verified-login");
         let (client, server) = horizon_protocol::connection::Pipe::pair();
         let control = Arc::new(VerificationControl::new(false, true));
-        let mut session = Session::start("local", "tester", None, cfg::ClientInformation::new(8),
-            Arc::new(Language::new()), Some(client), None, data, false, Some(control.clone()));
+        let mut session = Session::start(
+            "local",
+            "tester",
+            None,
+            cfg::ClientInformation::new(8),
+            Arc::new(Language::new()),
+            Some(client),
+            None,
+            data,
+            false,
+            Some(control.clone()),
+        );
         let mut peer = Connection::local(server);
-        peer.reader.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        peer.reader
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let approve = |state: State, id: i32| {
-            let ticket = control.wait_for_synchronous_ticket().expect("packet prompt");
+            let ticket = control
+                .wait_for_synchronous_ticket()
+                .expect("packet prompt");
             let packet = control.front().expect("pending packet");
-            assert_eq!((packet.ticket, packet.state, packet.packet_id), (ticket, state, id));
-            session.resolve_verification(ticket, Resolution::Send).unwrap();
+            assert_eq!(
+                (packet.ticket, packet.state, packet.packet_id),
+                (ticket, state, id)
+            );
+            session
+                .resolve_verification(ticket, Resolution::Send)
+                .unwrap();
         };
         approve(State::Handshake, ids::handshake::serverbound::INTENTION);
-        assert_eq!(peer.recv().unwrap().0, ids::handshake::serverbound::INTENTION);
+        assert_eq!(
+            peer.recv().unwrap().0,
+            ids::handshake::serverbound::INTENTION
+        );
         approve(State::Login, ids::login::serverbound::HELLO);
         assert_eq!(peer.recv().unwrap().0, ids::login::serverbound::HELLO);
-        peer.send(&login::Clientbound::LoginFinished(login::LoginFinished {
-            profile: login::GameProfile { uuid: 1, name: "tester".into(), properties: vec![] }, session: 0,
-        }).encode()).unwrap();
+        peer.send(
+            &login::Clientbound::LoginFinished(login::LoginFinished {
+                profile: login::GameProfile {
+                    uuid: 1,
+                    name: "tester".into(),
+                    properties: vec![],
+                },
+                session: 0,
+            })
+            .encode(),
+        )
+        .unwrap();
         approve(State::Login, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
-        assert_eq!(peer.recv().unwrap().0, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
-        approve(State::Configuration, ids::configuration::serverbound::CUSTOM_PAYLOAD);
-        assert_eq!(peer.recv().unwrap().0, ids::configuration::serverbound::CUSTOM_PAYLOAD);
-        approve(State::Configuration, ids::configuration::serverbound::CLIENT_INFORMATION);
-        assert_eq!(peer.recv().unwrap().0, ids::configuration::serverbound::CLIENT_INFORMATION);
+        assert_eq!(
+            peer.recv().unwrap().0,
+            ids::login::serverbound::LOGIN_ACKNOWLEDGED
+        );
+        approve(
+            State::Configuration,
+            ids::configuration::serverbound::CUSTOM_PAYLOAD,
+        );
+        assert_eq!(
+            peer.recv().unwrap().0,
+            ids::configuration::serverbound::CUSTOM_PAYLOAD
+        );
+        approve(
+            State::Configuration,
+            ids::configuration::serverbound::CLIENT_INFORMATION,
+        );
+        assert_eq!(
+            peer.recv().unwrap().0,
+            ids::configuration::serverbound::CLIENT_INFORMATION
+        );
         drop(approve);
         peer.writer.shutdown();
         let thread = session.thread.take();
         session.disconnect();
-        if let Some(thread) = thread { thread.join().unwrap(); }
+        if let Some(thread) = thread {
+            thread.join().unwrap();
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn verification_session_approves_or_rejects_packets_once() {
+        use horizon_protocol::{ids::play::serverbound as play_id, payload_negotiation::Phase};
         use verification_queue::{Resolution, VerificationControl};
-        use horizon_protocol::{payload_negotiation::Phase, ids::play::serverbound as play_id};
         let (client, server) = horizon_protocol::connection::Pipe::pair();
         let (_, writer) = Connection::local(client).split();
         let control = Arc::new(VerificationControl::new(false, true));
@@ -2021,25 +2110,46 @@ mod tests {
             serial: next_serial(),
         };
         let mut peer = Connection::local(server);
-        peer.reader.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        peer.reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
         writer.transition_protocol(Phase::Play, &[0]).unwrap();
-        let ack_ticket = control.wait_for_synchronous_ticket().expect("transition prompt");
-        session.resolve_verification(ack_ticket, Resolution::Send).unwrap();
+        let ack_ticket = control
+            .wait_for_synchronous_ticket()
+            .expect("transition prompt");
+        session
+            .resolve_verification(ack_ticket, Resolution::Send)
+            .unwrap();
         peer.recv().unwrap();
         writer.send(&[play_id::CHAT as u8, 42]).unwrap();
         writer.send(&[play_id::KEEP_ALIVE as u8, 1]).unwrap();
         assert_eq!(peer.recv().unwrap().0, play_id::KEEP_ALIVE);
         let waiting = control.front().unwrap();
-        assert!(session.resolve_verification(waiting.ticket, Resolution::Replace(vec![])).is_err());
+        assert!(
+            session
+                .resolve_verification(waiting.ticket, Resolution::Replace(vec![]))
+                .is_err()
+        );
         assert_eq!(control.pending_len(), 1);
-        session.resolve_verification(waiting.ticket, Resolution::Replace(vec![play_id::CHAT as u8, 43])).unwrap();
-        assert!(session.resolve_verification(waiting.ticket, Resolution::Send).is_err());
+        session
+            .resolve_verification(
+                waiting.ticket,
+                Resolution::Replace(vec![play_id::CHAT as u8, 43]),
+            )
+            .unwrap();
+        assert!(
+            session
+                .resolve_verification(waiting.ticket, Resolution::Send)
+                .is_err()
+        );
         assert_eq!(peer.recv().unwrap(), (play_id::CHAT, vec![43]));
         writer.send(&[play_id::CHAT as u8, 44]).unwrap();
         writer.send(&[play_id::KEEP_ALIVE as u8, 2]).unwrap();
         peer.recv().unwrap();
         let waiting = control.front().unwrap();
-        session.resolve_verification(waiting.ticket, Resolution::Reject).unwrap();
+        session
+            .resolve_verification(waiting.ticket, Resolution::Reject)
+            .unwrap();
         assert_eq!(control.pending_len(), 0);
     }
 

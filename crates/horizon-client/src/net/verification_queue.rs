@@ -3,9 +3,12 @@
 //! This is intentionally independent of socket IO and the UI. A networking
 //! caller must preserve the connection and protocol incarnation when submitting
 //! a released packet, and must not feed that packet through the gate again.
-use std::{collections::VecDeque, sync::{Condvar, Mutex}};
-use horizon_protocol::State;
 use super::verification_policy::{self, Decision};
+use horizon_protocol::State;
+use std::{
+    collections::VecDeque,
+    sync::{Condvar, Mutex},
+};
 
 /// Maximum original packet bytes retained while awaiting decisions. At most
 /// one additional draft, also bounded by this limit, can exist for the head.
@@ -77,7 +80,12 @@ pub enum Resolution {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ResolveResult {
     /// Packet to submit through the same physical writer without re-gating.
-    Release { generation: u64, state: State, prepared: bool, body: Vec<u8> },
+    Release {
+        generation: u64,
+        state: State,
+        prepared: bool,
+        body: Vec<u8>,
+    },
     Rejected,
     /// The queue changed since the UI displayed the packet.
     Stale,
@@ -95,27 +103,49 @@ pub struct VerificationControl {
 }
 impl VerificationControl {
     pub fn new(gate_movement: bool, record_history: bool) -> Self {
-        Self { queue: Mutex::new(VerificationQueue::default()), early_wakeup: Condvar::new(), gate_movement, record_history }
+        Self {
+            queue: Mutex::new(VerificationQueue::default()),
+            early_wakeup: Condvar::new(),
+            gate_movement,
+            record_history,
+        }
     }
     /// A copy of the first waiting packet suitable for a UI snapshot.
     pub fn front(&self) -> Option<PendingPacket> {
         self.queue.lock().unwrap().front().cloned()
     }
-    pub fn pending_len(&self) -> usize { self.queue.lock().unwrap().pending_len() }
+    pub fn pending_len(&self) -> usize {
+        self.queue.lock().unwrap().pending_len()
+    }
     /// Stage a validated, complete edited body for the current ticket, leaving
     /// its original untouched. A draft can never exceed the pending byte cap.
     pub fn stage_body(&self, ticket: u64, body: Vec<u8>) -> Result<(), &'static str> {
-        if body.is_empty() || body.len() > MAX_PENDING_BYTES { return Err("Invalid packet body"); }
+        if body.is_empty() || body.len() > MAX_PENDING_BYTES {
+            return Err("Invalid packet body");
+        }
         let mut queue = self.queue.lock().unwrap();
-        let packet = queue.pending.front_mut().filter(|p| p.ticket == ticket).ok_or("Packet is no longer current")?;
+        let packet = queue
+            .pending
+            .front_mut()
+            .filter(|p| p.ticket == ticket)
+            .ok_or("Packet is no longer current")?;
         packet.draft = Some(body);
         Ok(())
     }
     /// Stage a fixed-size page without modifying the original packet. Only the
     /// current ticket can be changed, and invalid edits are transactional.
-    pub fn stage_page(&self, ticket: u64, start: usize, bytes: &[u8]) -> Result<Vec<u8>, &'static str> {
+    pub fn stage_page(
+        &self,
+        ticket: u64,
+        start: usize,
+        bytes: &[u8],
+    ) -> Result<Vec<u8>, &'static str> {
         let mut queue = self.queue.lock().unwrap();
-        let packet = queue.pending.front_mut().filter(|p| p.ticket == ticket).ok_or("Packet is no longer current")?;
+        let packet = queue
+            .pending
+            .front_mut()
+            .filter(|p| p.ticket == ticket)
+            .ok_or("Packet is no longer current")?;
         let end = start.checked_add(bytes.len()).ok_or("Invalid page")?;
         let length = packet.draft.as_ref().map_or(packet.body.len(), Vec::len);
         if bytes.is_empty() || start >= length || end > length {
@@ -129,29 +159,57 @@ impl VerificationControl {
     /// Synchronous handshake/login writes happen on the network thread, before
     /// a QueuedWriter exists. Wait here (never on the render thread) so the
     /// real writer retains framing, encryption and adapter ordering.
-    pub(crate) fn inspect_early(&self, state: State, id: i32, body: &[u8],
-        wire_version: Option<horizon_protocol::adapter::ServerVersion>) -> horizon_protocol::connection::OutboundAction {
+    pub(crate) fn inspect_early(
+        &self,
+        state: State,
+        id: i32,
+        body: &[u8],
+        wire_version: Option<horizon_protocol::adapter::ServerVersion>,
+    ) -> horizon_protocol::connection::OutboundAction {
         use horizon_protocol::connection::OutboundAction;
         let mut queue = self.queue.lock().unwrap();
-        if queue.cancelled { return OutboundAction::Fail("connection cancelled".into()); }
-        let decision = queue.inspect_with_wire(0, state, id, body, wire_version.is_some(), true,
-            self.gate_movement, self.record_history, wire_version,
-            wire_version.map_or(id, |version| version.serverbound_id_up(state, id).unwrap_or(-1)));
+        if queue.cancelled {
+            return OutboundAction::Fail("connection cancelled".into());
+        }
+        let decision = queue.inspect_with_wire(
+            0,
+            state,
+            id,
+            body,
+            wire_version.is_some(),
+            true,
+            self.gate_movement,
+            self.record_history,
+            wire_version,
+            wire_version.map_or(id, |version| {
+                version.serverbound_id_up(state, id).unwrap_or(-1)
+            }),
+        );
         let ticket = match decision {
             Disposition::Pass => return OutboundAction::Send,
-            Disposition::Refused => return OutboundAction::Fail("outbound verification queue is full".into()),
+            Disposition::Refused => {
+                return OutboundAction::Fail("outbound verification queue is full".into());
+            }
             Disposition::Held(ticket) => ticket,
         };
         queue.early_ticket = Some(ticket);
-        if let Some(packet) = queue.pending.back_mut() { packet.early = true; }
+        if let Some(packet) = queue.pending.back_mut() {
+            packet.early = true;
+        }
         self.early_wakeup.notify_all();
         loop {
-            if queue.cancelled { return OutboundAction::Fail("connection cancelled".into()); }
+            if queue.cancelled {
+                return OutboundAction::Fail("connection cancelled".into());
+            }
             if let Some(result) = queue.early_result.take() {
                 queue.early_ticket = None;
                 return match result {
-                    ResolveResult::Release { body: approved, .. } if approved == body => OutboundAction::Send,
-                    ResolveResult::Release { body: approved, .. } => OutboundAction::Modify(approved),
+                    ResolveResult::Release { body: approved, .. } if approved == body => {
+                        OutboundAction::Send
+                    }
+                    ResolveResult::Release { body: approved, .. } => {
+                        OutboundAction::Modify(approved)
+                    }
                     // Rejecting an early protocol packet must stop the connection:
                     // continuing would advance encryption or protocol state as if sent.
                     _ => OutboundAction::Fail("connection packet rejected".into()),
@@ -164,17 +222,29 @@ impl VerificationControl {
     #[cfg(test)]
     pub(crate) fn wait_for_synchronous_ticket(&self) -> Option<u64> {
         let queue = self.queue.lock().unwrap();
-        let (queue, _) = self.early_wakeup.wait_timeout_while(queue, std::time::Duration::from_secs(10),
-            |q| q.early_ticket.is_none() && !q.cancelled).unwrap();
+        let (queue, _) = self
+            .early_wakeup
+            .wait_timeout_while(queue, std::time::Duration::from_secs(10), |q| {
+                q.early_ticket.is_none() && !q.cancelled
+            })
+            .unwrap();
         queue.early_ticket
     }
 
     /// Complete an early write while preserving ownership of the physical socket
     /// on the network thread. None means this is a queued-writer ticket.
-    pub(crate) fn resolve_early(&self, ticket: u64, choice: &Resolution) -> Option<Result<(), String>> {
+    pub(crate) fn resolve_early(
+        &self,
+        ticket: u64,
+        choice: &Resolution,
+    ) -> Option<Result<(), String>> {
         let mut queue = self.queue.lock().unwrap();
-        if queue.early_ticket != Some(ticket) { return None; }
-        if queue.cancelled || queue.early_result.is_some() { return Some(Err("Connection is no longer active".into())); }
+        if queue.early_ticket != Some(ticket) {
+            return None;
+        }
+        if queue.cancelled || queue.early_result.is_some() {
+            return Some(Err("Connection is no longer active".into()));
+        }
         let choice = match choice {
             Resolution::Send => Resolution::Send,
             Resolution::Reject => Resolution::Reject,
@@ -202,19 +272,41 @@ impl VerificationControl {
     }
 
     pub fn history(&self) -> Vec<HistoryEntry> {
-        self.queue.lock().unwrap().history().iter().cloned().collect()
+        self.queue
+            .lock()
+            .unwrap()
+            .history()
+            .iter()
+            .cloned()
+            .collect()
     }
     /// Cheap list snapshots omit packet bytes. Detail retrieval copies just one
     /// retained entry; opening the log never clones the whole 16 MiB budget.
     pub fn history_headers(&self) -> Vec<HistoryEntry> {
-        self.queue.lock().unwrap().history().iter().map(|entry| HistoryEntry {
-            sequence: entry.sequence, state: entry.state, packet_id: entry.packet_id,
-            wire_version: entry.wire_version, body_prefix: Vec::new(), body_len: entry.body_len,
-            disposition: entry.disposition,
-        }).collect()
+        self.queue
+            .lock()
+            .unwrap()
+            .history()
+            .iter()
+            .map(|entry| HistoryEntry {
+                sequence: entry.sequence,
+                state: entry.state,
+                packet_id: entry.packet_id,
+                wire_version: entry.wire_version,
+                body_prefix: Vec::new(),
+                body_len: entry.body_len,
+                disposition: entry.disposition,
+            })
+            .collect()
     }
     pub fn history_entry(&self, sequence: u64) -> Option<HistoryEntry> {
-        self.queue.lock().unwrap().history().iter().find(|entry| entry.sequence == sequence).cloned()
+        self.queue
+            .lock()
+            .unwrap()
+            .history()
+            .iter()
+            .find(|entry| entry.sequence == sequence)
+            .cloned()
     }
 }
 
@@ -235,26 +327,70 @@ pub struct VerificationQueue {
 impl VerificationQueue {
     /// Classify without blocking the network worker. With history disabled this
     /// retains only packets for which the player must make a decision.
-    pub fn inspect(&mut self, generation: u64, state: State, packet_id: i32,
-        body: &[u8], prepared: bool, enabled: bool, gate_movement: bool, history: bool) -> Disposition {
-        self.inspect_with_wire(generation, state, packet_id, body, prepared, enabled, gate_movement, history, None, packet_id)
+    pub fn inspect(
+        &mut self,
+        generation: u64,
+        state: State,
+        packet_id: i32,
+        body: &[u8],
+        prepared: bool,
+        enabled: bool,
+        gate_movement: bool,
+        history: bool,
+    ) -> Disposition {
+        self.inspect_with_wire(
+            generation,
+            state,
+            packet_id,
+            body,
+            prepared,
+            enabled,
+            gate_movement,
+            history,
+            None,
+            packet_id,
+        )
     }
 
     /// Adapter extras are already encoded for the server; classify using a known
     /// pinned id but retain the wire id and never translate the body again.
-    pub fn inspect_with_wire(&mut self, generation: u64, state: State, packet_id: i32,
-        body: &[u8], prepared: bool, enabled: bool, gate_movement: bool, history: bool,
-        wire_version: Option<horizon_protocol::adapter::ServerVersion>, classification_id: i32) -> Disposition {
-        let disposition = if !enabled || verification_policy::classify(state, classification_id, gate_movement) == Decision::Pass {
+    pub fn inspect_with_wire(
+        &mut self,
+        generation: u64,
+        state: State,
+        packet_id: i32,
+        body: &[u8],
+        prepared: bool,
+        enabled: bool,
+        gate_movement: bool,
+        history: bool,
+        wire_version: Option<horizon_protocol::adapter::ServerVersion>,
+        classification_id: i32,
+    ) -> Disposition {
+        let disposition = if !enabled
+            || verification_policy::classify(state, classification_id, gate_movement)
+                == Decision::Pass
+        {
             Disposition::Pass
         } else if self.pending.len() >= MAX_PENDING_PACKETS
             || body.len() > MAX_PENDING_BYTES.saturating_sub(self.pending_bytes)
-            || self.next_ticket == u64::MAX {
+            || self.next_ticket == u64::MAX
+        {
             Disposition::Refused
         } else {
             self.next_ticket += 1;
             let ticket = self.next_ticket;
-            self.pending.push_back(PendingPacket { ticket, generation, state, packet_id, wire_version, early: false, prepared, body: body.to_vec(), draft: None });
+            self.pending.push_back(PendingPacket {
+                ticket,
+                generation,
+                state,
+                packet_id,
+                wire_version,
+                early: false,
+                prepared,
+                body: body.to_vec(),
+                draft: None,
+            });
             self.pending_bytes += body.len();
             Disposition::Held(ticket)
         };
@@ -262,14 +398,23 @@ impl VerificationQueue {
             self.next_history_sequence += 1;
             let prefix_len = body.len().min(MAX_HISTORY_BYTES);
             while self.history.len() >= MAX_HISTORY_PACKETS
-                || self.history_bytes.saturating_add(prefix_len) > MAX_HISTORY_BYTES {
+                || self.history_bytes.saturating_add(prefix_len) > MAX_HISTORY_BYTES
+            {
                 if let Some(old) = self.history.pop_front() {
                     self.history_bytes -= old.body_prefix.len();
                 } else {
                     break;
                 }
             }
-            self.history.push_back(HistoryEntry { sequence: self.next_history_sequence, state, packet_id, wire_version, body_prefix: body[..prefix_len].to_vec(), body_len: body.len(), disposition });
+            self.history.push_back(HistoryEntry {
+                sequence: self.next_history_sequence,
+                state,
+                packet_id,
+                wire_version,
+                body_prefix: body[..prefix_len].to_vec(),
+                body_len: body.len(),
+                disposition,
+            });
             self.history_bytes += prefix_len;
         }
         disposition
@@ -277,10 +422,19 @@ impl VerificationQueue {
 
     /// The oldest waiting packet. Only this packet can be resolved so that
     /// user-controlled packets preserve their relative order.
-    pub fn front(&self) -> Option<&PendingPacket> { self.pending.front() }
-    pub fn pending_len(&self) -> usize { self.pending.len() }
-    pub fn history(&self) -> &VecDeque<HistoryEntry> { &self.history }
-    pub fn clear_history(&mut self) { self.history.clear(); self.history_bytes = 0; }
+    pub fn front(&self) -> Option<&PendingPacket> {
+        self.pending.front()
+    }
+    pub fn pending_len(&self) -> usize {
+        self.pending.len()
+    }
+    pub fn history(&self) -> &VecDeque<HistoryEntry> {
+        &self.history
+    }
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+        self.history_bytes = 0;
+    }
 
     /// Reject all held packets from a disconnected or superseded connection or
     /// protocol generation. History is kept until the caller clears it.
@@ -291,7 +445,11 @@ impl VerificationQueue {
 
     /// Resolve the displayed head only. Invalid replacements leave it pending.
     pub fn resolve(&mut self, ticket: u64, choice: Resolution) -> ResolveResult {
-        if self.pending.front().is_none_or(|packet| packet.ticket != ticket) {
+        if self
+            .pending
+            .front()
+            .is_none_or(|packet| packet.ticket != ticket)
+        {
             return ResolveResult::Stale;
         }
         if let Resolution::Replace(body) = &choice {
@@ -303,8 +461,18 @@ impl VerificationQueue {
         self.pending_bytes -= packet.body.len();
         match choice {
             Resolution::Reject => ResolveResult::Rejected,
-            Resolution::Send => ResolveResult::Release { generation: packet.generation, state: packet.state, prepared: packet.prepared, body: packet.body },
-            Resolution::Replace(body) => ResolveResult::Release { generation: packet.generation, state: packet.state, prepared: packet.prepared, body },
+            Resolution::Send => ResolveResult::Release {
+                generation: packet.generation,
+                state: packet.state,
+                prepared: packet.prepared,
+                body: packet.body,
+            },
+            Resolution::Replace(body) => ResolveResult::Release {
+                generation: packet.generation,
+                state: packet.state,
+                prepared: packet.prepared,
+                body,
+            },
         }
     }
 }
@@ -316,33 +484,54 @@ mod tests {
 
     fn await_early(control: &VerificationControl) -> u64 {
         let queue = control.queue.lock().unwrap();
-        let (queue, wait) = control.early_wakeup.wait_timeout_while(queue, std::time::Duration::from_secs(5),
-            |q| q.early_ticket.is_none()).unwrap();
+        let (queue, wait) = control
+            .early_wakeup
+            .wait_timeout_while(queue, std::time::Duration::from_secs(5), |q| {
+                q.early_ticket.is_none()
+            })
+            .unwrap();
         assert!(!wait.timed_out(), "early packet did not arrive");
         queue.early_ticket.unwrap()
     }
 
     #[test]
     fn synchronous_early_packet_waits_and_sends_only_approved_body() {
-        use std::{sync::Arc, thread};
         use horizon_protocol::connection::{Connection, Pipe};
+        use std::{sync::Arc, thread};
         let control = Arc::new(VerificationControl::new(false, true));
         let (a, b) = Pipe::pair();
         let gate = control.clone();
         let worker = thread::spawn(move || {
             let mut c = Connection::local(a);
-            c.set_outbound_interceptor(Box::new(move |id, body| gate.inspect_early(State::Login, id, body, None)));
+            c.set_outbound_interceptor(Box::new(move |id, body| {
+                gate.inspect_early(State::Login, id, body, None)
+            }));
             c.send(&[2, 11]).unwrap();
         });
         let mut peer = Connection::local(b);
-        peer.reader.set_read_timeout(Some(std::time::Duration::from_millis(50))).unwrap();
+        peer.reader
+            .set_read_timeout(Some(std::time::Duration::from_millis(50)))
+            .unwrap();
         let ticket = await_early(&control);
         assert!(control.front().unwrap().early);
-        assert!(peer.recv().is_err(), "packet must not be sent without approval");
-        assert!(control.resolve_early(ticket, &Resolution::Replace(vec![])).unwrap().is_err());
+        assert!(
+            peer.recv().is_err(),
+            "packet must not be sent without approval"
+        );
+        assert!(
+            control
+                .resolve_early(ticket, &Resolution::Replace(vec![]))
+                .unwrap()
+                .is_err()
+        );
         assert_eq!(control.front().unwrap().ticket, ticket);
-        control.resolve_early(ticket, &Resolution::Replace(vec![2, 12])).unwrap().unwrap();
-        peer.reader.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+        control
+            .resolve_early(ticket, &Resolution::Replace(vec![2, 12]))
+            .unwrap()
+            .unwrap();
+        peer.reader
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
         assert_eq!(peer.recv().unwrap(), (2, vec![12]));
         worker.join().unwrap();
         assert_eq!(control.pending_len(), 0);
@@ -351,15 +540,23 @@ mod tests {
 
     #[test]
     fn synchronous_early_rejection_and_cancellation_wake_the_writer() {
-        use std::{sync::Arc, thread};
         use horizon_protocol::connection::OutboundAction;
+        use std::{sync::Arc, thread};
         for reject in [false, true] {
             let control = Arc::new(VerificationControl::new(false, false));
             let worker_control = control.clone();
-            let worker = thread::spawn(move || worker_control.inspect_early(State::Handshake, 0, &[0], None));
+            let worker = thread::spawn(move || {
+                worker_control.inspect_early(State::Handshake, 0, &[0], None)
+            });
             let ticket = await_early(&control);
-            if reject { control.resolve_early(ticket, &Resolution::Reject).unwrap().unwrap(); }
-            else { control.cancel(); }
+            if reject {
+                control
+                    .resolve_early(ticket, &Resolution::Reject)
+                    .unwrap()
+                    .unwrap();
+            } else {
+                control.cancel();
+            }
             assert!(matches!(worker.join().unwrap(), OutboundAction::Fail(_)));
             assert_eq!(control.pending_len(), 0);
         }
@@ -368,15 +565,78 @@ mod tests {
     #[test]
     fn held_packets_do_not_block_movement_or_keepalive_and_resolve_fifo() {
         let mut gate = VerificationQueue::default();
-        let first = gate.inspect(5, State::Play, play::CHAT, &[play::CHAT as u8, 7], false, true, false, true);
-        let second = gate.inspect(5, State::Play, play::INTERACT, &[play::INTERACT as u8, 8], false, true, false, true);
-        assert_eq!(gate.inspect(5, State::Play, play::KEEP_ALIVE, &[play::KEEP_ALIVE as u8], false, true, false, true), Disposition::Pass);
-        assert_eq!(gate.inspect(5, State::Play, play::MOVE_PLAYER_POS, &[play::MOVE_PLAYER_POS as u8], false, true, false, true), Disposition::Pass);
-        let (Disposition::Held(a), Disposition::Held(b)) = (first, second) else { panic!("packets must be held") };
+        let first = gate.inspect(
+            5,
+            State::Play,
+            play::CHAT,
+            &[play::CHAT as u8, 7],
+            false,
+            true,
+            false,
+            true,
+        );
+        let second = gate.inspect(
+            5,
+            State::Play,
+            play::INTERACT,
+            &[play::INTERACT as u8, 8],
+            false,
+            true,
+            false,
+            true,
+        );
+        assert_eq!(
+            gate.inspect(
+                5,
+                State::Play,
+                play::KEEP_ALIVE,
+                &[play::KEEP_ALIVE as u8],
+                false,
+                true,
+                false,
+                true
+            ),
+            Disposition::Pass
+        );
+        assert_eq!(
+            gate.inspect(
+                5,
+                State::Play,
+                play::MOVE_PLAYER_POS,
+                &[play::MOVE_PLAYER_POS as u8],
+                false,
+                true,
+                false,
+                true
+            ),
+            Disposition::Pass
+        );
+        let (Disposition::Held(a), Disposition::Held(b)) = (first, second) else {
+            panic!("packets must be held")
+        };
         assert_eq!(gate.resolve(b, Resolution::Send), ResolveResult::Stale);
-        assert_eq!(gate.resolve(a, Resolution::Replace(Vec::new())), ResolveResult::InvalidReplacement);
-        assert_eq!(gate.resolve(a, Resolution::Send), ResolveResult::Release { generation: 5, state: State::Play, prepared: false, body: vec![play::CHAT as u8, 7] });
-        assert_eq!(gate.resolve(b, Resolution::Replace(vec![play::INTERACT as u8, 9])), ResolveResult::Release { generation: 5, state: State::Play, prepared: false, body: vec![play::INTERACT as u8, 9] });
+        assert_eq!(
+            gate.resolve(a, Resolution::Replace(Vec::new())),
+            ResolveResult::InvalidReplacement
+        );
+        assert_eq!(
+            gate.resolve(a, Resolution::Send),
+            ResolveResult::Release {
+                generation: 5,
+                state: State::Play,
+                prepared: false,
+                body: vec![play::CHAT as u8, 7]
+            }
+        );
+        assert_eq!(
+            gate.resolve(b, Resolution::Replace(vec![play::INTERACT as u8, 9])),
+            ResolveResult::Release {
+                generation: 5,
+                state: State::Play,
+                prepared: false,
+                body: vec![play::INTERACT as u8, 9]
+            }
+        );
         assert_eq!(gate.pending_len(), 0);
         assert_eq!(gate.history().len(), 4);
     }
@@ -385,23 +645,58 @@ mod tests {
     fn bounded_queue_fails_closed_and_invalidation_makes_tickets_stale() {
         let mut gate = VerificationQueue::default();
         for _ in 0..MAX_PENDING_PACKETS {
-            assert!(matches!(gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(_)));
+            assert!(matches!(
+                gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false),
+                Disposition::Held(_)
+            ));
         }
         let ticket = gate.front().unwrap().ticket;
-        assert_eq!(gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Refused);
+        assert_eq!(
+            gate.inspect(1, State::Play, play::CHAT, &[1], false, true, false, false),
+            Disposition::Refused
+        );
         gate.invalidate();
         assert_eq!(gate.resolve(ticket, Resolution::Send), ResolveResult::Stale);
-        assert_ne!(gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false), Disposition::Held(ticket));
-        assert_eq!(gate.inspect(2, State::Play, play::CHAT, &vec![0; MAX_PENDING_BYTES + 1], false, true, false, false), Disposition::Refused);
+        assert_ne!(
+            gate.inspect(2, State::Play, play::CHAT, &[1], false, true, false, false),
+            Disposition::Held(ticket)
+        );
+        assert_eq!(
+            gate.inspect(
+                2,
+                State::Play,
+                play::CHAT,
+                &vec![0; MAX_PENDING_BYTES + 1],
+                false,
+                true,
+                false,
+                false
+            ),
+            Disposition::Refused
+        );
     }
 
     #[test]
     fn resized_structural_draft_can_be_edited_in_pages_without_altering_original() {
         let control = VerificationControl::new(false, false);
-        let result = control.queue.lock().unwrap().inspect(1, State::Play, play::CHAT, &[1, 2], false, true, false, false);
-        let Disposition::Held(ticket) = result else { panic!("expected hold") };
+        let result = control.queue.lock().unwrap().inspect(
+            1,
+            State::Play,
+            play::CHAT,
+            &[1, 2],
+            false,
+            true,
+            false,
+            false,
+        );
+        let Disposition::Held(ticket) = result else {
+            panic!("expected hold")
+        };
         control.stage_body(ticket, vec![1, 2, 3, 4]).unwrap();
-        assert_eq!(control.stage_page(ticket, 2, &[8, 9]).unwrap(), vec![1, 2, 8, 9]);
+        assert_eq!(
+            control.stage_page(ticket, 2, &[8, 9]).unwrap(),
+            vec![1, 2, 8, 9]
+        );
         assert_eq!(control.front().unwrap().body, vec![1, 2]);
         assert!(control.stage_body(ticket + 1, vec![1]).is_err());
     }
@@ -409,15 +704,31 @@ mod tests {
     #[test]
     fn paged_draft_never_changes_original_and_stale_ticket_is_refused() {
         let control = VerificationControl::new(false, false);
-        let result = control.queue.lock().unwrap().inspect(1, State::Play, play::CHAT, &[1, 2, 3, 4], false, true, false, false);
-        let Disposition::Held(ticket) = result else { panic!("expected hold") };
+        let result = control.queue.lock().unwrap().inspect(
+            1,
+            State::Play,
+            play::CHAT,
+            &[1, 2, 3, 4],
+            false,
+            true,
+            false,
+            false,
+        );
+        let Disposition::Held(ticket) = result else {
+            panic!("expected hold")
+        };
         assert!(control.stage_page(ticket + 1, 0, &[7]).is_err());
         assert!(control.stage_page(ticket, usize::MAX, &[7]).is_err());
-        assert_eq!(control.stage_page(ticket, 1, &[8, 9]).unwrap(), vec![1, 8, 9, 4]);
+        assert_eq!(
+            control.stage_page(ticket, 1, &[8, 9]).unwrap(),
+            vec![1, 8, 9, 4]
+        );
         let pending = control.front().unwrap();
         assert_eq!(pending.body, vec![1, 2, 3, 4]);
         assert_eq!(pending.draft, Some(vec![1, 8, 9, 4]));
-        assert!(matches!(control.queue.lock().unwrap().resolve(ticket, Resolution::Send), ResolveResult::Release { body, .. } if body == vec![1, 2, 3, 4]));
+        assert!(
+            matches!(control.queue.lock().unwrap().resolve(ticket, Resolution::Send), ResolveResult::Release { body, .. } if body == vec![1, 2, 3, 4])
+        );
     }
 
     #[test]
@@ -425,16 +736,36 @@ mod tests {
         use horizon_protocol::adapter::ServerVersion;
         let mut gate = VerificationQueue::default();
         let version = ServerVersion::V1_21_11;
-        let result = gate.inspect_with_wire(7, State::Play, 17, &[17, 1], true, true, false, true,
-            Some(version), play::INTERACT);
+        let result = gate.inspect_with_wire(
+            7,
+            State::Play,
+            17,
+            &[17, 1],
+            true,
+            true,
+            false,
+            true,
+            Some(version),
+            play::INTERACT,
+        );
         assert!(matches!(result, Disposition::Held(_)));
         let packet = gate.front().unwrap();
         assert_eq!(packet.wire_version, Some(version));
         assert!(packet.prepared);
         let first = gate.history()[0].sequence;
         gate.clear_history();
-        gate.inspect_with_wire(7, State::Play, 17, &[17, 2], true, true, false, true,
-            Some(version), play::PLAYER_INPUT);
+        gate.inspect_with_wire(
+            7,
+            State::Play,
+            17,
+            &[17, 2],
+            true,
+            true,
+            false,
+            true,
+            Some(version),
+            play::PLAYER_INPUT,
+        );
         assert_eq!(gate.history()[0].disposition, Disposition::Pass);
         assert!(gate.history()[0].sequence > first);
         assert_eq!(gate.history()[0].wire_version, Some(version));
@@ -444,10 +775,28 @@ mod tests {
     fn history_is_optional_and_bounded() {
         let mut gate = VerificationQueue::default();
         for _ in 0..MAX_HISTORY_PACKETS + 3 {
-            gate.inspect(0, State::Play, play::MOVE_PLAYER_POS, &[1, 2], false, true, false, true);
+            gate.inspect(
+                0,
+                State::Play,
+                play::MOVE_PLAYER_POS,
+                &[1, 2],
+                false,
+                true,
+                false,
+                true,
+            );
         }
         assert_eq!(gate.history().len(), MAX_HISTORY_PACKETS);
-        gate.inspect(0, State::Play, play::KEEP_ALIVE, &vec![5; MAX_HISTORY_BYTES + 1], false, true, false, true);
+        gate.inspect(
+            0,
+            State::Play,
+            play::KEEP_ALIVE,
+            &vec![5; MAX_HISTORY_BYTES + 1],
+            false,
+            true,
+            false,
+            true,
+        );
         assert_eq!(gate.history().len(), 1);
         assert_eq!(gate.history()[0].body_prefix.len(), MAX_HISTORY_BYTES);
         assert_eq!(gate.history()[0].body_len, MAX_HISTORY_BYTES + 1);

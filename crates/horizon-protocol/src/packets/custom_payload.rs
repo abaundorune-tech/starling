@@ -150,13 +150,18 @@ impl<const CLIENTBOUND: bool, const PLAY: bool> Codec<CustomPayload>
         let body = if channel == "minecraft:brand" && r.field_trace_enabled() {
             let start = r.position();
             r.trace_field("brand", "Str", |r| r.string(32_767))?;
-            if r.remaining() != 0 { return Err(Error::new("brand payload has trailing bytes")); }
+            if r.remaining() != 0 {
+                return Err(Error::new("brand payload has trailing bytes"));
+            }
             r.since(start)
         } else {
             r.trace_field("data", "Rest", |r| Ok(r.rest()))?
         };
         Self::validate_body(&channel, body)?;
-        Ok(CustomPayload { channel, data: body.to_vec() })
+        Ok(CustomPayload {
+            channel,
+            data: body.to_vec(),
+        })
     }
 
     fn validate(v: &CustomPayload) -> Result<()> {

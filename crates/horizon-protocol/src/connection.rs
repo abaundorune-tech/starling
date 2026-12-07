@@ -750,13 +750,19 @@ impl ConnWriter {
                 self.send_contents(&self.contents(&body)?)?;
             }
             for body in a.take_outgoing() {
-                let action = self.adapter_extra_interceptor.as_mut()
+                let action = self
+                    .adapter_extra_interceptor
+                    .as_mut()
                     .map(|interceptor| interceptor(read_first_varint(&body), &body));
                 match action {
                     Some(OutboundAction::Drop) => continue,
                     Some(OutboundAction::Fail(message)) => return Err(Error::new(message)),
-                    Some(OutboundAction::Modify(replaced)) => self.send_contents(&self.contents(&replaced)?)?,
-                    Some(OutboundAction::Send) | None => self.send_contents(&self.contents(&body)?)?,
+                    Some(OutboundAction::Modify(replaced)) => {
+                        self.send_contents(&self.contents(&replaced)?)?
+                    }
+                    Some(OutboundAction::Send) | None => {
+                        self.send_contents(&self.contents(&body)?)?
+                    }
                 }
             }
             return Ok(());
@@ -774,7 +780,9 @@ impl ConnWriter {
     /// The prepared path intentionally bypasses protocol adapters, just as
     /// `send_contents` does; a replacement is framed without translation too.
     pub fn send_prepared(&mut self, body: &[u8], contents: &[u8]) -> Result<()> {
-        let action = self.outbound_interceptor.as_mut()
+        let action = self
+            .outbound_interceptor
+            .as_mut()
             .map(|interceptor| interceptor(read_first_varint(body), body));
         match action {
             Some(OutboundAction::Drop) => Ok(()),
@@ -1170,13 +1178,23 @@ mod tests {
         assert_eq!(receiver.recv().unwrap(), (1, vec![9]));
         assert_eq!(
             *seen.lock().unwrap(),
-            vec![(1, vec![1, 42]), (300, vec![0xac, 0x02, 7]), (3, vec![3, 8])]
+            vec![
+                (1, vec![1, 42]),
+                (300, vec![0xac, 0x02, 7]),
+                (3, vec![3, 8])
+            ]
         );
     }
 
     #[test]
     fn outbound_interceptor_adapter_extra_is_wire_body_and_can_be_released_without_retranslation() {
-        use crate::{adapter::{ServerVersion, Session}, buf::Writer, ids, packets::handshake, State};
+        use crate::{
+            State,
+            adapter::{ServerVersion, Session},
+            buf::Writer,
+            ids,
+            packets::handshake,
+        };
         let session = Arc::new(Session::new(ServerVersion::V1_21_11));
         let mut handshake = Writer::new();
         handshake.varint(ids::handshake::serverbound::INTENTION);
@@ -1185,18 +1203,24 @@ mod tests {
         handshake.u16(25565);
         handshake.varint(handshake::LOGIN);
         session.serverbound(&handshake.data).unwrap();
-        session.serverbound(&[ids::login::serverbound::LOGIN_ACKNOWLEDGED as u8]).unwrap();
-        session.serverbound(&[ids::configuration::serverbound::FINISH_CONFIGURATION as u8]).unwrap();
+        session
+            .serverbound(&[ids::login::serverbound::LOGIN_ACKNOWLEDGED as u8])
+            .unwrap();
+        session
+            .serverbound(&[ids::configuration::serverbound::FINISH_CONFIGURATION as u8])
+            .unwrap();
         let (a, b) = Pipe::pair();
         let mut sender = Connection::local(a);
         sender.writer.adapter = Some(session);
         let mut peer = Connection::local(b);
         let saved = Arc::new(std::sync::Mutex::new(Vec::new()));
         let captured = saved.clone();
-        sender.writer.set_adapter_extra_interceptor(Box::new(move |id, body| {
-            captured.lock().unwrap().push((id, body.to_vec()));
-            OutboundAction::Drop
-        }));
+        sender
+            .writer
+            .set_adapter_extra_interceptor(Box::new(move |id, body| {
+                captured.lock().unwrap().push((id, body.to_vec()));
+                OutboundAction::Drop
+            }));
         let mut interact = Writer::new();
         interact.varint(ids::play::serverbound::INTERACT);
         interact.varint(9);
@@ -1204,7 +1228,9 @@ mod tests {
         interact.u8(0); // zero LpVec3
         interact.bool(true);
         sender.send(&interact.data).unwrap();
-        let wire_id = ServerVersion::V1_21_11.serverbound_id(State::Play, ids::play::serverbound::INTERACT).unwrap();
+        let wire_id = ServerVersion::V1_21_11
+            .serverbound_id(State::Play, ids::play::serverbound::INTERACT)
+            .unwrap();
         assert_eq!(peer.recv().unwrap().0, wire_id);
         let extra = saved.lock().unwrap()[0].1.clone();
         assert_eq!(saved.lock().unwrap()[0].0, wire_id);

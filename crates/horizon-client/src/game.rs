@@ -1143,9 +1143,15 @@ struct Game<'a> {
     view_at: [u32; 2],
     /// Splitscreen: what it draws over this player's view (its badge, questions, notices).
     split_hud: split::Hud,
+    /// The visible player's local multi-account menu and its pending request.
+    multiaccount: multiaccount::State,
     /// Splitscreen: this player's own Microsoft account session (one of the launcher's other
     /// accounts), in place of the process's (P1's) for its connections and skin.
     split_auth: Option<std::sync::Arc<horizon_client::auth::AuthSession>>,
+    /// Saved profile of a background account; never changes the process-wide selection.
+    split_account_key: Option<String>,
+    /// The leader remains connected while another account owns the window.
+    multiaccount_background: bool,
     focused: bool,
     /// The visible window of a game an agent started, until a person focuses it: it opened
     /// without the focus, and its pointer grab stays inside the game as `--offscreen`'s does,
@@ -10469,7 +10475,13 @@ impl Game<'_> {
                     let updated = Instant::now();
                     self.track_toggle_screens();
                     self.heal_hold_latches();
-                    horizon_hooks::engine::published(self.is_published());
+                    // A background helper must not change the visible client's process-wide
+                    // published-world status.
+                    if !self.multiaccount_background
+                        && !(self.options.headless && self.options.split_guest)
+                    {
+                        horizon_hooks::engine::published(self.is_published());
+                    }
                     self.report_activity();
                     let target = self.tick_target_millis();
                     let steps = self.clock.advance(elapsed, target);
@@ -10916,7 +10928,10 @@ impl<'a> Game<'a> {
             split_window: false,
             view_at: [0, 0],
             split_hud: Default::default(),
+            multiaccount: Default::default(),
             split_auth: None,
+            split_account_key: None,
+            multiaccount_background: false,
             focused: true,
             unclaimed_window: false,
             focus_after_run: None,

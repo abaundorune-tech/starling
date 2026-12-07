@@ -140,12 +140,8 @@ fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result
 /// Obtain a separate saved account's session without switching the active account. Renewal
 /// can perform network requests, so call this on a worker thread, not the window thread.
 pub fn session_for_account(key: &str) -> Result<Arc<crate::auth::AuthSession>, String> {
-    let (account, secrets) = starling_account::session_for_account(
-        &Endpoints::live(),
-        store().as_ref(),
-        &dir(),
-        key,
-    )?;
+    let (account, secrets) =
+        starling_account::session_for_account(&Endpoints::live(), store().as_ref(), &dir(), key)?;
     Ok(Arc::new(make_session(&account, &secrets)?))
 }
 
@@ -267,6 +263,33 @@ pub fn player_key() -> Option<String> {
     player().map(|p| p.key())
 }
 
+/// Saved account metadata for a particular session, without selecting that account.
+/// Never falls back to the globally selected profile when the key is missing.
+pub fn account_by_key(key: &str) -> Option<Account> {
+    shared()
+        .profiles
+        .get_or_insert_with(|| starling_account::Accounts::load(&dir()))
+        .accounts
+        .iter()
+        .find(|account| account.key() == key)
+        .cloned()
+}
+
+/// Where a particular account's skin may be uploaded. A missing account is local only.
+pub fn account_skin_cloud(key: &str) -> crate::own_skin::Cloud {
+    use crate::own_skin::{Cloud, Upload};
+    let Some(account) = account_by_key(key) else {
+        return Cloud::Local;
+    };
+    match account.provider {
+        Provider::Ely => Cloud::Ely,
+        Provider::Microsoft => Cloud::Microsoft(match &shared().skin_upload {
+            Some((to, upload)) if to == key => upload.clone(),
+            _ => Upload::None,
+        }),
+    }
+}
+
 /// The playing Microsoft account's skin on its profile, as last read (at sign-in, on renewal, after
 /// an upload): its URL and whether its arms are slim.
 pub fn player_skin() -> Option<(String, bool)> {
@@ -312,7 +335,7 @@ pub fn skin_cloud() -> crate::own_skin::Cloud {
 /// Send `png` (checked and written anew: `own_skin::upload_png`) as the skin of the Microsoft
 /// profile `key`, with slim or classic arms, off the window thread; [`skin_cloud`] tells how it
 /// goes. One upload at a time.
-pub fn upload_skin(key: String, png: Vec<u8>, slim: bool) -> bool {
+pub fn upload_skin(key: String, png: Vec<u8>, slim: bool, separate_account: bool) -> bool {
     use crate::own_skin::Upload;
     {
         let mut s = shared();
@@ -322,7 +345,12 @@ pub fn upload_skin(key: String, png: Vec<u8>, slim: bool) -> bool {
         s.skin_upload = Some((key.clone(), Upload::Sending));
     }
     std::thread::spawn(move || {
-        let result = starling_account::skins::upload_skin(
+        let upload = if separate_account {
+            starling_account::skins::upload_skin_for_account
+        } else {
+            starling_account::skins::upload_skin
+        };
+        let result = upload(
             &Endpoints::live(),
             store().as_ref(),
             &dir(),

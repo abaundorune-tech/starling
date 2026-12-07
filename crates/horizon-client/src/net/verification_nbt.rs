@@ -50,9 +50,15 @@ pub fn get<'a>(root: &'a Tag, path: &[Step]) -> Option<Node<'a>> {
         match (tag, step) {
             (Tag::Compound(map), Step::Key(key)) => tag = map.get(key)?,
             (Tag::List(list), Step::Index(index)) => tag = list.get(*index)?,
-            (Tag::ByteArray(list), Step::Index(index)) if position + 1 == path.len() => return list.get(*index).copied().map(Node::ByteArrayElement),
-            (Tag::IntArray(list), Step::Index(index)) if position + 1 == path.len() => return list.get(*index).copied().map(Node::IntArrayElement),
-            (Tag::LongArray(list), Step::Index(index)) if position + 1 == path.len() => return list.get(*index).copied().map(Node::LongArrayElement),
+            (Tag::ByteArray(list), Step::Index(index)) if position + 1 == path.len() => {
+                return list.get(*index).copied().map(Node::ByteArrayElement);
+            }
+            (Tag::IntArray(list), Step::Index(index)) if position + 1 == path.len() => {
+                return list.get(*index).copied().map(Node::IntArrayElement);
+            }
+            (Tag::LongArray(list), Step::Index(index)) if position + 1 == path.len() => {
+                return list.get(*index).copied().map(Node::LongArrayElement);
+            }
             _ => return None,
         }
     }
@@ -74,7 +80,9 @@ fn tag_mut<'a>(root: &'a mut Tag, path: &[Step]) -> Result<&'a mut Tag, EditErro
     for step in path {
         tag = match (tag, step) {
             (Tag::Compound(map), Step::Key(key)) => map.get_mut(key).ok_or(EditError::Missing)?,
-            (Tag::List(list), Step::Index(index)) => list.get_mut(*index).ok_or(EditError::Missing)?,
+            (Tag::List(list), Step::Index(index)) => {
+                list.get_mut(*index).ok_or(EditError::Missing)?
+            }
             _ => return Err(EditError::Missing),
         };
     }
@@ -83,17 +91,34 @@ fn tag_mut<'a>(root: &'a mut Tag, path: &[Step]) -> Result<&'a mut Tag, EditErro
 
 /// Insert an entry into a compound, list, or primitive array. Array elements
 /// must have their corresponding scalar tag type; duplicate keys are refused.
-pub fn insert_child(root: &mut Tag, parent: &[Step], step: Step, value: Tag) -> Result<(), EditError> {
-    if matches!(value, Tag::End) { return Err(EditError::WrongType); }
+pub fn insert_child(
+    root: &mut Tag,
+    parent: &[Step],
+    step: Step,
+    value: Tag,
+) -> Result<(), EditError> {
+    if matches!(value, Tag::End) {
+        return Err(EditError::WrongType);
+    }
     match (tag_mut(root, parent)?, step, value) {
         (Tag::Compound(map), Step::Key(key), value) => {
-            if map.contains_key(&key) { return Err(EditError::DuplicateKey); }
+            if map.contains_key(&key) {
+                return Err(EditError::DuplicateKey);
+            }
             map.insert(key, value);
         }
-        (Tag::List(list), Step::Index(index), value) if index <= list.len() => list.insert(index, value),
-        (Tag::ByteArray(list), Step::Index(index), Tag::Byte(value)) if index <= list.len() => list.insert(index, value as u8),
-        (Tag::IntArray(list), Step::Index(index), Tag::Int(value)) if index <= list.len() => list.insert(index, value),
-        (Tag::LongArray(list), Step::Index(index), Tag::Long(value)) if index <= list.len() => list.insert(index, value),
+        (Tag::List(list), Step::Index(index), value) if index <= list.len() => {
+            list.insert(index, value)
+        }
+        (Tag::ByteArray(list), Step::Index(index), Tag::Byte(value)) if index <= list.len() => {
+            list.insert(index, value as u8)
+        }
+        (Tag::IntArray(list), Step::Index(index), Tag::Int(value)) if index <= list.len() => {
+            list.insert(index, value)
+        }
+        (Tag::LongArray(list), Step::Index(index), Tag::Long(value)) if index <= list.len() => {
+            list.insert(index, value)
+        }
         _ => return Err(EditError::WrongType),
     }
     Ok(())
@@ -104,9 +129,15 @@ pub fn remove_child(root: &mut Tag, parent: &[Step], step: &Step) -> Result<Tag,
     match (tag_mut(root, parent)?, step) {
         (Tag::Compound(map), Step::Key(key)) => map.remove(key).ok_or(EditError::Missing),
         (Tag::List(list), Step::Index(index)) if *index < list.len() => Ok(list.remove(*index)),
-        (Tag::ByteArray(list), Step::Index(index)) if *index < list.len() => Ok(Tag::Byte(list.remove(*index) as i8)),
-        (Tag::IntArray(list), Step::Index(index)) if *index < list.len() => Ok(Tag::Int(list.remove(*index))),
-        (Tag::LongArray(list), Step::Index(index)) if *index < list.len() => Ok(Tag::Long(list.remove(*index))),
+        (Tag::ByteArray(list), Step::Index(index)) if *index < list.len() => {
+            Ok(Tag::Byte(list.remove(*index) as i8))
+        }
+        (Tag::IntArray(list), Step::Index(index)) if *index < list.len() => {
+            Ok(Tag::Int(list.remove(*index)))
+        }
+        (Tag::LongArray(list), Step::Index(index)) if *index < list.len() => {
+            Ok(Tag::Long(list.remove(*index)))
+        }
         _ => Err(EditError::Missing),
     }
 }
@@ -119,27 +150,49 @@ pub fn replace_scalar(root: &mut Tag, path: &[Step], replacement: Tag) -> Result
     for (position, step) in path.iter().enumerate() {
         let last = position + 1 == path.len();
         match (tag, step) {
-            (Tag::Compound(map), Step::Key(key)) => tag = map.get_mut(key).ok_or(EditError::Missing)?,
-            (Tag::List(list), Step::Index(index)) => tag = list.get_mut(*index).ok_or(EditError::Missing)?,
+            (Tag::Compound(map), Step::Key(key)) => {
+                tag = map.get_mut(key).ok_or(EditError::Missing)?
+            }
+            (Tag::List(list), Step::Index(index)) => {
+                tag = list.get_mut(*index).ok_or(EditError::Missing)?
+            }
             (Tag::ByteArray(list), Step::Index(index)) if last => {
                 let target = list.get_mut(*index).ok_or(EditError::Missing)?;
-                if let Tag::Byte(value) = replacement { *target = value as u8; return Ok(()); }
+                if let Tag::Byte(value) = replacement {
+                    *target = value as u8;
+                    return Ok(());
+                }
                 return Err(EditError::WrongType);
             }
             (Tag::IntArray(list), Step::Index(index)) if last => {
                 let target = list.get_mut(*index).ok_or(EditError::Missing)?;
-                if let Tag::Int(value) = replacement { *target = value; return Ok(()); }
+                if let Tag::Int(value) = replacement {
+                    *target = value;
+                    return Ok(());
+                }
                 return Err(EditError::WrongType);
             }
             (Tag::LongArray(list), Step::Index(index)) if last => {
                 let target = list.get_mut(*index).ok_or(EditError::Missing)?;
-                if let Tag::Long(value) = replacement { *target = value; return Ok(()); }
+                if let Tag::Long(value) = replacement {
+                    *target = value;
+                    return Ok(());
+                }
                 return Err(EditError::WrongType);
             }
             _ => return Err(EditError::Missing),
         }
     }
-    if matches!(tag, Tag::End | Tag::List(_) | Tag::Compound(_) | Tag::ByteArray(_) | Tag::IntArray(_) | Tag::LongArray(_)) || tag.id() != replacement.id() {
+    if matches!(
+        tag,
+        Tag::End
+            | Tag::List(_)
+            | Tag::Compound(_)
+            | Tag::ByteArray(_)
+            | Tag::IntArray(_)
+            | Tag::LongArray(_)
+    ) || tag.id() != replacement.id()
+    {
         return Err(EditError::WrongType);
     }
     *tag = replacement;
@@ -153,43 +206,97 @@ mod tests {
     fn nested_paths_preserve_utf16_and_unedited_float_bits() {
         let odd = JavaString(vec![0xd800]);
         let mut root = Tag::compound([
-            (odd.clone(), Tag::List(vec![Tag::String(JavaString(vec![0xdfff])), Tag::Float(0x7fc00001)])),
+            (
+                odd.clone(),
+                Tag::List(vec![
+                    Tag::String(JavaString(vec![0xdfff])),
+                    Tag::Float(0x7fc00001),
+                ]),
+            ),
             (JavaString::from("array"), Tag::ByteArray(vec![0, 255])),
         ]);
         let string_path = [Step::Key(odd.clone()), Step::Index(0)];
         let float_path = [Step::Key(odd), Step::Index(1)];
         let array_path = [Step::Key("array".into()), Step::Index(1)];
-        assert_eq!(get(&root, &string_path), Some(Node::Tag(&Tag::String(JavaString(vec![0xdfff])))));
+        assert_eq!(
+            get(&root, &string_path),
+            Some(Node::Tag(&Tag::String(JavaString(vec![0xdfff]))))
+        );
         assert_eq!(get(&root, &array_path), Some(Node::ByteArrayElement(255)));
-        assert_eq!(replace_scalar(&mut root, &array_path, Tag::Byte(-2)), Ok(()));
+        assert_eq!(
+            replace_scalar(&mut root, &array_path, Tag::Byte(-2)),
+            Ok(())
+        );
         assert_eq!(get(&root, &array_path), Some(Node::ByteArrayElement(254)));
-        assert_eq!(replace_scalar(&mut root, &string_path, Tag::Int(1)), Err(EditError::WrongType));
-        assert_eq!(get(&root, &float_path), Some(Node::Tag(&Tag::Float(0x7fc00001))));
+        assert_eq!(
+            replace_scalar(&mut root, &string_path, Tag::Int(1)),
+            Err(EditError::WrongType)
+        );
+        assert_eq!(
+            get(&root, &float_path),
+            Some(Node::Tag(&Tag::Float(0x7fc00001)))
+        );
     }
     #[test]
     fn insert_and_remove_preserve_structure_and_types() {
-        let mut root = Tag::compound([("items", Tag::List(vec![Tag::Int(3)])), ("bytes", Tag::ByteArray(vec![255]))]);
+        let mut root = Tag::compound([
+            ("items", Tag::List(vec![Tag::Int(3)])),
+            ("bytes", Tag::ByteArray(vec![255])),
+        ]);
         let items = [Step::Key("items".into())];
         let bytes = [Step::Key("bytes".into())];
-        assert_eq!(insert_child(&mut root, &items, Step::Index(1), Tag::String("new".into())), Ok(()));
-        assert_eq!(remove_child(&mut root, &items, &Step::Index(0)), Ok(Tag::Int(3)));
-        assert_eq!(insert_child(&mut root, &bytes, Step::Index(0), Tag::Byte(-2)), Ok(()));
-        assert_eq!(remove_child(&mut root, &bytes, &Step::Index(1)), Ok(Tag::Byte(-1)));
-        assert_eq!(insert_child(&mut root, &[], Step::Key("items".into()), Tag::Int(2)), Err(EditError::DuplicateKey));
-        assert_eq!(insert_child(&mut root, &bytes, Step::Index(0), Tag::Int(2)), Err(EditError::WrongType));
-        assert_eq!(get(&root, &[Step::Key("bytes".into()), Step::Index(0)]), Some(Node::ByteArrayElement(254)));
+        assert_eq!(
+            insert_child(&mut root, &items, Step::Index(1), Tag::String("new".into())),
+            Ok(())
+        );
+        assert_eq!(
+            remove_child(&mut root, &items, &Step::Index(0)),
+            Ok(Tag::Int(3))
+        );
+        assert_eq!(
+            insert_child(&mut root, &bytes, Step::Index(0), Tag::Byte(-2)),
+            Ok(())
+        );
+        assert_eq!(
+            remove_child(&mut root, &bytes, &Step::Index(1)),
+            Ok(Tag::Byte(-1))
+        );
+        assert_eq!(
+            insert_child(&mut root, &[], Step::Key("items".into()), Tag::Int(2)),
+            Err(EditError::DuplicateKey)
+        );
+        assert_eq!(
+            insert_child(&mut root, &bytes, Step::Index(0), Tag::Int(2)),
+            Err(EditError::WrongType)
+        );
+        assert_eq!(
+            get(&root, &[Step::Key("bytes".into()), Step::Index(0)]),
+            Some(Node::ByteArrayElement(254))
+        );
     }
 
     #[test]
     fn invalid_paths_and_replacements_do_not_change_tree() {
         let mut root = Tag::List(vec![Tag::Int(3), Tag::LongArray(vec![7])]);
         let before = root.clone();
-        assert_eq!(replace_scalar(&mut root, &[Step::Index(0), Step::Index(0)], Tag::Int(9)), Err(EditError::Missing));
-        assert_eq!(replace_scalar(&mut root, &[Step::Index(1), Step::Index(0)], Tag::Int(9)), Err(EditError::WrongType));
-        assert_eq!(replace_scalar(&mut root, &[], Tag::Int(9)), Err(EditError::WrongType));
+        assert_eq!(
+            replace_scalar(&mut root, &[Step::Index(0), Step::Index(0)], Tag::Int(9)),
+            Err(EditError::Missing)
+        );
+        assert_eq!(
+            replace_scalar(&mut root, &[Step::Index(1), Step::Index(0)], Tag::Int(9)),
+            Err(EditError::WrongType)
+        );
+        assert_eq!(
+            replace_scalar(&mut root, &[], Tag::Int(9)),
+            Err(EditError::WrongType)
+        );
         assert_eq!(root, before);
         assert_eq!(child_count(&root), 2);
         assert_eq!(child_step(&root, 1), Some(Step::Index(1)));
-        assert_eq!(get(&root, &[Step::Index(1), Step::Index(0)]), Some(Node::LongArrayElement(7)));
+        assert_eq!(
+            get(&root, &[Step::Index(1), Step::Index(0)]),
+            Some(Node::LongArrayElement(7))
+        );
     }
 }

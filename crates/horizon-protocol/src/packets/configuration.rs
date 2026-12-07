@@ -182,7 +182,8 @@ impl Codec<ClientInformation> for ClientInformation {
             view_distance: r.trace_field("view_distance", "Byte", |r| Byte::read(r))?,
             chat_visibility: r.trace_field("chat_visibility", "VarInt", |r| VarInt::read(r))?,
             chat_colors: r.trace_field("chat_colors", "Bool", |r| Bool::read(r))?,
-            model_customisation: r.trace_field("model_customisation", "UByte", |r| UByte::read(r))?,
+            model_customisation: r
+                .trace_field("model_customisation", "UByte", |r| UByte::read(r))?,
             main_hand: r.trace_field("main_hand", "VarInt", |r| VarInt::read(r))?,
             text_filtering: r.trace_field("text_filtering", "Bool", |r| Bool::read(r))?,
             allows_listing: r.trace_field("allows_listing", "Bool", |r| Bool::read(r))?,

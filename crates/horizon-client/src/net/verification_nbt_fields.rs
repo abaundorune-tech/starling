@@ -1,8 +1,8 @@
 //! Scalar field rows for the verification dialog's NBT tree editor.
 //! Rows preserve native UTF-16 paths, and unchanged scalar values are left
 //! untouched (including non-canonical NaNs and unpaired surrogates).
-use horizon_core::nbt::Tag;
 use super::verification_nbt::{self as tree, Node, Step};
+use horizon_core::nbt::Tag;
 
 #[derive(Clone, Debug)]
 pub struct Field {
@@ -51,9 +51,17 @@ pub fn fields(root: &Tag, limit: usize, max_text: usize) -> Result<Vec<Field>, &
             }
         };
         if let Some(original) = scalar {
-            if rows.len() >= limit { return Err("NBT has too many fields for this editor"); }
-            if original.chars().count() > max_text { return Err("An NBT value is too long for this editor"); }
-            rows.push(Field { path, label, original });
+            if rows.len() >= limit {
+                return Err("NBT has too many fields for this editor");
+            }
+            if original.chars().count() > max_text {
+                return Err("An NBT value is too long for this editor");
+            }
+            rows.push(Field {
+                path,
+                label,
+                original,
+            });
         }
     }
     Ok(rows)
@@ -62,14 +70,30 @@ pub fn fields(root: &Tag, limit: usize, max_text: usize) -> Result<Vec<Field>, &
 /// Apply one field's text atomically. The unchanged case is a no-op so merely
 /// displaying a string or NaN never loses bits.
 pub fn apply(root: &mut Tag, field: &Field, text: &str) -> Result<(), &'static str> {
-    if text == field.original { return Ok(()); }
+    if text == field.original {
+        return Ok(());
+    }
     let parsed = match tree::get(root, &field.path).ok_or("NBT path became invalid")? {
-        Node::Tag(Tag::Byte(_)) | Node::ByteArrayElement(_) => Tag::Byte(text.parse().map_err(|_| "Expected a signed byte")?),
+        Node::Tag(Tag::Byte(_)) | Node::ByteArrayElement(_) => {
+            Tag::Byte(text.parse().map_err(|_| "Expected a signed byte")?)
+        }
         Node::Tag(Tag::Short(_)) => Tag::Short(text.parse().map_err(|_| "Expected a short")?),
-        Node::Tag(Tag::Int(_)) | Node::IntArrayElement(_) => Tag::Int(text.parse().map_err(|_| "Expected an integer")?),
-        Node::Tag(Tag::Long(_)) | Node::LongArrayElement(_) => Tag::Long(text.parse().map_err(|_| "Expected a long")?),
-        Node::Tag(Tag::Float(_)) => Tag::Float(text.parse::<f32>().map_err(|_| "Expected a float")?.to_bits()),
-        Node::Tag(Tag::Double(_)) => Tag::Double(text.parse::<f64>().map_err(|_| "Expected a double")?.to_bits()),
+        Node::Tag(Tag::Int(_)) | Node::IntArrayElement(_) => {
+            Tag::Int(text.parse().map_err(|_| "Expected an integer")?)
+        }
+        Node::Tag(Tag::Long(_)) | Node::LongArrayElement(_) => {
+            Tag::Long(text.parse().map_err(|_| "Expected a long")?)
+        }
+        Node::Tag(Tag::Float(_)) => Tag::Float(
+            text.parse::<f32>()
+                .map_err(|_| "Expected a float")?
+                .to_bits(),
+        ),
+        Node::Tag(Tag::Double(_)) => Tag::Double(
+            text.parse::<f64>()
+                .map_err(|_| "Expected a double")?
+                .to_bits(),
+        ),
         Node::Tag(Tag::String(_)) => Tag::String(text.into()),
         _ => return Err("NBT field is not a scalar"),
     };
@@ -89,8 +113,13 @@ mod tests {
             ("bytes".into(), Tag::ByteArray(vec![255])),
         ]);
         let rows = fields(&root, 10, 100).unwrap();
-        for row in &rows { apply(&mut root, row, &row.original).unwrap(); }
-        assert_eq!(tree::get(&root, &[Step::Key(key)]), Some(Node::Tag(&Tag::String(JavaString(vec![0xdfff])))));
+        for row in &rows {
+            apply(&mut root, row, &row.original).unwrap();
+        }
+        assert_eq!(
+            tree::get(&root, &[Step::Key(key)]),
+            Some(Node::Tag(&Tag::String(JavaString(vec![0xdfff]))))
+        );
         assert_eq!(root.get("nan"), Some(&Tag::Float(0x7fc00001)));
         let byte = rows.iter().find(|r| r.label.ends_with("bytes[0]")).unwrap();
         apply(&mut root, byte, "-2").unwrap();

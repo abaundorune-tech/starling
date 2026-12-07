@@ -631,7 +631,14 @@ impl Opt {
         }
         let c = self.caption();
         if matches!(self, Opt::VerificationMode | Opt::GateMovement) {
-            return Text::literal(format!("{c}: {}", if s.file.bool(self.file_key().unwrap()) { "ON" } else { "OFF" }));
+            return Text::literal(format!(
+                "{c}: {}",
+                if s.file.bool(self.file_key().unwrap()) {
+                    "ON"
+                } else {
+                    "OFF"
+                }
+            ));
         }
         let touch_value = match self {
             Opt::TouchMode => Some(

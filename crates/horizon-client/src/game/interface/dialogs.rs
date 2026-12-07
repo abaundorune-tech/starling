@@ -152,22 +152,33 @@ impl Game<'_> {
     /// Close a local packet-decision screen when its connection or ticket was
     /// invalidated. Otherwise a non-escapable stale prompt would trap input.
     pub(super) fn close_stale_verification_dialog(&mut self, current: Option<(u64, u64)>) {
-        let shown = self.dialogs.open.as_ref().filter(|o| o.local).and_then(|open| {
-            open.dialog.buttons().into_iter().find_map(|button| {
-                let (id, payload) = match button.action.as_ref()? {
-                    Action::Static(Click::Custom { id, payload }) => (id, payload.as_ref()),
-                    Action::Custom { id, additions } => (id, additions.as_ref()),
-                    _ => return None,
-                };
-                if !id.starts_with("starling:verification_") || id.starts_with("starling:verification_history_") { return None; }
-                let number = |key: &str| match payload?.get(key)? {
-                    Tag::String(s) => s.to_string().ok()?.parse::<u64>().ok(), _ => None,
-                };
-                Some((number("session"), number("ticket")))
-            })
-        });
+        let shown = self
+            .dialogs
+            .open
+            .as_ref()
+            .filter(|o| o.local)
+            .and_then(|open| {
+                open.dialog.buttons().into_iter().find_map(|button| {
+                    let (id, payload) = match button.action.as_ref()? {
+                        Action::Static(Click::Custom { id, payload }) => (id, payload.as_ref()),
+                        Action::Custom { id, additions } => (id, additions.as_ref()),
+                        _ => return None,
+                    };
+                    if !id.starts_with("starling:verification_")
+                        || id.starts_with("starling:verification_history_")
+                    {
+                        return None;
+                    }
+                    let number = |key: &str| match payload?.get(key)? {
+                        Tag::String(s) => s.to_string().ok()?.parse::<u64>().ok(),
+                        _ => None,
+                    };
+                    Some((number("session"), number("ticket")))
+                })
+            });
         if let Some((session, ticket)) = shown
-            && session.zip(ticket) != current {
+            && session.zip(ticket) != current
+        {
             self.clear_dialog();
         }
     }
@@ -470,6 +481,13 @@ impl Game<'_> {
             }
         }
         match click {
+            Some(Click::Custom { id, payload }) if id.starts_with("starling:multiaccount_") => {
+                if local {
+                    self.multiaccount_dialog_click(&id, payload.as_ref());
+                } else {
+                    log::warn!("A server dialog attempted a local multi-account action");
+                }
+            }
             Some(Click::Custom { id, payload }) if id.starts_with("starling:verification_") => {
                 if local {
                     self.verification_dialog_click(&id, payload.as_ref());

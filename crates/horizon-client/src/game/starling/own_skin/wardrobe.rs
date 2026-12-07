@@ -162,7 +162,7 @@ impl Game<'_> {
                 .and_then(|(owner, _)| owner);
             self.ui.options.wardrobe_account_busy = false;
             self.ui.options.layout_changed();
-            if owner.is_none() || owner != crate::accounts::player_key() {
+            if owner.is_none() || owner != self.playing_profile_key() {
                 return;
             }
             match result {
@@ -244,7 +244,7 @@ impl Game<'_> {
         if self.own_skin.wardrobe.account_worker.is_some() {
             return Err("starling.skin.error.busy".into());
         }
-        let key = crate::accounts::player_key();
+        let key = self.playing_profile_key();
         if key.is_none() {
             return Err("starling.skin.error.signed_out".into());
         }
@@ -256,16 +256,28 @@ impl Game<'_> {
             _ => return Err("starling.wardrobe.capes_changed".into()),
         }
         let root = Self::wardrobe_root();
+        let separate_account = self.split_account_key.is_some();
         let (send, receive) = mpsc::channel();
         self.own_skin.wardrobe.account_worker = Some((key.clone(), receive));
         self.ui.options.wardrobe_account_busy = true;
         self.ui.options.layout_changed();
         std::thread::spawn(move || {
             let result = (|| {
-                let (account, secrets) = session::selected_session("")?
-                    .ok_or("Sign in to Microsoft to manage account capes.")?;
-                if account.provider != Provider::Microsoft || Some(account.key()) != key {
-                    return Err("The playing Microsoft account changed.".into());
+                let account_key = key.as_deref().ok_or("starling.skin.error.signed_out")?;
+                // Resolve the playing account, not the process-wide selected profile. The
+                // account store serializes renewal and leaves the selection untouched.
+                let (account, secrets) = if separate_account {
+                    starling_account::session_for_account(
+                        &starling_account::Endpoints::live(),
+                        crate::accounts::store().as_ref(),
+                        &crate::accounts::dir(),
+                        account_key,
+                    )?
+                } else {
+                    session::selected_session("")?.ok_or("starling.skin.error.signed_out")?
+                };
+                if account.provider != Provider::Microsoft || account.key() != account_key {
+                    return Err("starling.skin.error.signed_out".into());
                 }
                 if let Some(id) = &change {
                     cloud::activate_cape(&account, &secrets, id.as_deref())?;
@@ -388,7 +400,7 @@ impl Game<'_> {
     }
 
     fn ensure_wardrobe_profile(&mut self) -> bool {
-        let key = crate::accounts::player_key();
+        let key = self.playing_profile_key();
         if self.own_skin.wardrobe.profile.as_ref() == Some(&key) {
             return false;
         }
@@ -397,10 +409,8 @@ impl Game<'_> {
         }
         self.own_skin.wardrobe.account_image = None;
         self.own_skin.wardrobe.account_uploaded = false;
-        self.own_skin.wardrobe.account_cape_url = match crate::accounts::profiles().player() {
-            Some(starling_account::Player::Account(account)) => account.cape,
-            _ => None,
-        };
+        self.own_skin.wardrobe.account_cape_url =
+            self.playing_account().and_then(|account| account.cape);
         self.own_skin.wardrobe.account_error = None;
         self.own_skin.wardrobe.pending_upload = None;
         self.own_skin.wardrobe.saving_skin = false;
@@ -428,7 +438,7 @@ impl Game<'_> {
     }
 
     pub(in crate::game) fn choose_own_cape(&mut self, choice: CapeChoice) {
-        let key = crate::accounts::player_key();
+        let key = self.playing_profile_key();
         let result = Self::cape_image(&choice).and_then(|image| {
             choice
                 .save(&Self::player_dir(), key.as_deref())

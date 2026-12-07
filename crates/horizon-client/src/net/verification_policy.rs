@@ -20,13 +20,31 @@ pub enum Decision {
 pub fn classify(state: State, id: i32, gate_movement: bool) -> Decision {
     use ids::play::serverbound as play;
     match state {
-        State::Configuration if matches!(id, ids::configuration::serverbound::KEEP_ALIVE | ids::configuration::serverbound::PONG) => Decision::Pass,
+        State::Configuration
+            if matches!(
+                id,
+                ids::configuration::serverbound::KEEP_ALIVE | ids::configuration::serverbound::PONG
+            ) =>
+        {
+            Decision::Pass
+        }
         State::Play if matches!(id, play::KEEP_ALIVE | play::PONG) => Decision::Pass,
-        State::Play if !gate_movement && matches!(id,
-            play::MOVE_PLAYER_POS | play::MOVE_PLAYER_POS_ROT | play::MOVE_PLAYER_ROT |
-            play::MOVE_PLAYER_STATUS_ONLY | play::MOVE_VEHICLE | play::PLAYER_INPUT |
-            play::PADDLE_BOAT | play::CLIENT_TICK_END
-        ) => Decision::Pass,
+        State::Play
+            if !gate_movement
+                && matches!(
+                    id,
+                    play::MOVE_PLAYER_POS
+                        | play::MOVE_PLAYER_POS_ROT
+                        | play::MOVE_PLAYER_ROT
+                        | play::MOVE_PLAYER_STATUS_ONLY
+                        | play::MOVE_VEHICLE
+                        | play::PLAYER_INPUT
+                        | play::PADDLE_BOAT
+                        | play::CLIENT_TICK_END
+                ) =>
+        {
+            Decision::Pass
+        }
         _ => Decision::Ask,
     }
 }
@@ -37,19 +55,51 @@ mod tests {
     #[test]
     fn movement_is_optional_and_keepalive_is_never_delayed() {
         use ids::play::serverbound as play;
-        for id in [play::MOVE_PLAYER_POS, play::MOVE_PLAYER_POS_ROT, play::MOVE_PLAYER_ROT,
-            play::MOVE_PLAYER_STATUS_ONLY, play::MOVE_VEHICLE, play::PLAYER_INPUT,
-            play::PADDLE_BOAT, play::CLIENT_TICK_END] {
+        for id in [
+            play::MOVE_PLAYER_POS,
+            play::MOVE_PLAYER_POS_ROT,
+            play::MOVE_PLAYER_ROT,
+            play::MOVE_PLAYER_STATUS_ONLY,
+            play::MOVE_VEHICLE,
+            play::PLAYER_INPUT,
+            play::PADDLE_BOAT,
+            play::CLIENT_TICK_END,
+        ] {
             assert_eq!(classify(State::Play, id, false), Decision::Pass);
             assert_eq!(classify(State::Play, id, true), Decision::Ask);
         }
         for flag in [false, true] {
-            assert_eq!(classify(State::Play, play::KEEP_ALIVE, flag), Decision::Pass);
+            assert_eq!(
+                classify(State::Play, play::KEEP_ALIVE, flag),
+                Decision::Pass
+            );
             assert_eq!(classify(State::Play, play::PONG, flag), Decision::Pass);
-            assert_eq!(classify(State::Configuration, ids::configuration::serverbound::KEEP_ALIVE, flag), Decision::Pass);
-            assert_eq!(classify(State::Configuration, ids::configuration::serverbound::PONG, flag), Decision::Pass);
-            for id in [play::CHAT, play::CHAT_COMMAND, play::CONTAINER_CLICK, play::INTERACT,
-                play::CUSTOM_PAYLOAD, play::SET_CREATIVE_MODE_SLOT, play::EDIT_BOOK, i32::MAX] {
+            assert_eq!(
+                classify(
+                    State::Configuration,
+                    ids::configuration::serverbound::KEEP_ALIVE,
+                    flag
+                ),
+                Decision::Pass
+            );
+            assert_eq!(
+                classify(
+                    State::Configuration,
+                    ids::configuration::serverbound::PONG,
+                    flag
+                ),
+                Decision::Pass
+            );
+            for id in [
+                play::CHAT,
+                play::CHAT_COMMAND,
+                play::CONTAINER_CLICK,
+                play::INTERACT,
+                play::CUSTOM_PAYLOAD,
+                play::SET_CREATIVE_MODE_SLOT,
+                play::EDIT_BOOK,
+                i32::MAX,
+            ] {
                 assert_eq!(classify(State::Play, id, flag), Decision::Ask);
             }
         }
