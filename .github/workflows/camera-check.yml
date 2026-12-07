@@ -1,0 +1,58 @@
+name: Camera Rust checks
+
+# Desktop Rust checks for this working branch. No Android SDK, APK, signing or PR actions.
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - '.github/workflows/camera-check.yml'
+      - 'crates/horizon-client-render/src/gfx/compositor.rs'
+      - 'crates/horizon-client-render/src/hud/pictures.rs'
+      - 'crates/horizon-client-render/src/hud/coverage_tests.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      HORIZON_TELEMETRY_URL: "off"
+      CARGO_BUILD_JOBS: "3"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      WGPU_BACKEND: vulkan
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      # Only repository-local actions are permitted in this fork. The public repository
+      # can be fetched without injecting credentials into the checkout.
+      - name: Check out this exact commit
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install pinned Rust and software Vulkan
+        run: |
+          set -eu
+          source tools/ci/apt_retry.sh
+          retry sudo apt-get update
+          retry sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+          bash tools/ci/rustup_install.sh --profile minimal
+      - name: Test multi-account policy
+        run: python3 tools/ci/test_multiaccount_handoff.py
+      - name: Test camera frame rate policy
+        run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture
+      - name: Test live picture and offscreen GPU copies
+        shell: bash
+        run: |
+          set -o pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cargo test -p horizon-client-render --lib live_gpu_picture_updates_clips_and_releases -- --nocapture 2>&1 | tee "$RUNNER_TEMP/live-picture.log"
+          grep -q 'live picture GPU test exercised' "$RUNNER_TEMP/live-picture.log" || { echo 'GPU test skipped: no usable GPU adapter' >&2; exit 1; }
+          cargo test -p horizon-client-render --lib offscreen_preview_copies_on_gpu_and_tracks_resize -- --nocapture 2>&1 | tee "$RUNNER_TEMP/preview-copy.log"
+          grep -q 'offscreen preview GPU test exercised' "$RUNNER_TEMP/preview-copy.log" || { echo 'GPU test skipped: no usable GPU adapter' >&2; exit 1; }
