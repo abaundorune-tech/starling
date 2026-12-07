@@ -349,7 +349,7 @@ fn follow_tracks_the_remote_uuid_and_only_drives_walking() {
     use horizon_core::geometry::Vec3;
     use std::time::Instant;
     use winit::keyboard::KeyCode;
-    with_game(|game| {
+    super::super::native_entity_refs::tests::with_client_game(|game| {
         let (client, server) = horizon_protocol::connection::Pipe::pair();
         game.connect_local(client, "follow-test").unwrap();
         game.title = None;

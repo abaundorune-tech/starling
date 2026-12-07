@@ -319,7 +319,7 @@ mod tests {
     use winit::keyboard::KeyCode;
 
     #[test]
-    #[ignore = "needs prepared resources in HORIZON_TEST_RESOURCES"]
+    #[ignore = "daily"]
     fn headless_goto_and_stop_use_and_release_only_the_target_games_input() {
         with_client_game(|game| {
             game.title = None;
