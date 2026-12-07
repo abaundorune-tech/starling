@@ -1,0 +1,9 @@
+name: Upload Starling preview artifacts
+description: Upload the APK and optional native symbols with GitHub's artifact library
+inputs:
+  abi:
+    description: Android ABI
+    required: true
+runs:
+  using: node20
+  main: upload.js

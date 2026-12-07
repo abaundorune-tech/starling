@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   apk:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # A full Rust game compile; give it room. GitHub allows up to 6h on standard runners.
     timeout-minutes: 240
     strategy:
@@ -54,17 +54,30 @@ jobs:
           # - { abi: x86_64,      target: x86_64-linux-android }      # Android emulator (64-bit)
           # - { abi: x86,         target: i686-linux-android }         # Android emulator (32-bit)
     steps:
-      - uses: actions/checkout@v4
+      # The repository policy permits only local actions. Check out the exact triggering
+      # commit with git; this public fork does not need a credential for read access.
+      - name: Check out the requested commit
+        shell: bash
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - name: Use the runner's JDK 25 and Python
+        shell: bash
+        run: |
+          set -eu
+          test -x "$JAVA_HOME_25_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          python3 --version
 
-      # JDK 25 compiles/link-checks the original exporter classes; build-tools supply d8/apksigner.
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
+      # A small repository-local action uses GitHub's official npm artifact library. Lock
+      # dependencies and disable package install scripts; signing secrets are not exposed here.
+      - name: Install artifact uploader dependencies
+        run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
 
       - name: Install the build-tools, platform and NDK build_apk.py pins
         run: |
@@ -77,10 +90,6 @@ jobs:
           # Rust Horizon pins (tools/ci/rust-version); rust-src: build_apk.py builds the std with the game.
           bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target ${{ matrix.target }}
           cargo install cargo-ndk --version 3.5.4 --locked
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: fork-android-${{ matrix.abi }}
 
       - name: Build the native library
         env:
@@ -111,19 +120,7 @@ jobs:
             ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs target/android/starling-preview-*.apk
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
+      - name: Upload APK and symbols
+        uses: ./.github/actions/preview-upload
         with:
-          name: starling-preview-${{ matrix.abi }}
-          path: target/android/starling-*.apk
-          if-no-files-found: error
-          retention-days: 90
-
-      # The library with its symbols, to read frames of native crashes in diagnostic ZIPs.
-      - name: Upload symbols
-        uses: actions/upload-artifact@v4
-        with:
-          name: starling-symbols-${{ matrix.abi }}
-          path: target/android/lib*-symbols.so
-          if-no-files-found: ignore
-          retention-days: 90
+          abi: ${{ matrix.abi }}
