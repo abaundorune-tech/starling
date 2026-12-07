@@ -125,7 +125,7 @@ pub(super) fn leader_input(game: &Game<'_>) -> Option<LeaderInput> {
 fn safe_column(game: &Game<'_>, x: i32, feet: f64, z: i32) -> bool {
     use horizon_client::collisions::SceneCollisions;
     use horizon_core::position::BlockPos;
-    use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapState};
+    use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapState, worldgen::terrain::TerrainBlockStates};
     if !feet.is_finite() || !game.world.chunks.contains_key(&(x >> 4, z >> 4)) { return false; }
     let y = feet.floor() as i32;
     let mut supported = false;
