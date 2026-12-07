@@ -980,6 +980,15 @@ struct TickScratch {
     later: Vec<BlockPos>,
 }
 
+/// A background preview never changes the 20 Hz simulation schedule. The next rendered
+/// frame is scheduled from now, so a stall cannot cause a burst of catch-up renders.
+fn preview_should_draw(next: &mut Option<Instant>, now: Instant) -> bool {
+    let Some(deadline) = next else { return true };
+    if now < *deadline { return false; }
+    *deadline = now + Duration::from_millis(125);
+    true
+}
+
 struct Game<'a> {
     /// Shared with an integrated server; `collision` and `motion` borrow from it.
     res: Arc<Resources>,
@@ -10501,10 +10510,7 @@ impl Game<'_> {
                     self.advance_flight();
                     self.tick_world_icon();
                     let ticked = Instant::now();
-                    let draw = self.preview_next.is_none_or(|next| now >= next);
-                    if draw && self.preview_next.is_some() {
-                        self.preview_next = Some(now + Duration::from_millis(125));
-                    }
+                    let draw = preview_should_draw(&mut self.preview_next, now);
                     let rendered = if draw { self.render_and_flip(elapsed)? } else { false };
                     self.preview_frame_ready = self.preview_next.is_some() && rendered;
                     self.native_frame_end()?;

@@ -64,6 +64,23 @@ code += '\nmod horizon_protocol { pub mod servers {\n'
 code += 'pub ' + function('crates/horizon-protocol/src/servers.rs', 'parse_address') + '\n'
 code += function('crates/horizon-protocol/src/servers.rs', 'parse_port') + '\n} }\n'
 code += '\n'.join(function(*item) for item in functions[1:])
+code += '\nuse std::time::{Duration, Instant};\n' + function('crates/horizon-client/src/game.rs', 'preview_should_draw') + '\n'
+code += r"""
+#[test]
+fn preview_renders_are_limited_without_delaying_simulation() {
+    let now = Instant::now();
+    let mut ordinary = None;
+    assert!(preview_should_draw(&mut ordinary, now));
+    assert!(ordinary.is_none());
+    let mut preview = Some(now);
+    assert!(preview_should_draw(&mut preview, now));
+    assert!(!preview_should_draw(&mut preview, now + Duration::from_millis(124)));
+    assert!(preview_should_draw(&mut preview, now + Duration::from_millis(125)));
+    let late = now + Duration::from_secs(3);
+    assert!(preview_should_draw(&mut preview, late));
+    assert!(!preview_should_draw(&mut preview, late));
+}
+"""
 # Run the production chat parser's own tests, including rejecting removed automation commands.
 chat = (root / 'crates/horizon-client/src/game/runtime/split/chat_commands.rs').read_text()
 code += "\nmod chat_commands {\n" + chat.replace('//! Local, explicitly addressed messages to background accounts.', '') + "\n}\n"
@@ -182,6 +199,10 @@ fn dashboard_fits_narrow_and_wide_and_keeps_slots_above_actions() {
         let buttons: Vec<_> = out.body.iter().filter_map(|p| if let Part::Button {index,rect} = p { Some((*index,*rect)) } else { None }).collect();
         assert_eq!(items.len(), 36);
         assert_eq!(buttons.len(), 3);
+        let camera = multiaccount_camera_rect(&dialog, w).unwrap();
+        assert!(camera[0] >= out.area[0] && camera[0] + camera[2] <= out.area[0] + out.area[2]);
+        assert!(camera[1] + camera[3] < items[0].1[1]);
+        assert!(camera[1] + camera[3] <= out.content);
         assert!(items.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
         assert!(buttons.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
         assert_eq!(items[9].1[0], items[0].1[0]);
