@@ -74,8 +74,7 @@ impl Split<'_> {
         let ready = self
             .helpers
             .with_game(key, |game| {
-                game.player.is_some()
-                    && game.title.is_none()
+                game.title.is_none()
                     && game.remote.is_some()
                     && game.renderer.is_none()
                     && game.window.is_none()
@@ -83,8 +82,6 @@ impl Split<'_> {
                     && !game.pending_pack_reload
                     && self.host.pack_reload.is_none()
                     && !self.host.pending_pack_reload
-                    && game.pack.render.generation == self.host.pack.render.generation
-                    && leader_selection::same_pack(&self.host, game)
             })
             .unwrap_or(false);
         if !ready {

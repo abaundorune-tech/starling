@@ -14,6 +14,7 @@ use horizon_client::auth::AuthSession;
 struct Requested {
     leader: u64,
     key: String,
+    address: Option<String>,
 }
 
 /// A saved profile's connection identity; offline profiles have no credentials.
@@ -123,12 +124,16 @@ impl Helper {
     }
 
     /// A user choice replaces no running helper; the UI exposes Stop first.
-    pub(super) fn request(&mut self, key: String, leader: u64) {
+    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>) {
         if self.owner.owner() != Some(leader) && !self.owner.transition(None, Some(leader)) {
             return;
         }
         self.stop();
-        self.requested = Some(Requested { leader, key });
+        self.requested = Some(Requested {
+            leader,
+            key,
+            address,
+        });
     }
 
     pub(super) fn active(&self) -> bool {
@@ -167,14 +172,19 @@ impl Helper {
     }
 
     pub(super) fn leader_serial(host: &Game<'_>) -> Option<u64> {
-        if host.title.is_some()
-            || host.player.is_none()
-            || host.integrated.is_some()
-            || host.error.is_some()
-        {
+        if host.integrated.is_some() || host.error.is_some() {
             return None;
         }
-        Some(host.remote.as_ref()?.session.serial())
+        super::leader::logical_serial(
+            host.remote.as_ref().map(|remote| remote.session.serial()),
+            matches!(
+                &host.pending_entry,
+                Some(super::super::PendingWorldEntry::Server {
+                    cookies: Some(_), ..
+                })
+            ),
+            host.multiaccount_transfer_serial,
+        )
     }
 
     /// Snapshot only owned connection data. The resource host need not be the group owner;
@@ -305,11 +315,16 @@ impl Helper {
         }
         if self.needs_route()
             && let Some(leader) = leader_for_group
-            && let Some(address) = leader.route()
             && let Some(requested) = self.requested.take()
         {
             let leader = leader.serial;
-            let address = address.to_owned();
+            let Some(address) = super::leader::selected_route(
+                requested.address.as_deref(),
+                leader_for_group.and_then(|snapshot| snapshot.route()),
+            ) else {
+                self.failure = Some(super::super::multiaccount::Failure::UnsupportedRoute);
+                return None;
+            };
             let key = requested.key;
             if host.settings.file.bool("verificationMode") {
                 self.failure = Some(super::super::multiaccount::Failure::VerificationEnabled);
@@ -324,7 +339,11 @@ impl Helper {
             let Some(permit) = WorkerPermit::acquire(&self.worker_running) else {
                 // Other authorizations (even a cancelled one) may still be finishing. Queue
                 // this account rather than treating the number of workers as an account limit.
-                self.requested = Some(Requested { leader, key });
+                self.requested = Some(Requested {
+                    leader,
+                    key,
+                    address: Some(address),
+                });
                 return Some(Instant::now() + Duration::from_millis(100));
             };
             let worker_key = key.clone();
@@ -478,6 +497,9 @@ impl Helper {
             let result = self.with_running(|game, clock, had_connection| {
                 if !is_group_leader
                     && leader_for_group
+                        .filter(|leader| {
+                            super::leader::same_route(leader.route(), game.server_address())
+                        })
                         .and_then(|leader| leader.pack_answer)
                         .is_some_and(|yes| {
                             game.pack_prompt_open() && game.answer_pack_prompt(yes).is_err()
@@ -495,10 +517,13 @@ impl Helper {
                         ) | horizon_client::title::Mode::Error { .. }
                     )
                 });
-                let finished = next.is_none()
-                    || game.error.is_some()
-                    || failed_screen
-                    || (*had_connection && game.remote.is_none());
+                let finished = !super::leader::session_alive(
+                    game.remote.is_some(),
+                    game.pending_entry.is_some(),
+                    game.error.is_some() || failed_screen,
+                    next.is_none(),
+                    *had_connection,
+                );
                 (next, finished)
             });
             if let Some((next, finished)) = result {
@@ -537,7 +562,8 @@ impl Helper {
         {
             return Err("helper account is already the leader".into());
         }
-        if host
+        if host.server_address() == Some(address)
+            && host
             .remote_online_names()
             .unwrap_or_default()
             .iter()
@@ -613,6 +639,11 @@ impl Helper {
             game.keyboard_mouse = false;
             game.pad.feed = Some(horizon_client::gamepad::PadState::default());
             game.set_screen(super::super::Screen::Playing);
+            // The initial pack was cloned from the host. Rebuild without its server-only
+            // layers before this independent connection applies its own server packs.
+            if !host.server_packs.active.is_empty() {
+                game.reload_packs();
+            }
             game.connect_server(address, &identity.name)?;
             game
         };
@@ -661,7 +692,7 @@ mod tests {
         use super::super::super::multiaccount::Status;
         let mut helper = Helper::default();
         let mut status = Status::Failed(super::super::super::multiaccount::Failure::Connection);
-        helper.request("another".into(), 42);
+        helper.request("another".into(), 42, None);
         helper.sync_status(&mut status);
         assert_eq!(status, Status::Preparing);
         assert!(helper.active());
@@ -675,7 +706,7 @@ mod tests {
     fn leader_loss_or_reconnect_cancels_a_request_before_auth_starts() {
         for replacement in [None, Some(43)] {
             let mut helper = Helper::default();
-            helper.request("another".into(), 42);
+            helper.request("another".into(), 42, None);
             assert!(!helper.cancel_if_leader_changed(Some(42)));
             assert!(helper.cancel_if_leader_changed(replacement));
             assert!(!helper.active());
@@ -732,7 +763,7 @@ mod tests {
         let mut status = Status::Idle;
         helper.sync_status(&mut status);
         assert_eq!(status, Status::Failed(Failure::LeaderChanged));
-        helper.request("another".into(), 43);
+        helper.request("another".into(), 43, None);
         assert!(helper.active());
     }
 
@@ -745,6 +776,7 @@ mod tests {
             requested: Some(Requested {
                 leader: 42,
                 key: "another".into(),
+                address: None,
             }),
             pending: Some(Pending {
                 leader: 42,

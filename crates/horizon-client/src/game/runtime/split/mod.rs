@@ -912,8 +912,9 @@ impl ApplicationHandler for Split<'_> {
                 super::multiaccount::Command::Start {
                     key,
                     leader: selected,
+                    address,
                 } if !on => {
-                    self.helpers.request(key, selected);
+                    self.helpers.request(key, selected, address);
                 }
                 super::multiaccount::Command::Start { key, .. } => {
                     self.host
@@ -1024,10 +1025,13 @@ impl ApplicationHandler for Split<'_> {
             let still_online = self
                 .with_visible(|game| {
                     game.about_to_wait(event_loop);
-                    game.title.is_none()
-                        && game.player.is_some()
-                        && game.remote.is_some()
-                        && game.error.is_none()
+                    leader::session_alive(
+                        game.remote.is_some(),
+                        game.pending_entry.is_some(),
+                        game.error.is_some(),
+                        false,
+                        true,
+                    )
                 })
                 .unwrap_or(false);
             if !still_online {
@@ -1058,7 +1062,7 @@ impl ApplicationHandler for Split<'_> {
                 }
                 return;
             }
-            let snapshot = self.group_leader_snapshot(self.helpers.needs_route());
+            let snapshot = self.group_leader_snapshot(true);
             let owner_key = self.host.multiaccount.leader_key.clone();
             let next_helpers = self.helpers.update(
                 &mut self.host,
@@ -1125,7 +1129,7 @@ impl ApplicationHandler for Split<'_> {
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;
                 }
-                let snapshot = self.group_leader_snapshot(self.helpers.needs_route());
+                let snapshot = self.group_leader_snapshot(true);
                 let owner_key = self.host.multiaccount.leader_key.clone();
                 let next = self.helpers.update(
                     &mut self.host,

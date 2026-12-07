@@ -1145,6 +1145,8 @@ struct Game<'a> {
     split_hud: split::Hud,
     /// The visible player's local multi-account menu and its pending request.
     multiaccount: multiaccount::State,
+    /// Logical connection identity survives only an explicit server transfer chain.
+    multiaccount_transfer_serial: Option<u64>,
     /// Splitscreen: this player's own Microsoft account session (one of the launcher's other
     /// accounts), in place of the process's (P1's) for its connections and skin.
     split_auth: Option<std::sync::Arc<horizon_client::auth::AuthSession>>,
@@ -10929,6 +10931,7 @@ impl<'a> Game<'a> {
             view_at: [0, 0],
             split_hud: Default::default(),
             multiaccount: Default::default(),
+            multiaccount_transfer_serial: None,
             split_auth: None,
             split_account_key: None,
             multiaccount_background: false,

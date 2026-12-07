@@ -32,6 +32,11 @@ functions = [
     ('crates/horizon-client/src/game/runtime/split/helper.rs', 'options_directory'),
     ('crates/horizon-client/src/game/runtime/split/helpers.rs', 'duplicate_identity'),
     ('crates/horizon-client/src/game/world/world_update.rs', 'frame_meshing'),
+    ('crates/horizon-client/src/game/runtime/split/leader.rs', 'logical_serial'),
+    ('crates/horizon-client/src/game/runtime/split/leader.rs', 'session_alive'),
+    ('crates/horizon-client/src/game/runtime/split/leader.rs', 'same_route'),
+    ('crates/horizon-client/src/game/runtime/split/leader.rs', 'selected_route'),
+    ('crates/horizon-client/src/game/interface/multiaccount.rs', 'valid_address'),
 ]
 code = '''
 mod starling_account {
@@ -53,6 +58,10 @@ mod starling_account {
     }
 '''
 code += '    pub ' + function(*functions[0]) + '\n}\n'
+code += '\nmod horizon_client { pub mod net { pub const FRIEND: &str = "friend:"; } }\n'
+code += '\nmod horizon_protocol { pub mod servers {\n'
+code += 'pub ' + function('crates/horizon-protocol/src/servers.rs', 'parse_address') + '\n'
+code += function('crates/horizon-protocol/src/servers.rs', 'parse_port') + '\n} }\n'
 code += '\n'.join(function(*item) for item in functions[1:])
 code += '''
 #[test]
@@ -79,6 +88,29 @@ fn options_paths_and_duplicate_identities() {
     assert!(!duplicate_identity((1, "Alice"), (2, "Bob")));
 }
 #[test]
+fn transfer_and_server_choices_are_independent() {
+    assert_eq!(logical_serial(Some(7), false, None), Some(7));
+    assert_eq!(logical_serial(None, true, Some(7)), Some(7));
+    assert_eq!(logical_serial(Some(8), false, Some(7)), Some(7));
+    assert_eq!(logical_serial(None, false, Some(7)), None);
+    assert_eq!(logical_serial(Some(9), false, None), Some(9));
+    assert!(session_alive(true, false, false, false, true));
+    assert!(session_alive(false, true, false, false, true));
+    assert!(!session_alive(false, false, false, false, true));
+    assert!(!session_alive(true, false, true, false, true));
+    assert_eq!(selected_route(Some("hub"), Some("backend")).as_deref(), Some("hub"));
+    assert_eq!(selected_route(None, Some("backend")).as_deref(), Some("backend"));
+    assert!(same_route(Some("hub"), Some("hub")));
+    assert!(!same_route(Some("hub"), Some("backend")));
+    assert!(!same_route(None, None));
+}
+#[test]
+fn addresses_are_validated() {
+    for valid in ["example.org", "example.org:25566", "[::1]:25565"] { assert!(valid_address(valid)); }
+    for invalid in ["", "bad host", "host:notaport", "host\\n", "friend:"] { assert!(!valid_address(invalid)); }
+    assert!(!valid_address(&"a".repeat(256)));
+}
+#[test]
 fn meshing_recovers_after_repeated_handoffs() {
     let mut mesh = true;
     for _ in 0..2 {
@@ -95,3 +127,7 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'tests.rs').write_text(code)
     subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'tests.rs'), '-o', str(path / 'tests')], check=True)
     subprocess.run([str(path / 'tests')], check=True)
+    leader = (root / 'crates/horizon-client/src/game/runtime/split/leader.rs').read_text()
+    (path / 'leader.rs').write_text(leader.replace('pub(super)', 'pub(crate)'))
+    subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'leader.rs'), '-o', str(path / 'leader-tests')], check=True)
+    subprocess.run([str(path / 'leader-tests')], check=True)

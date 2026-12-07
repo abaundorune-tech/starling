@@ -1066,6 +1066,11 @@ impl Game<'_> {
         lan: bool,
         realm: bool,
     ) -> Result<()> {
+        // A normal join is a new session; only a server-directed transfer retains the
+        // old logical identity while its new transport connects.
+        if cookies.is_none() {
+            self.multiaccount_transfer_serial = None;
+        }
         super::world_loading::preload_server_loot(
             &self.options.resources,
             &self.res.core.item_data,
@@ -2865,6 +2870,9 @@ impl Game<'_> {
                         })
                     });
                     if let Some((address, name, cookies)) = transfer {
+                        self.multiaccount_transfer_serial = self
+                            .multiaccount_transfer_serial
+                            .or_else(|| self.remote.as_ref().map(|r| r.session.serial()));
                         self.leave_server(None)?;
                         self.connect_server_with_cookies(&address, &name, Some(cookies))?;
                         return Ok(());

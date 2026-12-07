@@ -57,7 +57,7 @@ impl Helpers {
         self.owner.transition(expected, next)
     }
 
-    pub(super) fn request(&mut self, key: String, leader: u64) {
+    pub(super) fn request(&mut self, key: String, leader: u64, address: Option<String>) {
         if self.owner.owner() != Some(leader) && !self.change_owner(None, Some(leader)) {
             // A stale request cannot change the owner of existing sessions.
             return;
@@ -65,7 +65,7 @@ impl Helpers {
         if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
             // Never restart or replace a live connection from a stale menu action.
             if !entry.helper.active() {
-                entry.helper.request(key, leader);
+                entry.helper.request(key, leader, address);
             }
             return;
         }
@@ -73,7 +73,7 @@ impl Helpers {
             .find(|seat| self.entries.iter().all(|e| e.seat != *seat))
             .expect("available background seat");
         let mut helper = helper::Helper::new(self.worker_running.clone(), seat, self.owner.clone());
-        helper.request(key.clone(), leader);
+        helper.request(key.clone(), leader, address);
         self.entries.push(Entry { key, seat, helper });
     }
 
@@ -123,11 +123,6 @@ impl Helpers {
             self.stop_all();
         }
         changed
-    }
-
-    /// Only resolve and copy a server route while an account is waiting to start.
-    pub(super) fn needs_route(&self) -> bool {
-        self.entries.iter().any(|entry| entry.helper.needs_route())
     }
 
     pub(super) fn active(&self) -> bool {
@@ -235,12 +230,12 @@ mod tests {
     fn requests_for_multiple_accounts_have_distinct_seats_and_stop_independently() {
         let mut helpers = Helpers::default();
         for i in 0..8 {
-            helpers.request(format!("account{i}"), 7);
+            helpers.request(format!("account{i}"), 7, None);
         }
         assert_eq!(helpers.entries.len(), 8);
         let seats: std::collections::HashSet<_> = helpers.entries.iter().map(|e| e.seat).collect();
         assert_eq!(seats.len(), 8);
-        helpers.request("account1".into(), 7);
+        helpers.request("account1".into(), 7, None);
         assert_eq!(helpers.entries.len(), 8);
         helpers.stop("account1");
         assert_eq!(helpers.entries.len(), 7);
@@ -250,7 +245,7 @@ mod tests {
                 .iter()
                 .any(|e| e.key == "account2" && e.helper.active())
         );
-        helpers.request("account9".into(), 7);
+        helpers.request("account9".into(), 7, None);
         assert_eq!(helpers.entries.len(), 8);
         let seats: std::collections::HashSet<_> = helpers.entries.iter().map(|e| e.seat).collect();
         assert_eq!(seats.len(), 8);
@@ -263,7 +258,7 @@ mod tests {
         for replacement in [None, Some(8)] {
             let mut helpers = Helpers::default();
             for i in 0..8 {
-                helpers.request(format!("account{i}"), 7);
+                helpers.request(format!("account{i}"), 7, None);
             }
             assert!(!helpers.guard_serial(Some(7)));
             assert!(helpers.guard_serial(replacement));
@@ -274,8 +269,8 @@ mod tests {
     #[test]
     fn owner_transition_rejects_stale_actions_and_cancels_queued_work() {
         let mut helpers = Helpers::default();
-        helpers.request("first".into(), 7);
-        helpers.request("second".into(), 7);
+        helpers.request("first".into(), 7, None);
+        helpers.request("second".into(), 7, None);
         assert!(!helpers.change_owner(Some(6), Some(8)));
         assert!(helpers.active());
         assert!(helpers.change_owner(Some(7), Some(8)));
@@ -288,9 +283,9 @@ mod tests {
                 super::super::super::multiaccount::Failure::LeaderChanged
             )
         )));
-        helpers.request("first".into(), 7);
+        helpers.request("first".into(), 7, None);
         assert!(!helpers.active(), "old owner cannot restart a helper");
-        helpers.request("first".into(), 8);
+        helpers.request("first".into(), 8, None);
         assert!(helpers.active());
         assert!(!helpers.guard_serial(Some(8)));
     }
@@ -298,9 +293,9 @@ mod tests {
     #[test]
     fn owner_transition_is_rejected_before_cancelling_any_mismatched_member() {
         let mut helpers = Helpers::default();
-        helpers.request("first".into(), 7);
+        helpers.request("first".into(), 7, None);
         let mut stale = helper::Helper::default();
-        stale.request("stale".into(), 6);
+        stale.request("stale".into(), 6, None);
         helpers.entries.push(Entry {
             key: "stale".into(),
             seat: 2,

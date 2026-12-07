@@ -24,6 +24,41 @@ impl Lease {
     }
 }
 
+/// A transfer may replace its transport, but an ordinary reconnect must get a new id.
+pub(super) fn logical_serial(
+    transport: Option<u64>,
+    pending_transfer: bool,
+    lineage: Option<u64>,
+) -> Option<u64> {
+    match transport {
+        Some(serial) => Some(lineage.unwrap_or(serial)),
+        None if pending_transfer => lineage,
+        None => None,
+    }
+}
+
+/// Reconfiguration and deferred transfer are not disconnects. Real errors and explicit
+/// stops still end a helper; an initial connection may be waiting for world resources.
+pub(super) fn session_alive(
+    remote: bool,
+    pending: bool,
+    failed: bool,
+    stopped: bool,
+    ever_connected: bool,
+) -> bool {
+    !failed && !stopped && (remote || pending || !ever_connected)
+}
+
+/// Pack consent belongs to a server route, not to the whole account group.
+pub(super) fn same_route(first: Option<&str>, second: Option<&str>) -> bool {
+    first.is_some() && first == second
+}
+
+/// A user-entered address is never replaced by the leader's current route.
+pub(super) fn selected_route(explicit: Option<&str>, leader: Option<&str>) -> Option<String> {
+    explicit.or(leader).map(str::to_owned)
+}
+
 /// Decide whether a disconnected process host should yield its window to the selected
 /// group owner. A failed handoff is not retried every frame, and a fatal host error or
 /// splitscreen activation must continue through their own lifecycle paths instead.
@@ -104,6 +139,36 @@ mod tests {
             reloading: false,
             pack_answer: Some(true),
         }
+    }
+
+    #[test]
+    fn transfers_keep_identity_but_normal_disconnects_and_reconnects_do_not() {
+        assert_eq!(logical_serial(Some(7), false, None), Some(7));
+        assert_eq!(logical_serial(None, true, Some(7)), Some(7));
+        assert_eq!(logical_serial(Some(8), false, Some(7)), Some(7));
+        assert_eq!(logical_serial(None, false, Some(7)), None);
+        assert_eq!(logical_serial(Some(9), false, None), Some(9));
+        assert_eq!(logical_serial(None, true, None), None);
+    }
+
+    #[test]
+    fn sessions_survive_reconfiguration_and_transfer_but_not_real_failures() {
+        assert!(session_alive(true, false, false, false, true));
+        assert!(session_alive(false, true, false, false, true));
+        assert!(session_alive(false, false, false, false, false));
+        assert!(!session_alive(false, false, false, false, true));
+        assert!(!session_alive(true, false, true, false, true));
+        assert!(!session_alive(true, false, false, true, true));
+    }
+
+    #[test]
+    fn explicit_routes_and_pack_consent_are_separate() {
+        assert_eq!(selected_route(Some("hub"), Some("backend")).as_deref(), Some("hub"));
+        assert_eq!(selected_route(None, Some("backend")).as_deref(), Some("backend"));
+        assert_eq!(selected_route(None, None), None);
+        assert!(same_route(Some("hub"), Some("hub")));
+        assert!(!same_route(Some("hub"), Some("backend")));
+        assert!(!same_route(None, None));
     }
 
     #[test]

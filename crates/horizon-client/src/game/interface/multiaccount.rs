@@ -1,7 +1,7 @@
 //! Local controls for background accounts. A server dialog cannot invoke these actions.
 use super::Game;
 use horizon_client::{
-    dialog::{Action, AfterAction, Body, Button, Click, Dialog, Kind},
+    dialog::{Action, AfterAction, Body, Button, Click, Control, Dialog, Input, Kind},
     text::Text,
 };
 use horizon_core::nbt::Tag;
@@ -48,10 +48,15 @@ fn account_actions(status: &Status, visible: bool) -> AccountActions {
             stop: false,
             view: false,
         },
-        Status::Preparing | Status::Connecting(_) => AccountActions {
+        Status::Preparing => AccountActions {
             start: false,
             stop: true,
             view: false,
+        },
+        Status::Connecting(_) => AccountActions {
+            start: false,
+            stop: true,
+            view: !visible,
         },
         Status::Online(_) => AccountActions {
             start: false,
@@ -90,7 +95,11 @@ fn failure_key(status: &Status) -> Option<&'static str> {
 }
 
 pub(super) enum Command {
-    Start { key: String, leader: u64 },
+    Start {
+        key: String,
+        leader: u64,
+        address: Option<String>,
+    },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
@@ -145,6 +154,15 @@ fn available_profiles(
         .collect()
 }
 
+fn valid_address(address: &str) -> bool {
+    !address.is_empty()
+        && address.len() <= 255
+        && !address.chars().any(char::is_whitespace)
+        && !address.chars().any(char::is_control)
+        && !address.starts_with(horizon_client::net::FRIEND)
+        && horizon_protocol::servers::parse_address(address).is_some()
+}
+
 fn text(key: &str) -> Text {
     Text::translate(key, &[])
 }
@@ -195,7 +213,8 @@ impl Game<'_> {
             };
             serial
         } else {
-            remote.session.serial()
+            self.multiaccount_transfer_serial
+                .unwrap_or_else(|| remote.session.serial())
         };
         let active = horizon_client::accounts::player_key();
         let accounts = available_profiles(&horizon_client::accounts::profiles(), active.as_deref());
@@ -379,6 +398,15 @@ impl Game<'_> {
                 page,
             ));
         }
+        if choices.start {
+            actions.push(button(
+                text("starling.multiaccount.custom_server"),
+                "starling:multiaccount_address",
+                serial,
+                Some(key),
+                page,
+            ));
+        }
         if choices.stop && self.multiaccount.leader_key.as_deref() != Some(key) {
             let label = match status {
                 Status::Preparing => "starling.multiaccount.stop_preparing",
@@ -438,6 +466,68 @@ impl Game<'_> {
         });
     }
 
+    /// A separate connection can start at a hub or another address chosen locally.
+    fn show_multiaccount_address_dialog(
+        &mut self,
+        key: &str,
+        page: usize,
+        serial: u64,
+        invalid: bool,
+    ) {
+        let mut body = vec![Body::Message {
+            contents: text("starling.multiaccount.address_help"),
+            width: 240,
+        }];
+        if invalid {
+            body.push(Body::Message {
+                contents: text("starling.multiaccount.address_invalid"),
+                width: 240,
+            });
+        }
+        let connect = Button {
+            label: text("starling.multiaccount.address_connect"),
+            tooltip: None,
+            width: 200,
+            action: Some(Action::Custom {
+                id: "starling:multiaccount_start_address".into(),
+                additions: Some(payload(serial, Some(key), page)),
+            }),
+        };
+        self.show_local_parsed_dialog(Dialog {
+            kind: Kind::MultiAction {
+                actions: vec![
+                    connect,
+                    button(
+                        text("starling.multiaccount.back"),
+                        "starling:multiaccount_account",
+                        serial,
+                        Some(key),
+                        page,
+                    ),
+                ],
+                exit: None,
+                columns: 1,
+            },
+            title: text("starling.multiaccount.custom_server"),
+            external_title: None,
+            can_close_with_escape: true,
+            pause: false,
+            after_action: AfterAction::Close,
+            body,
+            inputs: vec![Input {
+                key: "address".into(),
+                control: Control::Text {
+                    width: 240,
+                    label: text("starling.multiaccount.address_label"),
+                    label_visible: true,
+                    initial: String::new(),
+                    max_length: 255,
+                    multiline: None,
+                },
+            }],
+        });
+    }
+
     /// Called only for locally opened dialogs. Stale dialog actions never cross connections.
     pub(super) fn multiaccount_dialog_click(&mut self, id: &str, payload: Option<&Tag>) {
         let Some(serial) = field(payload, "session").and_then(|s| s.parse::<u64>().ok()) else {
@@ -451,7 +541,10 @@ impl Game<'_> {
         {
             self.multiaccount.leader
         } else {
-            self.remote.as_ref().map(|r| r.session.serial())
+            self.remote.as_ref().map(|r| {
+                self.multiaccount_transfer_serial
+                    .unwrap_or_else(|| r.session.serial())
+            })
         };
         if current != Some(serial) {
             return;
@@ -472,7 +565,24 @@ impl Game<'_> {
                     .unwrap_or(0);
                 self.show_multiaccount_account_dialog(&key, page, serial);
             }
-            "starling:multiaccount_start" => {
+            "starling:multiaccount_address" => {
+                let Some(key) = field(payload, "account") else {
+                    return;
+                };
+                let page = field(payload, "page")
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                let active = horizon_client::accounts::player_key();
+                let status = self.multiaccount.status.get(&key).unwrap_or(&Status::Idle);
+                if account_actions(status, false).start
+                    && available_profiles(&horizon_client::accounts::profiles(), active.as_deref())
+                        .iter()
+                        .any(|player| player.key() == key)
+                {
+                    self.show_multiaccount_address_dialog(&key, page, serial, false);
+                }
+            }
+            "starling:multiaccount_start" | "starling:multiaccount_start_address" => {
                 let Some(key) = field(payload, "account") else {
                     return;
                 };
@@ -487,9 +597,24 @@ impl Game<'_> {
                 {
                     return;
                 }
+                let address = if id == "starling:multiaccount_start_address" {
+                    let raw = field(payload, "address").unwrap_or_default();
+                    let address = raw.trim();
+                    if !valid_address(address) {
+                        let page = field(payload, "page")
+                            .and_then(|s| s.parse().ok())
+                            .unwrap_or(0);
+                        self.show_multiaccount_address_dialog(&key, page, serial, true);
+                        return;
+                    }
+                    Some(address.to_owned())
+                } else {
+                    None
+                };
                 self.multiaccount.commands.push_back(Command::Start {
                     key: key.clone(),
                     leader: serial,
+                    address,
                 });
                 self.multiaccount.status.insert(key, Status::Preparing);
             }
@@ -579,6 +704,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn direct_server_addresses_are_bounded_and_validated() {
+        for valid in ["example.org", "example.org:25566", "[::1]:25565"] {
+            assert!(valid_address(valid));
+        }
+        for invalid in ["", "bad host", "host:notaport", "host\n", horizon_client::net::FRIEND] {
+            assert!(!valid_address(invalid));
+        }
+        assert!(!valid_address(&"a".repeat(256)));
+    }
+
+    #[test]
     fn offline_profiles_are_selectable_but_active_or_invalid_ones_are_not() {
         let accounts = starling_account::Accounts {
             offline: vec!["Leader".into(), "Guest_2".into(), "../bad".into()],
@@ -605,7 +741,7 @@ mod tests {
                 view: false
             }
         );
-        for status in [Status::Preparing, Status::Connecting("name".into())] {
+        for status in [Status::Preparing] {
             assert_eq!(
                 account_actions(&status, false),
                 AccountActions {
@@ -615,6 +751,8 @@ mod tests {
                 }
             );
         }
+        assert!(account_actions(&Status::Connecting("name".into()), false).view);
+        assert!(!account_actions(&Status::Connecting("name".into()), true).view);
         let online = Status::Online("name".into());
         assert_eq!(
             account_actions(&online, false),
@@ -679,6 +817,7 @@ mod tests {
             Command::Start {
                 key: "first".into(),
                 leader: 17,
+                address: Some("hub.example".into()),
             },
             Command::Stop {
                 key: "first".into(),
