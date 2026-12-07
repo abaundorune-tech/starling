@@ -1,4 +1,17 @@
 {
+  "starling.baritone.help": "Baritone: #goto X Y Z | #mine BLOCK [1-32] (visible blocks within reach) | #stop | #status. Clone: /starclone NAME bot COMMAND.",
+  "starling.baritone.queue_full": "Baritone: too many queued commands.",
+  "starling.baritone.failed": "Baritone stopped: %s",
+  "starling.baritone.interrupted": "Baritone: task interrupted.",
+  "starling.baritone.running": "Baritone: task running.",
+  "starling.baritone.idle": "Baritone: idle.",
+  "starling.baritone.stopped": "Baritone: stopped.",
+  "starling.baritone.busy": "Baritone: an action is already running; stop it first.",
+  "starling.baritone.done": "Baritone: task complete.",
+  "starling.baritone.started": "Baritone started: %s",
+  "starling.baritone.no_block": "Baritone: no visible, reachable loaded block: %s",
+  "starling.baritone.report_from": "Baritone [%s]: %s",
+
   "horizon.no_resources.title": "No prepared game files",
   "horizon.no_resources.prepare": "Prepare them with horizon-prepare --prepare, or pass --resources <folder>.",
   "horizon.no_resources.looked_in": "No prepared game files in %s",

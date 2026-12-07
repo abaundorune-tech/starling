@@ -952,6 +952,11 @@ impl ApplicationHandler for Split<'_> {
                         self.helpers.request(key, selected, address, true);
                     }
                 }
+                super::multiaccount::Command::Bot { key, command, .. } => {
+                    if self.visible.as_deref() != Some(key.as_str()) {
+                        self.helpers.with_game(&key, |game| game.baritone_queue(command));
+                    }
+                }
                 super::multiaccount::Command::Send { key, message, .. } => {
                     if self.visible.as_deref() != Some(key.as_str()) {
                         self.helpers.with_game(&key, |game| {
@@ -1150,6 +1155,7 @@ impl ApplicationHandler for Split<'_> {
                 return;
             }
             self.helpers.sync_status(&mut self.host.multiaccount);
+            self.flush_baritone_reports();
             self.sync_dashboard_camera();
             let next = next_helpers.into_iter().chain(next_host).min();
             if let Some(next) = next {
@@ -1216,6 +1222,7 @@ impl ApplicationHandler for Split<'_> {
                     return;
                 }
                 self.helpers.sync_status(&mut self.host.multiaccount);
+                self.flush_baritone_reports();
                 self.sync_dashboard_camera();
                 if let Some(next) = next {
                     use winit::event_loop::ControlFlow;

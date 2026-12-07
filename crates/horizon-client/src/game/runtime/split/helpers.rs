@@ -135,6 +135,20 @@ impl Helpers {
         self.entries.iter().any(|entry| entry.helper.active())
     }
 
+    /// Drain reports only from running sessions, labelled with their in-game name.
+    pub(super) fn take_baritone_reports(&mut self) -> Vec<(String, horizon_client::text::Text)> {
+        let mut reports = Vec::new();
+        for entry in &mut self.entries {
+            let name = entry.helper.identity().map(|(_, name)| name.to_owned());
+            if let Some(name) = name {
+                entry.helper.with_running(|game, _, _| {
+                    reports.extend(game.take_baritone_reports().into_iter().map(|text| (name.clone(), text)));
+                });
+            }
+        }
+        reports
+    }
+
     pub(super) fn sync_status(&mut self, state: &mut super::super::multiaccount::State) {
         let update_inventory = self.inventory_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         if update_inventory { self.inventory_at = Some(Instant::now()); }

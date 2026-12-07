@@ -44,6 +44,25 @@ fn prepare_renderer(
 }
 
 impl Split<'_> {
+    /// Relay local task feedback from headless sessions to the account with the window.
+    pub(super) fn flush_baritone_reports(&mut self) {
+        let mut reports = self.helpers.take_baritone_reports();
+        if self.host.window.is_none() {
+            let name = self.host.player_display_name().plain();
+            reports.extend(self.host.take_baritone_reports().into_iter().map(|text| (name.clone(), text)));
+        }
+        for (name, text) in reports {
+            let line = horizon_client::text::Text::translate(
+                "starling.baritone.report_from", &[horizon_client::text::Text::literal(name), text],
+            );
+            if self.visible.is_some() {
+                self.with_visible(|game| game.chat_line(line));
+            } else {
+                self.host.chat_line(line);
+            }
+        }
+    }
+
     /// Run a window event in the selected helper's seat and transfer the local menu state
     /// temporarily; the leader serial remains the owner of every queued command.
     pub(super) fn with_visible<T>(

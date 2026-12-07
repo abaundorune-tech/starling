@@ -113,6 +113,11 @@ fn preview_renders_are_limited_without_delaying_simulation() {
 }
 """
 # Run the production chat parser's own tests, including rejecting removed automation commands.
+baritone = (root / 'crates/horizon-client/src/game/runtime/baritone_commands.rs').read_text()
+code += "\nmod baritone_commands {\n" + baritone.replace('//! Parser for local per-account automation commands.', '') + "\n}\n"
+# Run the existing walk planner tests used by Baritone, not a reimplementation.
+navigation = (root / 'crates/horizon-client/src/game/runtime/agent/agent_navigation.rs').read_text()
+code += "\nmod navigation {\n" + navigation + "\n}\n"
 chat = (root / 'crates/horizon-client/src/game/runtime/split/chat_commands.rs').read_text()
 code += "\nmod chat_commands {\n" + chat.replace('//! Local, explicitly addressed messages to background accounts.', '') + "\n}\n"
 code += '''

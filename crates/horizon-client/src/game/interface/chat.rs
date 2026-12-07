@@ -1375,6 +1375,11 @@ impl Game<'_> {
         if message.is_empty() {
             return;
         }
+        if let Some(command) = super::baritone_commands::parse(&message) {
+            self.ui.chat.add_recent(&message);
+            self.baritone_queue(command);
+            return;
+        }
         if self.multiaccount_chat_command(&message) {
             self.ui.chat.add_recent(&message);
             return;

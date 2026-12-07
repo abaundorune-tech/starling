@@ -5,6 +5,7 @@
 pub(crate) enum ChatCommand<'a> {
     Help,
     Send { name: &'a str, command: bool, text: &'a str },
+    Bot { name: &'a str, text: &'a str },
     Invalid,
 }
 
@@ -23,6 +24,7 @@ pub(crate) fn chat_command(line: &str) -> Option<ChatCommand<'_>> {
     let tail = words.next().unwrap_or("").trim();
     Some(match action {
         "say" | "cmd" if !name.is_empty() && !tail.is_empty() => ChatCommand::Send { name, command: action == "cmd", text: tail },
+        "bot" if !name.is_empty() && !tail.is_empty() => ChatCommand::Bot { name, text: tail },
         _ => ChatCommand::Invalid,
     })
 }
@@ -35,6 +37,7 @@ mod command_tests {
         assert_eq!(chat_command("/clone 1 2 3"), None);
         assert_eq!(chat_command("/starcloneextra x"), None);
         assert_eq!(chat_command("/starclone"), Some(ChatCommand::Help));
+        assert_eq!(chat_command("/starclone Bot bot goto 1 64 2"), Some(ChatCommand::Bot { name: "Bot", text: "goto 1 64 2" }));
         assert_eq!(chat_command("/starclone Bot follow"), Some(ChatCommand::Invalid));
         assert_eq!(chat_command("/starclone Bot mirror"), Some(ChatCommand::Invalid));
         assert_eq!(chat_command("/starclone Bot say hello all"), Some(ChatCommand::Send { name: "Bot", command: false, text: "hello all" }));

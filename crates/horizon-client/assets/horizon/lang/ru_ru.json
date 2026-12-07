@@ -1,4 +1,17 @@
 {
+  "starling.baritone.help": "Баритон: #goto X Y Z | #mine БЛОК [1–32] (видимые блоки в пределах досягаемости) | #stop | #status. Клон: /starclone НИК bot КОМАНДА.",
+  "starling.baritone.queue_full": "Баритон: слишком много команд в очереди.",
+  "starling.baritone.failed": "Баритон остановлен: %s",
+  "starling.baritone.interrupted": "Баритон: задача прервана.",
+  "starling.baritone.running": "Баритон: задача выполняется.",
+  "starling.baritone.idle": "Баритон: нет задачи.",
+  "starling.baritone.stopped": "Баритон: остановлен.",
+  "starling.baritone.busy": "Баритон: уже выполняется действие; сначала остановите его.",
+  "starling.baritone.done": "Баритон: задача выполнена.",
+  "starling.baritone.started": "Баритон запущен: %s",
+  "starling.baritone.no_block": "Баритон: нет видимого и доступного загруженного блока: %s",
+  "starling.baritone.report_from": "Баритон [%s]: %s",
+
   "%s KiB/frame": "%s КиБ/кадр",
   "%s MiB/frame": "%s МиБ/кадр",
   "%s chunks": "%s чанков",

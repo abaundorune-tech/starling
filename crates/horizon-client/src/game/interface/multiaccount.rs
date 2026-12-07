@@ -102,6 +102,7 @@ pub(super) enum Command {
     },
     Create { name: String, leader: u64, address: Option<String> },
     Send { key: String, leader: u64, message: String },
+    Bot { key: String, leader: u64, command: super::baritone_commands::Command },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
@@ -116,6 +117,7 @@ impl Command {
             Self::Start { leader, .. }
             | Self::Create { leader, .. }
             | Self::Send { leader, .. }
+            | Self::Bot { leader, .. }
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
             | Self::View { leader, .. }
@@ -231,7 +233,7 @@ impl Game<'_> {
     pub(super) fn multiaccount_chat_command(&mut self, message: &str) -> bool {
         use super::split::chat_commands::{chat_command, ChatCommand};
         let Some(command) = chat_command(message) else { return false };
-        let help = "§bStarling: /starclone <ник> say <текст> | cmd <команда>";
+        let help = "§bStarling: /starclone <ник> say <текст> | cmd <команда> | bot <команда>";
         if !self.external_server() {
             self.chat_line(Text::literal(help));
             return true;
@@ -239,7 +241,7 @@ impl Game<'_> {
         let serial = self.multiaccount.leader.or_else(|| self.remote.as_ref().map(|r| r.session.serial()));
         let Some(serial) = serial else { return true };
         let name = match &command {
-            ChatCommand::Send { name, .. } => *name,
+            ChatCommand::Send { name, .. } | ChatCommand::Bot { name, .. } => *name,
             ChatCommand::Help | ChatCommand::Invalid => {
                 self.chat_line(Text::literal(help));
                 return true;
@@ -251,11 +253,19 @@ impl Game<'_> {
         });
         let key = found.next();
         let unique = found.next().is_none();
-        let Some(key) = key.filter(|key| unique && self.multiaccount.leader_key.as_deref() != Some(key.as_str()) && self.split_account_key.as_deref() != Some(key.as_str())) else {
+        let is_bot = matches!(&command, ChatCommand::Bot { .. });
+        let Some(key) = key.filter(|key| unique
+            && (is_bot || self.multiaccount.leader_key.as_deref() != Some(key.as_str()))
+            && self.split_account_key.as_deref() != Some(key.as_str())) else {
             self.chat_line(Text::literal("Starling: подключённый фоновый клон с таким ником не найден или выбор неоднозначен."));
             return true;
         };
         match command {
+            ChatCommand::Bot { text, .. } => {
+                let input = format!("#{}", text.trim_start_matches('#'));
+                let command = super::baritone_commands::parse(&input).expect("local prefix");
+                self.multiaccount.commands.push_back(Command::Bot { key, leader: serial, command });
+            }
             ChatCommand::Send { command: false, text, .. } if text.starts_with('/') => {
                 self.chat_line(Text::literal("Starling: для команды сервера используйте cmd, а не say."));
             }
