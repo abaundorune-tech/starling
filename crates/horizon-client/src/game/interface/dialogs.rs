@@ -143,6 +143,54 @@ fn warning_texts() -> (Text, Text, [Text; 2]) {
     )
 }
 
+/// Wider screens get an account list next to the selected account's information.
+/// Use the existing dialog hit-testing, scrolling, and footer; small screens keep the
+/// standard accessible scrolling layout. These are local action IDs only.
+fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<Layout> {
+    if w < 430.0 || h < 180.0 || !dialog.inputs.is_empty() { return None; }
+    let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None; };
+    let is_selector = |button: &horizon_client::dialog::Button| matches!(
+        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
+    );
+    if !actions.iter().any(is_selector) { return None; }
+    let panel_w = (w - 32.0).min(720.0);
+    let left_w = (panel_w * 0.30).clamp(125.0, 180.0);
+    let x = (w - panel_w) / 2.0;
+    let right_x = x + left_w + 12.0;
+    let right_w = panel_w - left_w - 12.0;
+    let mut body = Vec::new();
+    let mut left_y = 8.0;
+    for (index, button) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
+        body.push(Part::Button { index, rect: [x + 4.0, left_y, left_w - 8.0, 20.0] });
+        left_y += 24.0;
+    }
+    let mut y = 8.0;
+    for item in &dialog.body {
+        let Body::Message { contents, .. } = item else { return None; };
+        for (line, _) in font.split_lines(contents, right_w - 16.0) {
+            body.push(Part::Line(line, right_x + 8.0, y));
+            y += 9.0;
+        }
+        y += 6.0;
+    }
+    let columns = if right_w >= 260.0 { 2 } else { 1 };
+    let gap = 6.0;
+    let button_w = (right_w - 8.0 - gap * (columns - 1) as f32) / columns as f32;
+    let mut n = 0usize;
+    for (index, button) in actions.iter().enumerate().filter(|(_, button)| !is_selector(button)) {
+        let col = n % columns;
+        let row = n / columns;
+        body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * 24.0, button_w, 20.0] });
+        n += 1;
+    }
+    y += n.div_ceil(columns) as f32 * 24.0 + 8.0;
+    let mut layout = Layout::new(dialog, font, (w, h));
+    layout.area = [x, 33.0, panel_w, (h - 66.0).max(0.0)];
+    layout.content = left_y.max(y);
+    layout.body = body;
+    Some(layout)
+}
+
 impl Game<'_> {
     /// Whether a dialog screen takes the input.
     pub(super) fn dialog_open(&self) -> bool {
@@ -603,11 +651,12 @@ impl Game<'_> {
 
     fn dialog_layout(&self) -> Option<Layout> {
         let open = self.dialogs.open.as_ref()?;
-        Some(Layout::new(
-            &open.dialog,
-            &self.gui.atlas.font,
-            self.gui_size(),
-        ))
+        if open.local {
+            if let Some(layout) = multiaccount_dashboard_layout(&open.dialog, &self.gui.atlas.font, self.gui_size()) {
+                return Some(layout);
+            }
+        }
+        Some(Layout::new(&open.dialog, &self.gui.atlas.font, self.gui_size()))
     }
 
     pub(super) fn draw_dialog(&mut self, batch: &mut HudBatch) {
@@ -681,6 +730,12 @@ impl Game<'_> {
             return;
         };
         let atlas = &self.gui.atlas;
+        if open.local && multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)).is_some() {
+            let [x, y, width, height] = layout.area;
+            let left = (width * 0.30).clamp(125.0, 180.0);
+            batch.fill(atlas, x, y, left, height, rgba(12, 18, 30, 180));
+            batch.fill(atlas, x + left + 12.0, y, width - left - 12.0, height, rgba(12, 18, 30, 180));
+        }
         let [ax, ay, aw, ah] = layout.area;
         open.scroll.clamp(ay, ay + ah, layout.content);
         // DialogScreen: titled by its dialog; a new dialog is a new screen.

@@ -436,7 +436,19 @@ impl Game<'_> {
                 width: 240,
             });
         }
+        // Account selectors remain in this screen, so a different profile can be
+        // inspected without closing the dashboard. The narrow layout stays scrollable.
+        let profiles = available_profiles(&horizon_client::accounts::profiles(), active.as_deref());
         let mut actions = Vec::new();
+        for other in profiles.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
+            let other_key = other.key();
+            let other_status = self.multiaccount.status.get(&other_key).unwrap_or(&Status::Idle);
+            let name = if other_key == key { format!("▶ {}", other.name()) } else { other.name().to_owned() };
+            actions.push(button(
+                Text::translate(status_key(other_status), &[Text::literal(name)]),
+                "starling:multiaccount_select", serial, Some(&other_key), page,
+            ));
+        }
         if matches!(status, Status::Online(_))
             && self.multiaccount.leader_key.as_deref() != Some(key)
             && self.split_account_key.as_deref() != Some(key)
@@ -742,7 +754,7 @@ impl Game<'_> {
                     .unwrap_or(0);
                 self.show_multiaccount_dialog(page);
             }
-            "starling:multiaccount_account" => {
+            "starling:multiaccount_account" | "starling:multiaccount_select" => {
                 let Some(key) = field(payload, "account") else {
                     return;
                 };
