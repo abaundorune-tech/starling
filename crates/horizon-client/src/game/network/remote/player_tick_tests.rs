@@ -340,3 +340,56 @@ fn a_mod_that_does_not_listen_is_never_asked_for_the_name_tag() {
     let mods = vec![mod_api::ModEntry::new("other", Box::new(Other))].into();
     assert_eq!(tags_over_steve(mods), ["Steve"]);
 }
+
+#[test]
+#[ignore = "daily"]
+fn follow_tracks_the_remote_uuid_and_only_drives_walking() {
+    use super::super::{baritone_commands::Command, headless::HeadlessLoop, Screen};
+    use horizon_client::{chunk::Chunk, held::Source, motion::PlayerMotion};
+    use horizon_core::geometry::Vec3;
+    use std::time::Instant;
+    use winit::keyboard::KeyCode;
+    with_game(|game| {
+        let (client, server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "follow-test").unwrap();
+        game.title = None;
+        game.screen = Screen::Playing;
+        game.options.headless = true;
+        game.options.split_guest = true;
+        let remote = game.remote.as_mut().unwrap();
+        remote.logged_in = true;
+        remote.profile = 456;
+        remote.entity_id = 42;
+        remote.level_players.insert(66, 789);
+        remote.level_player_names.insert(66, "Leader".into());
+        let kind = remote.player_type.as_ref().unwrap().clone();
+        game.mobs.push(horizon_client::mobs::Mob::new(66, kind, Vec3::new(1.5, 64.0, 6.5), 0.0));
+        game.world.chunks.insert((0, 0), Arc::new(Chunk::with_layout(0, 0, game.world.layout())));
+        let stone = game.pack.assets.registry.default_state("minecraft:stone").unwrap();
+        for x in 0..4 { for z in 0..10 { game.world.set(x, 63, z, stone).unwrap(); } }
+        let mut player = PlayerMotion::new(game.motion, Vec3::new(1.5, 64.0, 1.5)).unwrap();
+        player.ground.on_ground = true;
+        game.player = Some(player);
+        let ctl = HeadlessLoop::new(Instant::now());
+        game.baritone_queue(Command::FollowTarget { uuid: 789, name: "Leader".into() });
+        game.advance_baritone(&ctl);
+        assert!(game.agent_busy());
+        game.advance_agent();
+        assert!(game.keys.held_by(&KeyCode::KeyW, Source::Agent));
+        assert!(!game.left && !game.right, "following never presses attack or use");
+        // The same UUID came close: stop moving without copying the target's actions.
+        game.mobs[0].position = Vec3::new(1.5, 64.0, 2.5);
+        game.advance_baritone(&ctl);
+        assert!(!game.agent_busy());
+        assert!(!game.keys.held_by(&KeyCode::KeyW, Source::Agent));
+        assert!(!game.left && !game.right);
+        // A removed entity must not be followed, even if its old coordinates remain.
+        game.mobs[0].removed = true;
+        game.advance_baritone(&ctl);
+        assert!(!game.agent_busy());
+        game.baritone_queue(Command::Stop);
+        game.advance_baritone(&ctl);
+        assert!(!game.agent_busy());
+        server.shutdown();
+    });
+}

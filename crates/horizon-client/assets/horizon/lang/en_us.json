@@ -1,5 +1,17 @@
 {
-  "starling.baritone.help": "Baritone: #goto X Y Z | #mine BLOCK [1-32] (visible blocks within reach) | #stop | #status. Clone: /starclone NAME bot COMMAND.",
+  "starling.baritone.follow_button": "Follow me",
+  "starling.baritone.follow_stop_button": "Stop following",
+
+  "starling.baritone.follow_need_name": "Baritone: use #follow PLAYER, or /starclone CLONE follow.",
+  "starling.baritone.follow_unknown": "Baritone: player is not visible or is ambiguous: %s",
+  "starling.baritone.follow_started": "Baritone: following %s (walking and jumping only).",
+  "starling.baritone.follow_interrupted": "Baritone: following %s stopped because the world or a screen changed.",
+  "starling.baritone.follow_unreachable": "Baritone: cannot reach %s safely; following stopped.",
+  "starling.baritone.follow_waiting": "Baritone: waiting for %s to reappear nearby.",
+  "starling.baritone.follow_lost": "Baritone: lost sight of %s; following stopped.",
+  "starling.baritone.follow_retry": "Baritone: no path to %s yet; retrying.",
+
+  "starling.baritone.help": "Baritone: #follow PLAYER | #goto X Y Z | #mine BLOCK [1-32] | #stop | #status. Clone: /starclone NAME follow.",
   "starling.baritone.queue_full": "Baritone: too many queued commands.",
   "starling.baritone.failed": "Baritone stopped: %s",
   "starling.baritone.interrupted": "Baritone: task interrupted.",

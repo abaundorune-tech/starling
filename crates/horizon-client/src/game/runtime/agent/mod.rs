@@ -1022,10 +1022,24 @@ impl Game<'_> {
         }
         self.release_agent_keys();
     }
-    fn release_agent_keys(&mut self) {
+    /// Walking tasks must not release a person's independently held attack/use buttons.
+    fn release_agent_movement(&mut self) {
         for k in MOVE_KEYS {
             self.keys.release(&k, Source::Agent);
         }
+    }
+
+    pub(super) fn agent_cancel_navigation(&mut self) {
+        if self.agent.task.as_ref().is_some_and(|task| matches!(task.kind, TaskKind::Goto(_))) {
+            if let Some(task) = self.agent.task.take() {
+                let _ = task.reply.send(json!({ "error": "navigation cancelled", "cancelled": true }).to_string());
+            }
+            self.release_agent_movement();
+        }
+    }
+
+    fn release_agent_keys(&mut self) {
+        self.release_agent_movement();
         if self.left {
             let _ = self.agent_mouse(MouseButton::Left, false);
         }
@@ -1996,7 +2010,9 @@ impl Game<'_> {
         let result = self.step_task(&mut task.kind, timed_out);
         match result {
             Some(value) => {
-                if task.kind.releases_input() {
+                if matches!(task.kind, TaskKind::Goto(_)) {
+                    self.release_agent_movement();
+                } else if task.kind.releases_input() {
                     self.release_agent_keys();
                 }
                 let _ = task.reply.send(value.to_string());

@@ -263,7 +263,14 @@ impl Game<'_> {
         match command {
             ChatCommand::Bot { text, .. } => {
                 let input = format!("#{}", text.trim_start_matches('#'));
-                let command = super::baritone_commands::parse(&input).expect("local prefix");
+                let mut command = super::baritone_commands::parse(&input).expect("local prefix");
+                if matches!(command, super::baritone_commands::Command::Follow(None)) {
+                    let Some(remote) = self.remote.as_ref() else { return true };
+                    command = super::baritone_commands::Command::FollowTarget {
+                        uuid: remote.profile,
+                        name: remote.profile_name.clone(),
+                    };
+                }
                 self.multiaccount.commands.push_back(Command::Bot { key, leader: serial, command });
             }
             ChatCommand::Send { command: false, text, .. } if text.starts_with('/') => {
@@ -521,6 +528,10 @@ impl Game<'_> {
         }
         if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
             actions.push(button(text("starling.multiaccount.inventory"), "starling:multiaccount_inventory", serial, Some(key), page));
+        }
+        if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
+            actions.push(button(text("starling.baritone.follow_button"), "starling:multiaccount_follow", serial, Some(key), page));
+            actions.push(button(text("starling.baritone.follow_stop_button"), "starling:multiaccount_follow_stop", serial, Some(key), page));
         }
         if matches!(status, Status::Online(_))
             && self.multiaccount.leader_key.as_deref() != Some(key)
@@ -857,6 +868,18 @@ impl Game<'_> {
                     key,
                     leader: serial,
                 });
+            }
+            "starling:multiaccount_follow" | "starling:multiaccount_follow_stop" => {
+                let Some(key) = field(payload, "account") else { return; };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_)))
+                    || self.split_account_key.as_deref() == Some(key.as_str()) { return; }
+                let Some(remote) = self.remote.as_ref() else { return; };
+                let command = if id == "starling:multiaccount_follow" {
+                    super::baritone_commands::Command::FollowTarget { uuid: remote.profile, name: remote.profile_name.clone() }
+                } else {
+                    super::baritone_commands::Command::Stop
+                };
+                self.multiaccount.commands.push_back(Command::Bot { key, leader: serial, command });
             }
             "starling:multiaccount_inventory" => {
                 let Some(key) = field(payload, "account") else { return; };

@@ -4,6 +4,10 @@ pub(super) enum Command {
     Help,
     Status,
     Stop,
+    /// Name is resolved to a tracked UUID; omitted name means the local issuer for clone commands.
+    Follow(Option<String>),
+    /// Resolved locally at the command origin, never parsed from server chat.
+    FollowTarget { uuid: u128, name: String },
     Goto([i32; 3]),
     Mine { block: String, count: u8 },
     Invalid,
@@ -16,6 +20,8 @@ pub(super) fn parse(line: &str) -> Option<Command> {
         [] | ["help"] | ["baritone"] => Command::Help,
         ["status"] => Command::Status,
         ["stop"] | ["cancel"] => Command::Stop,
+        ["follow"] => Command::Follow(None),
+        ["follow", name] if valid_player_name(name) => Command::Follow(Some((*name).to_owned())),
         ["goto", x, y, z] => {
             let p = [x.parse::<i32>(), y.parse::<i32>(), z.parse::<i32>()];
             match p {
@@ -30,6 +36,10 @@ pub(super) fn parse(line: &str) -> Option<Command> {
         },
         _ => Command::Invalid,
     })
+}
+
+fn valid_player_name(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 16 && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
 fn block_id(id: &str) -> bool {
@@ -55,7 +65,9 @@ mod tests {
         assert_eq!(parse("#mine stone 2"), Some(Command::Mine { block: "minecraft:stone".into(), count: 2 }));
         assert_eq!(parse("#mine stone 33"), Some(Command::Invalid));
         assert_eq!(parse("#mine stone:bad:name"), Some(Command::Invalid));
-        assert_eq!(parse("#follow player"), Some(Command::Invalid));
+        assert_eq!(parse("#follow player"), Some(Command::Follow(Some("player".into()))));
+        assert_eq!(parse("#follow"), Some(Command::Follow(None)));
+        assert_eq!(parse("#follow bad/name"), Some(Command::Invalid));
         assert_eq!(parse("#mirror"), Some(Command::Invalid));
     }
 }

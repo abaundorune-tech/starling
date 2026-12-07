@@ -1,5 +1,17 @@
 {
-  "starling.baritone.help": "Баритон: #goto X Y Z | #mine БЛОК [1–32] (видимые блоки в пределах досягаемости) | #stop | #status. Клон: /starclone НИК bot КОМАНДА.",
+  "starling.baritone.follow_button": "Следовать за мной",
+  "starling.baritone.follow_stop_button": "Остановить следование",
+
+  "starling.baritone.follow_need_name": "Баритон: используйте #follow ИГРОК или /starclone КЛОН follow.",
+  "starling.baritone.follow_unknown": "Баритон: игрок не виден или найден неоднозначно: %s",
+  "starling.baritone.follow_started": "Баритон: следую за %s (только ходьба и прыжки).",
+  "starling.baritone.follow_interrupted": "Баритон: следование за %s остановлено из-за смены мира или экрана.",
+  "starling.baritone.follow_unreachable": "Баритон: не удалось безопасно дойти до %s; следование остановлено.",
+  "starling.baritone.follow_waiting": "Баритон: жду, пока %s появится поблизости.",
+  "starling.baritone.follow_lost": "Баритон: потерял игрока %s; следование остановлено.",
+  "starling.baritone.follow_retry": "Баритон: пока нет пути к %s; повторяю поиск.",
+
+  "starling.baritone.help": "Баритон: #follow ИГРОК | #goto X Y Z | #mine БЛОК [1–32] | #stop | #status. Клон: /starclone НИК follow.",
   "starling.baritone.queue_full": "Баритон: слишком много команд в очереди.",
   "starling.baritone.failed": "Баритон остановлен: %s",
   "starling.baritone.interrupted": "Баритон: задача прервана.",

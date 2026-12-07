@@ -25,6 +25,7 @@ pub(crate) fn chat_command(line: &str) -> Option<ChatCommand<'_>> {
     Some(match action {
         "say" | "cmd" if !name.is_empty() && !tail.is_empty() => ChatCommand::Send { name, command: action == "cmd", text: tail },
         "bot" if !name.is_empty() && !tail.is_empty() => ChatCommand::Bot { name, text: tail },
+        "follow" if !name.is_empty() && tail.is_empty() => ChatCommand::Bot { name, text: "follow" },
         _ => ChatCommand::Invalid,
     })
 }
@@ -38,7 +39,7 @@ mod command_tests {
         assert_eq!(chat_command("/starcloneextra x"), None);
         assert_eq!(chat_command("/starclone"), Some(ChatCommand::Help));
         assert_eq!(chat_command("/starclone Bot bot goto 1 64 2"), Some(ChatCommand::Bot { name: "Bot", text: "goto 1 64 2" }));
-        assert_eq!(chat_command("/starclone Bot follow"), Some(ChatCommand::Invalid));
+        assert_eq!(chat_command("/starclone Bot follow"), Some(ChatCommand::Bot { name: "Bot", text: "follow" }));
         assert_eq!(chat_command("/starclone Bot mirror"), Some(ChatCommand::Invalid));
         assert_eq!(chat_command("/starclone Bot say hello all"), Some(ChatCommand::Send { name: "Bot", command: false, text: "hello all" }));
         assert_eq!(chat_command("/starclone Bot cmd warp spawn"), Some(ChatCommand::Send { name: "Bot", command: true, text: "warp spawn" }));
