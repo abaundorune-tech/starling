@@ -144,3 +144,56 @@ with tempfile.TemporaryDirectory() as directory:
     (path / 'leader.rs').write_text(leader.replace('pub(super)', 'pub(crate)'))
     subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'leader.rs'), '-o', str(path / 'leader-tests')], check=True)
     subprocess.run([str(path / 'leader-tests')], check=True)
+
+# Compile the real dashboard layout with tiny UI stand-ins; exercise both the
+# touch-sized stacked view and the wider side-by-side view without a GPU.
+layout = r'''
+mod horizon_client {
+    pub mod dialog {
+        #[derive(Clone)] pub struct Button { pub action: Option<super::super::Action> }
+    }
+}
+#[derive(Clone)] struct Text;
+struct Font;
+impl Font { fn split_lines(&self, _: &Text, _: f32) -> Vec<(Text, usize)> { vec![(Text, 0)] } }
+struct Dialog { kind: Kind, inputs: Vec<()>, body: Vec<Body> }
+enum Kind { MultiAction { actions: Vec<horizon_client::dialog::Button>, exit: Option<()>, columns: i32 } }
+enum Body { Message { contents: Text }, Item { item: () } }
+#[derive(Clone)] enum Action { Static(Click) }
+#[derive(Clone)] enum Click { Custom { id: String } }
+#[derive(Clone, Debug)] enum Part { Line(Text, f32, f32), Button { index: usize, rect: [f32; 4] }, Item { body: usize, rect: [f32; 4] } }
+struct Layout { area: [f32; 4], content: f32, body: Vec<Part> }
+impl Layout { fn new(_: &Dialog, _: &Font, _: (f32,f32)) -> Self { Self {area:[0.0;4], content:0.0, body: vec![]} } }
+'''.replace('#[derive(Clone)] struct Text;', '#[derive(Clone, Debug)] struct Text;')
+layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_dashboard_layout')
+layout += r'''
+#[test]
+fn dashboard_fits_narrow_and_wide_and_keeps_slots_above_actions() {
+    let button = |id: &str| horizon_client::dialog::Button { action: Some(Action::Static(Click::Custom {id: id.into()})) };
+    let dialog = Dialog {
+        kind: Kind::MultiAction {actions: vec![button("starling:multiaccount_select"), button("starling:multiaccount_select"), button("starling:multiaccount_back")], exit:Some(()), columns:2},
+        inputs: vec![],
+        body: std::iter::once(Body::Message { contents: Text }).chain((0..36).map(|_| Body::Item { item: () })).collect(),
+    };
+    for (w, h) in [(320.0, 240.0), (640.0, 360.0)] {
+        let out = multiaccount_dashboard_layout(&dialog, &Font, (w,h)).unwrap();
+        let items: Vec<_> = out.body.iter().filter_map(|p| if let Part::Item {body,rect} = p { Some((*body,*rect)) } else { None }).collect();
+        let buttons: Vec<_> = out.body.iter().filter_map(|p| if let Part::Button {index,rect} = p { Some((*index,*rect)) } else { None }).collect();
+        assert_eq!(items.len(), 36);
+        assert_eq!(buttons.len(), 3);
+        assert!(items.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
+        assert!(buttons.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
+        assert_eq!(items[9].1[0], items[0].1[0]);
+        assert_eq!(items[9].1[1], items[0].1[1] + 18.0);
+        assert!(buttons[2].1[1] >= items[35].1[1] + 18.0);
+        if w >= 430.0 { assert!(buttons[0].1[0] + buttons[0].1[2] < items[0].1[0]); }
+        else { assert!(buttons[0].1[1] + buttons[0].1[3] < items[0].1[1]); }
+    }
+    assert!(multiaccount_dashboard_layout(&dialog, &Font, (180.0,240.0)).is_none());
+}
+'''
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory)
+    (path / 'layout.rs').write_text(layout)
+    subprocess.run(['rustc', '--edition=2024', '--test', str(path / 'layout.rs'), '-o', str(path / 'layout-tests')], check=True)
+    subprocess.run([str(path / 'layout-tests')], check=True)

@@ -399,6 +399,13 @@ impl Game<'_> {
 
     /// The parsed dialog's screen, its inputs at their initial values.
     fn open_dialog(&mut self, dialog: Dialog) {
+        // Only the account details screen needs a background inventory snapshot.
+        // Forms, server dialogs and the account list must not keep it alive.
+        let account_details = dialog.buttons().iter().any(|button| matches!(
+            &button.action,
+            Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
+        ));
+        if !account_details { self.multiaccount.dashboard_key = None; }
         let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
         let font = &self.gui.atlas.font;
         let fields = dialog
@@ -491,9 +498,11 @@ impl Game<'_> {
     /// Every dialog screen goes (a disconnect, or the level loading screen).
     pub(super) fn close_dialogs(&mut self) {
         self.dialogs = DialogState::default();
+        self.multiaccount.dashboard_key = None;
     }
 
     fn dialog_closed(&mut self) {
+        self.multiaccount.dashboard_key = None;
         if self.player.is_some() && self.screen == super::Screen::Playing && self.title.is_none() {
             self.capture(true);
         }

@@ -133,6 +133,10 @@ impl Helpers {
     pub(super) fn sync_status(&mut self, state: &mut super::super::multiaccount::State) {
         let update_inventory = self.inventory_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1));
         if update_inventory { self.inventory_at = Some(Instant::now()); }
+        // Full item components can be large. Only the selected, open dashboard
+        // needs a snapshot; discard it as soon as the screen or selection changes.
+        let selected = state.dashboard_key.clone();
+        state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
         for entry in &mut self.entries {
             let status = state.status.entry(entry.key.clone()).or_default();
             entry.helper.sync_status(status);
@@ -140,7 +144,9 @@ impl Helpers {
                 state.snapshots.remove(&entry.key);
                 continue;
             }
-            if update_inventory {
+            if selected.as_deref() == Some(entry.key.as_str())
+                && (update_inventory || !state.snapshots.contains_key(&entry.key))
+            {
                 let snapshot = entry.helper.with_running(|game, _, _| {
                     let player = game.player.as_ref()?;
                     Some(super::super::multiaccount::AccountSnapshot {
