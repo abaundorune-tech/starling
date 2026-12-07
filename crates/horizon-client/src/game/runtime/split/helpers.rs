@@ -144,9 +144,10 @@ impl Helpers {
                 let snapshot = entry.helper.with_running(|game, _, _| {
                     let player = game.player.as_ref()?;
                     Some(super::super::multiaccount::AccountSnapshot {
-                        hotbar: game.inventory.iter().take(9).map(|item|
-                            item.as_ref().map(|stack| (stack.item.clone(), stack.count))
+                        inventory: game.inventory.iter().take(36).map(|item|
+                            item.as_ref().map(horizon_items::item_nbt::item_to_nbt)
                         ).collect(),
+                        selected: game.selected.min(8),
                         position: [player.position.x, player.position.y, player.position.z],
                         health: player.health.health(),
                         food: player.health.food.food,

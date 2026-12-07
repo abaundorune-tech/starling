@@ -129,7 +129,9 @@ impl Command {
 /// Read-only, periodically refreshed information from this account's own connection.
 #[derive(Clone)]
 pub(super) struct AccountSnapshot {
-    pub(super) hotbar: Vec<Option<(std::sync::Arc<str>, u32)>>,
+    /// Inventory indices 0..8 are the hotbar, 9..35 the main inventory.
+    pub(super) inventory: Vec<Option<Tag>>,
+    pub(super) selected: usize,
     pub(super) position: [f64; 3],
     pub(super) health: f32,
     pub(super) food: i32,
@@ -140,6 +142,8 @@ pub(super) struct AccountSnapshot {
 pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
     pub(super) snapshots: BTreeMap<String, AccountSnapshot>,
+    /// Only the active local dashboard uses this; never trust it for server actions.
+    pub(super) dashboard_key: Option<String>,
     pub(super) commands: VecDeque<Command>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(super) leader: Option<u64>,
@@ -151,6 +155,11 @@ pub(super) struct State {
     pub(super) promote_failed: bool,
     /// A renderer handoff failed; show a translated explanation on the next open.
     pub(super) switch_failed: bool,
+}
+
+/// Standard inventory order: three main rows followed by the hotbar.
+pub(super) fn inventory_slot(display: usize) -> usize {
+    if display < 27 { display + 9 } else { display - 27 }
 }
 
 /// Never offer the currently playing profile or malformed offline names.
@@ -411,6 +420,7 @@ impl Game<'_> {
             self.show_multiaccount_dialog(page);
             return;
         };
+        self.multiaccount.dashboard_key = Some(key.to_owned());
         let status = self.multiaccount.status.get(key).unwrap_or(&Status::Idle);
         let choices = account_actions(status, self.split_account_key.as_deref() == Some(key));
         let name = account.name().to_owned();
@@ -465,21 +475,19 @@ impl Game<'_> {
             if let Some(server) = &snapshot.server {
                 body.push(Body::Message { contents: Text::translate("starling.multiaccount.server", &[Text::literal(server.clone())]), width: 240 });
             }
-            let mut hotbar = String::new();
-            for (slot, item) in snapshot.hotbar.iter().take(9).enumerate() {
-                if slot > 0 { hotbar.push_str("  "); }
-                if let Some((id, count)) = item {
-                    let (ns, name) = id.split_once(':').unwrap_or(("minecraft", id));
-                    let item_key = format!("item.{ns}.{name}");
-                    let block_key = format!("block.{ns}.{name}");
-                    let display = horizon_client::lang::get_or(&item_key, &horizon_client::lang::get_or(&block_key, name));
-                    hotbar.push_str(&format!("{}:{}×{}", slot + 1, display, count));
-                } else {
-                    hotbar.push_str(&format!("{}:–", slot + 1));
-                }
+        }
+        // These bodies reserve the slots in both layouts. Their contents are read
+        // from the latest account snapshot while drawing, not the leader's inventory.
+        if self.gui_size().0 >= 200.0 {
+            body.push(Body::Message { contents: text("starling.multiaccount.inventory_readonly"), width: 240 });
+            for _ in 0..36 {
+                body.push(Body::Item {
+                    item: Tag::End, description: None, show_decorations: false,
+                    show_tooltip: true, width: 18, height: 18,
+                });
             }
-            body.push(Body::Message { contents: text("starling.multiaccount.hotbar"), width: 240 });
-            body.push(Body::Message { contents: Text::literal(hotbar), width: 240 });
+        } else {
+            body.push(Body::Message { contents: text("starling.multiaccount.inventory_small"), width: 180 });
         }
         }
         if choices.view {
@@ -906,6 +914,13 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dashboard_inventory_order_has_each_slot_once_and_hotbar_last() {
+        let slots: Vec<_> = (0..36).map(inventory_slot).collect();
+        assert_eq!(&slots[..27], &(9..36).collect::<Vec<_>>());
+        assert_eq!(&slots[27..], &(0..9).collect::<Vec<_>>());
+    }
 
     #[test]
     fn direct_server_addresses_are_bounded_and_validated() {

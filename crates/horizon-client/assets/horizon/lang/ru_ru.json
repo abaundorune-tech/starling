@@ -1360,5 +1360,7 @@
   "starling.multiaccount.online_count": "В сети: %s",
   "starling.multiaccount.vitals": "Здоровье / еда: %s",
   "starling.multiaccount.position": "Координаты: %s",
-  "starling.multiaccount.server": "Сервер: %s"
+  "starling.multiaccount.server": "Сервер: %s",
+  "starling.multiaccount.inventory_readonly": "Инвентарь (просмотр)",
+  "starling.multiaccount.inventory_small": "Увеличьте ширину экрана для просмотра инвентаря."
 }

@@ -1650,5 +1650,7 @@
   "starling.multiaccount.online_count": "Online: %s",
   "starling.multiaccount.vitals": "Health / food: %s",
   "starling.multiaccount.position": "Position: %s",
-  "starling.multiaccount.server": "Server: %s"
+  "starling.multiaccount.server": "Server: %s",
+  "starling.multiaccount.inventory_readonly": "Inventory (read-only)",
+  "starling.multiaccount.inventory_small": "Widen the screen to see the inventory."
 }

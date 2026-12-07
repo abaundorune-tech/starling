@@ -143,41 +143,60 @@ fn warning_texts() -> (Text, Text, [Text; 2]) {
     )
 }
 
-/// Wider screens get an account list next to the selected account's information.
-/// Use the existing dialog hit-testing, scrolling, and footer; small screens keep the
-/// standard accessible scrolling layout. These are local action IDs only.
+/// On wider screens the account list is beside the details; on narrow screens it
+/// stacks above them. Both layouts use the existing dialog hit-testing and scrolling.
+/// This layout is used only for locally opened dialogs with our selector actions.
 fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<Layout> {
-    if w < 430.0 || h < 180.0 || !dialog.inputs.is_empty() { return None; }
+    if w < 200.0 || !dialog.inputs.is_empty() { return None; }
     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None; };
     let is_selector = |button: &horizon_client::dialog::Button| matches!(
         &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
     );
     if !actions.iter().any(is_selector) { return None; }
-    let panel_w = (w - 32.0).min(720.0);
-    let left_w = (panel_w * 0.30).clamp(125.0, 180.0);
+    let panel_w = (w - 16.0).min(720.0);
+    let wide = w >= 430.0;
+    let left_w = if wide { (panel_w * 0.30).clamp(125.0, 180.0) } else { panel_w };
     let x = (w - panel_w) / 2.0;
-    let right_x = x + left_w + 12.0;
-    let right_w = panel_w - left_w - 12.0;
+    let right_x = if wide { x + left_w + 12.0 } else { x };
+    let right_w = if wide { panel_w - left_w - 12.0 } else { panel_w };
     let mut body = Vec::new();
-    let mut left_y = 8.0;
-    for (index, button) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
-        body.push(Part::Button { index, rect: [x + 4.0, left_y, left_w - 8.0, 20.0] });
-        left_y += 24.0;
+    let mut selectors = 0usize;
+    for (index, _) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
+        let columns = if wide { 1 } else { 2 };
+        let width = (left_w - 8.0 - 6.0 * (columns - 1) as f32) / columns as f32;
+        let col = selectors % columns;
+        let row = selectors / columns;
+        body.push(Part::Button { index, rect: [x + 4.0 + col as f32 * (width + 6.0), 8.0 + row as f32 * 24.0, width, 20.0] });
+        selectors += 1;
     }
-    let mut y = 8.0;
-    for item in &dialog.body {
-        let Body::Message { contents, .. } = item else { return None; };
-        for (line, _) in font.split_lines(contents, right_w - 16.0) {
-            body.push(Part::Line(line, right_x + 8.0, y));
-            y += 9.0;
+    let left_y = 8.0 + selectors.div_ceil(if wide { 1 } else { 2 }) as f32 * 24.0;
+    let mut y = if wide { 8.0 } else { left_y + 8.0 };
+    let mut item_count = 0usize;
+    for (index, item) in dialog.body.iter().enumerate() {
+        match item {
+            Body::Message { contents, .. } => {
+                for (line, _) in font.split_lines(contents, right_w - 16.0) {
+                    body.push(Part::Line(line, right_x + 8.0, y));
+                    y += 9.0;
+                }
+                y += 6.0;
+            }
+            Body::Item { .. } => {
+                // A fixed 9 x 4 grid, independent of the number of occupied slots.
+                let col = item_count % 9;
+                let row = item_count / 9;
+                let grid_x = right_x + ((right_w - 162.0) / 2.0).max(4.0);
+                body.push(Part::Item { body: index, rect: [grid_x + col as f32 * 18.0, y + row as f32 * 18.0, 18.0, 18.0] });
+                item_count += 1;
+                if item_count == 36 { y += 4.0 * 18.0 + 8.0; }
+            }
         }
-        y += 6.0;
     }
     let columns = if right_w >= 260.0 { 2 } else { 1 };
     let gap = 6.0;
     let button_w = (right_w - 8.0 - gap * (columns - 1) as f32) / columns as f32;
     let mut n = 0usize;
-    for (index, button) in actions.iter().enumerate().filter(|(_, button)| !is_selector(button)) {
+    for (index, _) in actions.iter().enumerate().filter(|(_, button)| !is_selector(button)) {
         let col = n % columns;
         let row = n / columns;
         body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * 24.0, button_w, 20.0] });
@@ -730,11 +749,28 @@ impl Game<'_> {
             return;
         };
         let atlas = &self.gui.atlas;
-        if open.local && multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)).is_some() {
+        let dashboard = open.local && multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)).is_some();
+        let mut selected_slot = None;
+        if dashboard {
+            let snapshot = self.multiaccount.dashboard_key.as_ref()
+                .and_then(|key| self.multiaccount.snapshots.get(key));
+            selected_slot = snapshot.map(|value| value.selected);
+            let mut slot = 0;
+            for body in &mut open.dialog.body {
+                if let Body::Item { item, .. } = body {
+                    let index = super::multiaccount::inventory_slot(slot);
+                    *item = snapshot.and_then(|s| s.inventory.get(index)).and_then(Option::as_ref).cloned().unwrap_or(Tag::End);
+                    slot += 1;
+                }
+            }
             let [x, y, width, height] = layout.area;
-            let left = (width * 0.30).clamp(125.0, 180.0);
-            batch.fill(atlas, x, y, left, height, rgba(12, 18, 30, 180));
-            batch.fill(atlas, x + left + 12.0, y, width - left - 12.0, height, rgba(12, 18, 30, 180));
+            if w >= 430.0 {
+                let left = (width * 0.30).clamp(125.0, 180.0);
+                batch.fill(atlas, x, y, left, height, rgba(12, 18, 30, 180));
+                batch.fill(atlas, x + left + 12.0, y, width - left - 12.0, height, rgba(12, 18, 30, 180));
+            } else {
+                batch.fill(atlas, x, y, width, height, rgba(12, 18, 30, 180));
+            }
         }
         let [ax, ay, aw, ah] = layout.area;
         open.scroll.clamp(ay, ay + ah, layout.content);
@@ -941,13 +977,24 @@ impl Game<'_> {
                     else {
                         continue;
                     };
+                    if dashboard {
+                        let display = open.dialog.body[..body].iter().filter(|b| matches!(b, Body::Item { .. })).count();
+                        let index = super::multiaccount::inventory_slot(display);
+                        let color = if selected_slot == Some(index) { rgba(150, 130, 230, 220) } else { rgba(50, 55, 68, 210) };
+                        batch.fill(atlas, x, y, iw, ih, color);
+                    }
                     let Some(stack) = horizon_items::item_nbt::item_from_nbt(item) else {
                         continue;
                     };
                     // ItemDisplayWidget: the item at its corner, then its decorations.
-                    self.draw_item_model(batch, &stack, x, y);
-                    if *show_decorations {
-                        self.draw_item_decorations(batch, &stack, x, y, None);
+                    let (ix, iy) = if dashboard { (x + 1.0, y + 1.0) } else { (x, y) };
+                    self.draw_item_model(batch, &stack, ix, iy);
+                    if dashboard && stack.count > 1 {
+                        let count = stack.count.to_string();
+                        let tw = atlas.font.width(&count);
+                        batch.text(atlas, &count, x + 17.0 - tw, y + 9.0, u32::MAX, true);
+                    } else if *show_decorations {
+                        self.draw_item_decorations(batch, &stack, ix, iy, None);
                     }
                     if *show_tooltip && in_area(cursor.1) && ui::hovered(cursor, x, y, iw, ih) {
                         item_tip = Some(stack);

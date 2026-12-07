@@ -37,6 +37,7 @@ functions = [
     ('crates/horizon-client/src/game/runtime/split/leader.rs', 'same_route'),
     ('crates/horizon-client/src/game/runtime/split/leader.rs', 'selected_route'),
     ('crates/horizon-client/src/game/interface/multiaccount.rs', 'valid_address'),
+    ('crates/horizon-client/src/game/interface/multiaccount.rs', 'inventory_slot'),
 ]
 code = '''
 mod starling_account {
@@ -112,6 +113,15 @@ fn addresses_are_validated() {
     for valid in ["example.org", "example.org:25566", "[::1]:25565"] { assert!(valid_address(valid)); }
     for invalid in ["", "bad host", "host:notaport", "host\\n", "friend:"] { assert!(!valid_address(invalid)); }
     assert!(!valid_address(&"a".repeat(256)));
+}
+#[test]
+fn dashboard_inventory_order_keeps_all_slots_distinct() {
+    let shown: Vec<_> = (0..36).map(inventory_slot).collect();
+    assert_eq!(&shown[..27], &(9..36).collect::<Vec<_>>());
+    assert_eq!(&shown[27..], &(0..9).collect::<Vec<_>>());
+    let mut sorted = shown;
+    sorted.sort_unstable();
+    assert_eq!(sorted, (0..36).collect::<Vec<_>>());
 }
 #[test]
 fn meshing_recovers_after_repeated_handoffs() {
