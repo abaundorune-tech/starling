@@ -1609,11 +1609,11 @@
   "starling.multiaccount.send_help": "Type a message or a server command beginning with /. It will be sent by this clone.",
   "starling.multiaccount.message_label": "Message or /command",
   "starling.multiaccount.follow": "Follow leader",
-  "starling.multiaccount.mirror": "Copy movement",
+  "starling.multiaccount.mirror": "Mirror actions",
   "starling.multiaccount.stand": "Stop movement",
   "starling.multiaccount.mode_stop": "Movement: stopped",
   "starling.multiaccount.mode_follow": "Movement: follow (experimental)",
-  "starling.multiaccount.mode_mirror": "Movement: copy (experimental)",
+  "starling.multiaccount.mode_mirror": "Mode: mirror actions (experimental)",
   "starling.multiaccount.intro": "Choose a profile for its actions. Viewing does not change the leader. Offline profiles require a server with authentication disabled.",
   "starling.multiaccount.failed": "The helper could not connect or was disconnected. Check the log and try again.",
   "starling.multiaccount.split_active": "Turn off splitscreen before starting a background helper.",
@@ -1649,5 +1649,7 @@
   "starling.multiaccount.promote_failed": "Could not change the leader. Check that both accounts are connected to the same server with matching resources.",
   "starling.multiaccount.status_leader": "%s — leader",
   "starling.multiaccount.is_leader": "This account is the group leader.",
-  "starling.multiaccount.view_host": "View original account"
+  "starling.multiaccount.view_host": "View original account",
+  "starling.multiaccount.inventory": "Open clone inventory",
+  "starling.multiaccount.mirror_warning": "Mirroring attacks and uses items from the clone’s position; blocks and items may change."
 }

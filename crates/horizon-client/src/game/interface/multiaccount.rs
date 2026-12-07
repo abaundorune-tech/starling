@@ -94,7 +94,7 @@ fn failure_key(status: &Status) -> Option<&'static str> {
     })
 }
 
-/// Only non-destructive movement is automated; attacks, use and inventory are not mirrored.
+/// Explicit modes. Mirror can interact with the world using the clone's own inventory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum BotMode {
     #[default]
@@ -115,6 +115,7 @@ pub(super) enum Command {
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
+    ViewInventory { key: String, leader: u64 },
     Promote { key: Option<String>, leader: u64 },
 }
 
@@ -129,6 +130,7 @@ impl Command {
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
             | Self::View { leader, .. }
+            | Self::ViewInventory { leader, .. }
             | Self::Promote { leader, .. } => *leader,
         };
         current == Some(leader)
@@ -448,6 +450,7 @@ impl Game<'_> {
                 }),
                 width: 240,
             });
+            body.push(Body::Message { contents: text("starling.multiaccount.mirror_warning"), width: 240 });
             for (label, action) in [
                 ("starling.multiaccount.follow", "starling:multiaccount_follow"),
                 ("starling.multiaccount.mirror", "starling:multiaccount_mirror"),
@@ -468,6 +471,9 @@ impl Game<'_> {
                 Some(key),
                 page,
             ));
+        }
+        if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
+            actions.push(button(text("starling.multiaccount.inventory"), "starling:multiaccount_inventory", serial, Some(key), page));
         }
         if matches!(status, Status::Online(_))
             && self.multiaccount.leader_key.as_deref() != Some(key)
@@ -810,6 +816,12 @@ impl Game<'_> {
                     key,
                     leader: serial,
                 });
+            }
+            "starling:multiaccount_inventory" => {
+                let Some(key) = field(payload, "account") else { return; };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_)))
+                    || self.split_account_key.as_deref() == Some(key.as_str()) { return; }
+                self.multiaccount.commands.push_back(Command::ViewInventory { key, leader: serial });
             }
             "starling:multiaccount_view" => {
                 let Some(key) = field(payload, "account") else {

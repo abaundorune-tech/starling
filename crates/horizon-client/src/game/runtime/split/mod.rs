@@ -973,6 +973,25 @@ impl ApplicationHandler for Split<'_> {
                         }
                     }
                 }
+                super::multiaccount::Command::ViewInventory { key, .. } => {
+                    if on { self.host.multiaccount.switch_failed = true; continue; }
+                    match self.show_account(Some(&key), event_loop) {
+                        Ok(()) => {
+                            self.helpers.set_mode(&key, Default::default());
+                            self.host.multiaccount.modes.remove(&key);
+                            self.helpers.with_game(&key, |game| {
+                                if let Err(error) = game.remote_key(winit::keyboard::KeyCode::KeyE) {
+                                    log::warn!("Starling: could not open the helper inventory: {error}");
+                                }
+                            });
+                            self.host.multiaccount.switch_failed = false;
+                        }
+                        Err(error) => {
+                            self.host.multiaccount.switch_failed = true;
+                            log::warn!("Starling: could not show the helper inventory: {error}");
+                        }
+                    }
+                }
                 super::multiaccount::Command::View { key, .. } => {
                     if on {
                         self.host.multiaccount.switch_failed = true;

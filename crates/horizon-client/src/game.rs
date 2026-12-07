@@ -11604,6 +11604,12 @@ pub(crate) fn run_with(
     let first_start = !options_txt.exists();
     #[allow(unused_mut)]
     let mut early_settings = Settings::load(&options_txt);
+    // Starling Android: apply Russian even to an existing installation.
+    #[cfg(target_os = "android")]
+    if options.execution_role.is_client() && early_settings.language != "ru_ru" {
+        early_settings.language = "ru_ru".to_owned();
+        early_settings.save(&options_txt);
+    }
     // A phone's first start: settings for what it can take, saved before anything reads them.
     #[cfg(target_os = "android")]
     if first_start && let Some(tier) = horizon_client::system_stats::Tier::here() {

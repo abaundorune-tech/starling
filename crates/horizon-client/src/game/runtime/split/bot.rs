@@ -96,3 +96,63 @@ mod command_tests {
         assert_eq!(chat_command("/starclone Bot say"), Some(ChatCommand::Invalid));
     }
 }
+
+/// Bounded same-height A*: at most 256 examined cells, never inventing terrain.
+/// Returns the first cell of a route to within two blocks of the target.
+pub(super) fn next_step(
+    start: [i32; 2],
+    goal: [i32; 2],
+    mut walkable: impl FnMut([i32; 2]) -> bool,
+) -> Option<[i32; 2]> {
+    use std::collections::{BinaryHeap, HashMap};
+    use std::cmp::Reverse;
+    let distance = |p: [i32; 2]| (p[0] - goal[0]).abs() + (p[1] - goal[1]).abs();
+    if distance(start) <= 2 { return None; }
+    let mut open = BinaryHeap::new();
+    let mut seen = HashMap::new();
+    let mut parents = HashMap::new();
+    seen.insert(start, 0i32);
+    open.push(Reverse((distance(start), 0i32, start)));
+    let mut examined = 0;
+    while let Some(Reverse((_, cost, current))) = open.pop() {
+        if seen.get(&current) != Some(&cost) { continue; }
+        examined += 1;
+        if examined > 256 { break; }
+        if distance(current) <= 2 {
+            let mut cell = current;
+            while let Some(&parent) = parents.get(&cell) {
+                if parent == start { return Some(cell); }
+                cell = parent;
+            }
+            return None;
+        }
+        for [dx, dz] in [[1,0], [-1,0], [0,1], [0,-1]] {
+            let next = [current[0] + dx, current[1] + dz];
+            if (next[0] - start[0]).abs() > 16 || (next[1] - start[1]).abs() > 16 { continue; }
+            let new_cost = cost + 1;
+            if seen.get(&next).is_some_and(|&old| old <= new_cost) || !walkable(next) { continue; }
+            seen.insert(next, new_cost);
+            parents.insert(next, current);
+            open.push(Reverse((new_cost + distance(next), new_cost, next)));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::next_step;
+    #[test]
+    fn routes_around_walls_and_stops_when_surrounded() {
+        let wall = |p: [i32;2]| !(p[0] == 1 && (-1..=1).contains(&p[1]));
+        assert!(matches!(next_step([0,0], [5,0], wall), Some([0,1]) | Some([0,-1])));
+        assert_eq!(next_step([0,0], [5,0], |_| false), None);
+        assert_eq!(next_step([0,0], [2,0], |_| true), None);
+    }
+    #[test]
+    fn never_explores_unbounded_terrain() {
+        let mut count = 0;
+        assert_eq!(next_step([0,0], [1000,0], |_| { count += 1; true }), None);
+        assert!(count < 1100);
+    }
+}

@@ -742,6 +742,12 @@ impl Game<'_> {
     }
     /// LanguageManager.setSelected + reload: translations, then re-wrap chat.
     pub(super) fn load_language(&mut self, code: &str) {
+        #[cfg(target_os = "android")]
+        let code = {
+            self.settings.language = "ru_ru".to_owned();
+            let _ = code;
+            "ru_ru"
+        };
         lang::set(lang::Language::load(&[&self.pack.source], code));
         self.refresh_remote_language();
         self.ui.chat.rescale(&self.gui.atlas);

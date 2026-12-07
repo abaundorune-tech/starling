@@ -71,6 +71,7 @@ pub(super) struct Helper {
     seat: usize,
     owner: super::leader::Lease,
     mode: super::super::multiaccount::BotMode,
+    plan: FollowPlan,
 }
 
 /// The connection instance, not just its address: a reconnect to the same server is a new leader.
@@ -87,32 +88,56 @@ fn options_directory(key: &str) -> Option<String> {
         .then(|| key.to_owned())
 }
 
-/// A single event-loop snapshot: never copy inventory, attacks or commands.
+/// A single event-loop snapshot. Mirror mode uses the clone's own crosshair and inventory.
 #[derive(Clone, Copy)]
 pub(super) struct LeaderInput {
     profile: u128,
     keys: horizon_client::sprint::Keys,
     yaw: f32,
     pitch: f32,
+    selected: usize,
+    attack: bool,
+    use_item: bool,
 }
 
 pub(super) fn leader_input(game: &Game<'_>) -> Option<LeaderInput> {
     use horizon_client::actions::Action;
     let remote = game.remote.as_ref()?;
     game.player.as_ref()?;
-    if game.title.is_some() || game.screen != super::super::Screen::Playing
-        || game.screen_over_playing() || game.dialog_open()
-    {
-        return None;
-    }
-    let held = |action| game.keys.held(action);
+    // Keep the leader's identity while a menu is open: following must not stop just
+    // because its status is being inspected. Held actions are suppressed behind screens.
+    let playing = game.title.is_none() && game.screen == super::super::Screen::Playing
+        && !game.screen_over_playing();
+    let held = |action| playing && game.keys.held(action);
     let keys = horizon_client::sprint::Keys {
         forward: held(Action::Forward), backward: held(Action::Back),
         left: held(Action::Left), right: held(Action::Right),
         jump: held(Action::Jump), shift: held(Action::Sneak),
         sprint: held(Action::Sprint), ..Default::default()
-    }.with_stick(game.pad_move());
-    Some(LeaderInput { profile: remote.profile, keys, yaw: game.yaw, pitch: game.pitch })
+    }.with_stick(game.pad_move().filter(|_| playing));
+    Some(LeaderInput { profile: remote.profile, keys, yaw: game.yaw, pitch: game.pitch,
+        selected: game.selected, attack: playing && game.left, use_item: playing && game.right })
+}
+
+fn safe_column(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
+    if !game.world.chunks.contains_key(&(x >> 4, z >> 4)) { return false; }
+    for yy in [y - 1, y, y + 1] {
+        let block = game.block_name([x, yy, z]);
+        let name = block.strip_prefix("minecraft:").unwrap_or(&block);
+        if name.contains("lava") || name.contains("water") || name.contains("fire")
+            || name.contains("cactus") || name.contains("magma") || name.contains("campfire")
+            || name.contains("berry_bush") || name.contains("powder_snow")
+            || name.contains("wither_rose") || name.contains("portal")
+        { return false; }
+    }
+    !game.collision_empty([x, y - 1, z])
+        && game.collision_empty([x, y, z]) && game.collision_empty([x, y + 1, z])
+}
+
+#[derive(Default)]
+struct FollowPlan {
+    next: Option<[i32; 2]>,
+    refresh: Option<Instant>,
 }
 
 /// A conservative local check; this is not pathfinding and cannot guarantee safety.
@@ -123,24 +148,27 @@ fn supported_step(game: &Game<'_>, dir: [f64; 2]) -> bool {
     for side in [-0.25, 0.0, 0.25] {
         let x = (player.position.x + dir[0] * 0.85 - dir[1] * side).floor() as i32;
         let z = (player.position.z + dir[1] * 0.85 + dir[0] * side).floor() as i32;
-        if !game.world.chunks.contains_key(&(x >> 4, z >> 4))
-            || game.collision_empty([x, y - 1, z])
-            || !game.collision_empty([x, y, z])
-            || !game.collision_empty([x, y + 1, z])
-        { return false; }
+        if !safe_column(game, x, y, z) { return false; }
     }
     true
 }
 
-fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, leader: Option<LeaderInput>) {
+fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, leader: Option<LeaderInput>, plan: &mut FollowPlan) {
     use super::super::multiaccount::BotMode;
     use horizon_client::sprint::Keys;
     game.multiaccount_motion = None;
-    if mode == BotMode::Stop { return; }
+    if mode == BotMode::Stop {
+        game.left = false;
+        game.right = false;
+        plan.next = None;
+        return;
+    }
     if game.screen != super::super::Screen::Playing || game.title.is_some()
         || game.screen_over_playing() || game.error.is_some()
     {
         game.multiaccount_motion = Some(Keys::default());
+        game.left = false;
+        game.right = false;
         return;
     }
     // The leader must actually be tracked by this connection, not merely be on the same proxy.
@@ -154,7 +182,31 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
     if let (Some((leader, target)), Some(player)) = (target, game.player.as_ref()) {
         let from = [player.position.x, player.position.y, player.position.z];
         let desired = match mode {
-            BotMode::Follow => super::bot::follow_yaw(from, target).map(|yaw| (yaw, game.pitch, Keys { forward: true, ..Default::default() })),
+            BotMode::Follow => {
+                let y = from[1].floor() as i32;
+                let start = [from[0].floor() as i32, from[2].floor() as i32];
+                let end = [target[0].floor() as i32, target[2].floor() as i32];
+                let dist = (target[0] - from[0]).hypot(target[2] - from[2]);
+                if dist <= 2.5 || dist > 32.0 || (target[1] - from[1]).abs() > 1.0 {
+                    plan.next = None;
+                    None
+                } else {
+                    let now = Instant::now();
+                    let reached = plan.next.is_some_and(|next| {
+                        (from[0] - (next[0] as f64 + 0.5)).hypot(from[2] - (next[1] as f64 + 0.5)) < 0.30
+                    });
+                    if plan.refresh.is_none_or(|at| now >= at) || reached {
+                        plan.next = super::bot::next_step(start, end, |p| safe_column(game, p[0], y, p[1]));
+                        plan.refresh = Some(now + std::time::Duration::from_millis(350));
+                    }
+                    plan.next.and_then(|next| {
+                        let dx = next[0] as f64 + 0.5 - from[0];
+                        let dz = next[1] as f64 + 0.5 - from[2];
+                        (dx.hypot(dz) > 0.05).then(|| ((-dx).atan2(dz).to_degrees() as f32,
+                            game.pitch, Keys { forward: true, ..Default::default() }))
+                    })
+                }
+            },
             BotMode::Mirror => Some((leader.yaw, leader.pitch, leader.keys)),
             BotMode::Stop => None,
         };
@@ -167,6 +219,20 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
                 output = keys;
             }
         }
+    }
+    let mirror = if mode == BotMode::Mirror { target.map(|(leader, _)| leader) } else { None };
+    if let Some(leader) = mirror {
+        game.selected = leader.selected.min(8);
+        if let Some(remote) = game.remote.as_mut() {
+            use horizon_client::interaction_input::Button;
+            if leader.attack && !game.left { remote.input.press(Button::Attack); }
+            if leader.use_item && !game.right { remote.input.press(Button::Use); }
+        }
+        game.left = leader.attack;
+        game.right = leader.use_item;
+    } else {
+        game.left = false;
+        game.right = false;
     }
     game.multiaccount_motion = Some(output);
 }
@@ -190,7 +256,12 @@ impl Helper {
     }
 
     pub(super) fn set_mode(&mut self, mode: super::super::multiaccount::BotMode) {
-        self.mode = if self.running.is_some() { mode } else { Default::default() };
+        let next = if self.running.is_some() { mode } else { Default::default() };
+        if next != self.mode {
+            self.plan = FollowPlan::default();
+            self.with_running(|game, _, _| { game.left = false; game.right = false; });
+        }
+        self.mode = next;
     }
 
     pub(super) fn mode(&self) -> super::super::multiaccount::BotMode {
@@ -599,8 +670,9 @@ impl Helper {
         }
         if self.running.is_some() {
             let mode = self.mode;
+            let mut plan = std::mem::take(&mut self.plan);
             let result = self.with_running(|game, clock, had_connection| {
-                drive_clone(game, if is_group_leader { super::super::multiaccount::BotMode::Stop } else { mode }, control);
+                drive_clone(game, if is_group_leader { super::super::multiaccount::BotMode::Stop } else { mode }, control, &mut plan);
                 if !is_group_leader
                     && leader_for_group
                         .filter(|leader| {
@@ -632,6 +704,7 @@ impl Helper {
                 );
                 (next, finished)
             });
+            self.plan = plan;
             if let Some((next, finished)) = result {
                 if finished {
                     self.stop();
@@ -898,6 +971,7 @@ mod tests {
             seat: 1,
             owner: super::super::leader::Lease::default(),
             mode: Default::default(),
+            plan: Default::default(),
         };
         helper.stop();
         assert!(cancelled.load(Ordering::Acquire));
