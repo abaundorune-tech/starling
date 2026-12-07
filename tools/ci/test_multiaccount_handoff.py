@@ -63,7 +63,17 @@ code += '\nmod horizon_protocol { pub mod servers {\n'
 code += 'pub ' + function('crates/horizon-protocol/src/servers.rs', 'parse_address') + '\n'
 code += function('crates/horizon-protocol/src/servers.rs', 'parse_port') + '\n} }\n'
 code += '\n'.join(function(*item) for item in functions[1:])
+code += "\n#[derive(Clone, Copy, Debug, PartialEq)] struct Keys { analog: Option<[f32; 2]>, forward: bool, jump: bool }\n"
+code += function('crates/horizon-client/src/game/network/remote/mod.rs', 'clone_server_keys') + "\n"
 code += '''
+#[test]
+fn clone_movement_matches_the_server_stick_mode() {
+    let keys = Keys { analog: Some([0.2, 0.8]), forward: true, jump: true };
+    let quantized = clone_server_keys(keys, true);
+    assert_eq!(quantized.analog, None);
+    assert!(quantized.forward && quantized.jump);
+    assert_eq!(clone_server_keys(keys, false), keys);
+}
 #[test]
 fn visible_profiles_and_validation() {
     let accounts = starling_account::Accounts {

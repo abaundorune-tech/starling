@@ -93,6 +93,13 @@ mod tables;
 
 pub(super) use super::villager_client::builtin_registries;
 
+/// A clone override enters after the normal stick conversion, so it must obey the
+/// same server mode or prediction disagrees with the input packet.
+fn clone_server_keys(mut keys: Keys, quantized: bool) -> Keys {
+    if quantized { keys.analog = None; }
+    keys
+}
+
 mod chat_queue;
 
 /// `ChatType`'s two decorations: how a message shows in the chat, and what the narrator says of it.
@@ -7319,6 +7326,7 @@ impl Game<'_> {
         // its own input, and screens/loading still suppress movement.
         if self.options.headless && self.split_account_key.is_some() {
             if let Some(automated) = self.multiaccount_motion {
+                let automated = clone_server_keys(automated, mode != ServerStick::Analog);
                 keys = if playing { automated } else { Keys::default() };
             }
         }
