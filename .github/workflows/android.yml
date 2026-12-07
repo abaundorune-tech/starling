@@ -94,9 +94,16 @@ jobs:
       - name: Build the native library
         env:
           ABI: ${{ matrix.abi }}
+        shell: bash
         run: |
+          set +e
           python packaging/android/build_apk.py --abi "$ABI" --profile quick --preview --library-only \
-            ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+            ${{ inputs.keep_symbols && '--keep-symbols' || '' }} 2>&1 | tee "$RUNNER_TEMP/native-build.log"
+          result=${PIPESTATUS[0]}
+          if [ "$result" -ne 0 ]; then
+            python3 .github/actions/preview-upload/diagnose.py "$RUNNER_TEMP/native-build.log"
+          fi
+          exit "$result"
 
       - name: Package and sign Starling Preview
         env:
