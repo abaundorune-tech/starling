@@ -207,3 +207,27 @@ mod identity_tests {
         assert_eq!(leader_entity(99, "Leader", [(1, 20, None)].into_iter()), None);
     }
 }
+
+/// Classify a collision box in a block column at an actual (possibly half-block) foot height.
+/// Shapes whose center cannot support a player's footprint do not count as a floor.
+pub(super) fn column_box(feet: f64, bounds: [f64; 6]) -> (bool, bool) {
+    let [x0, y0, z0, x1, y1, z1] = bounds;
+    let intersects = x0 < 0.8 && x1 > 0.2 && z0 < 0.8 && z1 > 0.2;
+    if !intersects { return (false, false); }
+    let obstruction = y1 > feet + 0.02 && y0 < feet + 1.8;
+    let support = x0 <= 0.2 && x1 >= 0.8 && z0 <= 0.2 && z1 >= 0.8
+        && (y1 - feet).abs() <= 0.08;
+    (support, obstruction)
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::column_box;
+    #[test]
+    fn slabs_are_floors_not_obstacles_at_their_actual_height() {
+        assert_eq!(column_box(64.5, [0.0,64.0,0.0,1.0,64.5,1.0]), (true,false));
+        assert_eq!(column_box(64.0, [0.0,63.0,0.0,1.0,64.0,1.0]), (true,false));
+        assert_eq!(column_box(64.0, [0.0,64.0,0.0,1.0,64.5,1.0]), (false,true));
+        assert_eq!(column_box(64.0, [0.4,63.0,0.4,0.6,64.0,0.6]), (false,false));
+    }
+}

@@ -122,19 +122,36 @@ pub(super) fn leader_input(game: &Game<'_>) -> Option<LeaderInput> {
         selected: game.selected, attack: playing && game.left, use_item: playing && game.right })
 }
 
-fn safe_column(game: &Game<'_>, x: i32, y: i32, z: i32) -> bool {
-    if !game.world.chunks.contains_key(&(x >> 4, z >> 4)) { return false; }
-    for yy in [y - 1, y, y + 1] {
-        let block = game.block_name([x, yy, z]);
-        let name = block.strip_prefix("minecraft:").unwrap_or(&block);
-        if name.contains("lava") || name.contains("water") || name.contains("fire")
+fn safe_column(game: &Game<'_>, x: i32, feet: f64, z: i32) -> bool {
+    use horizon_client::collisions::SceneCollisions;
+    use horizon_core::position::BlockPos;
+    use horizon_world::{collision_context::CollisionContext, heightmap::HeightmapState};
+    if !feet.is_finite() || !game.world.chunks.contains_key(&(x >> 4, z >> 4)) { return false; }
+    let y = feet.floor() as i32;
+    let mut supported = false;
+    let mut scene = SceneCollisions { world: &game.world, binding: game.collision, subject: None };
+    for yy in (y - 2)..=(y + 1) {
+        let state = game.world.block(x, yy, z);
+        let block = &game.res.facts().get(state).name;
+        let name = block.strip_prefix("minecraft:").unwrap_or(block);
+        if game.pack.assets.properties.heightmap_state(state).has_fluid()
+            || name.contains("lava") || name.contains("water") || name.contains("fire")
             || name.contains("cactus") || name.contains("magma") || name.contains("campfire")
             || name.contains("berry_bush") || name.contains("powder_snow")
             || name.contains("wither_rose") || name.contains("portal")
         { return false; }
+        let Ok(shape) = game.collision.collision_shape_with_context(
+            &mut scene, state, BlockPos::new(x, yy, z), &CollisionContext::empty(false),
+        ) else { return false; };
+        for shape_box in shape.boxes() {
+            let min = shape_box.min_position();
+            let max = shape_box.max_position();
+            let (floor, blocked) = super::bot::column_box(feet, [min.x, yy as f64 + min.y, min.z, max.x, yy as f64 + max.y, max.z]);
+            if blocked { return false; }
+            supported |= floor;
+        }
     }
-    !game.collision_empty([x, y - 1, z])
-        && game.collision_empty([x, y, z]) && game.collision_empty([x, y + 1, z])
+    supported
 }
 
 #[derive(Default)]
@@ -147,7 +164,7 @@ struct FollowPlan {
 fn supported_step(game: &Game<'_>, dir: [f64; 2]) -> bool {
     let Some(player) = game.player.as_ref() else { return false };
     if !player.ground.on_ground { return false; }
-    let y = player.position.y.floor() as i32;
+    let y = player.position.y;
     for side in [-0.25, 0.0, 0.25] {
         let x = (player.position.x + dir[0] * 0.85 - dir[1] * side).floor() as i32;
         let z = (player.position.z + dir[1] * 0.85 + dir[0] * side).floor() as i32;
@@ -195,7 +212,7 @@ fn drive_clone(game: &mut Game<'_>, mode: super::super::multiaccount::BotMode, l
         let from = [player.position.x, player.position.y, player.position.z];
         let desired = match mode {
             BotMode::Follow => {
-                let y = from[1].floor() as i32;
+                let y = from[1];
                 let start = [from[0].floor() as i32, from[2].floor() as i32];
                 let end = [target[0].floor() as i32, target[2].floor() as i32];
                 let dist = (target[0] - from[0]).hypot(target[2] - from[2]);
