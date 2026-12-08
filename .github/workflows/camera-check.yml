@@ -84,9 +84,22 @@ jobs:
             python3 tools/ci/report_camera_check.py "$RUNNER_TEMP/camera-client-tests-check.log"
           fi
       - name: Test Galaxy A16 renderer selection and terrain pipeline
+        shell: bash
         run: |
-          cargo test -p horizon-client-render --lib galaxy_a16 -- --nocapture
-          cargo test -p horizon-client-render --lib galaxy_renderer_is_opt_in -- --nocapture
+          set -o pipefail
+          (cargo test -p horizon-client-render --lib galaxy_a16 -- --nocapture &&
+            cargo test -p horizon-client-render --lib galaxy_renderer_is_opt_in -- --nocapture) 2>&1 | tee "$RUNNER_TEMP/galaxy-check.log"
+      - name: Report Galaxy renderer test failures
+        if: failure()
+        shell: bash
+        run: |
+          if test -f "$RUNNER_TEMP/galaxy-check.log"; then
+            details=$(tail -n 80 "$RUNNER_TEMP/galaxy-check.log")
+            details=${details//'%'/'%25'}
+            details=${details//$'\n'/'%0A'}
+            details=${details//$'\r'/'%0D'}
+            echo "::error title=Galaxy renderer tests failed::$details"
+          fi
       - name: Test camera frame rate policy
         run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture
       - name: Test live picture and offscreen GPU copies
