@@ -103,6 +103,7 @@ pub(super) enum Command {
     Create { name: String, leader: u64, address: Option<String> },
     Send { key: String, leader: u64, message: String },
     Bot { key: String, leader: u64, command: super::baritone_commands::Command },
+    ToggleMovement { key: String, leader: u64, requested: super::split::movement_toggle::Mode, uuid: u128, name: String },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
@@ -118,6 +119,7 @@ impl Command {
             | Self::Create { leader, .. }
             | Self::Send { leader, .. }
             | Self::Bot { leader, .. }
+            | Self::ToggleMovement { leader, .. }
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
             | Self::View { leader, .. }
@@ -143,6 +145,8 @@ pub(super) struct AccountSnapshot {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
+    /// Refreshed from actual helper tasks and mirror bindings; never assumed on click.
+    pub(super) movement_modes: BTreeMap<String, super::split::movement_toggle::Mode>,
     pub(super) snapshots: BTreeMap<String, AccountSnapshot>,
     /// Only the active local dashboard uses this; never trust it for server actions.
     pub(super) dashboard_key: Option<String>,
@@ -567,8 +571,10 @@ impl Game<'_> {
             actions.push(button(text("starling.multiaccount.inventory"), "starling:multiaccount_inventory", serial, Some(key), page));
         }
         if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
-            actions.push(button(text("starling.baritone.follow_button"), "starling:multiaccount_follow", serial, Some(key), page));
-            actions.push(button(text("starling.baritone.mirror_button"), "starling:multiaccount_mirror", serial, Some(key), page));
+            use super::split::movement_toggle::Mode;
+            let mode = self.multiaccount.movement_modes.get(key).copied().unwrap_or_default();
+            actions.push(button(text(if mode == Mode::Follow { "starling.baritone.follow_on" } else { "starling.baritone.follow_off" }), "starling:multiaccount_follow", serial, Some(key), page));
+            actions.push(button(text(if mode == Mode::Mirror { "starling.baritone.mirror_on" } else { "starling.baritone.mirror_off" }), "starling:multiaccount_mirror", serial, Some(key), page));
             actions.push(button(text("starling.baritone.follow_stop_button"), "starling:multiaccount_follow_stop", serial, Some(key), page));
         }
         if matches!(status, Status::Online(_))
@@ -924,14 +930,15 @@ impl Game<'_> {
                 if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_)))
                     || self.split_account_key.as_deref() == Some(key.as_str()) { return; }
                 let Some(remote) = self.remote.as_ref() else { return; };
-                let command = if id == "starling:multiaccount_follow" {
-                    super::baritone_commands::Command::FollowTarget { uuid: remote.profile, name: remote.profile_name.clone() }
-                } else if id == "starling:multiaccount_mirror" {
-                    super::baritone_commands::Command::MirrorTarget { uuid: remote.profile }
+                if id == "starling:multiaccount_follow_stop" {
+                    self.multiaccount.commands.push_back(Command::Bot { key, leader: serial, command: super::baritone_commands::Command::Stop });
                 } else {
-                    super::baritone_commands::Command::Stop
-                };
-                self.multiaccount.commands.push_back(Command::Bot { key, leader: serial, command });
+                    let requested = if id == "starling:multiaccount_follow" { super::split::movement_toggle::Mode::Follow }
+                        else { super::split::movement_toggle::Mode::Mirror };
+                    self.multiaccount.commands.push_back(Command::ToggleMovement {
+                        key, leader: serial, requested, uuid: remote.profile, name: remote.profile_name.clone(),
+                    });
+                }
             }
             "starling:multiaccount_inventory" => {
                 let Some(key) = field(payload, "account") else { return; };

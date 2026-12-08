@@ -59,6 +59,20 @@ impl Game<'_> {
         }
     }
 
+    pub(super) fn baritone_following(&self) -> bool {
+        self.baritone.follow.is_some() || self.baritone.pending.iter().any(|(_, command)|
+            matches!(command, Command::Follow(_) | Command::FollowTarget { .. }))
+    }
+
+    /// Stop only follow and its walking task, never an unrelated agent/mining job.
+    pub(super) fn baritone_stop_follow(&mut self) {
+        self.baritone.pending.retain(|(_, command)| !matches!(command, Command::Follow(_) | Command::FollowTarget { .. }));
+        if self.baritone.follow.take().is_some() {
+            self.stop_follow_motion();
+            self.baritone_report(line("starling.baritone.stopped", None));
+        }
+    }
+
     pub(super) fn baritone_busy(&self) -> bool {
         self.baritone.job.is_some() || self.baritone.follow.is_some()
             || !self.baritone.pending.is_empty() || self.agent_busy()

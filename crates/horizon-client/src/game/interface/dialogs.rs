@@ -591,10 +591,12 @@ impl Game<'_> {
     /// `DialogScreen.runAction`: the click event, then the screen the dialog's
     /// `after_action` leaves.
     fn run_dialog_action(&mut self, click: Option<Click>, after: AfterAction) -> Result<()> {
-        // Sending from the inline clone field leaves the dashboard and keyboard open.
+        // Local state controls and chat stay on the card; navigation still closes or changes it.
         let inline = matches!(&click, Some(Click::Custom { id, .. }) if id == "starling:multiaccount_send_inline");
+        let local = self.dialogs.open.as_ref().is_some_and(|open| open.local);
+        let keep_open = local && matches!(&click, Some(Click::Custom { id, .. }) if super::split::movement_toggle::stays_open(id));
         let before = self.multiaccount.commands.len();
-        let after = if inline { AfterAction::None } else { after };
+        let after = if keep_open { AfterAction::None } else { after };
         // defaultHandleClickEvent: an open_url never sets the screen itself, so
         // the dialog stays unless the confirmation takes over (Web Links off,
         // or Prompt on Links off, opens nothing or the browser behind it).

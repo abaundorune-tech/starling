@@ -129,6 +129,8 @@ mirror = (root / 'crates/horizon-client/src/game/runtime/split/movement_mirror.r
 code += "\nmod movement_mirror {\n" + mirror.replace('//! Walking and jumping only, without pathfinding or interaction actions.', '') + "\n}\n"
 follow = (root / 'crates/horizon-client/src/game/runtime/baritone_follow.rs').read_text()
 code += "\nmod baritone_follow {\n" + follow.replace('//! Pure policy for following a moving player. Never mirrors input or performs interactions.', '') + "\n}\n"
+toggle = (root / 'crates/horizon-client/src/game/runtime/split/movement_toggle.rs').read_text()
+code += "\nmod movement_toggle {\n" + toggle.replace('//! Mutually exclusive, per-clone movement switches.', '') + "\n}\n"
 # Run the existing walk planner tests used by Baritone, not a reimplementation.
 navigation = (root / 'crates/horizon-client/src/game/runtime/agent/agent_navigation.rs').read_text()
 code += "\nmod navigation {\n" + navigation + "\n}\n"

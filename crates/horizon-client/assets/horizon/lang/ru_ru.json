@@ -1,4 +1,9 @@
 {
+  "starling.baritone.follow_on": "Следовать: ВКЛ",
+  "starling.baritone.follow_off": "Следовать: ВЫКЛ",
+  "starling.baritone.mirror_on": "Повторять: ВКЛ",
+  "starling.baritone.mirror_off": "Повторять: ВЫКЛ",
+
   "starling.baritone.mirror_button": "Повторять движения",
   "starling.baritone.mirror_stopped": "Повторение остановлено: аккаунт или сессия изменились.",
   "starling.baritone.mirror_started": "Повторяю движение и прыжки текущего аккаунта.",

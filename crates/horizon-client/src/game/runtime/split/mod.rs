@@ -61,6 +61,7 @@ pub(super) mod launcher;
 mod leader;
 mod leader_selection;
 pub(super) mod movement_mirror;
+pub(super) mod movement_toggle;
 mod pack_compat;
 mod pads;
 mod players;
@@ -952,6 +953,31 @@ impl ApplicationHandler for Split<'_> {
                         self.host.multiaccount.status.insert(key, super::multiaccount::Status::SplitActive);
                     } else {
                         self.helpers.request(key, selected, address, true);
+                    }
+                }
+                super::multiaccount::Command::ToggleMovement { key, requested, uuid, name, .. } => {
+                    if self.visible.as_deref() == Some(key.as_str()) { continue; }
+                    let source = if self.visible.is_some() {
+                        self.with_visible(|game| game.movement_source()).flatten()
+                    } else { self.host.movement_source() };
+                    let Some(source) = source.filter(|source| source.uuid == uuid) else { continue };
+                    let current = self.helpers.movement_mode(&key);
+                    match movement_toggle::toggled(current, requested) {
+                        movement_toggle::Mode::Off => {
+                            if current == movement_toggle::Mode::Mirror { self.helpers.stop_mirror(&key); }
+                            if current == movement_toggle::Mode::Follow {
+                                self.helpers.with_game(&key, |game| game.baritone_stop_follow());
+                            }
+                        }
+                        movement_toggle::Mode::Follow => {
+                            self.helpers.stop_mirror(&key);
+                            self.helpers.with_game(&key, |game| game.baritone_queue(
+                                super::baritone_commands::Command::FollowTarget { uuid, name }));
+                        }
+                        movement_toggle::Mode::Mirror => {
+                            self.helpers.with_game(&key, |game| game.baritone_stop_follow());
+                            self.helpers.start_mirror(&key, source, uuid);
+                        }
                     }
                 }
                 super::multiaccount::Command::Bot { key, command, .. } => {

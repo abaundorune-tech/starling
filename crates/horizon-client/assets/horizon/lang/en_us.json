@@ -1,4 +1,9 @@
 {
+  "starling.baritone.follow_on": "Follow: ON",
+  "starling.baritone.follow_off": "Follow: OFF",
+  "starling.baritone.mirror_on": "Repeat: ON",
+  "starling.baritone.mirror_off": "Repeat: OFF",
+
   "starling.baritone.mirror_button": "Repeat movement",
   "starling.baritone.mirror_stopped": "Movement copying stopped because the account or session changed.",
   "starling.baritone.mirror_started": "Copying walking and jumping from the visible account.",

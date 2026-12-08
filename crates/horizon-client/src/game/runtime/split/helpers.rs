@@ -124,6 +124,13 @@ impl Helpers {
 
     pub(super) fn mirroring(&self, key: &str) -> bool { self.mirrors.contains_key(key) }
 
+    pub(super) fn movement_mode(&mut self, key: &str) -> super::movement_toggle::Mode {
+        if self.mirroring(key) { return super::movement_toggle::Mode::Mirror; }
+        if self.with_game(key, |game| game.baritone_following()).unwrap_or(false) {
+            super::movement_toggle::Mode::Follow
+        } else { super::movement_toggle::Mode::Off }
+    }
+
     pub(super) fn stop_all_mirrors(&mut self) {
         let keys: Vec<_> = self.mirrors.keys().cloned().collect();
         for key in keys { self.stop_mirror(&key); }
@@ -240,9 +247,18 @@ impl Helpers {
         // needs a snapshot; discard it as soon as the screen or selection changes.
         let selected = state.dashboard_key.clone();
         state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
+        state.movement_modes.retain(|key, _| self.entries.iter().any(|entry| &entry.key == key));
         for entry in &mut self.entries {
             let status = state.status.entry(entry.key.clone()).or_default();
             entry.helper.sync_status(status);
+            let mode = if !matches!(status, super::super::multiaccount::Status::Online(_)) {
+                super::movement_toggle::Mode::Off
+            } else if self.mirrors.contains_key(&entry.key) {
+                super::movement_toggle::Mode::Mirror
+            } else if entry.helper.with_running(|game, _, _| game.baritone_following()).unwrap_or(false) {
+                super::movement_toggle::Mode::Follow
+            } else { super::movement_toggle::Mode::Off };
+            state.movement_modes.insert(entry.key.clone(), mode);
             if let Some(detail) = entry.helper.failure_detail() {
                 state.failure_details.insert(entry.key.clone(), detail.to_owned());
             } else {
