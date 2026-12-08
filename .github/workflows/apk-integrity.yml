@@ -31,6 +31,7 @@ jobs:
           cd "$RUNNER_TEMP"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '{name,size_in_bytes,digest,expired}'
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          echo "::notice title=Archive MD5::$(md5sum artifact.zip | cut -d ' ' -f 1)"
           echo 'Downloaded archive SHA-256:'
           expected=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq .digest)
           actual="sha256:$(sha256sum artifact.zip | cut -d ' ' -f 1)"
