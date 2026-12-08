@@ -1919,6 +1919,7 @@ mod tests {
             battery: true,
             shadow_cache: true,
             api: GraphicsApi::Dx12,
+            galaxy_a16_renderer: true,
             translucent_batching: false,
             hdr_smooth_gradients: false,
             ray_tracing: true,
