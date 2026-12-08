@@ -46,7 +46,19 @@ jobs:
           retry sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers
           bash tools/ci/rustup_install.sh --profile minimal
       - name: Test multi-account policy
-        run: python3 tools/ci/test_multiaccount_handoff.py
+        shell: bash
+        run: |
+          set -o pipefail
+          if ! python3 tools/ci/test_multiaccount_handoff.py > "$RUNNER_TEMP/policy.log" 2>&1; then
+            cat "$RUNNER_TEMP/policy.log"
+            details=$(tail -n 50 "$RUNNER_TEMP/policy.log")
+            details=${details//'%'/'%25'}
+            details=${details//$'\n'/'%0A'}
+            details=${details//$'\r'/'%0D'}
+            echo "::error title=Multi-account policy failed::$details"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/policy.log"
       - name: Check game and camera integration compiles
         shell: bash
         run: |
