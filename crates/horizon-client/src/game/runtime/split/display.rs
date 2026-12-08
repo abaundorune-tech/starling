@@ -175,6 +175,7 @@ impl Split<'_> {
         if self.visible.as_deref() == key {
             return Ok(());
         }
+        self.helpers.stop_all_mirrors();
         self.show_host(event_loop)?;
         if let Some(key) = key {
             self.show_helper(key, event_loop)?;
@@ -190,6 +191,7 @@ impl Split<'_> {
         let Some(key) = self.visible.clone() else {
             return Ok(());
         };
+        self.helpers.stop_all_mirrors();
         let (mut old, window) = self
             .helpers
             .with_game(&key, |game| {

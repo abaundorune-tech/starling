@@ -1848,6 +1848,8 @@ struct Game<'a> {
     agent: agent::Agent,
     /// Independent automation state belongs to this account, never to the window thread.
     baritone: baritone::Baritone,
+    /// Ephemeral walking-only input from an explicitly selected visible account.
+    mirror_movement: Option<split::movement_mirror::Movement>,
     /// Widget commands waiting for the frame after a click (game/runtime/ui_control.rs).
     ui_wait: ui_control::UiWait,
     /// What happened, for `events` and `wait-for` (game/runtime/events.rs).
@@ -11329,6 +11331,7 @@ impl<'a> Game<'a> {
             tick_script: tick_script::TickScript::from_env(),
             agent: agent::Agent::default(),
             baritone: baritone::Baritone::default(),
+            mirror_movement: None,
             view_frustum: None,
             entity_section_visibility_valid: false,
             entity_section_camera: None,

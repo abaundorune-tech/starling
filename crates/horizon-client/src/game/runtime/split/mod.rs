@@ -60,6 +60,7 @@ mod hud;
 pub(super) mod launcher;
 mod leader;
 mod leader_selection;
+pub(super) mod movement_mirror;
 mod pack_compat;
 mod pads;
 mod players;
@@ -662,6 +663,7 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.helpers.stop_all_mirrors();
         self.helpers.stop_camera();
         self.host.multiaccount.camera = None;
         self.suspended = true;
@@ -954,7 +956,27 @@ impl ApplicationHandler for Split<'_> {
                 }
                 super::multiaccount::Command::Bot { key, command, .. } => {
                     if self.visible.as_deref() != Some(key.as_str()) {
-                        self.helpers.with_game(&key, |game| game.baritone_queue(command));
+                        match command {
+                            super::baritone_commands::Command::FollowTarget { uuid, .. } => {
+                                let source = if self.visible.is_some() {
+                                    self.with_visible(|game| game.movement_source()).flatten()
+                                } else { self.host.movement_source() };
+                                if let Some(source) = source {
+                                    self.helpers.start_mirror(&key, source, uuid);
+                                }
+                            }
+                            super::baritone_commands::Command::Status => {
+                                if self.helpers.mirroring(&key) {
+                                    self.helpers.with_game(&key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_started", &[])));
+                                } else { self.helpers.with_game(&key, |game| game.baritone_queue(command)); }
+                            }
+                            other => {
+                                if !matches!(other, super::baritone_commands::Command::Help | super::baritone_commands::Command::Invalid) {
+                                    self.helpers.stop_mirror(&key);
+                                }
+                                self.helpers.with_game(&key, |game| game.baritone_queue(other));
+                            }
+                        }
                     }
                 }
                 super::multiaccount::Command::Send { key, message, .. } => {
@@ -1130,6 +1152,8 @@ impl ApplicationHandler for Split<'_> {
                 }
                 return;
             }
+            let source = self.with_visible(|game| game.movement_source()).flatten();
+            self.helpers.sync_mirrors(source, Some(&key));
             self.sync_dashboard_camera();
             let snapshot = self.group_leader_snapshot(true);
             let owner_key = self.host.multiaccount.leader_key.clone();
@@ -1202,6 +1226,8 @@ impl ApplicationHandler for Split<'_> {
                     self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
                     return;
                 }
+                let source = self.host.movement_source();
+                self.helpers.sync_mirrors(source, None);
                 self.sync_dashboard_camera();
                 let snapshot = self.group_leader_snapshot(true);
                 let owner_key = self.host.multiaccount.leader_key.clone();

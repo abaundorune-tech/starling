@@ -2121,7 +2121,7 @@ impl Game<'_> {
     /// moves where it points by turning the rotation the server sees toward it and holding
     /// forward, a move the keys make. Not with keys held, nor while mining, using, riding or
     /// gliding, nor right after a hit or a use, which go with the view's rotation.
-    fn stick_steer(&self, stick: Option<[f32; 2]>) -> Option<f32> {
+    pub(super) fn stick_steer(&self, stick: Option<[f32; 2]>) -> Option<f32> {
         let r = self.remote.as_ref()?;
         let [left, forward] = stick?;
         let keys = [Action::Forward, Action::Left, Action::Back, Action::Right];
@@ -7295,7 +7295,7 @@ impl Game<'_> {
         {
             r.stick_used_at = Some(Instant::now());
         }
-        let steer = if mode == ServerStick::Free {
+        let steer = if self.mirror_movement.is_none() && mode == ServerStick::Free {
             self.stick_steer(stick.filter(|_| playing))
         } else {
             None
@@ -7303,6 +7303,18 @@ impl Game<'_> {
         if steer.is_some() {
             (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
             keys.analog = None;
+        }
+        if let Some(mirror) = self.mirror_movement {
+            let mirror = super::split::movement_mirror::gated(mirror, playing && mirror.active);
+            keys.forward = mirror.forward;
+            keys.backward = mirror.backward;
+            keys.left = mirror.left;
+            keys.right = mirror.right;
+            keys.jump = mirror.jump;
+            keys.shift = false;
+            keys.sprint = false;
+            keys.analog = if mode == ServerStick::Analog { mirror.analog } else { None };
+            if mirror.active { self.yaw = mirror.yaw; }
         }
         let keys = self.mod_movement_keys(keys);
         if let Some(r) = self.remote.as_mut() {

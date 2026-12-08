@@ -303,3 +303,29 @@ fn movement_input_disabled_listener_keeps_vanilla_keys() {
 
 #[path = "local_rotation_tests.rs"]
 mod local_rotation_tests;
+
+#[test]
+#[ignore = "daily"]
+fn mirror_copies_only_walking_and_jump_and_releases_on_pause() {
+    use crate::game::split::movement_mirror::Movement;
+    with_client_game(|game| {
+        let server = connect(game);
+        game.title = None;
+        reset_player(game, 20);
+        let movement = Movement { active: true, forward: true, jump: true, yaw: 45.0, ..Movement::default() };
+        game.mirror_movement = Some(movement);
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 1 | 16);
+        assert_eq!(game.yaw, 45.0);
+        assert!(!game.left && !game.right && game.mining.is_none() && game.using.is_none());
+        game.mirror_movement = Some(Movement::default());
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 0);
+        assert_eq!(game.yaw, 45.0, "pause must not turn to zero");
+        game.mirror_movement = None;
+        game.keys.insert(KeyCode::KeyS);
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 2);
+        server.shutdown();
+    });
+}

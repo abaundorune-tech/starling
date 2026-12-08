@@ -37,11 +37,13 @@ assert 'if blur_menus { self.menu_blur() } else { None }' in render
 assert 'if blur_menus {' in render and '(false, false)' in render
 assert 'hud.patches.append(&mut self.map_patches)' in render
 assert 'hud.patches.append(self.text_patches.get_mut())' in render
-follow_driver = function('crates/horizon-client/src/game/runtime/baritone.rs', 'advance_follow')
-assert 'goto {:.3} {:.3} {:.3}' in follow_driver
-assert 'agent_command(&words, &command' in follow_driver
-assert 'break ' not in follow_driver and 'place ' not in follow_driver
-assert 'self.follow_position(follow.uuid)' in follow_driver
+movement_sample = function('crates/horizon-client/src/game/runtime/split/helpers.rs', 'movement_source')
+assert 'Source::Keyboard' in movement_sample and 'Source::Pad' in movement_sample
+assert 'self.pad_move()' in movement_sample and 'Action::Jump' in movement_sample
+assert 'Action::Attack' not in movement_sample and 'Action::Use' not in movement_sample
+input_tick = function('crates/horizon-client/src/game/network/remote/mod.rs', 'tick_local_player')
+assert 'self.mirror_movement' in input_tick and 'keys.jump = mirror.jump' in input_tick
+assert 'keys.shift = false' in input_tick and 'keys.sprint = false' in input_tick
 focus = function('crates/horizon-client/src/game/interface/pointer_capture.rs', 'pause_if_inactive')
 assert 'focus_pause_allowed(self.options.no_pause, self.multiaccount_background)' in focus
 assert 'options.no_pause = true;' in (root / 'crates/horizon-client/src/game/runtime/split/helper.rs').read_text()
@@ -120,8 +122,8 @@ fn preview_renders_are_limited_without_delaying_simulation() {
 # Run the production chat parser's own tests, including rejecting removed automation commands.
 baritone = (root / 'crates/horizon-client/src/game/runtime/baritone_commands.rs').read_text()
 code += "\nmod baritone_commands {\n" + baritone.replace('//! Parser for local per-account automation commands.', '') + "\n}\n"
-follow = (root / 'crates/horizon-client/src/game/runtime/baritone_follow.rs').read_text()
-code += "\nmod baritone_follow {\n" + follow.replace('//! Pure policy for following a moving player. Never mirrors input or performs interactions.', '') + "\n}\n"
+mirror = (root / 'crates/horizon-client/src/game/runtime/split/movement_mirror.rs').read_text()
+code += "\nmod movement_mirror {\n" + mirror.replace('//! Walking and jumping only, without pathfinding or interaction actions.', '') + "\n}\n"
 # Run the existing walk planner tests used by Baritone, not a reimplementation.
 navigation = (root / 'crates/horizon-client/src/game/runtime/agent/agent_navigation.rs').read_text()
 code += "\nmod navigation {\n" + navigation + "\n}\n"

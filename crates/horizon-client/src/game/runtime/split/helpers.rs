@@ -11,6 +11,7 @@ struct Entry {
 #[derive(Default)]
 pub(super) struct Helpers {
     entries: Vec<Entry>,
+    mirrors: std::collections::HashMap<String, MirrorBinding>,
     /// Running members share this binding; an owner change can be committed atomically.
     owner: super::leader::Lease,
     /// Renewal may hold the account store lock and cannot be cancelled mid-request.
@@ -18,6 +19,51 @@ pub(super) struct Helpers {
     worker_running: Arc<AtomicBool>,
     inventory_at: Option<Instant>,
     pub(super) camera: Option<super::camera::Camera>,
+}
+
+#[derive(Clone, Copy)]
+struct MirrorBinding {
+    source_uuid: u128,
+    source_session: u64,
+    target_session: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MovementSource {
+    pub uuid: u128,
+    pub session: u64,
+    pub movement: super::movement_mirror::Movement,
+}
+
+impl Game<'_> {
+    /// Read the visible person's own movement controls, including the Android stick.
+    pub(super) fn movement_source(&self) -> Option<MovementSource> {
+        use horizon_client::{actions::Action, held::Source, sprint::Keys, gamepad::ServerStick};
+        let remote = self.remote.as_ref()?;
+        let held = |action: Action| action.key().is_some_and(|key| {
+            self.keys.held_by(&key, Source::Keyboard) || self.keys.held_by(&key, Source::Pad)
+        });
+        let ready = self.focused && self.title.is_none() && self.player.is_some()
+            && self.screen == super::super::Screen::Playing && !self.dialog_open()
+            && self.book.is_none() && self.sign_edit.is_none() && !remote.level_load.is_active();
+        let stick = if ready { self.pad_move() } else { None };
+        let mut keys = Keys {
+            forward: held(Action::Forward), backward: held(Action::Back),
+            left: held(Action::Left), right: held(Action::Right), jump: held(Action::Jump),
+            ..Keys::default()
+        }.with_stick(stick);
+        let mode = self.remote_stick_mode().unwrap_or(ServerStick::Analog);
+        let steer = if mode == ServerStick::Free { self.stick_steer(stick) } else { None };
+        if mode != ServerStick::Analog { keys.analog = None; }
+        if steer.is_some() { (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false); keys.analog = None; }
+        let movement = super::movement_mirror::Movement {
+            active: true, forward: keys.forward, backward: keys.backward,
+            left: keys.left, right: keys.right, jump: keys.jump, analog: keys.analog,
+            yaw: steer.unwrap_or(self.yaw),
+        };
+        Some(MovementSource { uuid: remote.profile, session: remote.session.serial(),
+            movement: super::movement_mirror::gated(movement, ready) })
+    }
 }
 
 /// Distinct saved providers may still name the same Minecraft player.
@@ -91,6 +137,57 @@ impl Helpers {
             .with_running(|game, _, _| operation(game))
     }
 
+    pub(super) fn mirroring(&self, key: &str) -> bool { self.mirrors.contains_key(key) }
+
+    pub(super) fn stop_all_mirrors(&mut self) {
+        let keys: Vec<_> = self.mirrors.keys().cloned().collect();
+        for key in keys { self.stop_mirror(&key); }
+    }
+
+    pub(super) fn stop_mirror(&mut self, key: &str) -> bool {
+        let was = self.mirrors.remove(key).is_some();
+        self.with_game(key, |game| game.mirror_movement = None);
+        was
+    }
+
+    pub(super) fn start_mirror(&mut self, key: &str, source: MovementSource, uuid: u128) {
+        let session = self.with_game(key, |game| {
+            let remote = game.remote.as_ref()?;
+            (source.uuid == uuid && remote.profile != uuid && !game.baritone_busy()
+                && game.title.is_none() && game.player.is_some())
+                .then(|| remote.session.serial())
+        }).flatten();
+        let Some(target_session) = session else {
+            self.with_game(key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_busy", &[])));
+            return;
+        };
+        self.stop_mirror(key);
+        self.mirrors.insert(key.to_owned(), MirrorBinding { source_uuid: source.uuid, source_session: source.session, target_session });
+        self.with_game(key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_started", &[])));
+    }
+
+    /// Bind to exact connections, never to whichever profile later occupies their window.
+    pub(super) fn sync_mirrors(&mut self, source: Option<MovementSource>, visible: Option<&str>) {
+        let bindings: Vec<_> = self.mirrors.iter().map(|(k, b)| (k.clone(), *b)).collect();
+        for (key, binding) in bindings {
+            let current = source.filter(|s| s.uuid == binding.source_uuid && s.session == binding.source_session);
+            let valid = self.with_game(&key, |game| {
+                let valid = super::movement_mirror::same_sessions(
+                    (binding.source_uuid, binding.source_session), binding.target_session,
+                    current.map(|s| (s.uuid, s.session)),
+                    game.remote.as_ref().map(|r| r.session.serial()), visible == Some(key.as_str()))
+                    && game.player.is_some() && game.title.is_none()
+                    && game.screen != super::super::Screen::Dead && !game.baritone_busy();
+                game.mirror_movement = if valid { current.map(|s| s.movement) } else { None };
+                valid
+            }).unwrap_or(false);
+            if !valid {
+                self.mirrors.remove(&key);
+                self.with_game(&key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_stopped", &[])));
+            }
+        }
+    }
+
     /// Close every connection before attempting any graphics recovery.
     pub(super) fn disconnect_all(&mut self) {
         for entry in &mut self.entries {
@@ -99,6 +196,7 @@ impl Helpers {
     }
 
     pub(super) fn stop(&mut self, key: &str) {
+        self.stop_mirror(key);
         if self.camera.as_ref().is_some_and(|camera| camera.key == key) {
             self.stop_camera();
         }
@@ -109,6 +207,7 @@ impl Helpers {
     }
 
     pub(super) fn stop_all(&mut self) {
+        self.stop_all_mirrors();
         self.stop_camera();
         for entry in &mut self.entries {
             entry.helper.stop();
