@@ -1,0 +1,45 @@
+name: Diagnose Android artifact integrity
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact_id:
+        description: GitHub Actions artifact ID to inspect
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Download and verify the artifact and its APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+        shell: bash
+        run: |
+          set -eu
+          case "$ARTIFACT_ID" in ''|*[!0-9]*) echo 'Invalid artifact ID' >&2; exit 1;; esac
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '{name,size_in_bytes,digest,expired}'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          echo 'Downloaded archive SHA-256:'
+          sha256sum artifact.zip
+          echo 'Outer artifact ZIP integrity:'
+          unzip -t artifact.zip
+          mkdir extracted
+          unzip -q artifact.zip -d extracted
+          apk=$(find extracted -maxdepth 1 -type f -name '*.apk' -print -quit)
+          test -n "$apk"
+          echo 'APK SHA-256:'
+          sha256sum "$apk"
+          echo 'Inner APK ZIP integrity:'
+          unzip -t "$apk" > apk-zip-test.log
+          tail -n 2 apk-zip-test.log
+          echo 'APK Android signature verification:'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
