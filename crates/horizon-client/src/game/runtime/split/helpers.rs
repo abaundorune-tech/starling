@@ -37,13 +37,14 @@ pub(in crate::game) struct MovementSource {
 
 impl Game<'_> {
     /// Read the visible person's own movement controls, including the Android stick.
-    pub(in crate::game) fn movement_source(&self) -> Option<MovementSource> {
-        let remote = self.remote.as_ref()?;
+    pub(in crate::game) fn movement_source(&mut self) -> Option<MovementSource> {
         let ready = self.focused && self.title.is_none() && self.player.is_some()
             && self.screen == super::super::Screen::Playing && !self.dialog_open()
             && self.book.is_none() && self.sign_edit.is_none() && self.remote_movement_ready();
-        // Preserve the post-mod, post-stick movement, not just packet bits (the
-        // latter omit small analog motion). Gating releases stale input in menus.
+        let remote = self.remote.as_mut()?;
+        // Discard, not merely mask, a sample when readiness is lost: restoring
+        // focus or a chunk must wait for a fresh local tick before replaying input.
+        if !ready { remote.processed_movement = Default::default(); }
         let movement = super::movement_mirror::gated(remote.processed_movement, ready);
         Some(MovementSource { uuid: remote.profile, session: remote.session.serial(),
             movement })

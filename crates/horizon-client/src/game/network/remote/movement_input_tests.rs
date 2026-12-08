@@ -351,6 +351,9 @@ fn mirror_reads_the_visible_clients_processed_movement() {
         assert!(!game.movement_source().unwrap().movement.active);
         game.remote.as_mut().unwrap().loaded_sent = true;
         assert!(game.remote_movement_ready());
+        assert!(!game.movement_source().unwrap().movement.active, "a stale sample must not return after loading");
+        tick(game);
+        assert!(game.movement_source().unwrap().movement.forward, "the next tick refreshes input");
         game.player.as_mut().unwrap().position.x = 40.0;
         assert!(!game.remote_movement_ready(), "missing current chunk must block stale input");
         assert!(!game.movement_source().unwrap().movement.active);
