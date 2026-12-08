@@ -127,6 +127,7 @@ pub enum H {
     /// Opens the shader pack list (`options_ui::Page::ShaderPacks`).
     ShaderPacks,
     GraphicsApi,
+    GalaxyA16Renderer,
     TranslucentBatching,
     /// Ray Tracing (experimental, #470): a ray-query device for `[ray_tracing]` shader packs.
     RayTracing,
@@ -580,6 +581,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             H::Pacing,
                             None,
                             "Efficient sleeps until the next frame; Precise spins, like vanilla.",
+                        ),
+                        h(
+                            H::GalaxyA16Renderer,
+                            None,
+                            "Experimental Mali terrain path on Android Vulkan. Other devices, shader packs, HDR and unsupported frames use the standard renderer. Does not change graphics settings.",
                         ),
                         h(
                             H::GraphicsApi,
@@ -1063,6 +1069,14 @@ impl H {
             H::ShadowCache => labelled("Shadow Cache", on_off(g.shadow_cache)),
             // A press across the row, as Calibrate...: the list it opens shows the pick.
             H::ShaderPacks => Text::literal(lang::get("Shader Packs...")),
+            H::GalaxyA16Renderer => labelled(
+                "Renderer Type",
+                if g.galaxy_a16_renderer {
+                    "Galaxy A16 (experimental)"
+                } else {
+                    "Standard"
+                },
+            ),
             H::GraphicsApi => labelled("Graphics API", g.api.label()),
             // These two are greyed out where the device can't (`Item::blocked`): Off, as
             // they are there, while the saved value waits for a device that can.
@@ -1210,6 +1224,7 @@ impl H {
             H::HdrLighting => g.hdr_lighting = !g.hdr_lighting,
             H::BatteryMode => g.battery = !g.battery,
             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
+            H::GalaxyA16Renderer => g.galaxy_a16_renderer = !g.galaxy_a16_renderer,
             H::GraphicsApi => g.api = step(GraphicsApi::choices(), g.api, back),
             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
@@ -1446,6 +1461,7 @@ impl Item {
                         | H::BatteryMode
                         | H::ShadowCache
                         | H::GraphicsApi
+                        | H::GalaxyA16Renderer
                         | H::TranslucentBatching
                         | H::RayTracing
                         | H::HdrSmoothGradients

@@ -83,6 +83,10 @@ jobs:
           if test -f "$RUNNER_TEMP/camera-client-tests-check.log"; then
             python3 tools/ci/report_camera_check.py "$RUNNER_TEMP/camera-client-tests-check.log"
           fi
+      - name: Test Galaxy A16 renderer selection and terrain pipeline
+        run: |
+          cargo test -p horizon-client-render --lib galaxy_a16 -- --nocapture
+          cargo test -p horizon-client-render --lib galaxy_renderer_is_opt_in -- --nocapture
       - name: Test camera frame rate policy
         run: cargo test -p horizon-client-render --lib preview_copies_are_limited_and_clear_resets_the_deadline -- --nocapture
       - name: Test live picture and offscreen GPU copies

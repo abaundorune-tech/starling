@@ -472,6 +472,7 @@ mod screenshot;
 pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 mod solid_paths;
+mod galaxy_a16;
 mod stars;
 mod surface_setup;
 use surface_setup::{AdapterChoice, AdapterFailure, open_adapter, pick_adapter, set_up_surface};
@@ -1299,6 +1300,9 @@ pub struct Renderer {
     /// Cheaper pipelines for those two passes, on Adreno's Vulkan (`solid_paths`).
     solid_paths: Option<solid_paths::SolidPaths>,
     solid_settled_single: Option<wgpu::RenderPipeline>,
+    galaxy_a16_solid: Option<wgpu::RenderPipeline>,
+    /// The selected renderer type; unsupported frames keep the normal pipeline.
+    pub galaxy_a16_renderer: bool,
     settled_single_on: bool,
     pub settled_single_active: bool,
     solid_paths_sdr: Option<solid_paths::SolidPaths>,
@@ -5263,6 +5267,43 @@ impl Renderer {
             )
         })
         .flatten();
+        // A separate, fallible single-pass terrain pipeline for Mali's Android Vulkan.
+        // Retain fs_solid's alpha, fades and fog; only the nearest sampling arithmetic
+        // differs. No settled-section assumption. A failed pipeline leaves the usual renderer.
+        let galaxy_a16_solid = galaxy_a16::supported(cfg!(target_os = "android"), info.backend, info.vendor)
+        .then(|| {
+            let constants = [plain_constants[0], plain_constants[1], plain_constants[2],
+                ("MALI_TERRAIN", 1.0)];
+            let pulled_layout = flat.as_ref().map(|flat| {
+                kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Galaxy A16 terrain layout (pulled)"),
+                    bind_group_layouts: &[Some(&bindings), Some(&flat.draw_layout)],
+                    ..Default::default()
+                })
+            });
+            let origins = [None, terrain_buffers[1].clone()];
+            let (layout, vertex, buffers) = match pulled_layout.as_ref() {
+                Some(layout) => (layout, "vs_section", origins.as_slice()),
+                None => (&layout, "vs_terrain", terrain_buffers.as_slice()),
+            };
+            adreno::TerrainModule {
+                kept: &kept,
+                shader: &shader,
+                format: frame_format,
+                constants: &constants,
+            }
+            .pipeline(
+                layout,
+                "Galaxy A16 Mali terrain",
+                vertex,
+                "fs_solid",
+                buffers,
+                Some(wgpu::Face::Back),
+                true,
+                None,
+            )
+        })
+        .flatten();
         // Without indirect draws (OpenGL before 4.0 without indirect execution, or
         // before 4.2 + GL_ARB_shader_draw_parameters without indirect first instance)
         // even creating an indirect buffer fails; one draw per section reads
@@ -5394,6 +5435,8 @@ impl Renderer {
             solid_split,
             solid_paths,
             solid_settled_single,
+            galaxy_a16_solid,
+            galaxy_a16_renderer: false,
             settled_single_on: true,
             settled_single_active: false,
             solid_paths_sdr,
@@ -10945,9 +10988,21 @@ impl Renderer {
                 && phase1_draws > 0
                 && solid_paths::can_use_settled(&self.origins, self.texture_filtering)
         });
-        self.settled_single_active = settled_single.is_some();
+        let galaxy_frame = galaxy_a16::Frame {
+            selected: self.galaxy_a16_renderer,
+            hdr,
+            title: frame.title,
+            flat: flat_frame,
+            gpu_culling: gpu_frame,
+            occlusion: cull.is_some(),
+            native_pack: self.native.is_some(),
+            shader_pack: pack_terrain,
+            post_pack: self.pack_post.is_some(),
+        };
+        let galaxy_a16 = self.galaxy_a16_solid.as_ref().filter(|_| galaxy_frame.supported());
+        self.settled_single_active = galaxy_a16.is_none() && settled_single.is_some();
         let solid_pipeline = material.map_or(
-            settled_single.unwrap_or_else(|| self.solid.get(hdr)),
+            galaxy_a16.or(settled_single).unwrap_or_else(|| self.solid.get(hdr)),
             |(m, _)| &m.solid,
         );
         // Two solid passes only where a discard costs the GPU its hidden surface

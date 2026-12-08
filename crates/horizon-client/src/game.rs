@@ -9164,6 +9164,7 @@ impl Game<'_> {
                 } else {
                     horizon_client::debug_overlay::GPU_TIMING_GAP
                 });
+                renderer.galaxy_a16_renderer = self.settings.horizon.galaxy_a16_renderer;
                 renderer.stage_prepared_draws(&prepared_draws);
                 consume(renderer, &frame)
             }
