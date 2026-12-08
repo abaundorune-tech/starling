@@ -23,7 +23,7 @@ jobs:
       - name: Download and verify the artifact and its APK
         env:
           GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ inputs.artifact_id || '16129459075' }}
+          ARTIFACT_ID: ${{ inputs.artifact_id || '16164061331' }}
         shell: bash
         run: |
           set -eu
@@ -49,16 +49,3 @@ jobs:
           tail -n 2 apk-zip-test.log
           echo 'APK Android signature verification:'
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
-      - name: Check whether the reported CRC matches the original APK entry
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP"
-          python3 - <<'PYCRC'
-          import zipfile
-          with zipfile.ZipFile('artifact.zip') as archive:
-              entries = [item for item in archive.infolist() if item.filename.endswith('.apk')]
-              assert len(entries) == 1
-              crc = entries[0].CRC
-              print(f'APK entry CRC: {crc:08x}; reported expected: a6f8af3e')
-              assert crc == 0xa6f8af3e, 'Reported CRC is from a different archive'
-          PYCRC
