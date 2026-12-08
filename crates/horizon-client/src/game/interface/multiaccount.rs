@@ -323,7 +323,6 @@ impl Game<'_> {
 
     /// The list is metadata only. Account keys select a session; no tokens enter the dialog.
     pub(super) fn show_multiaccount_dialog(&mut self, requested_page: usize) {
-        self.multiaccount.dashboard_page = requested_page;
         let Some(remote) = self.remote.as_ref() else {
             return;
         };
@@ -342,6 +341,9 @@ impl Game<'_> {
         };
         let active = horizon_client::accounts::player_key();
         let accounts = available_profiles(&horizon_client::accounts::profiles(), active.as_deref());
+        let pages = accounts.len().div_ceil(PAGE_SIZE).max(1);
+        let requested_page = requested_page.min(pages - 1);
+        self.multiaccount.dashboard_page = requested_page;
         let mut body = vec![Body::Message {
             contents: text("starling.multiaccount.intro"),
             width: 240,
@@ -390,8 +392,7 @@ impl Game<'_> {
                 width: 240,
             });
         } else {
-            let pages = accounts.len().div_ceil(PAGE_SIZE);
-            let page = requested_page.min(pages - 1);
+            let page = requested_page;
             for account in accounts.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
                 let key = account.key();
                 let status = self.multiaccount.status.get(&key).unwrap_or(&Status::Idle);
@@ -411,13 +412,17 @@ impl Game<'_> {
                 ));
             }
             if pages > 1 {
-                actions.push(button(
-                    text("starling.multiaccount.next"),
-                    "starling:multiaccount_page",
-                    serial,
-                    None,
-                    (page + 1) % pages,
-                ));
+                body.push(Body::Message {
+                    contents: Text::translate("starling.multiaccount.page_number", &[
+                        Text::literal((page + 1).to_string()), Text::literal(pages.to_string()),
+                    ]), width: 240,
+                });
+                if page > 0 {
+                    actions.push(button(text("starling.multiaccount.previous"), "starling:multiaccount_page", serial, None, page - 1));
+                }
+                if page + 1 < pages {
+                    actions.push(button(text("starling.multiaccount.next_page"), "starling:multiaccount_page", serial, None, page + 1));
+                }
             }
         }
         if self.split_account_key.as_deref() != self.multiaccount.leader_key.as_deref() {
@@ -527,20 +532,11 @@ impl Game<'_> {
             && self.split_account_key.as_deref() != Some(key)
         {
             actions.push(Button {
-                label: text("starling.multiaccount.send"), tooltip: None, width: 90,
+                label: text("starling.multiaccount.send_short"), tooltip: None, width: 90,
                 action: Some(Action::Custom { id: "starling:multiaccount_send_inline".into(), additions: Some(payload(serial, Some(key), page)) }),
             });
         }
         if matches!(status, Status::Online(_)) {
-        if let Some(snapshot) = self.multiaccount.snapshots.get(key) {
-            let info = format!("{:.1}  •  {} / 20", snapshot.health, snapshot.food);
-            body.push(Body::Message { contents: Text::translate("starling.multiaccount.vitals", &[Text::literal(info)]), width: 240 });
-            let [x, y, z] = snapshot.position;
-            body.push(Body::Message { contents: Text::translate("starling.multiaccount.position", &[Text::literal(format!("{x:.1}, {y:.1}, {z:.1}"))]), width: 240 });
-            if let Some(server) = &snapshot.server {
-                body.push(Body::Message { contents: Text::translate("starling.multiaccount.server", &[Text::literal(server.clone())]), width: 240 });
-            }
-        }
         // These bodies reserve the slots in both layouts. Their contents are read
         // from the latest account snapshot while drawing, not the leader's inventory.
         if self.gui_size().0 >= 200.0 {
@@ -554,13 +550,19 @@ impl Game<'_> {
         } else {
             body.push(Body::Message { contents: text("starling.multiaccount.inventory_small"), width: 180 });
         }
+        if let Some(snapshot) = self.multiaccount.snapshots.get(key) {
+            let info = format!("{:.1}  •  {} / 20", snapshot.health, snapshot.food);
+            body.push(Body::Message { contents: Text::translate("starling.multiaccount.vitals", &[Text::literal(info)]), width: 240 });
+            let [x, y, z] = snapshot.position;
+            body.push(Body::Message { contents: Text::translate("starling.multiaccount.position", &[Text::literal(format!("{x:.1}, {y:.1}, {z:.1}"))]), width: 240 });
+            if let Some(server) = &snapshot.server {
+                body.push(Body::Message { contents: Text::translate("starling.multiaccount.server", &[Text::literal(server.clone())]), width: 240 });
+            }
+        }
         }
         if choices.view {
             actions.push(button(
-                Text::translate(
-                    "starling.multiaccount.view_named",
-                    &[Text::literal(name.clone())],
-                ),
+                text("starling.multiaccount.view_short"),
                 "starling:multiaccount_view",
                 serial,
                 Some(key),
@@ -568,7 +570,7 @@ impl Game<'_> {
             ));
         }
         if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
-            actions.push(button(text("starling.multiaccount.inventory"), "starling:multiaccount_inventory", serial, Some(key), page));
+            actions.push(button(text("starling.multiaccount.inventory_short"), "starling:multiaccount_inventory", serial, Some(key), page));
         }
         if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
             use super::split::movement_toggle::Mode;
@@ -581,10 +583,7 @@ impl Game<'_> {
             && self.multiaccount.leader_key.as_deref() != Some(key)
         {
             actions.push(button(
-                Text::translate(
-                    "starling.multiaccount.promote_named",
-                    &[Text::literal(name.clone())],
-                ),
+                text("starling.multiaccount.promote_short"),
                 "starling:multiaccount_promote",
                 serial,
                 Some(key),
@@ -599,12 +598,12 @@ impl Game<'_> {
         }
         if choices.start {
             let label = if matches!(status, Status::Idle) {
-                "starling.multiaccount.start_named"
+                "starling.multiaccount.start_short"
             } else {
-                "starling.multiaccount.retry_named"
+                "starling.multiaccount.retry_short"
             };
             actions.push(button(
-                Text::translate(label, &[Text::literal(name.clone())]),
+                text(label),
                 "starling:multiaccount_start",
                 serial,
                 Some(key),
@@ -622,12 +621,11 @@ impl Game<'_> {
         }
         if choices.stop && self.multiaccount.leader_key.as_deref() != Some(key) {
             let label = match status {
-                Status::Preparing => "starling.multiaccount.stop_preparing",
-                Status::Connecting(_) => "starling.multiaccount.stop_connecting",
-                _ => "starling.multiaccount.stop_online",
+                Status::Preparing | Status::Connecting(_) => "starling.multiaccount.cancel_short",
+                _ => "starling.multiaccount.disconnect_short",
             };
             actions.push(button(
-                Text::translate(label, &[Text::literal(name.clone())]),
+                text(label),
                 "starling:multiaccount_stop",
                 serial,
                 Some(key),

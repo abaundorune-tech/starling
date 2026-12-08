@@ -920,7 +920,7 @@ impl Game<'_> {
         if t.phase == TouchPhase::Started && !self.touch.pointer.down() {
             if self.on_scrollbar(p) {
                 self.touch.pointer.prefer_drag();
-            } else if self.on_options_button(p) {
+            } else if self.on_options_button(p) || self.on_multiaccount_button(p) {
                 self.touch.pointer.prefer_scroll();
             } else if self.on_options_slider(p) {
                 self.touch.pointer.prefer_slider();
@@ -1318,6 +1318,14 @@ impl Game<'_> {
             (batch.width, batch.height),
             self.interface_point(p, batch.scale),
         )
+    }
+
+    /// Treat a dashboard button like a scrollable list row: a tap still activates it,
+    /// but a diagonal swipe must not accidentally disconnect or change an account.
+    fn on_multiaccount_button(&self, p: [f32; 2]) -> bool {
+        if !self.dialog_open() { return false; }
+        let batch = self.interface_batch(self.touch_size());
+        self.multiaccount_button_at(self.interface_point(p, batch.scale))
     }
 
     /// Whether a finger landing at window pixel `p` is on a button of the options (a cycle button,

@@ -143,104 +143,151 @@ fn warning_texts() -> (Text, Text, [Text; 2]) {
     )
 }
 
-/// On wider screens the account list is beside the details; on narrow screens it
-/// stacks above them. Both layouts use the existing dialog hit-testing and scrolling.
-/// This layout is used only for locally opened dialogs with our selector actions.
-fn multiaccount_camera_rect(dialog: &Dialog, w: f32) -> Option<[f32; 4]> {
-    // Only online account cards reserve a camera, alongside their inventory.
-    if !dialog.body.iter().any(|item| matches!(item, Body::Item { .. })) { return None; }
-    let Kind::MultiAction { actions, .. } = &dialog.kind else { return None; };
-    let selectors = actions.iter().filter(|button| matches!(
-        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
-    )).count();
-    if selectors == 0 || w < 200.0 { return None; }
-    let panel_w = (w - 16.0).min(720.0);
-    let wide = w >= 430.0;
-    let left_w = if wide { (panel_w * 0.30).clamp(125.0, 180.0) } else { panel_w };
-    let x = (w - panel_w) / 2.0;
-    let right_x = if wide { x + left_w + 12.0 } else { x };
-    let right_w = if wide { panel_w - left_w - 12.0 } else { panel_w };
-    let y = if wide { 8.0 } else { 16.0 + selectors.div_ceil(2) as f32 * 24.0 };
-    let width = (right_w - 16.0).min(240.0);
-    Some([right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0])
+fn multiaccount_action_id(button: &horizon_client::dialog::Button) -> Option<&str> {
+    match &button.action {
+        Some(Action::Static(Click::Custom { id, .. })) | Some(Action::Custom { id, .. }) => Some(id.as_str()),
+        _ => None,
+    }
 }
 
-fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<Layout> {
+/// Local account dashboard. In narrow views the account card has a back button
+/// instead of repeating the whole account list above every control. Rectangles
+/// are in GUI coordinates and shared by drawing, hit testing and touch scrolling.
+fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<(Layout, Option<[f32; 4]>)> {
     if w < 200.0 { return None; }
     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None; };
-    let is_selector = |button: &horizon_client::dialog::Button| matches!(
-        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select" || id == "starling:multiaccount_account"
-    );
-    if !actions.iter().any(is_selector) { return None; }
+    let id = multiaccount_action_id;
+    let is_selector = |button: &horizon_client::dialog::Button| matches!(id(button),
+        Some("starling:multiaccount_select" | "starling:multiaccount_account"));
+    let card = actions.iter().any(|button| id(button) == Some("starling:multiaccount_select"));
+    let list = actions.iter().any(|button| id(button) == Some("starling:multiaccount_add"));
+    if !card && !list { return None; }
     let panel_w = (w - 16.0).min(720.0);
-    let wide = w >= 430.0;
-    let left_w = if wide { (panel_w * 0.30).clamp(125.0, 180.0) } else { panel_w };
+    let wide = w >= 430.0 && actions.iter().any(is_selector);
+    let left_w = if wide { (panel_w * 0.30).clamp(145.0, 190.0) } else { panel_w };
     let x = (w - panel_w) / 2.0;
     let right_x = if wide { x + left_w + 12.0 } else { x };
     let right_w = if wide { panel_w - left_w - 12.0 } else { panel_w };
     let mut body = Vec::new();
-    let mut selectors = 0usize;
-    for (index, _) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
-        let columns = if wide { 1 } else { 2 };
-        let width = (left_w - 8.0 - 6.0 * (columns - 1) as f32) / columns as f32;
-        let col = selectors % columns;
-        let row = selectors / columns;
-        body.push(Part::Button { index, rect: [x + 4.0 + col as f32 * (width + 6.0), 8.0 + row as f32 * 24.0, width, 20.0] });
-        selectors += 1;
+    let mut left_y = 8.0;
+    let mut y = 8.0;
+    let gap = 6.0;
+    let row_h = 30.0;
+    let stride = row_h + gap;
+
+    // Landscape: a persistent list at the side. Portrait card: use Back to
+    // select another account, so the current controls remain within reach.
+    if wide {
+        for (index, _) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
+            body.push(Part::Button { index, rect: [x + 4.0, left_y, left_w - 8.0, row_h] });
+            left_y += stride;
+        }
     }
-    let left_y = 8.0 + selectors.div_ceil(if wide { 1 } else { 2 }) as f32 * 24.0;
-    let mut y = if wide { 8.0 } else { left_y + 8.0 };
-    if let Some([_, _, _, height]) = multiaccount_camera_rect(dialog, w) {
-        y += height + 8.0;
+
+    // Back and create are intentionally first, never buried below the inventory.
+    let top_id = if card { "starling:multiaccount_page" } else { "starling:multiaccount_add" };
+    if let Some(index) = actions.iter().position(|button| id(button) == Some(top_id)) {
+        body.push(Part::Button { index, rect: [right_x + 4.0, y, right_w - 8.0, row_h] });
+        y += stride + 2.0;
     }
-    let inline_send = actions.iter().position(|button| matches!(
-        &button.action, Some(Action::Custom { id, .. }) if id == "starling:multiaccount_send_inline"
-    ));
+
+    // On phones use full-width rows: long account names and status can wrap.
+    if list && !wide {
+        for (index, _) in actions.iter().enumerate().filter(|(_, button)| is_selector(button)) {
+            body.push(Part::Button { index, rect: [right_x + 4.0, y, right_w - 8.0, row_h] });
+            y += stride;
+        }
+        if actions.iter().any(is_selector) { y += 4.0; }
+    }
+
+    // Put status and errors before the controls, but the inventory caption and
+    // grid after them. The caption is the final message immediately before slots.
+    let first_item = dialog.body.iter().position(|item| matches!(item, Body::Item { .. }));
+    let inventory_caption = first_item.and_then(|i| i.checked_sub(1)).filter(|i| matches!(dialog.body[*i], Body::Message { .. }));
+    for (index, item) in dialog.body.iter().enumerate() {
+        if Some(index) == inventory_caption || first_item.is_some_and(|i| index >= i) { continue; }
+        if let Body::Message { contents, .. } = item {
+            for (line, _) in font.split_lines(contents, right_w - 16.0) {
+                body.push(Part::Line(line, right_x + 8.0, y));
+                y += 9.0;
+            }
+            y += 6.0;
+        }
+    }
+
+    let inline_send = actions.iter().position(|button| id(button) == Some("starling:multiaccount_send_inline"));
+    let primary = |button: &horizon_client::dialog::Button| matches!(id(button), Some(
+        "starling:multiaccount_start" | "starling:multiaccount_view" |
+        "starling:multiaccount_follow" | "starling:multiaccount_mirror" |
+        "starling:multiaccount_follow_stop" | "starling:multiaccount_stop"));
+    let columns = if right_w >= 240.0 { 2 } else { 1 };
+    let button_w = (right_w - 8.0 - gap * (columns - 1) as f32) / columns as f32;
+    let mut n = 0usize;
+    for (index, _) in actions.iter().enumerate().filter(|(_, button)| primary(button)) {
+        let col = n % columns;
+        let row = n / columns;
+        body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * stride, button_w, row_h] });
+        n += 1;
+    }
+    if n > 0 { y += n.div_ceil(columns) as f32 * stride + 4.0; }
     if !dialog.inputs.is_empty() && let Some(index) = inline_send {
         body.push(Part::Line(Text::translate("starling.multiaccount.message_label", &[]), right_x + 4.0, y));
-        y += 12.0;
-        let width = (right_w - 90.0).max(60.0);
-        body.push(Part::Field { input: 0, rect: [right_x + 4.0, y, width, 20.0] });
-        body.push(Part::Button { index, rect: [right_x + 10.0 + width, y, right_w - width - 14.0, 20.0] });
-        y += 28.0;
+        y += 13.0;
+        let send_w = 72.0;
+        let width = right_w - send_w - 14.0;
+        body.push(Part::Field { input: 0, rect: [right_x + 4.0, y, width, row_h] });
+        body.push(Part::Button { index, rect: [right_x + 10.0 + width, y, send_w, row_h] });
+        y += stride + 4.0;
+    }
+    let camera = first_item.map(|_| {
+        let width = (right_w - 16.0).min(320.0);
+        let rect = [right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0];
+        y += rect[3] + 10.0;
+        rect
+    });
+    if let Some(index) = inventory_caption && let Body::Message { contents, .. } = &dialog.body[index] {
+        for (line, _) in font.split_lines(contents, right_w - 16.0) {
+            body.push(Part::Line(line, right_x + 8.0, y));
+            y += 9.0;
+        }
+        y += 6.0;
     }
     let mut item_count = 0usize;
     for (index, item) in dialog.body.iter().enumerate() {
-        match item {
-            Body::Message { contents, .. } => {
+        if !matches!(item, Body::Item { .. }) { continue; }
+        let col = item_count % 9;
+        let row = item_count / 9;
+        let grid_x = right_x + ((right_w - 162.0) / 2.0).max(4.0);
+        body.push(Part::Item { body: index, rect: [grid_x + col as f32 * 18.0, y + row as f32 * 18.0, 18.0, 18.0] });
+        item_count += 1;
+        if item_count == 36 { y += 4.0 * 18.0 + 10.0; }
+    }
+    if let Some(first) = first_item {
+        for item in dialog.body.iter().skip(first) {
+            if let Body::Message { contents, .. } = item {
                 for (line, _) in font.split_lines(contents, right_w - 16.0) {
                     body.push(Part::Line(line, right_x + 8.0, y));
                     y += 9.0;
                 }
                 y += 6.0;
             }
-            Body::Item { .. } => {
-                // A fixed 9 x 4 grid, independent of the number of occupied slots.
-                let col = item_count % 9;
-                let row = item_count / 9;
-                let grid_x = right_x + ((right_w - 162.0) / 2.0).max(4.0);
-                body.push(Part::Item { body: index, rect: [grid_x + col as f32 * 18.0, y + row as f32 * 18.0, 18.0, 18.0] });
-                item_count += 1;
-                if item_count == 36 { y += 4.0 * 18.0 + 8.0; }
-            }
         }
     }
-    let columns = if right_w >= 260.0 { 2 } else { 1 };
-    let gap = 6.0;
-    let button_w = (right_w - 8.0 - gap * (columns - 1) as f32) / columns as f32;
-    let mut n = 0usize;
-    for (index, _) in actions.iter().enumerate().filter(|(index, button)| !is_selector(button) && Some(*index) != inline_send) {
+    n = 0;
+    for (index, _) in actions.iter().enumerate().filter(|(index, button)|
+        !is_selector(button) && !primary(button) && id(button) != Some(top_id) && Some(*index) != inline_send)
+    {
         let col = n % columns;
         let row = n / columns;
-        body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * 24.0, button_w, 20.0] });
+        body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * stride, button_w, row_h] });
         n += 1;
     }
-    y += n.div_ceil(columns) as f32 * 24.0 + 8.0;
+    y += n.div_ceil(columns) as f32 * stride + 8.0;
     let mut layout = Layout::new(dialog, font, (w, h));
     layout.area = [x, 33.0, panel_w, (h - 66.0).max(0.0)];
     layout.content = left_y.max(y);
     layout.body = body;
-    Some(layout)
+    Some((layout, camera))
 }
 
 impl Game<'_> {
@@ -257,6 +304,18 @@ impl Game<'_> {
         self.dialogs.open.as_ref().is_some_and(|open| open.local && open.dialog.buttons().iter().any(|button| matches!(
             &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_add"
         )))
+    }
+
+    /// A swipe beginning on a local dashboard button must scroll, not press it.
+    pub(super) fn multiaccount_button_at(&self, cursor: (f32, f32)) -> bool {
+        let Some(open) = self.dialogs.open.as_ref().filter(|open| open.local) else { return false };
+        let Some((layout, _)) = multiaccount_dashboard_layout(&open.dialog, &self.gui.atlas.font, self.gui_size()) else { return false };
+        let [_, top, _, height] = layout.area;
+        if cursor.1 < top || cursor.1 >= top + height { return false; }
+        let hit = layout.placed(open.scroll.amount).any(|(part, clipped)| clipped && matches!(
+            part, Part::Button { rect: [x, y, w, h], .. } if ui::hovered(cursor, x, y, w, h)
+        ));
+        hit
     }
 
     /// Whether a dialog screen takes the input.
@@ -755,7 +814,7 @@ impl Game<'_> {
     fn dialog_layout(&self) -> Option<Layout> {
         let open = self.dialogs.open.as_ref()?;
         if open.local {
-            if let Some(layout) = multiaccount_dashboard_layout(&open.dialog, &self.gui.atlas.font, self.gui_size()) {
+            if let Some((layout, _)) = multiaccount_dashboard_layout(&open.dialog, &self.gui.atlas.font, self.gui_size()) {
                 return Some(layout);
             }
         }
@@ -833,7 +892,8 @@ impl Game<'_> {
             return;
         };
         let atlas = &self.gui.atlas;
-        let dashboard = open.local && multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)).is_some();
+        let dashboard_layout = open.local.then(|| multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h))).flatten();
+        let dashboard = dashboard_layout.is_some();
         let mut selected_slot = None;
         if dashboard {
             let snapshot = self.multiaccount.dashboard_key.as_ref()
@@ -848,8 +908,10 @@ impl Game<'_> {
                 }
             }
             let [x, y, width, height] = layout.area;
-            if w >= 430.0 {
-                let left = (width * 0.30).clamp(125.0, 180.0);
+            if w >= 430.0 && open.dialog.buttons().iter().any(|button| matches!(
+                &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select" || id == "starling:multiaccount_account"
+            )) {
+                let left = (width * 0.30).clamp(145.0, 190.0);
                 batch.fill(atlas, x, y, left, height, rgba(12, 18, 30, 180));
                 batch.fill(atlas, x + left + 12.0, y, width - left - 12.0, height, rgba(12, 18, 30, 180));
             } else {
@@ -858,7 +920,7 @@ impl Game<'_> {
         }
         let [ax, ay, aw, ah] = layout.area;
         open.scroll.clamp(ay, ay + ah, layout.content);
-        if dashboard && let Some([x, top, width, height]) = multiaccount_camera_rect(&open.dialog, w) {
+        if let Some([x, top, width, height]) = dashboard_layout.and_then(|(_, camera)| camera) {
             let y = ay + top - open.scroll.amount;
             let start = batch.vertices.len();
             batch.fill(atlas, x, y, width, height, rgba(4, 8, 14, 255));
@@ -1114,12 +1176,28 @@ impl Game<'_> {
                         );
                     } else {
                         ui::button(batch, atlas, x, y, bw, bh, &b.label, true, hover);
-                        if dashboard && matches!(&b.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select" || id == "starling:multiaccount_account") {
-                            let selected = b.label.plain().starts_with('▶');
-                            let color = if selected { rgba(52, 77, 101, 255) } else if hover { rgba(38, 51, 67, 255) } else { rgba(23, 34, 48, 255) };
+                        if dashboard && let Some(id) = multiaccount_action_id(b) {
+                            use super::split::movement_toggle::Mode;
+                            let selector = id == "starling:multiaccount_select" || id == "starling:multiaccount_account";
+                            let mode = self.multiaccount.dashboard_key.as_ref()
+                                .and_then(|key| self.multiaccount.movement_modes.get(key)).copied().unwrap_or_default();
+                            let selected = selector && b.label.plain().starts_with('▶')
+                                || id == "starling:multiaccount_follow" && mode == Mode::Follow
+                                || id == "starling:multiaccount_mirror" && mode == Mode::Mirror;
+                            let destructive = id == "starling:multiaccount_stop" || id == "starling:multiaccount_stop_all";
+                            let color = if selected { rgba(31, 94, 90, 255) }
+                                else if destructive && hover { rgba(113, 53, 58, 255) }
+                                else if destructive { rgba(77, 38, 46, 255) }
+                                else if hover { rgba(51, 72, 94, 255) }
+                                else { rgba(31, 46, 63, 255) };
                             batch.fill(atlas, x, y, bw, bh, color);
-                            batch.fill(atlas, x, y, 2.0, bh, if selected { rgba(105, 213, 205, 255) } else { rgba(64, 80, 95, 255) });
-                            batch.text_styled(atlas, &b.label, x + 7.0, y + 6.0, u32::MAX, true);
+                            batch.fill(atlas, x, y, 3.0, bh, if selected { rgba(105, 225, 205, 255) } else { rgba(80, 105, 125, 255) });
+                            let lines: Vec<_> = atlas.font.split_lines(&b.label, (bw - 14.0).max(1.0)).into_iter().take(2).collect();
+                            let text_y = y + ((bh - lines.len() as f32 * 10.0) / 2.0).max(3.0);
+                            for (line, (text, _)) in lines.iter().enumerate() {
+                                let text_x = if selector { x + 8.0 } else { x + ((bw - atlas.font.width_text(text)) / 2.0).max(6.0) };
+                                batch.text_styled(atlas, text, text_x, text_y + line as f32 * 10.0, u32::MAX, true);
+                            }
                         }
                     }
                     if let Some(t) = &b.tooltip {

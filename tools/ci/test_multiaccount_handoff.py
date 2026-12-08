@@ -235,51 +235,99 @@ enum Body { Message { contents: Text }, Item { item: () } }
 struct Layout { area: [f32; 4], content: f32, body: Vec<Part> }
 impl Layout { fn new(_: &Dialog, _: &Font, _: (f32,f32)) -> Self { Self {area:[0.0;4], content:0.0, body: vec![]} } }
 '''.replace('#[derive(Clone)] struct Text;', '#[derive(Clone, Debug)] struct Text;')
-layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_camera_rect')
+layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_action_id')
 layout += '\n' + function('crates/horizon-client/src/game/interface/dialogs.rs', 'multiaccount_dashboard_layout')
-layout += r'''
+layout += r"""
+fn button(id: &str) -> horizon_client::dialog::Button {
+    horizon_client::dialog::Button { action: Some(Action::Static(Click::Custom {id: id.into()})) }
+}
+fn rects_do_not_overlap(a: [f32;4], b: [f32;4]) -> bool {
+    a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] ||
+        a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]
+}
 #[test]
-fn dashboard_fits_narrow_and_wide_and_keeps_slots_above_actions() {
-    let button = |id: &str| horizon_client::dialog::Button { action: Some(Action::Static(Click::Custom {id: id.into()})) };
+fn online_card_controls_chat_camera_and_inventory_fit_without_overlaps() {
+    let mut actions = vec![button("starling:multiaccount_select"), button("starling:multiaccount_select"),
+        button("starling:multiaccount_page"), button("starling:multiaccount_view"),
+        button("starling:multiaccount_follow"), button("starling:multiaccount_mirror"),
+        button("starling:multiaccount_follow_stop"), button("starling:multiaccount_stop"),
+        button("starling:multiaccount_inventory")];
+    actions.push(horizon_client::dialog::Button { action: Some(Action::Custom { id: "starling:multiaccount_send_inline".into() }) });
     let dialog = Dialog {
-        kind: Kind::MultiAction {actions: vec![button("starling:multiaccount_select"), button("starling:multiaccount_select"), button("starling:multiaccount_back")], exit:Some(()), columns:2},
-        inputs: vec![],
-        body: std::iter::once(Body::Message { contents: Text }).chain((0..36).map(|_| Body::Item { item: () })).collect(),
+        kind: Kind::MultiAction {actions, exit:Some(()), columns:2}, inputs: vec![()],
+        body: (0..4).map(|_| Body::Message { contents: Text }).chain((0..36).map(|_| Body::Item { item: () })).collect(),
     };
-    for (w, h) in [(320.0, 240.0), (640.0, 360.0)] {
-        let out = multiaccount_dashboard_layout(&dialog, &Font, (w,h)).unwrap();
-        let items: Vec<_> = out.body.iter().filter_map(|p| if let Part::Item {body,rect} = p { Some((*body,*rect)) } else { None }).collect();
+    for (w, h) in [(200.0, 200.0), (320.0, 240.0), (420.0, 240.0), (430.0, 240.0), (640.0, 360.0), (1100.0, 600.0)] {
+        let (out, camera) = multiaccount_dashboard_layout(&dialog, &Font, (w,h)).unwrap();
+        let camera = camera.unwrap();
         let buttons: Vec<_> = out.body.iter().filter_map(|p| if let Part::Button {index,rect} = p { Some((*index,*rect)) } else { None }).collect();
+        let items: Vec<_> = out.body.iter().filter_map(|p| if let Part::Item {body,rect} = p { Some((*body,*rect)) } else { None }).collect();
+        let field = out.body.iter().find_map(|p| if let Part::Field {rect,..} = p { Some(*rect) } else { None }).unwrap();
+        let at = |index| buttons.iter().find(|(i,_)| *i == index).unwrap().1;
         assert_eq!(items.len(), 36);
-        assert_eq!(buttons.len(), 3);
-        let camera = multiaccount_camera_rect(&dialog, w).unwrap();
-        assert!(camera[0] >= out.area[0] && camera[0] + camera[2] <= out.area[0] + out.area[2]);
-        assert!(camera[1] + camera[3] < items[0].1[1]);
-        assert!(camera[1] + camera[3] <= out.content);
-        assert!(items.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
-        assert!(buttons.iter().all(|(_,r)| r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2] && r[1] + r[3] <= out.content));
+        assert_eq!(buttons.len(), if w >= 430.0 {10} else {8});
+        for (_, r) in buttons.iter().chain(items.iter()) {
+            assert!(r[0] >= out.area[0] && r[0] + r[2] <= out.area[0] + out.area[2]);
+            assert!(r[1] >= 0.0 && r[1] + r[3] <= out.content);
+        }
+        assert!(buttons.iter().all(|(_,r)| r[3] >= 30.0));
+        for i in 0..buttons.len() {
+            for j in i+1..buttons.len() { assert!(rects_do_not_overlap(buttons[i].1, buttons[j].1)); }
+        }
+        assert!(buttons.iter().all(|(_,r)| rects_do_not_overlap(*r, field)));
+        assert!(buttons.iter().all(|(_,r)| rects_do_not_overlap(*r, camera)));
+        assert!(field[1] + field[3] <= camera[1]);
+        assert!(at(2)[1] < at(4)[1] && at(4)[1] < camera[1]);
+        assert!(at(5)[1] < camera[1] && at(7)[1] < camera[1]);
+        assert!(camera[1] + camera[3] <= items[0].1[1]);
+        assert!(at(8)[1] >= items[35].1[1] + 18.0);
         assert_eq!(items[9].1[0], items[0].1[0]);
         assert_eq!(items[9].1[1], items[0].1[1] + 18.0);
-        assert!(buttons[2].1[1] >= items[35].1[1] + 18.0);
-        if w >= 430.0 { assert!(buttons[0].1[0] + buttons[0].1[2] < items[0].1[0]); }
-        else { assert!(buttons[0].1[1] + buttons[0].1[3] < items[0].1[1]); }
+        assert!(field[0] + field[2] <= at(9)[0]);
+        assert!(camera[0] >= out.area[0] && camera[0] + camera[2] <= out.area[0] + out.area[2]);
     }
-    let mut chat = dialog;
-    if let Kind::MultiAction { actions, .. } = &mut chat.kind {
-        actions.push(horizon_client::dialog::Button { action: Some(Action::Custom { id: "starling:multiaccount_send_inline".into() }) });
-    }
-    chat.inputs.push(());
-    for width in [320.0, 640.0] {
-        let out = multiaccount_dashboard_layout(&chat, &Font, (width, 360.0)).unwrap();
-        let field = out.body.iter().find_map(|p| if let Part::Field { rect, .. } = p { Some(*rect) } else { None }).unwrap();
-        let send = out.body.iter().find_map(|p| if let Part::Button { index: 3, rect } = p { Some(*rect) } else { None }).unwrap();
-        assert_eq!(field[1], send[1]);
-        assert!(field[0] + field[2] <= send[0]);
-        assert!(send[0] + send[2] <= out.area[0] + out.area[2]);
-    }
-    assert!(multiaccount_dashboard_layout(&chat, &Font, (180.0,240.0)).is_none());
+    assert!(multiaccount_dashboard_layout(&dialog, &Font, (180.0,240.0)).is_none());
 }
-'''
+#[test]
+fn disconnected_card_shows_connect_and_back_without_a_camera() {
+    let dialog = Dialog { kind: Kind::MultiAction { actions: vec![
+        button("starling:multiaccount_select"), button("starling:multiaccount_start"),
+        button("starling:multiaccount_address"), button("starling:multiaccount_page")],
+        exit:Some(()), columns:2 }, inputs:vec![], body:vec![Body::Message { contents: Text }] };
+    for width in [200.0,320.0,430.0,640.0] {
+        let (out, camera) = multiaccount_dashboard_layout(&dialog, &Font, (width, 240.0)).unwrap();
+        assert!(camera.is_none());
+        let buttons: Vec<_> = out.body.iter().filter_map(|p| if let Part::Button {index,rect} = p { Some((*index,*rect)) } else { None }).collect();
+        assert_eq!(buttons.len(), if width >= 430.0 {4} else {3});
+        let find = |i| buttons.iter().find(|(index,_)| *index == i).unwrap().1;
+        assert!(find(3)[1] < find(1)[1]);
+        assert!(find(1)[1] < find(2)[1]);
+        assert!(buttons.iter().all(|(_,r)| r[3] >= 30.0 && r[1]+r[3] <= out.content));
+    }
+}
+#[test]
+fn empty_and_populated_lists_have_create_and_reachable_accounts() {
+    for count in [0, 1, 5] {
+        let mut actions = vec![button("starling:multiaccount_add")];
+        actions.extend((0..count).map(|_| button("starling:multiaccount_account")));
+        actions.push(button("starling:multiaccount_page"));
+        let dialog = Dialog { kind: Kind::MultiAction { actions, exit:Some(()), columns:2 }, inputs:vec![],
+            body: vec![Body::Message { contents: Text }] };
+        for width in [200.0,320.0,430.0,640.0] {
+            let (out, camera) = multiaccount_dashboard_layout(&dialog, &Font, (width, 240.0)).unwrap();
+            assert!(camera.is_none());
+            let buttons: Vec<_> = out.body.iter().filter_map(|p| if let Part::Button {index,rect} = p { Some((*index,*rect)) } else { None }).collect();
+            assert_eq!(buttons.len(), count + 2);
+            assert!(buttons.iter().any(|(i,r)| *i == 0 && r[3] >= 30.0));
+            for i in 0..buttons.len() {
+                for j in i+1..buttons.len() { assert!(rects_do_not_overlap(buttons[i].1, buttons[j].1)); }
+            }
+            assert!(buttons.iter().all(|(_,r)| r[0] >= out.area[0] && r[0]+r[2] <= out.area[0]+out.area[2] && r[1]+r[3] <= out.content));
+        }
+    }
+}
+"""
+
 with tempfile.TemporaryDirectory() as directory:
     path = Path(directory)
     (path / 'layout.rs').write_text(layout)
