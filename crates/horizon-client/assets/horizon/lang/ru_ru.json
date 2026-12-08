@@ -1,4 +1,10 @@
 {
+  "starling.baritone.choose_target": "Цель: %s",
+  "starling.baritone.target_title": "За кем следовать",
+  "starling.baritone.choose_target_help": "Выберите игрока, которого сейчас видит клон. Если следование включено, цель сменится сразу.",
+  "starling.baritone.no_targets": "Клон пока не видит других игроков. Подойдите ближе и попробуйте снова.",
+  "starling.baritone.target_gone": "Игрок больше не виден клону или клон переподключился. Выберите цель заново.",
+
   "starling.multiaccount.page_number": "Страница %s из %s",
   "starling.multiaccount.previous": "← Назад",
   "starling.multiaccount.next_page": "Далее →",

@@ -38,7 +38,7 @@ assert 'if blur_menus {' in render and '(false, false)' in render
 assert 'hud.patches.append(&mut self.map_patches)' in render
 assert 'hud.patches.append(self.text_patches.get_mut())' in render
 movement_sample = function('crates/horizon-client/src/game/runtime/split/helpers.rs', 'movement_source')
-assert 'remote.last_input' in movement_sample and 'from_input' in movement_sample
+assert 'remote.processed_movement' in movement_sample and 'gated' in movement_sample
 assert 'Action::Attack' not in movement_sample and 'Action::Use' not in movement_sample
 input_tick = function('crates/horizon-client/src/game/network/remote/mod.rs', 'tick_local_player')
 assert 'self.mirror_movement' in input_tick and 'keys.jump = mirror.jump' in input_tick

@@ -239,6 +239,24 @@ impl Game<'_> {
         Some([mob.position.x, mob.position.y, mob.position.z])
     }
 
+    /// Only players whose entities this clone currently tracks can be selected.
+    pub(super) fn follow_candidates(&self) -> Vec<(u128, String)> {
+        let mut players: Vec<_> = self.remote_player_names().into_iter().filter_map(|(id, name)| {
+            let uuid = self.remote_player_uuid(id)?;
+            self.follow_position(uuid)?;
+            Some((uuid, name))
+        }).collect();
+        players.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()).then(a.0.cmp(&b.0)));
+        players.dedup_by_key(|player| player.0);
+        players.truncate(100);
+        players
+    }
+
+    pub(super) fn valid_follow_candidate(&self, session: u64, uuid: u128, name: &str) -> bool {
+        self.remote.as_ref().is_some_and(|remote| remote.session.serial() == session)
+            && self.follow_candidates().iter().any(|(id, other)| *id == uuid && other == name)
+    }
+
     fn advance_follow(&mut self, event_loop: &dyn EventLoopCtl) {
         let Some(mut follow) = self.baritone.follow.take() else { return };
         if self.title.is_some() || self.player.is_none() || self.screen != Screen::Playing

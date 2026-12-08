@@ -42,10 +42,9 @@ impl Game<'_> {
         let ready = self.focused && self.title.is_none() && self.player.is_some()
             && self.screen == super::super::Screen::Playing && !self.dialog_open()
             && self.book.is_none() && self.sign_edit.is_none() && !remote.level_load.is_active();
-        // Copy the actual movement packet after the visible client's input/touch processing,
-        // rather than guessing which keyboard or Android control supplied a mapping.
-        let movement = super::movement_mirror::from_input(remote.last_input,
-            remote.steer_yaw.unwrap_or(self.yaw), ready);
+        // Preserve the post-mod, post-stick movement, not just packet bits (the
+        // latter omit small analog motion). Gating releases stale input in menus.
+        let movement = super::movement_mirror::gated(remote.processed_movement, ready);
         Some(MovementSource { uuid: remote.profile, session: remote.session.serial(),
             movement })
     }
@@ -248,9 +247,16 @@ impl Helpers {
         let selected = state.dashboard_key.clone();
         state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
         state.movement_modes.retain(|key, _| self.entries.iter().any(|entry| &entry.key == key));
+        state.follow_targets.retain(|key, _| self.entries.iter().any(|entry| &entry.key == key));
         for entry in &mut self.entries {
             let status = state.status.entry(entry.key.clone()).or_default();
             entry.helper.sync_status(status);
+            let session = entry.helper.with_running(|game, _, _|
+                game.remote.as_ref().map(|remote| remote.session.serial())).flatten();
+            if !matches!(status, super::super::multiaccount::Status::Online(_))
+                || state.follow_targets.get(&entry.key).is_some_and(|target| Some(target.clone_session) != session) {
+                state.follow_targets.remove(&entry.key);
+            }
             let mode = if !matches!(status, super::super::multiaccount::Status::Online(_)) {
                 super::movement_toggle::Mode::Off
             } else if self.mirrors.contains_key(&entry.key) {
@@ -282,6 +288,11 @@ impl Helpers {
                         health: player.health.health(),
                         food: player.health.food.food,
                         server: game.server_address().map(str::to_owned),
+                        follow_targets: game.follow_candidates().into_iter().filter_map(|(uuid, name)| {
+                            Some(super::super::multiaccount::FollowTarget {
+                                uuid, name, clone_session: game.remote.as_ref()?.session.serial(),
+                            })
+                        }).collect(),
                     })
                 }).flatten();
                 if let Some(snapshot) = snapshot { state.snapshots.insert(entry.key.clone(), snapshot); }

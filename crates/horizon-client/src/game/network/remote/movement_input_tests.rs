@@ -345,11 +345,43 @@ fn mirror_reads_the_visible_clients_processed_movement() {
         assert!(source.movement.active && source.movement.forward && source.movement.jump);
         assert!(!source.movement.backward && !source.movement.left && !source.movement.right);
         game.keys.clear();
+        game.settings.controller.enabled = true;
+        game.settings.controller.move_deadzone = 0.0;
+        game.pad.state.left = [0.0, 0.2];
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 15, 0, "small analog tilt has no digital packet bits");
+        let analog = game.movement_source().unwrap().movement;
+        assert!(analog.forward && analog.analog.is_some());
+        assert!((analog.analog.unwrap()[1] - 0.2).abs() < 0.001);
+        game.pad.state.left = [0.0, 0.0];
         tick(game);
         let released = game.movement_source().unwrap().movement;
         assert!(!released.forward && !released.jump);
         game.focused = false;
         assert!(!game.movement_source().unwrap().movement.active);
+        server.shutdown();
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn follow_picker_rechecks_live_entity_and_clone_connection() {
+    with_client_game(|game| {
+        let server = connect(game);
+        let remote = game.remote.as_mut().unwrap();
+        remote.profile = 456;
+        remote.level_players.insert(66, 789);
+        remote.level_player_names.insert(66, "Steve".into());
+        let serial = remote.session.serial();
+        let kind = remote.player_type.as_ref().unwrap().clone();
+        assert!(game.follow_candidates().is_empty(), "a tab-list entry alone is not visible");
+        game.mobs.push(horizon_client::mobs::Mob::new(66, kind, Vec3::new(8.0, 64.0, 10.0), 0.0));
+        assert_eq!(game.follow_candidates(), vec![(789, "Steve".to_owned())]);
+        assert!(game.valid_follow_candidate(serial, 789, "Steve"));
+        assert!(!game.valid_follow_candidate(serial + 1, 789, "Steve"));
+        assert!(!game.valid_follow_candidate(serial, 790, "Steve"));
+        game.mobs.clear();
+        assert!(!game.valid_follow_candidate(serial, 789, "Steve"));
         server.shutdown();
     });
 }

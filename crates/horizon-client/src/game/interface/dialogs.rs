@@ -217,7 +217,7 @@ fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32
 
     let inline_send = actions.iter().position(|button| id(button) == Some("starling:multiaccount_send_inline"));
     let primary = |button: &horizon_client::dialog::Button| matches!(id(button), Some(
-        "starling:multiaccount_start" | "starling:multiaccount_view" |
+        "starling:multiaccount_target" | "starling:multiaccount_start" | "starling:multiaccount_view" |
         "starling:multiaccount_follow" | "starling:multiaccount_mirror" |
         "starling:multiaccount_follow_stop" | "starling:multiaccount_stop"));
     let columns = if right_w >= 240.0 { 2 } else { 1 };

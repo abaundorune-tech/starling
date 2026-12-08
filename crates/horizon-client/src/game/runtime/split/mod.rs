@@ -955,29 +955,61 @@ impl ApplicationHandler for Split<'_> {
                         self.helpers.request(key, selected, address, true);
                     }
                 }
-                super::multiaccount::Command::ToggleMovement { key, requested, uuid, name, .. } => {
+                super::multiaccount::Command::SelectFollowTarget { key, target, .. } => {
                     if self.visible.as_deref() == Some(key.as_str()) { continue; }
+                    let valid = self.helpers.with_game(&key, |game|
+                        game.valid_follow_candidate(target.clone_session, target.uuid, &target.name)).unwrap_or(false);
+                    if !valid {
+                        self.helpers.with_game(&key, |game| game.baritone_report(
+                            horizon_client::text::Text::translate("starling.baritone.target_gone", &[])));
+                        continue;
+                    }
+                    let following = self.helpers.movement_mode(&key) == movement_toggle::Mode::Follow;
+                    self.host.multiaccount.follow_targets.insert(key.clone(), target.clone());
+                    if following {
+                        self.helpers.with_game(&key, |game| {
+                            game.baritone_stop_follow();
+                            game.baritone_queue(super::baritone_commands::Command::FollowTarget {
+                                uuid: target.uuid, name: target.name,
+                            });
+                        });
+                    }
+                }
+                super::multiaccount::Command::ToggleMovement { key, requested, uuid, name, target_session, .. } => {
+                    if self.visible.as_deref() == Some(key.as_str()) { continue; }
+                    let current = self.helpers.movement_mode(&key);
+                    let next = movement_toggle::toggled(current, requested);
+                    if next == movement_toggle::Mode::Off {
+                        if current == movement_toggle::Mode::Mirror { self.helpers.stop_mirror(&key); }
+                        if current == movement_toggle::Mode::Follow {
+                            self.helpers.with_game(&key, |game| game.baritone_stop_follow());
+                        }
+                        continue;
+                    }
                     let source = if self.visible.is_some() {
                         self.with_visible(|game| game.movement_source()).flatten()
                     } else { self.host.movement_source() };
-                    let Some(source) = source.filter(|source| source.uuid == uuid) else { continue };
-                    let current = self.helpers.movement_mode(&key);
-                    match movement_toggle::toggled(current, requested) {
-                        movement_toggle::Mode::Off => {
-                            if current == movement_toggle::Mode::Mirror { self.helpers.stop_mirror(&key); }
-                            if current == movement_toggle::Mode::Follow {
-                                self.helpers.with_game(&key, |game| game.baritone_stop_follow());
-                            }
-                        }
+                    match next {
                         movement_toggle::Mode::Follow => {
+                            let valid = if let Some(session) = target_session {
+                                self.helpers.with_game(&key, |game|
+                                    game.valid_follow_candidate(session, uuid, &name)).unwrap_or(false)
+                            } else { source.is_some_and(|source| source.uuid == uuid) };
+                            if !valid {
+                                self.helpers.with_game(&key, |game| game.baritone_report(
+                                    horizon_client::text::Text::translate("starling.baritone.target_gone", &[])));
+                                continue;
+                            }
                             self.helpers.stop_mirror(&key);
                             self.helpers.with_game(&key, |game| game.baritone_queue(
                                 super::baritone_commands::Command::FollowTarget { uuid, name }));
                         }
                         movement_toggle::Mode::Mirror => {
+                            let Some(source) = source.filter(|source| source.uuid == uuid) else { continue };
                             self.helpers.with_game(&key, |game| game.baritone_stop_follow());
                             self.helpers.start_mirror(&key, source, uuid);
                         }
+                        movement_toggle::Mode::Off => unreachable!(),
                     }
                 }
                 super::multiaccount::Command::Bot { key, command, .. } => {

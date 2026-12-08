@@ -1,4 +1,10 @@
 {
+  "starling.baritone.choose_target": "Follow target: %s",
+  "starling.baritone.target_title": "Choose who to follow",
+  "starling.baritone.choose_target_help": "Choose a player currently visible to this clone. While following, choosing another player changes the target.",
+  "starling.baritone.no_targets": "The clone cannot see any players yet. Move closer and try again.",
+  "starling.baritone.target_gone": "That player is no longer visible to the clone, or the clone reconnected. Choose again.",
+
   "starling.multiaccount.page_number": "Page %s of %s",
   "starling.multiaccount.previous": "← Previous",
   "starling.multiaccount.next_page": "Next →",

@@ -13,12 +13,24 @@ pub(crate) struct Movement {
     pub yaw: f32,
 }
 
-/// Packet input bits represent the visible player's processed keyboard, touch, and pad.
-/// Only directional movement and jump are copied; attack and interaction are never included.
-pub(crate) fn from_input(bits: u8, yaw: f32, ready: bool) -> Movement {
-    gated(Movement { active: true, forward: bits & 1 != 0, backward: bits & 2 != 0,
-        left: bits & 4 != 0, right: bits & 8 != 0, jump: bits & 16 != 0,
-        yaw, analog: None }, ready)
+/// Capture the actual post-input movement. Analog motion may be present even
+/// when the network's eight-direction input bits are all zero.
+pub(crate) fn from_input(bits: u8, yaw: f32, analog: Option<[f32; 2]>, ready: bool) -> Movement {
+    let mut m = Movement { active: true, forward: bits & 1 != 0, backward: bits & 2 != 0,
+        left: bits & 4 != 0, right: bits & 8 != 0, jump: bits & 16 != 0, yaw, analog };
+    if let Some([left, forward]) = analog && left.is_finite() && forward.is_finite() {
+        // If the clone's server disallows analog input, its nearest Java direction
+        // must still move for a small (but non-zero) tilt. Analog-capable clones
+        // use the original vector instead of these fallback keys.
+        if left.hypot(forward) > 0.0001 {
+            let eighth = (left.atan2(forward) / std::f32::consts::FRAC_PI_4).round() as i32;
+            let (f, l) = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)][eighth.rem_euclid(8) as usize];
+            (m.forward, m.backward, m.left, m.right) = (f > 0, f < 0, l > 0, l < 0);
+        } else {
+            (m.forward, m.backward, m.left, m.right) = (false, false, false, false);
+        }
+    }
+    gated(m, ready)
 }
 
 /// No stale input can survive loss of focus, menus or source change.
@@ -41,11 +53,21 @@ mod tests {
     use super::*;
     #[test]
     fn processed_touch_and_keyboard_bits_copy_only_movement_and_jump() {
-        let m = from_input(1 | 8 | 16 | 32 | 64, 45.0, true);
+        let m = from_input(1 | 8 | 16 | 32 | 64, 45.0, None, true);
         assert!(m.forward && m.right && m.jump);
         assert!(!m.left && !m.backward && m.analog.is_none());
-        assert_eq!(from_input(127, 45.0, false), Movement::default());
-        assert_eq!(from_input(0, 45.0, true).jump, false);
+        assert_eq!(from_input(127, 45.0, None, false), Movement::default());
+        assert_eq!(from_input(0, 45.0, None, true).jump, false);
+    }
+    #[test]
+    fn small_analog_input_survives_and_has_a_digital_fallback() {
+        let m = from_input(0, 90.0, Some([0.0, 0.2]), true);
+        assert!(m.forward && !m.backward && !m.left && !m.right);
+        assert_eq!(m.analog, Some([0.0, 0.2]));
+        let diagonal = from_input(0, 0.0, Some([-0.1, 0.1]), true);
+        assert!(diagonal.forward && diagonal.right);
+        assert_eq!(from_input(0, 0.0, Some([f32::NAN, 0.1]), true), Movement::default());
+        assert_eq!(from_input(0, 0.0, Some([0.0, 0.2]), false), Movement::default());
     }
     #[test]
     fn replacement_connections_or_selecting_the_clone_cancel_copying() {

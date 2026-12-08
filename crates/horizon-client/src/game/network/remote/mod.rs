@@ -597,6 +597,8 @@ pub(super) struct Remote {
     /// key.swapOffhand presses since the last tick, which sends them (`remote_handle_input`).
     swap_presses: u32,
     pub(super) last_input: u8,
+    /// Last movement actually processed by this client, including analog stick input.
+    pub(super) processed_movement: super::split::movement_mirror::Movement,
     was_sprinting: bool,
     /// The slot the server last heard (`MultiPlayerGameMode.carriedIndex`): a cell, so `send` can
     /// send a new one first (`ensureHasSentCarriedItem`).
@@ -908,6 +910,7 @@ impl Remote {
         self.trail.clear();
         self.steer_yaw = None;
         self.last_input = 0;
+        self.processed_movement = Default::default();
         self.was_sprinting = false;
         self.carried.set(None);
         self.loaded_sent = false;
@@ -1369,6 +1372,7 @@ impl Game<'_> {
             stick_asked: false,
             swap_presses: 0,
             last_input: 0,
+            processed_movement: Default::default(),
             was_sprinting: false,
             carried: std::cell::Cell::new(None),
             was_shared_flags: 0,
@@ -1640,6 +1644,7 @@ impl Game<'_> {
             last_teleport_sequence: -1,
             position_sender: Default::default(),
             last_input: 0,
+            processed_movement: Default::default(),
             was_sprinting: false,
             was_shared_flags: 0,
             was_living_flags: 0,
@@ -7585,7 +7590,11 @@ impl Game<'_> {
         // jump for this tick: the server's prediction plays the jump from it. Sent as held, the jump
         // was the client's alone, and the server saw a jump its keys didn't allow.
         let auto_jumped = self.player.as_ref().is_some_and(|p| p.was_auto_jump);
-        self.remote_send_state(input | u8::from(auto_jumped) << 4);
+        let sent_input = input | u8::from(auto_jumped) << 4;
+        let movement = super::split::movement_mirror::from_input(
+            sent_input, steer.unwrap_or(self.yaw), keys.analog, self.controls_camera());
+        if let Some(remote) = self.remote.as_mut() { remote.processed_movement = movement; }
+        self.remote_send_state(sent_input);
         Ok(())
     }
 

@@ -103,7 +103,8 @@ pub(super) enum Command {
     Create { name: String, leader: u64, address: Option<String> },
     Send { key: String, leader: u64, message: String },
     Bot { key: String, leader: u64, command: super::baritone_commands::Command },
-    ToggleMovement { key: String, leader: u64, requested: super::split::movement_toggle::Mode, uuid: u128, name: String },
+    ToggleMovement { key: String, leader: u64, requested: super::split::movement_toggle::Mode, uuid: u128, name: String, target_session: Option<u64> },
+    SelectFollowTarget { key: String, leader: u64, target: FollowTarget },
     Stop { key: String, leader: u64 },
     StopAll { leader: u64 },
     View { key: Option<String>, leader: u64 },
@@ -120,6 +121,7 @@ impl Command {
             | Self::Send { leader, .. }
             | Self::Bot { leader, .. }
             | Self::ToggleMovement { leader, .. }
+            | Self::SelectFollowTarget { leader, .. }
             | Self::Stop { leader, .. }
             | Self::StopAll { leader }
             | Self::View { leader, .. }
@@ -128,6 +130,20 @@ impl Command {
         };
         current == Some(leader)
     }
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct FollowTarget {
+    pub(super) uuid: u128,
+    pub(super) name: String,
+    /// Session of the clone that saw this player, not of the window owner.
+    pub(super) clone_session: u64,
+}
+
+struct TargetPicker {
+    key: String,
+    account_page: usize,
+    targets: Vec<FollowTarget>,
 }
 
 /// Read-only, periodically refreshed information from this account's own connection.
@@ -140,6 +156,7 @@ pub(super) struct AccountSnapshot {
     pub(super) health: f32,
     pub(super) food: i32,
     pub(super) server: Option<String>,
+    pub(super) follow_targets: Vec<FollowTarget>,
 }
 
 #[derive(Default)]
@@ -147,6 +164,8 @@ pub(super) struct State {
     pub(super) status: BTreeMap<String, Status>,
     /// Refreshed from actual helper tasks and mirror bindings; never assumed on click.
     pub(super) movement_modes: BTreeMap<String, super::split::movement_toggle::Mode>,
+    pub(super) follow_targets: BTreeMap<String, FollowTarget>,
+    target_picker: Option<TargetPicker>,
     pub(super) snapshots: BTreeMap<String, AccountSnapshot>,
     /// Only the active local dashboard uses this; never trust it for server actions.
     pub(super) dashboard_key: Option<String>,
@@ -574,6 +593,10 @@ impl Game<'_> {
         }
         if matches!(status, Status::Online(_)) && self.split_account_key.as_deref() != Some(key) {
             use super::split::movement_toggle::Mode;
+            let target_name = self.multiaccount.follow_targets.get(key).map(|target| target.name.clone())
+                .or_else(|| self.remote.as_ref().map(|remote| remote.profile_name.clone())).unwrap_or_default();
+            actions.push(button(Text::translate("starling.baritone.choose_target", &[Text::literal(target_name)]),
+                "starling:multiaccount_target", serial, Some(key), page));
             let mode = self.multiaccount.movement_modes.get(key).copied().unwrap_or_default();
             actions.push(button(text(if mode == Mode::Follow { "starling.baritone.follow_on" } else { "starling.baritone.follow_off" }), "starling:multiaccount_follow", serial, Some(key), page));
             actions.push(button(text(if mode == Mode::Mirror { "starling.baritone.mirror_on" } else { "starling.baritone.mirror_off" }), "starling:multiaccount_mirror", serial, Some(key), page));
@@ -681,6 +704,38 @@ impl Game<'_> {
         };
         if self.multiaccount.dashboard_refresh && self.replace_multiaccount_dialog(dialog.clone()) { return; }
         self.show_local_parsed_dialog(dialog);
+    }
+
+    /// The frozen list is only a choice aid: Split revalidates the clone session and
+    /// visible entity before accepting it, even if the player leaves this screen open.
+    fn show_follow_target_dialog(&mut self, serial: u64, requested: usize) {
+        let Some(picker) = self.multiaccount.target_picker.as_ref() else { return };
+        let key = picker.key.clone();
+        let account_page = picker.account_page;
+        let targets = picker.targets.clone();
+        let pages = targets.len().div_ceil(6).max(1);
+        let page = requested.min(pages - 1);
+        let mut body = vec![Body::Message { contents: text("starling.baritone.choose_target_help"), width: 240 }];
+        if targets.is_empty() { body.push(Body::Message { contents: text("starling.baritone.no_targets"), width: 240 }); }
+        let mut actions = Vec::new();
+        for (index, target) in targets.iter().enumerate().skip(page * 6).take(6) {
+            let values = Tag::compound(vec![
+                ("session", Tag::String(serial.to_string().as_str().into())),
+                ("account", Tag::String(key.as_str().into())),
+                ("page", Tag::String(account_page.to_string().as_str().into())),
+                ("target_index", Tag::String(index.to_string().as_str().into())),
+            ]);
+            actions.push(Button { label: Text::literal(target.name.clone()), tooltip: None, width: 200,
+                action: Some(Action::Static(Click::Custom { id: "starling:multiaccount_set_target".into(), payload: Some(values) })) });
+        }
+        if page > 0 { actions.push(button(text("starling.multiaccount.previous"), "starling:multiaccount_target_page", serial, Some(&key), page - 1)); }
+        if page + 1 < pages { actions.push(button(text("starling.multiaccount.next_page"), "starling:multiaccount_target_page", serial, Some(&key), page + 1)); }
+        actions.push(button(text("starling.multiaccount.back"), "starling:multiaccount_account", serial, Some(&key), account_page));
+        self.show_local_parsed_dialog(Dialog {
+            kind: Kind::MultiAction { actions, exit: None, columns: 1 },
+            title: text("starling.baritone.target_title"), external_title: None,
+            can_close_with_escape: true, pause: false, after_action: AfterAction::Close, body, inputs: Vec::new(),
+        });
     }
 
     /// Local forms carry their connection and profile in immutable additions, never from a server.
@@ -853,6 +908,29 @@ impl Game<'_> {
                     .unwrap_or(0);
                 self.show_multiaccount_account_dialog(&key, page, serial);
             }
+            "starling:multiaccount_target" => {
+                let Some(key) = field(payload, "account") else { return };
+                if !matches!(self.multiaccount.status.get(&key), Some(Status::Online(_))) { return; }
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                let targets = self.multiaccount.snapshots.get(&key).map(|s| s.follow_targets.clone()).unwrap_or_default();
+                self.multiaccount.target_picker = Some(TargetPicker { key, account_page: page, targets });
+                self.show_follow_target_dialog(serial, 0);
+            }
+            "starling:multiaccount_target_page" => {
+                let Some(key) = field(payload, "account") else { return };
+                if self.multiaccount.target_picker.as_ref().is_none_or(|picker| picker.key != key) { return; }
+                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                self.show_follow_target_dialog(serial, page);
+            }
+            "starling:multiaccount_set_target" => {
+                let Some(key) = field(payload, "account") else { return };
+                let Some(index) = field(payload, "target_index").and_then(|s| s.parse::<usize>().ok()) else { return };
+                let Some(picker) = self.multiaccount.target_picker.as_ref().filter(|picker| picker.key == key) else { return };
+                let Some(target) = picker.targets.get(index).cloned() else { return };
+                let page = picker.account_page;
+                self.multiaccount.commands.push_back(Command::SelectFollowTarget { key: key.clone(), leader: serial, target });
+                self.show_multiaccount_account_dialog(&key, page, serial);
+            }
             "starling:multiaccount_address" => {
                 let Some(key) = field(payload, "account") else {
                     return;
@@ -933,8 +1011,14 @@ impl Game<'_> {
                 } else {
                     let requested = if id == "starling:multiaccount_follow" { super::split::movement_toggle::Mode::Follow }
                         else { super::split::movement_toggle::Mode::Mirror };
+                    let selected = if requested == super::split::movement_toggle::Mode::Follow {
+                        self.multiaccount.follow_targets.get(&key)
+                    } else { None };
                     self.multiaccount.commands.push_back(Command::ToggleMovement {
-                        key, leader: serial, requested, uuid: remote.profile, name: remote.profile_name.clone(),
+                        key: key.clone(), leader: serial, requested,
+                        uuid: selected.map_or(remote.profile, |target| target.uuid),
+                        name: selected.map_or_else(|| remote.profile_name.clone(), |target| target.name.clone()),
+                        target_session: selected.map(|target| target.clone_session),
                     });
                 }
             }

@@ -137,6 +137,7 @@ horizon-client game::remote::interaction_event_tests::mapping_press_tests::openi
 horizon-client game::remote::interaction_event_tests::mapping_press_tests::the_host_presses_by_name_and_refuses_the_others lib daily resources
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::native_client_prediction_owns_the_hand_loop lib daily game-boot
 horizon-client game::remote::interaction_event_tests::predicted_use_tests::wasm_client_prediction_owns_the_hand_loop lib daily wasm-fixture
+horizon-client game::remote::movement_input_tests::follow_picker_rechecks_live_entity_and_clone_connection lib daily resources
 horizon-client game::remote::movement_input_tests::mirror_copies_only_walking_and_jump_and_releases_on_pause lib daily resources
 horizon-client game::remote::movement_input_tests::mirror_reads_the_visible_clients_processed_movement lib daily resources
 horizon-client game::remote::tests::predicted_block_notice_tests::applied_placement_carries_predicted_true lib daily game-boot
