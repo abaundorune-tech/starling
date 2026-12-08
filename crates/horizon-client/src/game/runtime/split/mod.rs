@@ -957,7 +957,7 @@ impl ApplicationHandler for Split<'_> {
                 super::multiaccount::Command::Bot { key, command, .. } => {
                     if self.visible.as_deref() != Some(key.as_str()) {
                         match command {
-                            super::baritone_commands::Command::FollowTarget { uuid, .. } => {
+                            super::baritone_commands::Command::MirrorTarget { uuid } => {
                                 let source = if self.visible.is_some() {
                                     self.with_visible(|game| game.movement_source()).flatten()
                                 } else { self.host.movement_source() };
@@ -1179,6 +1179,7 @@ impl ApplicationHandler for Split<'_> {
                 return;
             }
             self.helpers.sync_status(&mut self.host.multiaccount);
+            self.with_visible(|game| game.refresh_multiaccount_dashboard());
             self.flush_baritone_reports();
             self.sync_dashboard_camera();
             let next = next_helpers.into_iter().chain(next_host).min();
@@ -1248,6 +1249,7 @@ impl ApplicationHandler for Split<'_> {
                     return;
                 }
                 self.helpers.sync_status(&mut self.host.multiaccount);
+                self.host.refresh_multiaccount_dashboard();
                 self.flush_baritone_reports();
                 self.sync_dashboard_camera();
                 if let Some(next) = next {

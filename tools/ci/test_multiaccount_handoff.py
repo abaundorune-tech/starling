@@ -38,12 +38,15 @@ assert 'if blur_menus {' in render and '(false, false)' in render
 assert 'hud.patches.append(&mut self.map_patches)' in render
 assert 'hud.patches.append(self.text_patches.get_mut())' in render
 movement_sample = function('crates/horizon-client/src/game/runtime/split/helpers.rs', 'movement_source')
-assert 'Source::Keyboard' in movement_sample and 'Source::Pad' in movement_sample
-assert 'self.pad_move()' in movement_sample and 'Action::Jump' in movement_sample
+assert 'remote.last_input' in movement_sample and 'from_input' in movement_sample
 assert 'Action::Attack' not in movement_sample and 'Action::Use' not in movement_sample
 input_tick = function('crates/horizon-client/src/game/network/remote/mod.rs', 'tick_local_player')
 assert 'self.mirror_movement' in input_tick and 'keys.jump = mirror.jump' in input_tick
 assert 'keys.shift = false' in input_tick and 'keys.sprint = false' in input_tick
+refresh = function('crates/horizon-client/src/game/interface/multiaccount.rs', 'refresh_multiaccount_dashboard')
+assert 'Duration::from_secs(1)' in refresh and 'dashboard_refresh' in refresh
+assert 'replace_multiaccount_dialog' in (root / 'crates/horizon-client/src/game/interface/multiaccount.rs').read_text()
+assert 'starling:multiaccount_send_inline' in (root / 'crates/horizon-client/src/game/interface/dialogs.rs').read_text()
 focus = function('crates/horizon-client/src/game/interface/pointer_capture.rs', 'pause_if_inactive')
 assert 'focus_pause_allowed(self.options.no_pause, self.multiaccount_background)' in focus
 assert 'options.no_pause = true;' in (root / 'crates/horizon-client/src/game/runtime/split/helper.rs').read_text()
@@ -124,6 +127,8 @@ baritone = (root / 'crates/horizon-client/src/game/runtime/baritone_commands.rs'
 code += "\nmod baritone_commands {\n" + baritone.replace('//! Parser for local per-account automation commands.', '') + "\n}\n"
 mirror = (root / 'crates/horizon-client/src/game/runtime/split/movement_mirror.rs').read_text()
 code += "\nmod movement_mirror {\n" + mirror.replace('//! Walking and jumping only, without pathfinding or interaction actions.', '') + "\n}\n"
+follow = (root / 'crates/horizon-client/src/game/runtime/baritone_follow.rs').read_text()
+code += "\nmod baritone_follow {\n" + follow.replace('//! Pure policy for following a moving player. Never mirrors input or performs interactions.', '') + "\n}\n"
 # Run the existing walk planner tests used by Baritone, not a reimplementation.
 navigation = (root / 'crates/horizon-client/src/game/runtime/agent/agent_navigation.rs').read_text()
 code += "\nmod navigation {\n" + navigation + "\n}\n"
@@ -216,14 +221,15 @@ mod horizon_client {
     }
 }
 #[derive(Clone)] struct Text;
+impl Text { fn translate(_: &str, _: &[Text]) -> Text { Text } }
 struct Font;
 impl Font { fn split_lines(&self, _: &Text, _: f32) -> Vec<(Text, usize)> { vec![(Text, 0)] } }
 struct Dialog { kind: Kind, inputs: Vec<()>, body: Vec<Body> }
 enum Kind { MultiAction { actions: Vec<horizon_client::dialog::Button>, exit: Option<()>, columns: i32 } }
 enum Body { Message { contents: Text }, Item { item: () } }
-#[derive(Clone)] enum Action { Static(Click) }
+#[derive(Clone)] enum Action { Static(Click), Custom { id: String } }
 #[derive(Clone)] enum Click { Custom { id: String } }
-#[derive(Clone, Debug)] enum Part { Line(Text, f32, f32), Button { index: usize, rect: [f32; 4] }, Item { body: usize, rect: [f32; 4] } }
+#[derive(Clone, Debug)] enum Part { Line(Text, f32, f32), Field { input: usize, rect: [f32; 4] }, Button { index: usize, rect: [f32; 4] }, Item { body: usize, rect: [f32; 4] } }
 struct Layout { area: [f32; 4], content: f32, body: Vec<Part> }
 impl Layout { fn new(_: &Dialog, _: &Font, _: (f32,f32)) -> Self { Self {area:[0.0;4], content:0.0, body: vec![]} } }
 '''.replace('#[derive(Clone)] struct Text;', '#[derive(Clone, Debug)] struct Text;')
@@ -256,7 +262,20 @@ fn dashboard_fits_narrow_and_wide_and_keeps_slots_above_actions() {
         if w >= 430.0 { assert!(buttons[0].1[0] + buttons[0].1[2] < items[0].1[0]); }
         else { assert!(buttons[0].1[1] + buttons[0].1[3] < items[0].1[1]); }
     }
-    assert!(multiaccount_dashboard_layout(&dialog, &Font, (180.0,240.0)).is_none());
+    let mut chat = dialog;
+    if let Kind::MultiAction { actions, .. } = &mut chat.kind {
+        actions.push(horizon_client::dialog::Button { action: Some(Action::Custom { id: "starling:multiaccount_send_inline".into() }) });
+    }
+    chat.inputs.push(());
+    for width in [320.0, 640.0] {
+        let out = multiaccount_dashboard_layout(&chat, &Font, (width, 360.0)).unwrap();
+        let field = out.body.iter().find_map(|p| if let Part::Field { rect, .. } = p { Some(*rect) } else { None }).unwrap();
+        let send = out.body.iter().find_map(|p| if let Part::Button { index: 3, rect } = p { Some(*rect) } else { None }).unwrap();
+        assert_eq!(field[1], send[1]);
+        assert!(field[0] + field[2] <= send[0]);
+        assert!(send[0] + send[2] <= out.area[0] + out.area[2]);
+    }
+    assert!(multiaccount_dashboard_layout(&chat, &Font, (180.0,240.0)).is_none());
 }
 '''
 with tempfile.TemporaryDirectory() as directory:

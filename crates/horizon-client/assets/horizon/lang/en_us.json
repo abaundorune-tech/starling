@@ -1,11 +1,12 @@
 {
+  "starling.baritone.mirror_button": "Repeat movement",
   "starling.baritone.mirror_stopped": "Movement copying stopped because the account or session changed.",
-  "starling.baritone.mirror_started": "Copying walking and jumping from your visible account.",
-  "starling.baritone.mirror_busy": "Movement copying could not start: clone is busy or not ready.",
-  "starling.baritone.follow_button": "Repeat my movement",
-  "starling.baritone.follow_stop_button": "Stop movement copying",
+  "starling.baritone.mirror_started": "Copying walking and jumping from the visible account.",
+  "starling.baritone.mirror_busy": "Movement copying could not start: clone is busy or not ready; stop its previous task first.",
+  "starling.baritone.follow_button": "Follow me",
+  "starling.baritone.follow_stop_button": "Stop movement",
 
-  "starling.baritone.follow_need_name": "Movement copying works only from the visible account to a clone: /starclone CLONE follow.",
+  "starling.baritone.follow_need_name": "Use #follow PLAYER or /starclone CLONE follow.",
   "starling.baritone.follow_unknown": "Baritone: player is not visible or is ambiguous: %s",
   "starling.baritone.follow_started": "Baritone: following %s (walking and jumping only).",
   "starling.baritone.follow_interrupted": "Baritone: following %s stopped because the world or a screen changed.",
@@ -14,7 +15,7 @@
   "starling.baritone.follow_lost": "Baritone: lost sight of %s; following stopped.",
   "starling.baritone.follow_retry": "Baritone: no path to %s yet; retrying.",
 
-  "starling.baritone.help": "Baritone: #goto X Y Z | #mine BLOCK [1-32] | #stop | #status. Movement copy: /starclone NAME follow.",
+  "starling.baritone.help": "Baritone: #follow PLAYER | #goto X Y Z | #mine BLOCK [1-32] | #stop. Clone: /starclone NAME follow or mirror.",
   "starling.baritone.queue_full": "Baritone: too many queued commands.",
   "starling.baritone.failed": "Baritone stopped: %s",
   "starling.baritone.interrupted": "Baritone: task interrupted.",

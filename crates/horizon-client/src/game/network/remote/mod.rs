@@ -577,7 +577,7 @@ pub(super) struct Remote {
     trail: std::collections::VecDeque<([f64; 3], bool, u8, Instant)>,
     /// Free stick direction (experimental, `stick_steer`): this tick's rotation the server sees
     /// in place of the view's, and when the player last hit, used or dropped something.
-    steer_yaw: Option<f32>,
+    pub(super) steer_yaw: Option<f32>,
     interacted_at: std::cell::Cell<Option<Instant>>,
     /// The look a teleport's acknowledgement told, for `PositionSender::told_rotation`.
     told_rotation: std::cell::Cell<Option<(f32, f32)>>,
@@ -596,7 +596,7 @@ pub(super) struct Remote {
     stick_asked: bool,
     /// key.swapOffhand presses since the last tick, which sends them (`remote_handle_input`).
     swap_presses: u32,
-    last_input: u8,
+    pub(super) last_input: u8,
     was_sprinting: bool,
     /// The slot the server last heard (`MultiPlayerGameMode.carriedIndex`): a cell, so `send` can
     /// send a new one first (`ensureHasSentCarriedItem`).

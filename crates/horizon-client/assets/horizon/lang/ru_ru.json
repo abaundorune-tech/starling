@@ -1,11 +1,12 @@
 {
+  "starling.baritone.mirror_button": "Повторять движения",
   "starling.baritone.mirror_stopped": "Повторение остановлено: аккаунт или сессия изменились.",
-  "starling.baritone.mirror_started": "Повторяю ходьбу и прыжки текущего аккаунта.",
-  "starling.baritone.mirror_busy": "Не удалось начать повторение: клон занят или не готов.",
-  "starling.baritone.follow_button": "Повторять мои движения",
-  "starling.baritone.follow_stop_button": "Остановить повторение",
+  "starling.baritone.mirror_started": "Повторяю движение и прыжки текущего аккаунта.",
+  "starling.baritone.mirror_busy": "Не удалось начать повторение: клон занят или не готов; сначала остановите предыдущую задачу.",
+  "starling.baritone.follow_button": "Следовать за мной",
+  "starling.baritone.follow_stop_button": "Остановить движение",
 
-  "starling.baritone.follow_need_name": "Повторение доступно только от текущего аккаунта к клону: /starclone КЛОН follow.",
+  "starling.baritone.follow_need_name": "Используйте #follow ИГРОК или /starclone КЛОН follow.",
   "starling.baritone.follow_unknown": "Баритон: игрок не виден или найден неоднозначно: %s",
   "starling.baritone.follow_started": "Баритон: следую за %s (только ходьба и прыжки).",
   "starling.baritone.follow_interrupted": "Баритон: следование за %s остановлено из-за смены мира или экрана.",
@@ -14,7 +15,7 @@
   "starling.baritone.follow_lost": "Баритон: потерял игрока %s; следование остановлено.",
   "starling.baritone.follow_retry": "Баритон: пока нет пути к %s; повторяю поиск.",
 
-  "starling.baritone.help": "Баритон: #goto X Y Z | #mine БЛОК [1–32] | #stop | #status. Повторение: /starclone НИК follow.",
+  "starling.baritone.help": "Баритон: #follow ИГРОК | #goto X Y Z | #mine БЛОК [1–32] | #stop. Клон: /starclone НИК follow или mirror.",
   "starling.baritone.queue_full": "Баритон: слишком много команд в очереди.",
   "starling.baritone.failed": "Баритон остановлен: %s",
   "starling.baritone.interrupted": "Баритон: задача прервана.",

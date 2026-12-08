@@ -8,6 +8,8 @@ pub(super) enum Command {
     Follow(Option<String>),
     /// Resolved locally at the command origin, never parsed from server chat.
     FollowTarget { uuid: u128, name: String },
+    /// Only Split can mirror the visible local account's movement.
+    MirrorTarget { uuid: u128 },
     Goto([i32; 3]),
     Mine { block: String, count: u8 },
     Invalid,

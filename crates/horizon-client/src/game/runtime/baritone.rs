@@ -1,8 +1,8 @@
 //! Explicit per-account automation. It uses the game's existing player-action executor;
 //! it never relays another account's input or sends these commands to the server.
-use super::{agent, event_loop::EventLoopCtl, Game};
+use super::{agent, baritone_follow::{Decision, Policy}, event_loop::EventLoopCtl, Game, Screen};
 use horizon_client::text::Text;
-use std::{collections::VecDeque, sync::mpsc::{self, Receiver}};
+use std::{collections::VecDeque, sync::mpsc::{self, Receiver}, time::Instant};
 
 use super::baritone_commands::Command;
 
@@ -14,12 +14,22 @@ struct Job {
 enum Work {
     Goto,
     Mine { block: String, left: u8 },
+    Follow,
+}
+
+struct Follow {
+    uuid: u128,
+    name: String,
+    session: Option<u64>,
+    policy: Policy,
+    failures: u8,
 }
 
 #[derive(Default)]
 pub(super) struct Baritone {
     pending: VecDeque<(Option<u64>, Command)>,
     job: Option<Job>,
+    follow: Option<Follow>,
     last: Option<Text>,
     /// Results from a headless account are delivered to the visible account by Split.
     reports: Vec<Text>,
@@ -50,7 +60,8 @@ impl Game<'_> {
     }
 
     pub(super) fn baritone_busy(&self) -> bool {
-        self.baritone.job.is_some() || !self.baritone.pending.is_empty() || self.agent_busy()
+        self.baritone.job.is_some() || self.baritone.follow.is_some()
+            || !self.baritone.pending.is_empty() || self.agent_busy()
     }
 
     pub(super) fn take_baritone_reports(&mut self) -> Vec<Text> {
@@ -60,9 +71,14 @@ impl Game<'_> {
     /// Stop before advancing input when a reconnect replaces the target session.
     pub(super) fn guard_baritone_session(&mut self) {
         let session = self.remote.as_ref().map(|remote| remote.session.serial());
-        if self.baritone.job.as_ref().is_some_and(|job| job.session != session) {
-            self.baritone.job = None;
-            self.agent_cancel("baritone session changed");
+        if self.baritone.job.as_ref().is_some_and(|job| job.session != session)
+            || self.baritone.follow.as_ref().is_some_and(|follow| follow.session != session)
+        {
+            if let Some(job) = self.baritone.job.take() {
+                if matches!(job.work, Work::Follow) { self.agent_cancel_navigation(); }
+                else { self.agent_cancel("baritone session changed"); }
+            }
+            self.baritone.follow = None;
             self.baritone_report(line("starling.baritone.interrupted", None));
         }
     }
@@ -73,13 +89,16 @@ impl Game<'_> {
             match job.reply.try_recv() {
                 Ok(result) => {
                     let value: serde_json::Value = serde_json::from_str(&result).unwrap_or_default();
-                    if value.get("error").is_some() || value.get("ok").and_then(|v| v.as_bool()) != Some(true) {
-                        self.baritone_report(line("starling.baritone.failed", Some(value.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error").to_owned())));
-                    } else {
-                        match job.work {
-                            Work::Mine { block, left } if left > 1 => self.start_baritone_mine(block, left - 1, event_loop),
-                            _ => self.baritone_report(line("starling.baritone.done", None)),
+                    let success = value.get("error").is_none() && value.get("ok").and_then(|v| v.as_bool()) == Some(true);
+                    match job.work {
+                        Work::Follow => {
+                            if let Some(follow) = &mut self.baritone.follow {
+                                if success { follow.failures = 0; } else { follow.failures = follow.failures.saturating_add(1); }
+                            }
                         }
+                        Work::Mine { block, left } if success && left > 1 => self.start_baritone_mine(block, left - 1, event_loop),
+                        _ if success => self.baritone_report(line("starling.baritone.done", None)),
+                        _ => self.baritone_report(line("starling.baritone.failed", Some(value.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error").to_owned()))),
                     }
                 }
                 Err(mpsc::TryRecvError::Empty) => self.baritone.job = Some(job),
@@ -95,7 +114,7 @@ impl Game<'_> {
             match command {
                 Command::Help | Command::Invalid => self.baritone_report(line("starling.baritone.help", None)),
                 Command::Status => {
-                    let text = if self.baritone.job.is_some() {
+                    let text = if self.baritone.job.is_some() || self.baritone.follow.is_some() {
                         line("starling.baritone.running", None)
                     } else {
                         self.baritone.last.clone().unwrap_or_else(|| line("starling.baritone.idle", None))
@@ -103,16 +122,33 @@ impl Game<'_> {
                     self.baritone_report(text);
                 }
                 Command::Stop => {
-                    if self.baritone.job.take().is_some() {
-                        self.agent_cancel("baritone stopped");
+                    self.baritone.follow = None;
+                    if let Some(job) = self.baritone.job.take() {
+                        if matches!(job.work, Work::Follow) { self.agent_cancel_navigation(); }
+                        else { self.agent_cancel("baritone stopped"); }
                     }
                     self.baritone_report(line("starling.baritone.stopped", None));
                 }
-                Command::Follow(_) | Command::FollowTarget { .. } => {
-                    self.baritone_report(line("starling.baritone.follow_need_name", None));
+                Command::Follow(target) => {
+                    let Some(name) = target else {
+                        self.baritone_report(line("starling.baritone.follow_need_name", None));
+                        continue;
+                    };
+                    let mut matches = self.remote_player_names().into_iter()
+                        .filter(|(_, other)| other.eq_ignore_ascii_case(&name))
+                        .filter_map(|(id, other)| self.remote_player_uuid(id).map(|uuid| (uuid, other)));
+                    let first = matches.next();
+                    let unique = matches.next().is_none();
+                    if let Some((uuid, name)) = first.filter(|_| unique) {
+                        self.start_follow(uuid, name);
+                    } else {
+                        self.baritone_report(line("starling.baritone.follow_unknown", Some(name)));
+                    }
                 }
+                Command::FollowTarget { uuid, name } => self.start_follow(uuid, name),
+                Command::MirrorTarget { .. } => self.baritone_report(line("starling.baritone.mirror_busy", None)),
                 Command::Goto(pos) => {
-                    if self.agent_busy() || self.baritone.job.is_some() {
+                    if self.agent_busy() || self.baritone.job.is_some() || self.baritone.follow.is_some() {
                         self.baritone_report(line("starling.baritone.busy", None));
                         continue;
                     }
@@ -120,7 +156,7 @@ impl Game<'_> {
                     self.start_baritone_action(&command, Work::Goto, event_loop);
                 }
                 Command::Mine { block, count } => {
-                    if self.agent_busy() || self.baritone.job.is_some() {
+                    if self.agent_busy() || self.baritone.job.is_some() || self.baritone.follow.is_some() {
                         self.baritone_report(line("starling.baritone.busy", None));
                         continue;
                     }
@@ -128,6 +164,7 @@ impl Game<'_> {
                 }
             }
         }
+        self.advance_follow(event_loop);
     }
 
     fn start_baritone_action(&mut self, command: &str, work: Work, event_loop: &dyn EventLoopCtl) {
@@ -142,6 +179,96 @@ impl Game<'_> {
             Ok(_) => self.baritone_report(line("starling.baritone.interrupted", None)),
             Err(error) => self.baritone_report(line("starling.baritone.failed", Some(error.to_string()))),
         }
+    }
+
+    fn start_follow(&mut self, uuid: u128, name: String) {
+        if self.agent_busy() || self.baritone.job.is_some() || self.baritone.follow.is_some() {
+            self.baritone_report(line("starling.baritone.busy", None));
+            return;
+        }
+        if self.remote.as_ref().is_none_or(|remote| remote.profile == uuid) {
+            self.baritone_report(line("starling.baritone.follow_unknown", Some(name)));
+            return;
+        }
+        let session = self.remote.as_ref().map(|remote| remote.session.serial());
+        self.baritone.follow = Some(Follow { uuid, name: name.clone(), session, policy: Policy::new(Instant::now()), failures: 0 });
+        self.baritone_report(line("starling.baritone.follow_started", Some(name)));
+    }
+
+    /// Stop only the path task owned by follow, never another agent action.
+    fn stop_follow_motion(&mut self) {
+        if self.baritone.job.as_ref().is_some_and(|job| matches!(job.work, Work::Follow)) {
+            self.baritone.job = None;
+            self.agent_cancel_navigation();
+        }
+    }
+
+    fn follow_position(&self, uuid: u128) -> Option<[f64; 3]> {
+        let remote = self.remote.as_ref()?;
+        // A UUID, not a display name or another account's coordinates: only this
+        // session's own loaded entity proves the player is in the same world.
+        let mut ids = remote.level_players.iter().filter_map(|(id, player)| (*player == uuid).then_some(*id as u32));
+        let id = ids.next()?;
+        if ids.next().is_some() { return None; }
+        let mob = self.mobs.iter().find(|mob| mob.id == id && !mob.removed && &*mob.kind.id == "minecraft:player")?;
+        Some([mob.position.x, mob.position.y, mob.position.z])
+    }
+
+    fn advance_follow(&mut self, event_loop: &dyn EventLoopCtl) {
+        let Some(mut follow) = self.baritone.follow.take() else { return };
+        if self.title.is_some() || self.player.is_none() || self.screen != Screen::Playing
+            || self.dialog_open() || self.book.is_some() || self.sign_edit.is_some()
+        {
+            self.stop_follow_motion();
+            self.baritone_report(line("starling.baritone.follow_interrupted", Some(follow.name)));
+            return;
+        }
+        if follow.failures >= 6 {
+            self.stop_follow_motion();
+            self.baritone_report(line("starling.baritone.follow_unreachable", Some(follow.name)));
+            return;
+        }
+        // Other agent users cannot take over while a follow is waiting near its target.
+        if self.agent_busy() && self.baritone.job.is_none() {
+            self.baritone_report(line("starling.baritone.busy", None));
+            return;
+        }
+        let player = self.player.as_ref().expect("checked above");
+        let own = [player.position.x, player.position.y, player.position.z];
+        let target = self.follow_position(follow.uuid);
+        let moving = self.baritone.job.is_some();
+        match follow.policy.step(Instant::now(), own, target, moving) {
+            Decision::Wait => {}
+            Decision::Pause { announce } => {
+                self.stop_follow_motion();
+                if announce { self.baritone_report(line("starling.baritone.follow_waiting", Some(follow.name.clone()))); }
+            }
+            Decision::Stuck => {
+                self.stop_follow_motion();
+                self.baritone_report(line("starling.baritone.follow_unreachable", Some(follow.name)));
+                return;
+            }
+            Decision::Lost => {
+                self.stop_follow_motion();
+                self.baritone_report(line("starling.baritone.follow_lost", Some(follow.name)));
+                return;
+            }
+            Decision::Repath(pos) => {
+                self.stop_follow_motion();
+                // Decimal coordinates are exact, not shifted by the goto parser's block-centering.
+                let command = format!("goto {:.3} {:.3} {:.3} --near 2.0 --sprint --timeout 30", pos[0], pos[1], pos[2]);
+                let words: Vec<_> = command.split_whitespace().collect();
+                let (sender, receiver) = mpsc::channel();
+                match self.agent_command(&words, &command, &sender, event_loop) {
+                    Ok(agent::Handled::Deferred) => self.baritone.job = Some(Job { reply: receiver, work: Work::Follow, session: follow.session }),
+                    _ => {
+                        follow.failures = follow.failures.saturating_add(1);
+                        if follow.failures == 1 { self.baritone_report(line("starling.baritone.follow_retry", Some(follow.name.clone()))); }
+                    }
+                }
+            }
+        }
+        self.baritone.follow = Some(follow);
     }
 
     /// First version: mine one *visible, in-reach* loaded block at a time. No blind tunnelling,

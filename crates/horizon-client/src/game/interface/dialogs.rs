@@ -166,10 +166,10 @@ fn multiaccount_camera_rect(dialog: &Dialog, w: f32) -> Option<[f32; 4]> {
 }
 
 fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32)) -> Option<Layout> {
-    if w < 200.0 || !dialog.inputs.is_empty() { return None; }
+    if w < 200.0 { return None; }
     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None; };
     let is_selector = |button: &horizon_client::dialog::Button| matches!(
-        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select"
+        &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select" || id == "starling:multiaccount_account"
     );
     if !actions.iter().any(is_selector) { return None; }
     let panel_w = (w - 16.0).min(720.0);
@@ -192,6 +192,17 @@ fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32
     let mut y = if wide { 8.0 } else { left_y + 8.0 };
     if let Some([_, _, _, height]) = multiaccount_camera_rect(dialog, w) {
         y += height + 8.0;
+    }
+    let inline_send = actions.iter().position(|button| matches!(
+        &button.action, Some(Action::Custom { id, .. }) if id == "starling:multiaccount_send_inline"
+    ));
+    if !dialog.inputs.is_empty() && let Some(index) = inline_send {
+        body.push(Part::Line(Text::translate("starling.multiaccount.message_label", &[]), right_x + 4.0, y));
+        y += 12.0;
+        let width = (right_w - 90.0).max(60.0);
+        body.push(Part::Field { input: 0, rect: [right_x + 4.0, y, width, 20.0] });
+        body.push(Part::Button { index, rect: [right_x + 10.0 + width, y, right_w - width - 14.0, 20.0] });
+        y += 28.0;
     }
     let mut item_count = 0usize;
     for (index, item) in dialog.body.iter().enumerate() {
@@ -218,7 +229,7 @@ fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32
     let gap = 6.0;
     let button_w = (right_w - 8.0 - gap * (columns - 1) as f32) / columns as f32;
     let mut n = 0usize;
-    for (index, _) in actions.iter().enumerate().filter(|(_, button)| !is_selector(button)) {
+    for (index, _) in actions.iter().enumerate().filter(|(index, button)| !is_selector(button) && Some(*index) != inline_send) {
         let col = n % columns;
         let row = n / columns;
         body.push(Part::Button { index, rect: [right_x + 4.0 + col as f32 * (button_w + gap), y + row as f32 * 24.0, button_w, 20.0] });
@@ -233,6 +244,21 @@ fn multiaccount_dashboard_layout(dialog: &Dialog, font: &Font, (w, h): (f32, f32
 }
 
 impl Game<'_> {
+    /// Replace the live dashboard model without losing the text editor or scroll position.
+    pub(super) fn replace_multiaccount_dialog(&mut self, dialog: Dialog) -> bool {
+        let Some(open) = self.dialogs.open.as_mut().filter(|open| open.local) else { return false };
+        if open.dialog.inputs.len() != dialog.inputs.len()
+            || open.dialog.inputs.iter().zip(&dialog.inputs).any(|(a, b)| a.key != b.key) { return false; }
+        open.dialog = dialog;
+        true
+    }
+
+    pub(super) fn local_multiaccount_list_open(&self) -> bool {
+        self.dialogs.open.as_ref().is_some_and(|open| open.local && open.dialog.buttons().iter().any(|button| matches!(
+            &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_add"
+        )))
+    }
+
     /// Whether a dialog screen takes the input.
     pub(super) fn dialog_open(&self) -> bool {
         let d = &self.dialogs;
@@ -565,6 +591,10 @@ impl Game<'_> {
     /// `DialogScreen.runAction`: the click event, then the screen the dialog's
     /// `after_action` leaves.
     fn run_dialog_action(&mut self, click: Option<Click>, after: AfterAction) -> Result<()> {
+        // Sending from the inline clone field leaves the dashboard and keyboard open.
+        let inline = matches!(&click, Some(Click::Custom { id, .. }) if id == "starling:multiaccount_send_inline");
+        let before = self.multiaccount.commands.len();
+        let after = if inline { AfterAction::None } else { after };
         // defaultHandleClickEvent: an open_url never sets the screen itself, so
         // the dialog stays unless the confirmation takes over (Web Links off,
         // or Prompt on Links off, opens nothing or the browser behind it).
@@ -654,6 +684,12 @@ impl Game<'_> {
             }
             Some(other) => log::error!("Don't know how to handle {other:?}"),
             None => {}
+        }
+        if inline && self.multiaccount.commands.len() > before
+            && let Some(open) = self.dialogs.open.as_mut()
+            && let Some(Some(Field::Line(edit))) = open.fields.first_mut()
+        {
+            edit.set_value("");
         }
         if !self.dialog_open() {
             self.dialog_closed();
@@ -1076,6 +1112,13 @@ impl Game<'_> {
                         );
                     } else {
                         ui::button(batch, atlas, x, y, bw, bh, &b.label, true, hover);
+                        if dashboard && matches!(&b.action, Some(Action::Static(Click::Custom { id, .. })) if id == "starling:multiaccount_select" || id == "starling:multiaccount_account") {
+                            let selected = b.label.plain().starts_with('▶');
+                            let color = if selected { rgba(52, 77, 101, 255) } else if hover { rgba(38, 51, 67, 255) } else { rgba(23, 34, 48, 255) };
+                            batch.fill(atlas, x, y, bw, bh, color);
+                            batch.fill(atlas, x, y, 2.0, bh, if selected { rgba(105, 213, 205, 255) } else { rgba(64, 80, 95, 255) });
+                            batch.text_styled(atlas, &b.label, x + 7.0, y + 6.0, u32::MAX, true);
+                        }
                     }
                     if let Some(t) = &b.tooltip {
                         widgets::last_narratable(|n| n.hint = Some(t.plain()));
@@ -1448,6 +1491,17 @@ impl Game<'_> {
             let d = &open.dialog;
             let click = d.on_cancel().and_then(|a| a.click(&d.inputs, &open.values));
             return self.run_dialog_action(click, AfterAction::Close);
+        }
+        if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter)
+            && open.local && open.focus.is_some_and(|i| open.dialog.inputs.get(i).is_some_and(|input| input.key == "message"))
+        {
+            Self::dialog_values(open);
+            let d = &open.dialog;
+            let click = d.buttons().into_iter().find_map(|button| match &button.action {
+                Some(action @ Action::Custom { id, .. }) if id == "starling:multiaccount_send_inline" => action.click(&d.inputs, &open.values),
+                _ => None,
+            });
+            if click.is_some() { return self.run_dialog_action(click, AfterAction::None); }
         }
         if key == KeyCode::Tab {
             let texts: Vec<usize> = (0..open.fields.len())

@@ -65,6 +65,7 @@ pub(super) struct Helper {
     pending: Option<Pending>,
     running: Option<Running>,
     failure: Option<super::super::multiaccount::Failure>,
+    failure_detail: Option<String>,
     /// A cancelled network refresh may still be running. Never queue more workers behind it.
     worker_running: Arc<AtomicBool>,
     /// Stable and distinct from the other background sessions while this helper exists.
@@ -173,6 +174,8 @@ impl Helper {
         }
     }
 
+    pub(super) fn failure_detail(&self) -> Option<&str> { self.failure_detail.as_deref() }
+
     pub(super) fn leader_serial(host: &Game<'_>) -> Option<u64> {
         if host.integrated.is_some() || host.error.is_some() {
             return None;
@@ -254,6 +257,7 @@ impl Helper {
         self.requested = None;
         self.pending = None;
         self.failure = None;
+        self.failure_detail = None;
         if let Some(mut running) = self.running.take() {
             if let Some(mut remote) = running.game.remote.take() {
                 remote.session.disconnect();
@@ -533,12 +537,21 @@ impl Helper {
                     next.is_none(),
                     *had_connection,
                 );
-                (next, finished)
+                // Only show the server's disconnect reason; auth/network errors may hold secrets.
+                let detail = game.title.as_ref().and_then(|title| match &title.mode {
+                    horizon_client::title::Mode::Multiplayer(horizon_client::multiplayer::Screen::Disconnected { reason, .. }) => {
+                        let text: String = reason.chars().filter(|c| !c.is_control()).take(400).collect();
+                        (!text.trim().is_empty()).then_some(text)
+                    }
+                    _ => None,
+                });
+                (next, finished, detail)
             });
-            if let Some((next, finished)) = result {
+            if let Some((next, finished, detail)) = result {
                 if finished {
                     self.stop();
                     self.failure = Some(super::super::multiaccount::Failure::Connection);
+                    self.failure_detail = detail;
                     return None;
                 }
                 return next;
@@ -797,6 +810,7 @@ mod tests {
             }),
             running: None,
             failure: None,
+            failure_detail: None,
             worker_running: Arc::new(AtomicBool::new(false)),
             seat: 1,
             owner: super::super::leader::Lease::default(),

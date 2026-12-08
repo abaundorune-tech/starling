@@ -329,3 +329,27 @@ fn mirror_copies_only_walking_and_jump_and_releases_on_pause() {
         server.shutdown();
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn mirror_reads_the_visible_clients_processed_movement() {
+    with_client_game(|game| {
+        let server = connect(game);
+        game.title = None;
+        game.focused = true;
+        reset_player(game, 20);
+        game.keys.insert(KeyCode::KeyW);
+        game.keys.insert(KeyCode::Space);
+        tick(game);
+        let source = game.movement_source().expect("connected client");
+        assert!(source.movement.active && source.movement.forward && source.movement.jump);
+        assert!(!source.movement.backward && !source.movement.left && !source.movement.right);
+        game.keys.clear();
+        tick(game);
+        let released = game.movement_source().unwrap().movement;
+        assert!(!released.forward && !released.jump);
+        game.focused = false;
+        assert!(!game.movement_source().unwrap().movement.active);
+        server.shutdown();
+    });
+}

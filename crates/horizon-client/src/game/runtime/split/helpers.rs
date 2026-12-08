@@ -29,7 +29,7 @@ struct MirrorBinding {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct MovementSource {
+pub(in crate::game) struct MovementSource {
     pub uuid: u128,
     pub session: u64,
     pub movement: super::movement_mirror::Movement,
@@ -37,32 +37,17 @@ pub(super) struct MovementSource {
 
 impl Game<'_> {
     /// Read the visible person's own movement controls, including the Android stick.
-    pub(super) fn movement_source(&self) -> Option<MovementSource> {
-        use horizon_client::{actions::Action, held::Source, sprint::Keys, gamepad::ServerStick};
+    pub(in crate::game) fn movement_source(&self) -> Option<MovementSource> {
         let remote = self.remote.as_ref()?;
-        let held = |action: Action| action.key().is_some_and(|key| {
-            self.keys.held_by(&key, Source::Keyboard) || self.keys.held_by(&key, Source::Pad)
-        });
         let ready = self.focused && self.title.is_none() && self.player.is_some()
             && self.screen == super::super::Screen::Playing && !self.dialog_open()
             && self.book.is_none() && self.sign_edit.is_none() && !remote.level_load.is_active();
-        let stick = if ready { self.pad_move() } else { None };
-        let mut keys = Keys {
-            forward: held(Action::Forward), backward: held(Action::Back),
-            left: held(Action::Left), right: held(Action::Right), jump: held(Action::Jump),
-            ..Keys::default()
-        }.with_stick(stick);
-        let mode = self.remote_stick_mode().unwrap_or(ServerStick::Analog);
-        let steer = if mode == ServerStick::Free { self.stick_steer(stick) } else { None };
-        if mode != ServerStick::Analog { keys.analog = None; }
-        if steer.is_some() { (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false); keys.analog = None; }
-        let movement = super::movement_mirror::Movement {
-            active: true, forward: keys.forward, backward: keys.backward,
-            left: keys.left, right: keys.right, jump: keys.jump, analog: keys.analog,
-            yaw: steer.unwrap_or(self.yaw),
-        };
+        // Copy the actual movement packet after the visible client's input/touch processing,
+        // rather than guessing which keyboard or Android control supplied a mapping.
+        let movement = super::movement_mirror::from_input(remote.last_input,
+            remote.steer_yaw.unwrap_or(self.yaw), ready);
         Some(MovementSource { uuid: remote.profile, session: remote.session.serial(),
-            movement: super::movement_mirror::gated(movement, ready) })
+            movement })
     }
 }
 
@@ -258,6 +243,11 @@ impl Helpers {
         for entry in &mut self.entries {
             let status = state.status.entry(entry.key.clone()).or_default();
             entry.helper.sync_status(status);
+            if let Some(detail) = entry.helper.failure_detail() {
+                state.failure_details.insert(entry.key.clone(), detail.to_owned());
+            } else {
+                state.failure_details.remove(&entry.key);
+            }
             if !matches!(status, super::super::multiaccount::Status::Online(_)) {
                 state.snapshots.remove(&entry.key);
                 continue;
