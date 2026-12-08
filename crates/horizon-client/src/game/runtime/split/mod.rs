@@ -991,6 +991,10 @@ impl ApplicationHandler for Split<'_> {
                                     self.helpers.start_mirror(&key, source, uuid);
                                 }
                             }
+                            super::baritone_commands::Command::Stop => {
+                                self.helpers.stop_mirror(&key);
+                                self.helpers.with_game(&key, |game| game.baritone_stop_now());
+                            }
                             super::baritone_commands::Command::Status => {
                                 if self.helpers.mirroring(&key) {
                                     self.helpers.with_game(&key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_started", &[])));

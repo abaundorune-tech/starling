@@ -73,6 +73,17 @@ impl Game<'_> {
         }
     }
 
+    /// Apply a clone stop in queue order before handling later local switches.
+    pub(super) fn baritone_stop_now(&mut self) {
+        self.baritone.pending.clear();
+        self.baritone.follow = None;
+        if let Some(job) = self.baritone.job.take() {
+            if matches!(job.work, Work::Follow) { self.agent_cancel_navigation(); }
+            else { self.agent_cancel("baritone stopped"); }
+        }
+        self.baritone_report(line("starling.baritone.stopped", None));
+    }
+
     pub(super) fn baritone_busy(&self) -> bool {
         self.baritone.job.is_some() || self.baritone.follow.is_some()
             || !self.baritone.pending.is_empty() || self.agent_busy()
