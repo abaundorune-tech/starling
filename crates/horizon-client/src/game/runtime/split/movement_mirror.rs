@@ -36,7 +36,7 @@ pub(crate) fn from_input(bits: u8, yaw: f32, analog: Option<[f32; 2]>, ready: bo
 /// No stale input can survive loss of focus, menus or source change.
 pub(crate) fn gated(input: Movement, ready: bool) -> Movement {
     if !ready || !input.active || !input.yaw.is_finite()
-        || input.analog.is_some_and(|v| !v.iter().all(|n| n.is_finite())
+        || input.analog.is_some_and(|v| !v.iter().all(|n| n.is_finite()))
     {
         Movement::default()
     } else {
