@@ -1,4 +1,5 @@
 {
+  "starling.baritone.waiting_chunks": "Баритон: жду загрузки мира клона и чанка под ним.",
   "starling.baritone.choose_target": "Цель: %s",
   "starling.baritone.target_title": "За кем следовать",
   "starling.baritone.choose_target_help": "Выберите игрока, которого сейчас видит клон. Если следование включено, цель сменится сразу.",

@@ -34,12 +34,14 @@ pub(crate) fn from_input(bits: u8, yaw: f32, analog: Option<[f32; 2]>, ready: bo
 }
 
 /// No stale input can survive loss of focus, menus or source change.
-pub(crate) fn gated(mut input: Movement, ready: bool) -> Movement {
-    if !ready || !input.yaw.is_finite() || input.analog.is_some_and(|v| !v.iter().all(|n| n.is_finite())) {
-        input = Movement::default();
+pub(crate) fn gated(input: Movement, ready: bool) -> Movement {
+    if !ready || !input.active || !input.yaw.is_finite()
+        || input.analog.is_some_and(|v| !v.iter().all(|n| n.is_finite())
+    {
+        Movement::default()
+    } else {
+        input
     }
-    else { input.active = true; }
-    input
 }
 
 /// Both ends are tied to connection serials, not just account names.
@@ -85,6 +87,7 @@ mod tests {
         let m = Movement { active: true, forward: true, jump: true, analog: Some([0.3, 0.8]), yaw: 90.0, ..Movement::default() };
         assert_eq!(gated(m, true), m);
         assert_eq!(gated(m, false), Movement::default());
+        assert_eq!(gated(Movement::default(), true), Movement::default(), "no sample must not turn the clone");
         assert_eq!(gated(Movement { yaw: f32::NAN, ..m }, true), Movement::default());
         assert_eq!(gated(Movement { analog: Some([0.0, f32::INFINITY]), ..m }, true), Movement::default());
     }

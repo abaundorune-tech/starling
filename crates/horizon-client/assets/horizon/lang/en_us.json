@@ -1,4 +1,5 @@
 {
+  "starling.baritone.waiting_chunks": "Baritone: waiting for the clone’s world and current chunk to load.",
   "starling.baritone.choose_target": "Follow target: %s",
   "starling.baritone.target_title": "Choose who to follow",
   "starling.baritone.choose_target_help": "Choose a player currently visible to this clone. While following, choosing another player changes the target.",

@@ -2596,6 +2596,17 @@ impl Game<'_> {
     pub(super) fn remote_backlog(&self) -> usize {
         self.remote.as_ref().map_or(0, |r| r.backlog.len())
     }
+    /// Whether the local-player movement tick can consume input in this connection.
+    /// Being spawned is not enough: the server load handshake and the chunk under
+    /// the player must both be ready, even for a renderer-free background client.
+    pub(super) fn remote_movement_ready(&self) -> bool {
+        let Some(remote) = self.remote.as_ref() else { return false };
+        let Some(player) = self.player.as_ref() else { return false };
+        remote.loaded_sent && !remote.level_load.is_active()
+            && self.streaming.is_lit((player.position.x.floor() as i32) >> 4,
+                                     (player.position.z.floor() as i32) >> 4)
+    }
+
     /// A headless command oracle has a real connection but no movement tick.
     /// Acknowledge loaded terrain without predicting or sending movement.
     pub(super) fn poll_stationary_client(&mut self) -> Result<()> {
@@ -7206,6 +7217,11 @@ impl Game<'_> {
             }
         }
         if !lit {
+            // No movement tick will refresh this sample. Never replay an old input
+            // after the source's chunk disappears and subsequently comes back.
+            if let Some(r) = self.remote.as_mut() {
+                r.processed_movement = Default::default();
+            }
             // LocalPlayer.tick can wait for chunks, but Minecraft.tick still
             // calls sendChanges: rotations and the 20-tick position reminder
             // must continue, as well as moves into the unloaded area.

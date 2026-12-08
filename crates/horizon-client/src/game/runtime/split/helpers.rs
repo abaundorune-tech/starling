@@ -41,7 +41,7 @@ impl Game<'_> {
         let remote = self.remote.as_ref()?;
         let ready = self.focused && self.title.is_none() && self.player.is_some()
             && self.screen == super::super::Screen::Playing && !self.dialog_open()
-            && self.book.is_none() && self.sign_edit.is_none() && !remote.level_load.is_active();
+            && self.book.is_none() && self.sign_edit.is_none() && self.remote_movement_ready();
         // Preserve the post-mod, post-stick movement, not just packet bits (the
         // latter omit small analog motion). Gating releases stale input in menus.
         let movement = super::movement_mirror::gated(remote.processed_movement, ready);

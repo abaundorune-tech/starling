@@ -39,6 +39,10 @@ assert 'hud.patches.append(&mut self.map_patches)' in render
 assert 'hud.patches.append(self.text_patches.get_mut())' in render
 movement_sample = function('crates/horizon-client/src/game/runtime/split/helpers.rs', 'movement_source')
 assert 'remote.processed_movement' in movement_sample and 'gated' in movement_sample
+assert 'self.remote_movement_ready()' in movement_sample
+follow_tick = function('crates/horizon-client/src/game/runtime/baritone.rs', 'advance_follow')
+assert '!self.remote_movement_ready()' in follow_tick and 'self.stop_follow_motion()' in follow_tick
+assert follow_tick.index('!self.remote_movement_ready()') < follow_tick.index('follow.policy.step(')
 assert 'Action::Attack' not in movement_sample and 'Action::Use' not in movement_sample
 input_tick = function('crates/horizon-client/src/game/network/remote/mod.rs', 'tick_local_player')
 assert 'self.mirror_movement' in input_tick and 'keys.jump = mirror.jump' in input_tick

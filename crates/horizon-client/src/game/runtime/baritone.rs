@@ -23,6 +23,7 @@ struct Follow {
     session: Option<u64>,
     policy: Policy,
     failures: u8,
+    waiting_for_chunks: bool,
 }
 
 #[derive(Default)]
@@ -216,7 +217,7 @@ impl Game<'_> {
             return;
         }
         let session = self.remote.as_ref().map(|remote| remote.session.serial());
-        self.baritone.follow = Some(Follow { uuid, name: name.clone(), session, policy: Policy::new(Instant::now()), failures: 0 });
+        self.baritone.follow = Some(Follow { uuid, name: name.clone(), session, policy: Policy::new(Instant::now()), failures: 0, waiting_for_chunks: false });
         self.baritone_report(line("starling.baritone.follow_started", Some(name)));
     }
 
@@ -266,6 +267,20 @@ impl Game<'_> {
             self.baritone_report(line("starling.baritone.follow_interrupted", Some(follow.name)));
             return;
         }
+        // A spawned player is shown as online before the loading handshake and
+        // current chunk are necessarily ready. Do not burn path retries, retain
+        // movement keys, or count a missing target while the world is loading.
+        if self.remote.is_some() && !self.remote_movement_ready() {
+            self.stop_follow_motion();
+            follow.policy = Policy::new(Instant::now());
+            if !follow.waiting_for_chunks {
+                self.baritone_report(line("starling.baritone.waiting_chunks", None));
+                follow.waiting_for_chunks = true;
+            }
+            self.baritone.follow = Some(follow);
+            return;
+        }
+        follow.waiting_for_chunks = false;
         if follow.failures >= 6 {
             self.stop_follow_motion();
             self.baritone_report(line("starling.baritone.follow_unreachable", Some(follow.name)));
