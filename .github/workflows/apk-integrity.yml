@@ -43,6 +43,9 @@ jobs:
           unzip -q artifact.zip -d extracted
           apk=$(find extracted -maxdepth 1 -type f -name '*.apk' -print -quit)
           test -n "$apk"
+          crc=$(python3 -c 'import zipfile; z=zipfile.ZipFile("artifact.zip"); e=[x for x in z.infolist() if x.filename.endswith(".apk")]; assert len(e) == 1; print("%08x" % e[0].CRC)')
+          echo "::notice title=APK ZIP entry CRC::$crc"
+          echo "::notice title=APK SHA-256::$(sha256sum "$apk" | cut -d ' ' -f 1)"
           echo 'APK SHA-256:'
           sha256sum "$apk"
           echo 'Inner APK ZIP integrity:'
