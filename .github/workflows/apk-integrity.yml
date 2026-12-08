@@ -32,7 +32,10 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq '{name,size_in_bytes,digest,expired}'
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
           echo 'Downloaded archive SHA-256:'
-          sha256sum artifact.zip
+          expected=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" --jq .digest)
+          actual="sha256:$(sha256sum artifact.zip | cut -d ' ' -f 1)"
+          printf 'Expected: %s\nActual: %s\n' "$expected" "$actual"
+          test "$actual" = "$expected"
           echo 'Outer artifact ZIP integrity:'
           unzip -t artifact.zip
           mkdir extracted
@@ -46,3 +49,17 @@ jobs:
           tail -n 2 apk-zip-test.log
           echo 'APK Android signature verification:'
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+      - name: Check whether the reported CRC matches the original APK entry
+        continue-on-error: true
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 - <<'PYCRC'
+          import zipfile
+          with zipfile.ZipFile('artifact.zip') as archive:
+              entries = [item for item in archive.infolist() if item.filename.endswith('.apk')]
+              assert len(entries) == 1
+              crc = entries[0].CRC
+              print(f'APK entry CRC: {crc:08x}; reported expected: a6f8af3e')
+              assert crc == 0xa6f8af3e, 'Reported CRC is from a different archive'
+          PYCRC
