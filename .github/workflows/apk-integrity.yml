@@ -1,6 +1,9 @@
 name: Diagnose Android artifact integrity
 
 on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['.github/workflows/apk-integrity.yml']
   workflow_dispatch:
     inputs:
       artifact_id:
@@ -20,7 +23,7 @@ jobs:
       - name: Download and verify the artifact and its APK
         env:
           GH_TOKEN: ${{ github.token }}
-          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          ARTIFACT_ID: ${{ inputs.artifact_id || '16129459075' }}
         shell: bash
         run: |
           set -eu
