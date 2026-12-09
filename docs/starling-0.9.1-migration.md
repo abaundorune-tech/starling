@@ -49,6 +49,17 @@ requires a separate license and distribution review, not copying their source in
 this project. Official product documentation can be consulted. Do not promise support
 until the bridge is integrated and tested against the target servers on the phone.
 
+A possible native building block, not a bridge, is
+[`bedrock-net`](https://github.com/cinnabar-mc/bedrock-net/tree/9126e2b46a8987ad20889e535eb98850d869109d)
+(MIT for Cinnabar-authored code). Its README describes NetherNet, login, resource
+packs and packet I/O; it does **not** translate gameplay to Java. It requires account
+credentials and the application to implement its own connection and gameplay logic.
+Its pinned `protocolgen` dependency describes schemas with separate source terms,
+including Mojang restrictions; audit all generated data, licenses and dependencies
+before adding anything to this repository. Verify support for each target Bedrock
+version and transport, including servers that need RakNet, as well as Android builds.
+No code or dependencies from that project have been added.
+
 ## Reproducible isolated renderer integration
 
 `tools/starling-091/prepare.sh NEW_DIRECTORY` downloads the pinned upstream archive,
