@@ -1,0 +1,13 @@
+[package]
+name = "starling-bedrock-transport-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+raknet-tokio = { git = "https://github.com/cinnabar-mc/raknet", rev = "9c54e55d63adb1b951ec1841c7b7776b4cd52009" }
+tokio = { version = "1", features = ["rt", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

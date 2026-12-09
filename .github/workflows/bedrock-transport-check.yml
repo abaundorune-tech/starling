@@ -1,0 +1,31 @@
+name: Experimental Bedrock transport check
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-transport/**'
+      - '.github/workflows/bedrock-transport-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out prototype
+        uses: actions/checkout@v4
+      - name: Install project Rust and Android target
+        run: bash tools/ci/rustup_install.sh --profile minimal --target aarch64-linux-android
+      - name: Check dependency license metadata before compiling
+        working-directory: tools/bedrock-transport
+        run: |
+          set -euo pipefail
+          cargo metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu | python3 check-licenses.py
+          cargo metadata --format-version 1 --filter-platform aarch64-linux-android | python3 check-licenses.py
+      - name: Test connected reliable and fragmented messages
+        working-directory: tools/bedrock-transport
+        run: cargo test --locked
+      - name: Check Android arm64 compilation
+        working-directory: tools/bedrock-transport
+        run: cargo check --locked --target aarch64-linux-android --lib
