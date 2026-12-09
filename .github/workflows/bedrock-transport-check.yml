@@ -32,9 +32,25 @@ jobs:
               exit 1
             fi
           done
+      - name: Expose prototype lock for reproducibility
+        working-directory: tools/bedrock-transport
+        run: echo "::notice title=Prototype lock::$(gzip -n -c Cargo.lock | base64 -w 0)"
       - name: Test connected reliable and fragmented messages
         working-directory: tools/bedrock-transport
-        run: cargo test --locked
+        run: |
+          set -o pipefail
+          if ! cargo test --locked > "$RUNNER_TEMP/test.log" 2>&1; then
+            cat "$RUNNER_TEMP/test.log"
+            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/test.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/test.log"
       - name: Check Android arm64 compilation
         working-directory: tools/bedrock-transport
-        run: cargo check --locked --target aarch64-linux-android --lib
+        run: |
+          if ! cargo check --locked --target aarch64-linux-android --lib > "$RUNNER_TEMP/android.log" 2>&1; then
+            cat "$RUNNER_TEMP/android.log"
+            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/android.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/android.log"
