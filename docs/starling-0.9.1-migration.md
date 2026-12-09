@@ -48,3 +48,15 @@ management. ViaBedrock and ViaProxy are GPL-3.0 and experimental. This repositor
 requires a separate license and distribution review, not copying their source into
 this project. Official product documentation can be consulted. Do not promise support
 until the bridge is integrated and tested against the target servers on the phone.
+
+## Reproducible isolated renderer integration
+
+`tools/starling-091/prepare.sh NEW_DIRECTORY` downloads the pinned upstream archive,
+checks its SHA-256, and applies the Galaxy renderer and diagnostics patch in a **new**
+directory, without replacing this checkout. For an already downloaded archive, pass
+its path as a second argument. Keep the new directory outside this repository.
+`sunrise-migration-check.yml` prepares that source on a runner and checks the gameplay
+crate, settings, UI, fallback decisions, diagnostics and shader pixel parity. The
+patch also falls back when 0.9.1's separate Mali Fast Terrain split-pass option is
+active. These are integration checks, not an Android APK or a phone performance test.
+The normal working branch remains on 0.9.0 until the full migration is completed.
