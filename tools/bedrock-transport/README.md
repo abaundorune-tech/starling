@@ -18,3 +18,9 @@ a substitute for the per-file and notice review required before distribution.
 The test runs two implementations from the **same** library over localhost, and
 checks ordering and a fragmented payload. It does not establish interoperability
 with a real Bedrock server, adverse network conditions, or Android runtime behavior.
+
+The prototype pins `unicode-ident` to 1.0.0 (declared MIT/Apache-2.0 at that
+release) for CI's permitted-license gate. Newer releases declare Unicode-3.0 in
+addition to MIT/Apache, which is not on this repository's allowed list. This
+pin is experimental: check data provenance, security and compatibility before
+distribution, and do not change the main app's dependency graph on this basis.

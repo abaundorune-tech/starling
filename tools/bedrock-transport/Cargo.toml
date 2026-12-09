@@ -6,6 +6,10 @@ publish = false
 license = "MIT"
 
 [dependencies]
+
+# Keep the prototype on the older, MIT/Apache-declared release. This is not
+# approval for distribution; its provenance and notices still need review.
+unicode-ident = "=1.0.0"
 raknet-tokio = { git = "https://github.com/cinnabar-mc/raknet", rev = "9c54e55d63adb1b951ec1841c7b7776b4cd52009" }
 tokio = { version = "1", features = ["rt", "time"] }
 
