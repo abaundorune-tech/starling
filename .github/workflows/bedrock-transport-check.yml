@@ -14,7 +14,12 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Check out prototype
-        uses: actions/checkout@v4
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
       - name: Install project Rust and Android target
         run: bash tools/ci/rustup_install.sh --profile minimal --target aarch64-linux-android
       - name: Check dependency license metadata before compiling
