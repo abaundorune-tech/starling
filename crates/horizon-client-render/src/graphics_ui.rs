@@ -586,12 +586,12 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                         h(
                             H::GalaxyA16Renderer,
                             None,
-                            "Experimental Mali terrain path on Android Vulkan. Other devices, shader packs, HDR and unsupported frames use the standard renderer. Does not change graphics settings.",
+                            "Experimental Mali terrain path; unsupported frames use the standard renderer.",
                         ),
                         h(
                             H::RenderDiagnostics,
                             None,
-                            "Writes local renderer performance summaries every 10 seconds while playing. Off by default; no automatic upload. File: logs/render-diagnostics.jsonl.",
+                            "Writes local renderer performance summaries while playing; off by default.",
                         ),
                         h(
                             H::GraphicsApi,

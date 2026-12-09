@@ -50,6 +50,7 @@ jobs:
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           cargo test -p sunrise-client-render --lib galaxy_renderer_is_opt_in -- --nocapture
+          cargo test -p sunrise-client-render --lib one_screen_holds_every_video_setting_once_with_a_short_description -- --nocapture
           cargo test -p sunrise-client-render --lib galaxy_migration_reads_old_graphics -- --nocapture
           cargo test -p sunrise-client-render --lib galaxy_diagnostics -- --nocapture
           cargo test -p sunrise-client-render --lib only_android_mali_vulkan_is_supported -- --nocapture
