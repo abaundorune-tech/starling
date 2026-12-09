@@ -58,5 +58,7 @@ its path as a second argument. Keep the new directory outside this repository.
 `sunrise-migration-check.yml` prepares that source on a runner and checks the gameplay
 crate, settings, UI, fallback decisions, diagnostics and shader pixel parity. The
 patch also falls back when 0.9.1's separate Mali Fast Terrain split-pass option is
-active. These are integration checks, not an Android APK or a phone performance test.
+active. When `sunrise-graphics.txt` is absent, the integration reads the existing
+`horizon-graphics.txt` without overwriting it; a Sunrise file, even empty, takes priority.
+These are integration checks, not an Android APK or a phone performance test.
 The normal working branch remains on 0.9.0 until the full migration is completed.

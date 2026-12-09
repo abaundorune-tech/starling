@@ -20,6 +20,15 @@
              translucent_batching: true,
              hdr_smooth_gradients: true,
              ray_tracing: false,
+@@ -1065,7 +1071,7 @@
+         self.hdr_black_level = self.hdr_black_level.min(100);
+     }
+     pub fn load(dir: &Path) -> Self {
+-        let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
++        let text = starling::read_graphics_text(dir).unwrap_or_default();
+         Self::load_text(dir, &text)
+     }
+ 
 @@ -1285,6 +1291,8 @@
                  "submitThread" => g.submit_thread = flag(g.submit_thread),
                  "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
@@ -681,3 +690,71 @@
                  renderer.stage_prepared_draws(&prepared_draws);
                  self.client.render_snapshot.set(Some(RenderSnapshot {
                      framebuffer: [renderer.config.width, renderer.config.height],
+--- a/crates/sunrise-client-render/src/graphics/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/starling.rs
+@@ -4,6 +4,22 @@
+ 
+ #[allow(unused_imports)]
+ use super::*;
++
++/// Read legacy graphics settings only if the Sunrise file does not exist. Never overwrite
++/// the old file: the next ordinary save creates the Sunrise file, which then takes priority.
++pub(crate) fn read_graphics_text(dir: &Path) -> Option<String> {
++    use sunrise_hooks::settings::engine;
++    match engine::read(&dir.join(FILE)) {
++        Ok(Some(read)) => Some(read.text),
++        Ok(None) => engine::read(&dir.join("horizon-graphics.txt"))
++            .ok().flatten().map(|read| read.text),
++        // An unreadable new file is not an absent new file.
++        Err(error) => {
++            log::warn!("Could not read {FILE}: {error}");
++            None
++        }
++    }
++}
+ 
+ /// Written beside it on Android before the renderer opens its device, and removed once it has
+ /// presented a frame (`gfx::Renderer::forget_start_marker`). Found at the next start, the
+--- a/crates/sunrise-client-render/src/settings.rs
++++ b/crates/sunrise-client-render/src/settings.rs
+@@ -279,12 +279,7 @@
+         let (extras_text, keep_extras) = path
+             .parent()
+             .map_or((String::new(), false), crate::extras::Extras::read_text);
+-        let graphics_text = path.parent().and_then(|dir| {
+-            sunrise_hooks::settings::engine::read(&dir.join(crate::graphics::FILE))
+-                .ok()
+-                .flatten()
+-                .map(|read| read.text)
+-        });
++        let graphics_text = path.parent().and_then(crate::graphics::read_graphics_text);
+         // The settings stores of the crates above the engine: their lines of `sunrise-extras.txt`
+         // and `sunrise-graphics.txt`, or of their own files (docs/layers.md, "Platform
+         // registries"). First, as the graphics settings below may be saved again with them.
+--- a/crates/sunrise-client-render/src/graphics/tests/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/tests/starling.rs
+@@ -78,3 +78,24 @@
+     assert_eq!(back.render_distance, 10);
+     assert!(back.auto_jump);
+ }
++
++#[test]
++fn galaxy_migration_reads_old_graphics_without_replacing_it() {
++    let temp = tempfile::tempdir().unwrap();
++    let dir = temp.path();
++    let old = dir.join("horizon-graphics.txt");
++    let new = dir.join(FILE);
++    let legacy = "galaxyA16Renderer:true\nrenderDiagnostics:true\nresolutionScale:75\n";
++    std::fs::write(&old, legacy).unwrap();
++    assert!(!new.exists());
++    let g = Graphics::load(dir);
++    assert!(g.galaxy_a16_renderer && g.render_diagnostics);
++    assert_eq!(g.resolution_scale, 75);
++    assert_eq!(std::fs::read_to_string(&old).unwrap(), legacy);
++    assert!(!new.exists());
++    // A new file, even an empty one, must win over the old file.
++    std::fs::write(&new, "galaxyA16Renderer:false\n").unwrap();
++    let g = Graphics::load(dir);
++    assert!(!g.galaxy_a16_renderer && !g.render_diagnostics);
++    assert_eq!(std::fs::read_to_string(&old).unwrap(), legacy);
++}
