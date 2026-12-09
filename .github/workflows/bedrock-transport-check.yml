@@ -34,7 +34,11 @@ jobs:
           done
       - name: Expose prototype lock for reproducibility
         working-directory: tools/bedrock-transport
-        run: echo "::notice title=Prototype lock::$(gzip -n -c Cargo.lock | base64 -w 0)"
+        run: |
+          encoded=$(gzip -n -c Cargo.lock | base64 -w 0)
+          echo "::notice title=Prototype lock 1::${encoded:0:3500}"
+          echo "::notice title=Prototype lock 2::${encoded:3500:3500}"
+          echo "::notice title=Prototype lock 3::${encoded:7000:3500}"
       - name: Test connected reliable and fragmented messages
         working-directory: tools/bedrock-transport
         run: |

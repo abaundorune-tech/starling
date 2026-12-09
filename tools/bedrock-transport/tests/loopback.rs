@@ -19,11 +19,12 @@ async fn connected_ordered_and_fragmented_messages() -> Result<(), Box<dyn Error
                     let packet = session.recv::<Box<[u8]>>().await?;
                     session.send(packet, RakReliability::ReliableOrdered, RakPriority::Normal).await?;
                 }
+                // Wait for a final application acknowledgement before dropping
+                // the session: send() only queues messages locally.
+                let done = session.recv::<Box<[u8]>>().await?;
+                assert_eq!(&*done, b"done");
                 Ok(())
             }.await;
-            // Keep the server alive until the client has received its echoes.
-            // The client closes after receiving, so allow the session to end first.
-            tokio::time::sleep(Duration::from_millis(500)).await;
             server.stop().await;
             result
         });
@@ -37,11 +38,14 @@ async fn connected_ordered_and_fragmented_messages() -> Result<(), Box<dyn Error
         for message in &messages {
             transport.send(message.clone()).await?;
         }
-        for expected in &messages {
-            assert_eq!(&transport.recv().await?, expected);
+        for (index, expected) in messages.iter().enumerate() {
+            let actual = transport.recv().await?;
+            assert!(actual == *expected, "message {index} mismatch: got len {}, first {:?}; expected len {}, first {:?}", actual.len(), actual.first(), expected.len(), expected.first());
         }
-        transport.stop().await;
+        transport.send(b"done".to_vec().into_boxed_slice()).await?;
+        // Wait for the server to retire after reading our application ack.
         server_task.await??;
+        transport.stop().await;
         Ok(())
     }).await.map_err(|_| "RakNet loopback timed out")?
 }
