@@ -46,6 +46,8 @@ jobs:
           crc=$(python3 -c 'import zipfile; z=zipfile.ZipFile("artifact.zip"); e=[x for x in z.infolist() if x.filename.endswith(".apk")]; assert len(e) == 1; print("%08x" % e[0].CRC)')
           echo "::notice title=APK ZIP entry CRC::$crc"
           echo "::notice title=APK SHA-256::$(sha256sum "$apk" | cut -d ' ' -f 1)"
+          markers=$(APK_FILE="$apk" python3 -c 'import os,zipfile; z=zipfile.ZipFile(os.environ["APK_FILE"]); names=[n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]; marks=[b"Renderer Diagnostics", b"renderDiagnostics", b"render-diagnostics.jsonl", b"Galaxy A16 (experimental)"]; found={m.decode():[] for m in marks}; [(found[m.decode()].append(n)) for n in names for data in [z.read(n)] for m in marks if m in data]; print("; ".join(k+"="+(",".join(v) if v else "NOT FOUND") for k,v in found.items()))')
+          echo "::notice title=APK renderer diagnostic markers::$markers"
           echo 'APK SHA-256:'
           sha256sum "$apk"
           echo 'Inner APK ZIP integrity:'
