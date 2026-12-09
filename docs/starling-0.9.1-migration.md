@@ -60,6 +60,13 @@ before adding anything to this repository. Verify support for each target Bedroc
 version and transport, including servers that need RakNet, as well as Android builds.
 No code or dependencies from that project have been added.
 
+The isolated integration also contains an experimental, bounded IPv4 RakNet UDP
+offline opening exchange (`remote/bedrock/raknet.rs`). It negotiates MTU and validates
+replies; it does not establish a connected session, authenticate, translate packets,
+or enter a world. It is not wired into the server screen. RakNet is deprecated in
+newer Bedrock versions; NetherNet is separate and remains unimplemented. Local
+loopback tests cannot establish compatibility with a real Bedrock server.
+
 ## Reproducible isolated renderer integration
 
 `tools/starling-091/prepare.sh NEW_DIRECTORY` downloads the pinned upstream archive,

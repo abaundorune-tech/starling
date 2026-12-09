@@ -26,4 +26,5 @@ printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
 mkdir -p "$dest"
 tar -xzf "$archive" -C "$dest" --strip-components=1
 patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/galaxy-renderer.patch"
-echo "Prepared experimental 0.9.1 renderer integration in $dest"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/bedrock-raknet.patch"
+echo "Prepared experimental 0.9.1 integration in $dest"

@@ -41,6 +41,12 @@ jobs:
       - name: Check client gameplay integration
         working-directory: ${{ runner.temp }}/sunrise-091
         run: cargo check -p sunrise-client-gameplay --lib
+      - name: Test the experimental Bedrock offline exchange
+        working-directory: ${{ runner.temp }}/sunrise-091
+        run: |
+          rustc --edition 2024 --test crates/sunrise-client-gameplay/src/remote/bedrock/raknet.rs -o "$RUNNER_TEMP/bedrock-raknet-tests"
+          "$RUNNER_TEMP/bedrock-raknet-tests" --nocapture
+          "$RUNNER_TEMP/bedrock-raknet-tests" --ignored --nocapture
       - name: Test settings, UI, diagnostics and GPU pixels
         working-directory: ${{ runner.temp }}/sunrise-091
         shell: bash
