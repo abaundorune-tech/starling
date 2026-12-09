@@ -26,8 +26,12 @@ jobs:
         working-directory: tools/bedrock-transport
         run: |
           set -euo pipefail
-          cargo metadata --format-version 1 --filter-platform x86_64-unknown-linux-gnu | python3 check-licenses.py
-          cargo metadata --format-version 1 --filter-platform aarch64-linux-android | python3 check-licenses.py
+          for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
+            if ! (cargo metadata --format-version 1 --filter-platform "$target" | python3 check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
+              while IFS= read -r line; do echo "::error::$line"; done < "$RUNNER_TEMP/license-errors"
+              exit 1
+            fi
+          done
       - name: Test connected reliable and fragmented messages
         working-directory: tools/bedrock-transport
         run: cargo test --locked
