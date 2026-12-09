@@ -9165,6 +9165,7 @@ impl Game<'_> {
                     horizon_client::debug_overlay::GPU_TIMING_GAP
                 });
                 renderer.galaxy_a16_renderer = self.settings.horizon.galaxy_a16_renderer;
+                renderer.render_diagnostics_enabled = self.settings.horizon.render_diagnostics;
                 renderer.stage_prepared_draws(&prepared_draws);
                 consume(renderer, &frame)
             }
@@ -10620,6 +10621,10 @@ impl Game<'_> {
                                 row["gpu_passes"] = r.diagnostic_pass_times();
                             }
                         }
+                        r.record_render_diagnostics(
+                            rendered && self.screen == Screen::Playing && self.focused && !self.pause,
+                            elapsed, cpu, &self.settings,
+                        );
                         r.gpu_times.clear();
                         self.platform_frame_hint(rendered, cpu);
                     }

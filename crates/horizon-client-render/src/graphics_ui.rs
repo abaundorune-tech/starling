@@ -128,6 +128,7 @@ pub enum H {
     ShaderPacks,
     GraphicsApi,
     GalaxyA16Renderer,
+    RenderDiagnostics,
     TranslucentBatching,
     /// Ray Tracing (experimental, #470): a ray-query device for `[ray_tracing]` shader packs.
     RayTracing,
@@ -586,6 +587,11 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             H::GalaxyA16Renderer,
                             None,
                             "Experimental Mali terrain path on Android Vulkan. Other devices, shader packs, HDR and unsupported frames use the standard renderer. Does not change graphics settings.",
+                        ),
+                        h(
+                            H::RenderDiagnostics,
+                            None,
+                            "Writes local renderer performance summaries every 10 seconds while playing. Off by default; no automatic upload. File: logs/render-diagnostics.jsonl.",
                         ),
                         h(
                             H::GraphicsApi,
@@ -1077,6 +1083,7 @@ impl H {
                     "Standard"
                 },
             ),
+            H::RenderDiagnostics => labelled("Renderer Diagnostics", on_off(g.render_diagnostics)),
             H::GraphicsApi => labelled("Graphics API", g.api.label()),
             // These two are greyed out where the device can't (`Item::blocked`): Off, as
             // they are there, while the saved value waits for a device that can.
@@ -1225,6 +1232,7 @@ impl H {
             H::BatteryMode => g.battery = !g.battery,
             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
             H::GalaxyA16Renderer => g.galaxy_a16_renderer = !g.galaxy_a16_renderer,
+            H::RenderDiagnostics => g.render_diagnostics = !g.render_diagnostics,
             H::GraphicsApi => g.api = step(GraphicsApi::choices(), g.api, back),
             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
@@ -1462,6 +1470,7 @@ impl Item {
                         | H::ShadowCache
                         | H::GraphicsApi
                         | H::GalaxyA16Renderer
+                        | H::RenderDiagnostics
                         | H::TranslucentBatching
                         | H::RayTracing
                         | H::HdrSmoothGradients

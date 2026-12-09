@@ -1012,6 +1012,8 @@ pub struct Graphics {
     pub api: GraphicsApi,
     /// Selects the experimental Galaxy A16 Mali terrain renderer, independently of presets.
     pub galaxy_a16_renderer: bool,
+    /// Local-only, opt-in renderer measurement log.
+    pub render_diagnostics: bool,
     /// Translucent quads in vertex buffers of their own (`gfx`'s translucent arena), so their
     /// back-to-front draws go out in a few calls, for a little more video memory. On by
     /// default (Translucent Batching, Advanced graphics); read when a renderer is made (start,
@@ -1134,6 +1136,7 @@ impl Default for Graphics {
             shadow_cache: false,
             api: GraphicsApi::Auto,
             galaxy_a16_renderer: false,
+            render_diagnostics: false,
             translucent_batching: true,
             hdr_smooth_gradients: true,
             ray_tracing: false,
@@ -1350,6 +1353,7 @@ impl Graphics {
                 "rayTracing" => g.ray_tracing = flag(g.ray_tracing),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
                 "galaxyA16Renderer" => g.galaxy_a16_renderer = flag(g.galaxy_a16_renderer),
+                "renderDiagnostics" => g.render_diagnostics = flag(g.render_diagnostics),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
                 // Starling's pick before it took this page's key (`off`: none).
                 "shaders" if g.shader_pack.is_empty() && value != "off" => {
@@ -1443,7 +1447,7 @@ impl Graphics {
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
         );
-        text += &format!("galaxyA16Renderer:{}\n", bool_text(self.galaxy_a16_renderer));
+        text += &format!("galaxyA16Renderer:{}\nrenderDiagnostics:{}\n", bool_text(self.galaxy_a16_renderer), bool_text(self.render_diagnostics));
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -1601,10 +1605,13 @@ mod tests {
     #[test]
     fn galaxy_renderer_is_opt_in_and_round_trips() {
         assert!(!Graphics::parse("").galaxy_a16_renderer);
+        assert!(!Graphics::parse("").render_diagnostics);
         assert!(!Graphics::parse("galaxyA16Renderer:invalid").galaxy_a16_renderer);
         let mut settings = Graphics::default();
         settings.galaxy_a16_renderer = true;
+        settings.render_diagnostics = true;
         assert!(Graphics::parse(&settings.serialize()).galaxy_a16_renderer);
+        assert!(Graphics::parse(&settings.serialize()).render_diagnostics);
         settings.galaxy_a16_renderer = false;
         assert!(!Graphics::parse(&settings.serialize()).galaxy_a16_renderer);
     }
@@ -1920,6 +1927,7 @@ mod tests {
             shadow_cache: true,
             api: GraphicsApi::Dx12,
             galaxy_a16_renderer: true,
+            render_diagnostics: true,
             translucent_batching: false,
             hdr_smooth_gradients: false,
             ray_tracing: true,

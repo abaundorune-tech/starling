@@ -473,6 +473,7 @@ pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 mod solid_paths;
 mod galaxy_a16;
+mod galaxy_diagnostics;
 mod stars;
 mod surface_setup;
 use surface_setup::{AdapterChoice, AdapterFailure, open_adapter, pick_adapter, set_up_surface};
@@ -1303,6 +1304,9 @@ pub struct Renderer {
     galaxy_a16_solid: Option<wgpu::RenderPipeline>,
     /// The selected renderer type; unsupported frames keep the normal pipeline.
     pub galaxy_a16_renderer: bool,
+    pub render_diagnostics_enabled: bool,
+    galaxy_diagnostics: galaxy_diagnostics::Recorder,
+    galaxy_diagnostic_frame: galaxy_diagnostics::Frame,
     settled_single_on: bool,
     pub settled_single_active: bool,
     solid_paths_sdr: Option<solid_paths::SolidPaths>,
@@ -5437,6 +5441,9 @@ impl Renderer {
             solid_settled_single,
             galaxy_a16_solid,
             galaxy_a16_renderer: false,
+            render_diagnostics_enabled: false,
+            galaxy_diagnostics: Default::default(),
+            galaxy_diagnostic_frame: Default::default(),
             settled_single_on: true,
             settled_single_active: false,
             solid_paths_sdr,
@@ -8052,6 +8059,30 @@ impl Renderer {
         self.pack_post = None;
     }
     /// Diagnostic distributions from the existing pass timers, without another profiler.
+    /// Record completed world frames only, while the user has explicitly enabled diagnostics.
+    pub fn record_render_diagnostics(&mut self, playing: bool, elapsed: std::time::Duration,
+        cpu: std::time::Duration, settings: &crate::settings::Settings) {
+        let info = &self.info;
+        let config = &self.config;
+        let frame = self.galaxy_diagnostic_frame;
+        let filtering = self.texture_filtering;
+        let supported = self.gpu_timer.is_some();
+        self.galaxy_diagnostics.observe(self.render_diagnostics_enabled, playing, frame, elapsed,
+            cpu, self.last_encode, self.last_wait, &self.gpu_times, || serde_json::json!({
+                "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
+                "driver":info.driver, "driver_info":info.driver_info,
+                "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
+                "surface_size":[config.width, config.height], "world_size":frame.world_size,
+                "present_mode":format!("{:?}", config.present_mode),
+                "vsync":settings.vsync, "max_fps":settings.max_fps,
+                "render_distance":settings.render_distance,
+                "resolution_scale":settings.horizon.resolution_scale,
+                "dynamic_resolution":settings.horizon.dynamic_resolution,
+                "target_fps":settings.horizon.target_fps,
+                "battery_mode":settings.horizon.battery,
+                "texture_filtering":filtering
+            }));
+    }
     pub fn diagnostic_pass_times(&self) -> serde_json::Value {
         let shader = match (&self.pack_post, &self.native) {
             (Some((_, Some(post))), _) => post.timing.as_ref(),
@@ -11001,6 +11032,17 @@ impl Renderer {
         };
         let galaxy_a16 = self.galaxy_a16_solid.as_ref().filter(|_| galaxy_frame.supported());
         self.settled_single_active = galaxy_a16.is_none() && settled_single.is_some();
+        if self.render_diagnostics_enabled {
+            self.galaxy_diagnostic_frame = galaxy_diagnostics::Frame {
+                conditions: galaxy_frame,
+                device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
+                pipeline_available: self.galaxy_a16_solid.is_some(),
+                galaxy_active: galaxy_a16.is_some(),
+                settled_active: self.settled_single_active,
+                solid_draws: solid_draws.saturating_add(gpu_solid as u32),
+                world_size: [world_depth.texture().width(), world_depth.texture().height()],
+            };
+        }
         let solid_pipeline = material.map_or(
             galaxy_a16.or(settled_single).unwrap_or_else(|| self.solid.get(hdr)),
             |(m, _)| &m.solid,
