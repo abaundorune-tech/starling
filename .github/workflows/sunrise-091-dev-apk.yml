@@ -1,8 +1,11 @@
 name: Starling 0.9.1 renderer-only development APK
 
-# Manual only. This is a separate debug-signed dev app; it does not update Preview,
+# Triggered only when this workflow changes or manually. This debug-signed dev app does not update Preview,
 # and it is not a release or a build of the unfinished background/Bedrock features.
 on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['.github/workflows/sunrise-091-dev-apk.yml']
   workflow_dispatch:
 
 permissions:
