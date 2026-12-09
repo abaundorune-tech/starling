@@ -57,3 +57,35 @@ jobs:
           cargo test -p sunrise-client-render --lib incompatible_frames_fall_back -- --nocapture
           cargo test -p sunrise-client-render --lib galaxy_a16_pipeline_preserves_terrain_pixels -- --nocapture 2>&1 | tee "$RUNNER_TEMP/galaxy-gpu.log"
           grep -q 'Galaxy A16 terrain GPU test exercised' "$RUNNER_TEMP/galaxy-gpu.log"
+
+  android-check:
+    needs: integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Check out the integration patch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare pinned 0.9.1 source
+        run: tools/starling-091/prepare.sh "$RUNNER_TEMP/sunrise-091"
+      - name: Install Android tools and Rust
+        run: |
+          set -eu
+          test -x "$JAVA_HOME_25_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/sunrise-091/tools/ci/rustup_install.sh" --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Check Android library compilation
+        working-directory: ${{ runner.temp }}/sunrise-091
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check

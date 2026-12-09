@@ -56,7 +56,8 @@ checks its SHA-256, and applies the Galaxy renderer and diagnostics patch in a *
 directory, without replacing this checkout. For an already downloaded archive, pass
 its path as a second argument. Keep the new directory outside this repository.
 `sunrise-migration-check.yml` prepares that source on a runner and checks the gameplay
-crate, settings, UI, fallback decisions, diagnostics and shader pixel parity. The
+crate, settings, UI, fallback decisions, diagnostics, shader pixel parity and an
+Android compilation check. The
 patch also falls back when 0.9.1's separate Mali Fast Terrain split-pass option is
 active. When `sunrise-graphics.txt` is absent, the integration reads the existing
 `horizon-graphics.txt` without overwriting it; a Sunrise file, even empty, takes priority.
