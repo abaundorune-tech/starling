@@ -27,18 +27,20 @@ jobs:
         run: |
           set -euo pipefail
           for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
-            if ! (cargo metadata --quiet --format-version 1 --filter-platform "$target" | python3 check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
+            if ! (cargo metadata --locked --quiet --format-version 1 --filter-platform "$target" | python3 check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
               echo "::error::$(tail -c 6000 "$RUNNER_TEMP/license-errors" | tr "\n" " ")"
               exit 1
             fi
           done
-      - name: Expose prototype lock for reproducibility
+      - name: Check Android arm64 compilation
         working-directory: tools/bedrock-transport
         run: |
-          encoded=$(gzip -n -c Cargo.lock | base64 -w 0)
-          echo "::notice title=Prototype lock 1::${encoded:0:3500}"
-          echo "::notice title=Prototype lock 2::${encoded:3500:3500}"
-          echo "::notice title=Prototype lock 3::${encoded:7000:3500}"
+          if ! cargo check --locked --target aarch64-linux-android --lib > "$RUNNER_TEMP/android.log" 2>&1; then
+            cat "$RUNNER_TEMP/android.log"
+            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/android.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/android.log"
       - name: Test connected reliable and fragmented messages
         working-directory: tools/bedrock-transport
         run: |
@@ -49,12 +51,3 @@ jobs:
             exit 1
           fi
           cat "$RUNNER_TEMP/test.log"
-      - name: Check Android arm64 compilation
-        working-directory: tools/bedrock-transport
-        run: |
-          if ! cargo check --locked --target aarch64-linux-android --lib > "$RUNNER_TEMP/android.log" 2>&1; then
-            cat "$RUNNER_TEMP/android.log"
-            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/android.log" | tr '\n' ' ')"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/android.log"
