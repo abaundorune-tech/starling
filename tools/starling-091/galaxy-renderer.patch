@@ -733,7 +733,7 @@
          // registries"). First, as the graphics settings below may be saved again with them.
 --- a/crates/sunrise-client-render/src/graphics/tests/starling.rs
 +++ b/crates/sunrise-client-render/src/graphics/tests/starling.rs
-@@ -78,3 +78,24 @@
+@@ -78,3 +78,28 @@
      assert_eq!(back.render_distance, 10);
      assert!(back.auto_jump);
  }
@@ -750,6 +750,10 @@
 +    let g = Graphics::load(dir);
 +    assert!(g.galaxy_a16_renderer && g.render_diagnostics);
 +    assert_eq!(g.resolution_scale, 75);
++    // The actual game's Settings::load path must receive the same legacy text.
++    let settings = crate::settings::Settings::load(&dir.join("options.txt"));
++    assert!(settings.sunrise.galaxy_a16_renderer && settings.sunrise.render_diagnostics);
++    assert_eq!(settings.sunrise.resolution_scale, 75);
 +    assert_eq!(std::fs::read_to_string(&old).unwrap(), legacy);
 +    assert!(!new.exists());
 +    // A new file, even an empty one, must win over the old file.
