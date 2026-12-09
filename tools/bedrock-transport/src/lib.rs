@@ -29,7 +29,9 @@ impl Transport {
         }
     }
 
-    /// Sends a complete message in reliable, ordered mode.
+    /// Sends a complete message in reliable, ordered mode. The caller must
+    /// use an application packet identifier; RakNet reserves several leading
+    /// bytes for its own control packets. Bedrock batches start with 0xfe.
     pub async fn send(&mut self, bytes: Box<[u8]>) -> Result<(), RakSessionError> {
         self.session.send(bytes, RakReliability::ReliableOrdered, RakPriority::Normal).await
     }

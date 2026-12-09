@@ -57,7 +57,7 @@ async fn connected_short_messages() -> Result<(), Box<dyn Error + Send + Sync>> 
 async fn connected_ordered_and_fragmented_messages() -> Result<(), Box<dyn Error + Send + Sync>> {
     echo(vec![
         b"one".to_vec().into_boxed_slice(),
-        (0..60_000).map(|i| (i % 251) as u8).collect::<Vec<_>>().into_boxed_slice(),
+        std::iter::once(0xfe).chain((0..59_999).map(|i| (i % 251) as u8)).collect::<Vec<_>>().into_boxed_slice(),
         b"three".to_vec().into_boxed_slice(),
         b"four".to_vec().into_boxed_slice(),
     ]).await

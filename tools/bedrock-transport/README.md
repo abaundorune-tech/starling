@@ -16,12 +16,11 @@ app. CI checks resolved dependency license metadata before building; that is not
 a substitute for the per-file and notice review required before distribution.
 
 The loopback regression runs two endpoints from the **same** library over localhost.
-The fragmented ordered-message test has **failed**: after sending a 60,000-byte
-message followed by a short message, the short message arrived first. The cause
-and direction of the ordering failure are not yet isolated. Do not integrate or
-ship this transport until the regression is understood and fixed. The CI failure
-is intentional as long as the invariant is broken. This does not establish interoperability
-with a real Bedrock server, adverse network conditions, or Android runtime behavior.
+It tests a fragmented, ordered Bedrock-style payload beginning with `0xfe`. An
+earlier test erroneously began the payload with `0x00`, the RakNet control ping
+identifier; the library consumed it as control traffic. That failure did not
+establish an ordering bug. The tests do not establish interoperability with a real
+Bedrock server, adverse network conditions, or Android runtime behavior.
 
 The prototype pins `unicode-ident` to 1.0.0 (declared MIT/Apache-2.0 at that
 release) for CI's permitted-license gate. Newer releases declare Unicode-3.0 in
