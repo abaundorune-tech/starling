@@ -74,3 +74,11 @@ active. When `sunrise-graphics.txt` is absent, the integration reads the existin
 `horizon-graphics.txt` without overwriting it; a Sunrise file, even empty, takes priority.
 These are integration checks, not an Android APK or a phone performance test.
 The normal working branch remains on 0.9.0 until the full migration is completed.
+
+A manually dispatched `sunrise-091-dev-apk.yml` can make a renderer-only test APK.
+It uses the separate `io.github.juanluci.starling.dev` app and a fresh runner-generated
+**debug** key, not the Preview key. It does not include background play or a Bedrock
+bridge. The key is not retained across runs, so a later dev APK generally cannot update
+this one; uninstalling it may remove its private app data. Do not treat this as a
+production upgrade or rely on it for worlds/accounts. The exported source archive has
+no Git build ID, so native-mod/store build compatibility is not established.

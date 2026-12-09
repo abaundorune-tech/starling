@@ -1,0 +1,61 @@
+name: Starling 0.9.1 renderer-only development APK
+
+# Manual only. This is a separate debug-signed dev app; it does not update Preview,
+# and it is not a release or a build of the unfinished background/Bedrock features.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Check out the integration patch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare pinned 0.9.1 source
+        run: tools/starling-091/prepare.sh "$RUNNER_TEMP/sunrise-091"
+      - name: Install artifact uploader dependencies
+        run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
+      - name: Install Android tools and Rust
+        run: |
+          set -eu
+          test -x "$JAVA_HOME_25_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/sunrise-091/tools/ci/rustup_install.sh" --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Build debug-signed development APK
+        working-directory: ${{ runner.temp }}/sunrise-091
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --dev 2>&1 | tee "$RUNNER_TEMP/dev-apk-build.log"
+      - name: Verify APK and print checksum
+        working-directory: ${{ runner.temp }}/sunrise-091
+        run: |
+          set -eu
+          apk=target/android/starling-dev-0.9.1-arm64-v8a.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$apk"
+          unzip -t "$apk" > /dev/null
+          sha256sum "$apk"
+          python3 - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              print(f'Native library CRC32: {z.getinfo("lib/arm64-v8a/libsunrise_android.so").CRC:08x}')
+          PY
+      - name: Upload development APK
+        run: node .github/actions/preview-upload/upload-dev.js
