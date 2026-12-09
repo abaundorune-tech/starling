@@ -3,8 +3,9 @@
 // A separate debug-signed development build, never the user's Preview signing key.
 const fs = require('node:fs');
 const path = require('node:path');
-const core = require('@actions/core');
-const { DefaultArtifactClient } = require('@actions/artifact');
+const deps = path.join(process.env.GITHUB_WORKSPACE, '.github', 'actions', 'preview-upload', 'node_modules', '@actions');
+const core = require(path.join(deps, 'core'));
+const { DefaultArtifactClient } = require(path.join(deps, 'artifact'));
 
 async function main() {
   const root = path.join(process.env.RUNNER_TEMP, 'sunrise-091', 'target', 'android');

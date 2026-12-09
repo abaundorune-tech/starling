@@ -61,4 +61,4 @@ jobs:
               print(f'Native library CRC32: {z.getinfo("lib/arm64-v8a/libsunrise_android.so").CRC:08x}')
           PY
       - name: Upload development APK
-        run: node .github/actions/preview-upload/upload-dev.js
+        uses: ./.github/actions/dev-upload
