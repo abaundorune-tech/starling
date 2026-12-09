@@ -11,12 +11,15 @@ async fn echo(messages: Vec<Box<[u8]>>) -> Result<(), Box<dyn Error + Send + Syn
         let address: SocketAddr = probe.local_addr()?;
         drop(probe);
         let mut server = RakServer::new(address, |_| {}).start().await?;
-        let count = messages.len();
+        let server_expected = messages.clone();
         let server_task = tokio::spawn(async move {
             let result: Result<(), Box<dyn Error + Send + Sync>> = async {
                 let mut session = server.accept().await?;
-                for _ in 0..count {
+                for (index, expected) in server_expected.iter().enumerate() {
                     let packet = session.recv::<Box<[u8]>>().await?;
+                    if packet != *expected {
+                        return Err(format!("server received message {index} out of order: got {} bytes, expected {}", packet.len(), expected.len()).into());
+                    }
                     session.send(packet, RakReliability::ReliableOrdered, RakPriority::Normal).await?;
                 }
                 // Wait for a final application acknowledgement before dropping
@@ -25,6 +28,7 @@ async fn echo(messages: Vec<Box<[u8]>>) -> Result<(), Box<dyn Error + Send + Syn
                 assert_eq!(&*done, b"done");
                 Ok(())
             }.await;
+            if let Err(error) = &result { eprintln!("{error}"); }
             server.stop().await;
             result
         });
