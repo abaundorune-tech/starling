@@ -10,6 +10,7 @@ on:
       - 'crates/horizon-client-render/src/hud/pictures.rs'
       - 'crates/horizon-client-render/src/hud/coverage_tests.rs'
       - 'crates/horizon-client-render/src/gfx.rs'
+      - 'crates/horizon-client-render/src/graphics_ui.rs'
       - 'crates/horizon-client/src/game.rs'
       - 'crates/horizon-client/src/game/**'
       - 'tools/ci/test_multiaccount_handoff.py'

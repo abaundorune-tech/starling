@@ -1362,6 +1362,7 @@ impl Item {
             Item::Horizon(H::HdrLighting) => g.hdr_lighting,
             Item::Horizon(H::BatteryMode) => g.battery,
             Item::Horizon(H::ShadowCache) => g.shadow_cache,
+            Item::Horizon(H::RenderDiagnostics) => g.render_diagnostics,
             Item::Horizon(H::TranslucentBatching) => {
                 g.translucent_batching && crate::graphics::translucent_batching_offered()
             }
@@ -2692,6 +2693,34 @@ mod tests {
             [DRAGGED]
         );
         assert_eq!(s.horizon.entity_culling_precheck, 512);
+    }
+
+    #[test]
+    fn galaxy_diagnostics_is_a_clickable_advanced_switch_on_a_small_screen() {
+        let item = Item::Horizon(H::RenderDiagnostics);
+        let renderer = Item::Horizon(H::GalaxyA16Renderer);
+        let mut s = Settings::default();
+        s.horizon.preset = Preset::Balanced;
+        let advanced: Vec<_> = items().into_iter()
+            .filter(|(page, _)| *page == Page::Advanced)
+            .map(|(_, item)| item)
+            .collect();
+        let renderer_pos = advanced.iter().position(|&i| i == renderer).unwrap();
+        assert_eq!(advanced.get(renderer_pos + 1), Some(&item));
+        assert!(shown(item, &s));
+        assert_eq!(item.switch(&s, &NONE), Some(false));
+        assert_eq!(renderer.switch(&s, &NONE), None, "renderer remains a choice");
+
+        // A phone-sized logical viewport: locate and scroll to the actual row, then click it.
+        let size = (427.0, 240.0);
+        let mut ui = ui();
+        ui.show(Page::Advanced);
+        let (x, y) = ui.point_at(&s, size, item);
+        assert_eq!(ui.click(&mut s, (x, y), size, false, false, false), [CLICK, CHANGED]);
+        assert_eq!(item.switch(&s, &NONE), Some(true));
+        assert_eq!(s.horizon.preset, Preset::Balanced);
+        assert_eq!(ui.click(&mut s, (x, y), size, false, false, false), [CLICK, CHANGED]);
+        assert_eq!(item.switch(&s, &NONE), Some(false));
     }
 
     /// Translucent Batching: a switch on the Advanced page, on by default, no part of a

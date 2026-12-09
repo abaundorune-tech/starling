@@ -1,0 +1,50 @@
+# Starling 0.9.1 migration: integration notes
+
+Status: **not migrated**. The working branch is still based on Starling 0.9.0.
+Do not distribute an APK from it as 0.9.1, or remove the 0.9.0 renderer to make
+an upstream update appear complete. Keep player data, signing material and mod
+compatibility in mind; test upgrades and backups on a device.
+
+The upstream 0.9.1 tag points to commit
+`8eb271b31629aa7941618596b70ca93fc576fcb5`. Its Sunrise workspace is substantially
+reorganized, so an automatic merge or a simple package rename is not a safe port.
+The existing branch commits remain the source for the custom changes.
+
+## Custom renderer and diagnostics
+
+Port and test these together, not just their settings:
+
+- Galaxy A16 terrain shader, pipeline creation, device checks and frame fallback;
+  the 0.9.1 implementation is split between `sunrise-client-render/src/gfx/renderer.rs`,
+  `renderer_construction.rs`, and `draw_frame.rs`.
+- Settings persistence and separate renderer choice, local diagnostic recording,
+  the Russian translation and clickable mobile UI, including undo and presets.
+- Diagnostics uses the player directory and is opt-in. Verify the displayed switch
+  and generated file on the phone, not just strings inside the APK. Compare normal
+  and Galaxy paths on Mali hardware; don't infer improved FPS or heat from CI.
+
+## Background remote sessions
+
+The upstream 0.9.1 detached-renderer path stops redraws. Keep-alive handling in
+its network thread does not replace the game packet and tick loop. Implement a
+separate bounded, non-rendering tick path with an explicit opt-in; verify disconnect,
+reconnect, cleanup, pause/focus and surface recreation, including pending saves.
+Keep the integrated world's background-save/pause behavior unchanged by default.
+
+Android foreground-service eligibility, notification and lifetime must be handled
+explicitly, including starting while eligible, errors and stopping when disconnected
+or disabled. The existing `WorkService` is a `dataSync` service intended for sign-in
+and downloads, not proof that continuous gameplay is valid on every Android version;
+check current platform restrictions before reusing it. Android and vendor battery
+policies may still terminate the process. Test switching apps, returning home, screen
+off, disconnect, re-entry and force-stop on a real device.
+
+## On-phone Bedrock connectivity
+
+This is not provided by a UI option or Java keep-alive: it needs an actual on-device
+Java-to-Bedrock protocol bridge, Bedrock authentication, connection and lifecycle
+management. ViaBedrock and ViaProxy are GPL-3.0 and experimental. This repository's
+`CONTRIBUTING.md` forbids reading or incorporating GPL source; any proposed use
+requires a separate license and distribution review, not copying their source into
+this project. Official product documentation can be consulted. Do not promise support
+until the bridge is integrated and tested against the target servers on the phone.
