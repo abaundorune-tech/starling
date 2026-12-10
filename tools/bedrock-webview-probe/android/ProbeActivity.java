@@ -4,7 +4,7 @@ import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.os.Bundle;
 import android.net.Uri;
-import android.util.Base64;
+import java.util.Base64;
 import android.os.Build;
 import android.graphics.Insets;
 import android.view.WindowInsets;
@@ -39,23 +39,14 @@ public final class ProbeActivity extends Activity {
             @Override public void onMessage(WebMessagePort port, WebMessage message) {
                 if (port != testPort || testMessageReceived) { port.close(); return; }
                 testMessageReceived = true;
-                String data = message.getData();
                 WebMessagePort[] transferred = message.getPorts();
-                if (data == null || data.length() > 700 || !data.startsWith("bytes:")) { port.close(); return; }
                 if (transferred != null && transferred.length != 0) {
                     for (WebMessagePort extra : transferred) extra.close();
                     port.close(); return;
                 }
-                try {
-                    String encoded = data.substring(6);
-                    if (!encoded.matches("[A-Za-z0-9+/]+={0,2}")) { port.close(); return; }
-                    byte[] decoded = Base64.decode(encoded, Base64.NO_WRAP);
-                    if (decoded.length != 512 || !Base64.encodeToString(decoded, Base64.NO_WRAP).equals(encoded)) { port.close(); return; }
-                    for (int i = 0; i < decoded.length; i++) {
-                        if ((decoded[i] & 0xff) != i % 251) { port.close(); return; }
-                    }
-                    port.postMessage(new WebMessage("echo:" + Base64.encodeToString(decoded, Base64.NO_WRAP)));
-                } catch (IllegalArgumentException error) { port.close(); }
+                byte[] decoded = ProbePayload.validate(message.getData());
+                if (decoded == null) { port.close(); return; }
+                port.postMessage(new WebMessage("echo:" + Base64.getEncoder().encodeToString(decoded)));
             }
         });
         // The browser receives this port only when its page has this exact

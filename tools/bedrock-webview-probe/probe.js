@@ -184,35 +184,116 @@ frameButton.addEventListener('click', async () => {
   } finally { frameButton.disabled = false; }
 });
 
-// A one-shot Android-only test channel. No generic JS/native API or credentials.
+// One-shot synthetic path: local WebRTC -> Android port -> WebRTC echo.
+// The Android app validates a single fixed payload; this is not a general bridge.
 const bridgeButton = document.getElementById('run-bridge');
 const bridgeStatus = document.getElementById('bridge-status');
 let testBridge = null;
-let bridgeSent = false;
-let bridgeTimer = null;
-const bridgeBytes = Uint8Array.from({length: 512}, (_, i) => i % 251);
-const bridgeEncoded = btoa(String.fromCharCode(...bridgeBytes));
+let bridgeStarted = false;
 window.addEventListener('message', event => {
   if (testBridge || event.data !== 'starling-synthetic-bridge-v1' || event.ports.length !== 1) return;
   testBridge = event.ports[0];
-  testBridge.onmessage = reply => {
-    clearTimeout(bridgeTimer);
-    if (!bridgeSent || reply.ports.length !== 0 || reply.data !== 'echo:' + bridgeEncoded) {
-      bridgeStatus.textContent = 'Не удалось: неверный ответ моста';
-      testBridge.close();
-      return;
-    }
-    bridgeStatus.textContent = 'Успешно: 512 байт в обе стороны.';
-    testBridge.close();
-  };
   bridgeStatus.textContent = 'Готово к проверке';
   bridgeButton.disabled = false;
 });
-bridgeButton.addEventListener('click', () => {
-  if (!testBridge || bridgeSent) return;
-  bridgeSent = true;
+
+async function probeWebRtcAndroidBridge(port) {
+  const F = globalThis.NethernetFrames;
+  if (typeof RTCPeerConnection !== 'function' || !F) throw new Error('WebRTC недоступен');
+  const payload = Uint8Array.from({length: 512}, (_, i) => i % 251);
+  const encoded = btoa(String.fromCharCode(...payload));
+  const peers = [], channels = [];
+  const toNative = new F.ReliableReceiver(128, 1024, 10000);
+  const fromNative = new F.ReliableReceiver(128, 1024, 10000);
+  let deadline, checkTimer;
+  try {
+    const a = new RTCPeerConnection({iceServers: []}); peers.push(a);
+    const b = new RTCPeerConnection({iceServers: []}); peers.push(b);
+    let inputArrived = false, nativeResponded = false, receiverChannel;
+    let finish, fail;
+    const received = new Promise((resolve, reject) => { finish = resolve; fail = reject; });
+    received.catch(() => {}); // The negotiation promise may still be pending.
+    const validate = data => data.length === payload.length && !data.some((x, i) => x !== payload[i]);
+    b.ondatachannel = event => {
+      const ch = event.channel; channels.push(ch); receiverChannel = ch; ch.binaryType = 'arraybuffer';
+      if (ch.label !== 'ReliableDataChannel' || !ch.ordered || ch.maxRetransmits !== null) return fail(new Error('неверный канал'));
+      ch.onmessage = event => {
+        try {
+          if (!(event.data instanceof ArrayBuffer) || inputArrived) throw new Error('неверные данные WebRTC');
+          const message = toNative.accept(new Uint8Array(event.data), performance.now());
+          if (message !== null) {
+            if (!validate(message)) throw new Error('данные WebRTC изменились');
+            inputArrived = true;
+            port.postMessage('bytes:' + btoa(String.fromCharCode(...message)));
+          }
+        } catch (e) { fail(e); }
+      };
+      ch.onerror = () => fail(new Error('ошибка канала WebRTC'));
+    };
+    const outgoing = a.createDataChannel('ReliableDataChannel', {ordered: true}); channels.push(outgoing);
+    outgoing.binaryType = 'arraybuffer';
+    outgoing.onmessage = event => {
+      try {
+        if (!(event.data instanceof ArrayBuffer) || !nativeResponded) throw new Error('неожиданный ответ WebRTC');
+        const message = fromNative.accept(new Uint8Array(event.data), performance.now());
+        if (message !== null) {
+          if (!validate(message)) throw new Error('данные ответа изменились');
+          finish({bytes: message.length});
+        }
+      } catch (e) { fail(e); }
+    };
+    const opened = new Promise((resolve, reject) => {
+      outgoing.onopen = resolve;
+      outgoing.onerror = () => reject(new Error('канал WebRTC не открылся'));
+    });
+    opened.catch(() => {});
+    port.onmessage = reply => {
+      try {
+        if (!inputArrived || nativeResponded || reply.ports.length !== 0 || reply.data !== 'echo:' + encoded || !receiverChannel) throw new Error('неверный ответ Android');
+        nativeResponded = true;
+        for (const frame of F.encodeReliable(payload, 128, 1024)) receiverChannel.send(frame);
+      } catch (e) { fail(e); }
+    };
+    async function gather(peer, description) {
+      await peer.setLocalDescription(description);
+      if (peer.iceGatheringState !== 'complete') await new Promise(resolve => {
+        const listener = () => {
+          if (peer.iceGatheringState === 'complete') { peer.removeEventListener('icegatheringstatechange', listener); resolve(); }
+        };
+        peer.addEventListener('icegatheringstatechange', listener); listener();
+      });
+      return peer.localDescription;
+    }
+    const run = async () => {
+      await b.setRemoteDescription(await gather(a, await a.createOffer()));
+      await a.setRemoteDescription(await gather(b, await b.createAnswer()));
+      await opened;
+      for (const frame of F.encodeReliable(payload, 128, 1024)) outgoing.send(frame);
+      return await received;
+    };
+    checkTimer = setInterval(() => {
+      try { toNative.checkTimeout(performance.now()); fromNative.checkTimeout(performance.now()); }
+      catch (e) { fail(e); }
+    }, 100);
+    const timeout = new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('тайм-аут')), 20000); });
+    return await Promise.race([run(), timeout]);
+  } finally {
+    clearTimeout(deadline); clearInterval(checkTimer);
+    for (const ch of channels) ch.close();
+    for (const peer of peers) peer.close();
+    port.close();
+  }
+}
+
+bridgeButton.addEventListener('click', async () => {
+  if (!testBridge || bridgeStarted) return;
+  bridgeStarted = true;
   bridgeButton.disabled = true;
   bridgeStatus.textContent = 'Проверка…';
-  bridgeTimer = setTimeout(() => { bridgeStatus.textContent = 'Не удалось: тайм-аут моста'; testBridge.close(); }, 10000);
-  testBridge.postMessage('bytes:' + bridgeEncoded);
+  try {
+    const result = await probeWebRtcAndroidBridge(testBridge);
+    bridgeStatus.textContent = `Успешно: ${result.bytes} байт через WebRTC и Android.`;
+  } catch (error) {
+    bridgeStatus.textContent = `Не удалось: ${error.message}`;
+  }
 });

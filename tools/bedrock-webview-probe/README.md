@@ -136,8 +136,9 @@ account authorization. Never use these functions for a real connection.
 
 ### Isolated Android message-port probe
 
-The diagnostic app's third button checks a **one-shot**, fixed-payload exchange
-between its bundled page and Android using `WebMessagePort`. The app transfers
+The diagnostic app's third button checks a **one-shot**, fixed-payload path
+from a local WebRTC peer through a second peer, Android via `WebMessagePort`,
+and back through WebRTC. The app transfers
 a port only to its exact synthetic local HTTPS origin, refuses page navigation
 and external WebView resources, and exposes no `addJavascriptInterface` object.
 The native side accepts exactly one known 512-byte synthetic value in canonical

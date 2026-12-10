@@ -110,8 +110,8 @@ if [ "$found" -ne 1 ]; then echo 'Android message-port button not available'; ca
 adb shell input tap $coords
 for i in $(seq 1 20); do
   dump
-  if grep -q 'Успешно: 512 байт в обе стороны' "$RUNNER_TEMP/probe-window.xml"; then
-    echo 'Android WebView: basic, framed, and 512-byte native-port probes passed'
+  if grep -q 'Успешно: 512 байт через WebRTC и Android' "$RUNNER_TEMP/probe-window.xml"; then
+    echo 'Android WebView: basic, framed, and WebRTC-native round-trip probes passed'
     exit 0
   fi
   if grep -q 'Не удалось:' "$RUNNER_TEMP/probe-window.xml"; then break; fi

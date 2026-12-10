@@ -26,6 +26,11 @@ jobs:
       - name: Install Android SDK tools
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-36" > /dev/null
+      - name: Test fixed native message validation
+        run: |
+          mkdir -p "$RUNNER_TEMP/bridge-test"
+          javac --release 8 -d "$RUNNER_TEMP/bridge-test" tools/bedrock-webview-probe/android/ProbePayload{,Test}.java
+          java -cp "$RUNNER_TEMP/bridge-test" io.github.juanluci.starling.webviewprobe.ProbePayloadTest
       - name: Build and verify standalone diagnostic APK
         run: |
           set -o pipefail

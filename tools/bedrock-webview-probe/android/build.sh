@@ -10,7 +10,7 @@ sdk=${ANDROID_HOME:?ANDROID_HOME must point to the Android SDK}
 build="$sdk/build-tools/35.0.0"
 android="$sdk/platforms/android-36/android.jar"
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml"
-javac --release 8 -classpath "$android" -d "$out/classes" "$here/ProbeActivity.java"
+javac --release 8 -classpath "$android" -d "$out/classes" "$here/ProbeActivity.java" "$here/ProbePayload.java"
 mapfile -t classes < <(find "$out/classes" -type f -name '*.class' | sort)
 "$build/d8" --release --min-api 26 --lib "$android" --output "$out/dex" "${classes[@]}"
 python3 - "$out" "$root" <<'PY'
