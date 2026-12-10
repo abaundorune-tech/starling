@@ -1,0 +1,84 @@
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -17,2 +17,6 @@
+ mod starling;
++// Only present in the isolated developer experiment, never the Preview source.
++#[cfg(target_os = "android")]
++#[path = "window_handler/background_pacer.rs"]
++mod background_pacer;
+ #[allow(unused_imports)]
+@@ -22,2 +26,24 @@
+ impl crate::game::ClientGame<'_> {
++    /// Strictly experimental: keep the ordinary preview path disabled and exclude
++    /// local worlds, connection transitions and scripted runs. The packet and
++    /// tick handlers have NOT been audited for detached-surface safety.
++    #[cfg(target_os = "android")]
++    fn experimental_background_state(&self) -> background_pacer::State {
++        background_pacer::State {
++            enabled: option_env!("STARLING_EXPERIMENTAL_BACKGROUND_TICKS") == Some("1"),
++            detached: self.client.renderer.0.as_ref().is_some_and(|r| r.detached),
++            remote_ready: self.client.remote.as_ref().is_some_and(|remote| {
++                remote.joined && remote.logged_in && remote.reconfiguring.is_none()
++            }) && self.common.player.is_some()
++                && self.client.title.0.is_none()
++                && !self.common.pause,
++            integrated_world: self.client.integrated.is_some(),
++            transition_pending: self.client.pending_save.0.is_some()
++                || self.client.pending_entry.0.is_some()
++                || self.client.integrated_starting.is_some()
++                || self.common.error.is_some()
++                || self.scripted_run(),
++        }
++    }
++
+     /// A run that a person's stray key, click or mouse move would spoil: a screenshot sequence, a
+@@ -441,4 +467,39 @@
+         if self.client.renderer.0.as_ref().is_some_and(|r| r.detached) {
+-            // No window to draw in (Android in the background): wake now and then for the
+-            // control socket instead of spinning.
++            // This code exists ONLY in the separately prepared experiment. It
++            // is not suitable for a player APK: tick and packet handlers may
++            // still touch a detached surface, and no foreground service exists.
++            #[cfg(target_os = "android")]
++            {
++                let now = Instant::now();
++                let elapsed = now.saturating_duration_since(self.client.previous);
++                match background_pacer::plan(self.experimental_background_state(), elapsed) {
++                    background_pacer::Action::Wait(delay) => {
++                        event_loop.set_control_flow(ControlFlow::WaitUntil(now + delay));
++                        return;
++                    }
++                    background_pacer::Action::Tick(bounded) => {
++                        self.client.previous = now;
++                        if let Err(error) = self.poll_remote() {
++                            self.common.error = Some(error);
++                            event_loop.exit();
++                            return;
++                        }
++                        // Polling can disconnect or enter configuration. Recheck
++                        // readiness before ticking; session replacement is not proven safe.
++                        if self.experimental_background_state().eligible()
++                            && let Err(error) = self.advance_client_frame_ticks(bounded, event_loop)
++                        {
++                            self.common.error = Some(error);
++                            event_loop.exit();
++                            return;
++                        }
++                        event_loop.set_control_flow(ControlFlow::WaitUntil(
++                            Instant::now() + Duration::from_millis(50),
++                        ));
++                        return;
++                    }
++                    background_pacer::Action::Inactive => {}
++                }
++            }
++            // Ordinary detached behavior remains unchanged when not eligible.
+             event_loop.set_control_flow(ControlFlow::WaitUntil(
+@@ -685,2 +746,7 @@
+         self.save_for_background();
++        // Do not replay time from the last visible frame as background ticks.
++        #[cfg(target_os = "android")]
++        if self.experimental_background_state().eligible() {
++            self.client.previous = Instant::now();
++        }
+     }
