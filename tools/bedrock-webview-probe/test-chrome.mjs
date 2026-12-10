@@ -10,7 +10,7 @@ const chrome = spawn(process.env.CHROME_BIN || 'google-chrome', [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
   '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0',
   `--user-data-dir=${dir}`, pathToFileURL(join(process.cwd(), 'index.html')).href,
-], {stdio: 'ignore'});
+], {stdio: 'ignore', detached: true});
 let ws;
 try {
   const end = Date.now() + 15000;
@@ -61,7 +61,8 @@ try {
   console.log('Local browser WebRTC: two ordered binary messages passed');
 } finally {
   ws?.close();
-  chrome.kill('SIGKILL');
+  // Kill the whole Chrome process group, including cache-writing children.
+  try { process.kill(-chrome.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
   await new Promise(resolve => chrome.exitCode !== null || chrome.signalCode !== null ? resolve() : chrome.once('exit', resolve));
-  await rm(dir, {recursive: true, force: true});
+  await rm(dir, {recursive: true, force: true, maxRetries: 10, retryDelay: 200});
 }
