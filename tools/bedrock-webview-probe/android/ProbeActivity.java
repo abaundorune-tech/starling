@@ -57,8 +57,14 @@ public final class ProbeActivity extends Activity {
             settings.setAllowUniversalAccessFromFileURLs(false);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
             view.setWebViewClient(new WebViewClient() {
+                private final java.util.concurrent.atomic.AtomicBoolean firstDataLoad = new java.util.concurrent.atomic.AtomicBoolean(true);
                 @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) { return true; }
                 @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+                    // loadDataWithBaseURL may internally load the supplied page as a
+                    // main-frame data URL. Allow exactly that initial local load;
+                    // every subsequent request remains blocked.
+                    if (request.isForMainFrame() && "data".equals(request.getUrl().getScheme())
+                        && firstDataLoad.compareAndSet(true, false)) return null;
                     return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
                 }
             });
