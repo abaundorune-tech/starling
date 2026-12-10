@@ -13,10 +13,10 @@ const chrome = spawn(process.env.CHROME_BIN || 'google-chrome', [
 ], {stdio: 'ignore', detached: true});
 let ws;
 try {
-  const end = Date.now() + 15000;
+  const end = Date.now() + 45000;
   let port;
   while (Date.now() < end) {
-    if (chrome.exitCode !== null) throw new Error(`Chrome exited: ${chrome.exitCode}`);
+    if (chrome.exitCode !== null || chrome.signalCode !== null) throw new Error('Chrome exited during startup');
     try { port = Number((await readFile(join(dir, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); break; }
     catch { await new Promise(resolve => setTimeout(resolve, 100)); }
   }

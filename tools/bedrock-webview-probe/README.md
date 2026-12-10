@@ -148,3 +148,9 @@ credential API, a game integration or a background service. It is not included
 in Starling. Navigation/origin enforcement, WebView implementation behavior,
 lifecycle, error handling, performance and an independently reviewed security
 design remain necessary before any production use. No real user data is sent.
+
+The synthetic WebRTC → Android port → WebRTC round trip passed on the Android
+35 x86_64 emulator in CI run `48582570629`. The separate host-JDK validator
+accepted the fixed payload and rejected malformed/modified inputs in run
+`48582570657`. These tests have not been run on the user's phone and do not
+exercise authentication, a real server, production lifecycle, or the game.
