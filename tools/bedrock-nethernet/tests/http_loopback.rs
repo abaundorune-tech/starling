@@ -1,4 +1,9 @@
 //! Local-only synthetic NetherNet peer test. No account tokens are used.
+//!
+//! Adapted from cinnabar-mc/nethernet's HTTP local-pair example.
+//! Copyright 2026 Cinnabar contributors. Licensed under Apache-2.0; see
+//! ../licenses/LICENSE and ../licenses/NOTICE. Changes: converted to an
+//! isolated test, added bounded runtime, fragmentation and two-way checks.
 //! API and loopback configuration described by cinnabar-mc/nethernet's
 //! Apache-2.0 HTTP-signaling documentation at revision 22bd8877a1a75de41701c817309a25f9b0c707c6.
 use bytes::Bytes;

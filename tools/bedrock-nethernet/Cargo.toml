@@ -10,8 +10,6 @@ license = "MIT"
 [dependencies]
 nethernet = { git = "https://github.com/cinnabar-mc/nethernet", rev = "22bd8877a1a75de41701c817309a25f9b0c707c6" }
 nethernet-tokio = { git = "https://github.com/cinnabar-mc/nethernet", rev = "22bd8877a1a75de41701c817309a25f9b0c707c6" }
-# Only a prototype dependency constraint, not a distribution approval.
-unicode-ident = "=1.0.0"
 bytes = "1"
 tokio = { version = "1", features = ["rt", "macros", "time"] }
 [patch.crates-io]
