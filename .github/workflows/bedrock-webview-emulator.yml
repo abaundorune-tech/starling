@@ -35,3 +35,12 @@ jobs:
           fi
           cat "$RUNNER_TEMP/test.log"
           echo "::notice title=Android emulator test::$(tail -c 1000 "$RUNNER_TEMP/test.log" | tr '\n' ' ')"
+      - name: Preserve emulator diagnostics
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/test.log" ]; then
+            DATA=$(tail -c 16000 "$RUNNER_TEMP/test.log" | gzip -c | base64 -w0)
+            echo "::notice title=Emulator diagnostic base64::$DATA"
+          else
+            echo "::notice::Emulator test log was not created"
+          fi

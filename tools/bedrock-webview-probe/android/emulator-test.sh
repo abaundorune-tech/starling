@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs inside a GitHub Actions VM with Android SDK, hardware KVM, and a built APK.
-set -euo pipefail
+set -euxo pipefail
 apk=${1:?usage: emulator-test.sh APK}
 export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
 export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
