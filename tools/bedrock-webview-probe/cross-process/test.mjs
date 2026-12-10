@@ -20,7 +20,7 @@ async function startBrowser() {
     `--user-data-dir=${dir}`, pathToFileURL(join(process.cwd(), 'cross-process/peer.html')).href,
   ], {stdio: 'ignore', detached: true});
   const child = {dir, chrome, ws: null}; children.push(child);
-  const end = Date.now() + 15000;
+  const end = Date.now() + 45000;
   let port;
   while (Date.now() < end) {
     if (chrome.exitCode !== null || chrome.signalCode !== null) throw new Error('Chrome exited');
@@ -96,7 +96,9 @@ async function startMockSignaling(host) {
 }
 
 try {
-  const [client, host] = await Promise.all([startBrowser(), startBrowser()]);
+  // Starting both heavyweight browser processes concurrently can starve CI.
+  const client = await startBrowser();
+  const host = await startBrowser();
   const base = await startMockSignaling(host);
   const capability = await fetch(`${base}/v1/join`);
   if (capability.status !== 200 || !(await capability.json()).testOnly) throw new Error('mock capability check failed');
