@@ -3,10 +3,14 @@ package io.github.juanluci.starling.webviewprobe;
 import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.os.Bundle;
+import android.net.Uri;
+import android.util.Base64;
 import android.os.Build;
 import android.graphics.Insets;
 import android.view.WindowInsets;
 import android.view.ViewGroup;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -21,7 +25,43 @@ import java.nio.charset.StandardCharsets;
 
 /** Isolated foreground-only diagnostic; no JNI, credentials, or external content. */
 public final class ProbeActivity extends Activity {
+    private static final String ORIGIN = "https://appassets.androidplatform.net/";
     private WebView view;
+    private WebMessagePort testPort;
+    private boolean testMessageReceived;
+
+    // A one-shot diagnostic channel, never an account or generic native bridge.
+    private void startTestChannel(WebView web, String url) {
+        if (view != web || testPort != null || !ORIGIN.equals(url)) return;
+        final WebMessagePort[] ports = web.createWebMessageChannel();
+        testPort = ports[0];
+        testPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+            @Override public void onMessage(WebMessagePort port, WebMessage message) {
+                if (port != testPort || testMessageReceived) { port.close(); return; }
+                testMessageReceived = true;
+                String data = message.getData();
+                WebMessagePort[] transferred = message.getPorts();
+                if (data == null || data.length() > 700 || !data.startsWith("bytes:")) { port.close(); return; }
+                if (transferred != null && transferred.length != 0) {
+                    for (WebMessagePort extra : transferred) extra.close();
+                    port.close(); return;
+                }
+                try {
+                    String encoded = data.substring(6);
+                    if (!encoded.matches("[A-Za-z0-9+/]+={0,2}")) { port.close(); return; }
+                    byte[] decoded = Base64.decode(encoded, Base64.NO_WRAP);
+                    if (decoded.length != 512 || !Base64.encodeToString(decoded, Base64.NO_WRAP).equals(encoded)) { port.close(); return; }
+                    for (int i = 0; i < decoded.length; i++) {
+                        if ((decoded[i] & 0xff) != i % 251) { port.close(); return; }
+                    }
+                    port.postMessage(new WebMessage("echo:" + Base64.encodeToString(decoded, Base64.NO_WRAP)));
+                } catch (IllegalArgumentException error) { port.close(); }
+            }
+        });
+        // The browser receives this port only when its page has this exact
+        // origin. Never use a wildcard or addJavascriptInterface here.
+        web.postWebMessage(new WebMessage("starling-synthetic-bridge-v1", new WebMessagePort[]{ports[1]}), Uri.parse(ORIGIN));
+    }
 
     private String asset(String name) throws Exception {
         try (InputStream in = getAssets().open(name); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
@@ -74,6 +114,10 @@ public final class ProbeActivity extends Activity {
             view.setWebViewClient(new WebViewClient() {
                 private final java.util.concurrent.atomic.AtomicBoolean firstDataLoad = new java.util.concurrent.atomic.AtomicBoolean(true);
                 @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) { return true; }
+                @Override public void onPageFinished(WebView web, String url) {
+                    super.onPageFinished(web, url);
+                    startTestChannel(web, url);
+                }
                 @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
                     // loadDataWithBaseURL may internally load the supplied page as a
                     // main-frame data URL. Allow exactly that initial local load;
@@ -84,8 +128,8 @@ public final class ProbeActivity extends Activity {
                 }
             });
             layout.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
-            // HTTPS origin is synthetic; no network page, asset loader, or JS/native bridge.
-            view.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", null, null);
+            // This origin is used only for bundled HTML and the scoped test port.
+            view.loadDataWithBaseURL(ORIGIN, html, "text/html", null, null);
         } catch (Exception error) {
             TextView failure = new TextView(this);
             failure.setText("Не удалось запустить WebView: " + error.getClass().getSimpleName());
@@ -94,6 +138,7 @@ public final class ProbeActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (testPort != null) { testPort.close(); testPort = null; }
         if (view != null) {
             ((ViewGroup) view.getParent()).removeView(view);
             view.destroy();

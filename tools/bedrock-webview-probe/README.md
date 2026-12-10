@@ -133,3 +133,17 @@ production parser, JWT validator, TOFU store or security approval. The test pin
 is generated in the same process, so it is not evidence of server trust.
 There is no TLS verification, user approval flow, real issuer validation or
 account authorization. Never use these functions for a real connection.
+
+### Isolated Android message-port probe
+
+The diagnostic app's third button checks a **one-shot**, fixed-payload exchange
+between its bundled page and Android using `WebMessagePort`. The app transfers
+a port only to its exact synthetic local HTTPS origin, refuses page navigation
+and external WebView resources, and exposes no `addJavascriptInterface` object.
+The native side accepts exactly one known 512-byte synthetic value in canonical
+base64, rejects all other messages and transferred ports, and closes the port on
+activity destruction. This is deliberately **not** a general native bridge, a
+credential API, a game integration or a background service. It is not included
+in Starling. Navigation/origin enforcement, WebView implementation behavior,
+lifecycle, error handling, performance and an independently reviewed security
+design remain necessary before any production use. No real user data is sent.

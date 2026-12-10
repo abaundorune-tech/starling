@@ -183,3 +183,36 @@ frameButton.addEventListener('click', async () => {
     frameStatus.textContent = `Не удалось: ${error.message}`;
   } finally { frameButton.disabled = false; }
 });
+
+// A one-shot Android-only test channel. No generic JS/native API or credentials.
+const bridgeButton = document.getElementById('run-bridge');
+const bridgeStatus = document.getElementById('bridge-status');
+let testBridge = null;
+let bridgeSent = false;
+let bridgeTimer = null;
+const bridgeBytes = Uint8Array.from({length: 512}, (_, i) => i % 251);
+const bridgeEncoded = btoa(String.fromCharCode(...bridgeBytes));
+window.addEventListener('message', event => {
+  if (testBridge || event.data !== 'starling-synthetic-bridge-v1' || event.ports.length !== 1) return;
+  testBridge = event.ports[0];
+  testBridge.onmessage = reply => {
+    clearTimeout(bridgeTimer);
+    if (!bridgeSent || reply.ports.length !== 0 || reply.data !== 'echo:' + bridgeEncoded) {
+      bridgeStatus.textContent = 'Не удалось: неверный ответ моста';
+      testBridge.close();
+      return;
+    }
+    bridgeStatus.textContent = 'Успешно: 512 байт в обе стороны.';
+    testBridge.close();
+  };
+  bridgeStatus.textContent = 'Готово к проверке';
+  bridgeButton.disabled = false;
+});
+bridgeButton.addEventListener('click', () => {
+  if (!testBridge || bridgeSent) return;
+  bridgeSent = true;
+  bridgeButton.disabled = true;
+  bridgeStatus.textContent = 'Проверка…';
+  bridgeTimer = setTimeout(() => { bridgeStatus.textContent = 'Не удалось: тайм-аут моста'; testBridge.close(); }, 10000);
+  testBridge.postMessage('bytes:' + bridgeEncoded);
+});

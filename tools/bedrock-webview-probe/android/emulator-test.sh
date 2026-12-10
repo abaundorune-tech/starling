@@ -80,15 +80,43 @@ PYTEST
 done
 if [ "$found" -ne 1 ]; then echo 'Framing button not found'; cat "$RUNNER_TEMP/probe-window.xml"; exit 1; fi
 adb shell input tap $coords
+success=0
 for i in $(seq 1 20); do
   dump
-  if grep -q 'Успешно: 2 канала, 4 фрагмента, 400 байт' "$RUNNER_TEMP/probe-window.xml"; then
-    echo 'Android WebView: basic and framed two-channel probes passed'
+  if grep -q 'Успешно: 2 канала, 4 фрагмента, 400 байт' "$RUNNER_TEMP/probe-window.xml"; then success=1; break; fi
+  if grep -q 'Не удалось:' "$RUNNER_TEMP/probe-window.xml"; then break; fi
+  sleep 2
+done
+if [ "$success" -ne 1 ]; then echo 'Android WebView framing test failed'; cat "$RUNNER_TEMP/probe-window.xml"; exit 1; fi
+# The Android-only message-port check is farther down the page.
+found=0
+for i in $(seq 1 8); do
+  dump
+  if coords=$(python3 - "$RUNNER_TEMP/probe-window.xml" <<'PYTEST'
+import sys, xml.etree.ElementTree as ET, re
+root=ET.parse(sys.argv[1]).getroot()
+for node in root.iter('node'):
+    if (node.get('text') == 'Проверить мост' or node.get('content-desc') == 'Проверить мост') and node.get('enabled') == 'true':
+        nums=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
+        if len(nums)==4 and nums[2]>nums[0] and nums[3]>nums[1]:
+            print((nums[0]+nums[2])//2,(nums[1]+nums[3])//2);sys.exit(0)
+sys.exit(1)
+PYTEST
+); then found=1; break; fi
+  adb shell input swipe 160 570 160 220 400
+  sleep 1
+done
+if [ "$found" -ne 1 ]; then echo 'Android message-port button not available'; cat "$RUNNER_TEMP/probe-window.xml"; exit 1; fi
+adb shell input tap $coords
+for i in $(seq 1 20); do
+  dump
+  if grep -q 'Успешно: 512 байт в обе стороны' "$RUNNER_TEMP/probe-window.xml"; then
+    echo 'Android WebView: basic, framed, and 512-byte native-port probes passed'
     exit 0
   fi
   if grep -q 'Не удалось:' "$RUNNER_TEMP/probe-window.xml"; then break; fi
   sleep 2
 done
-echo 'Android WebView framing test did not pass:'
+echo 'Android WebView native-port test did not pass:'
 cat "$RUNNER_TEMP/probe-window.xml"
 exit 1
