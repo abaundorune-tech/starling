@@ -7,7 +7,7 @@
 +#[path = "window_handler/background_pacer.rs"]
 +mod background_pacer;
  #[allow(unused_imports)]
-@@ -22,2 +26,24 @@
+@@ -22,2 +26,25 @@
  impl crate::game::ClientGame<'_> {
 +    /// Strictly experimental: keep the ordinary preview path disabled and exclude
 +    /// local worlds, connection transitions and scripted runs. The packet and
@@ -19,6 +19,7 @@
 +            detached: self.client.renderer.0.as_ref().is_some_and(|r| r.detached),
 +            remote_ready: self.client.remote.as_ref().is_some_and(|remote| {
 +                remote.joined && remote.logged_in && remote.reconfiguring.is_none()
++                    && remote.session.connected()
 +            }) && self.common.player.is_some()
 +                && self.client.title.0.is_none()
 +                && !self.common.pause,
@@ -32,7 +33,7 @@
 +    }
 +
      /// A run that a person's stray key, click or mouse move would spoil: a screenshot sequence, a
-@@ -441,4 +467,39 @@
+@@ -441,4 +468,42 @@
          if self.client.renderer.0.as_ref().is_some_and(|r| r.detached) {
 -            // No window to draw in (Android in the background): wake now and then for the
 -            // control socket instead of spinning.
@@ -50,15 +51,18 @@
 +                    }
 +                    background_pacer::Action::Tick(bounded) => {
 +                        self.client.previous = now;
++                        let session_before = self.client.remote.as_ref().map(|r| r.session.serial());
 +                        if let Err(error) = self.poll_remote() {
 +                            self.common.error = Some(error);
 +                            event_loop.exit();
 +                            return;
 +                        }
-+                        // Polling can disconnect or enter configuration. Recheck
-+                        // readiness before ticking; session replacement is not proven safe.
-+                        if self.experimental_background_state().eligible()
-+                            && let Err(error) = self.advance_client_frame_ticks(bounded, event_loop)
++                        // Polling can disconnect, reconfigure, or replace the
++                        // connection. Never give the new session the old elapsed time.
++                        let session_after = self.client.remote.as_ref().map(|r| r.session.serial());
++                        if background_pacer::may_tick_after_poll(
++                            self.experimental_background_state(), session_before, session_after,
++                        ) && let Err(error) = self.advance_client_frame_ticks(bounded, event_loop)
 +                        {
 +                            self.common.error = Some(error);
 +                            event_loop.exit();
@@ -74,7 +78,7 @@
 +            }
 +            // Ordinary detached behavior remains unchanged when not eligible.
              event_loop.set_control_flow(ControlFlow::WaitUntil(
-@@ -685,2 +746,7 @@
+@@ -685,2 +750,7 @@
          self.save_for_background();
 +        // Do not replay time from the last visible frame as background ticks.
 +        #[cfg(target_os = "android")]

@@ -40,6 +40,12 @@ pub fn plan(state: State, elapsed: Duration) -> Action {
     Action::Tick(elapsed.min(MAX_ELAPSED))
 }
 
+/// A poll can disconnect or replace the connection (including during transfer).
+/// Never apply an old session's elapsed time to a newly installed session.
+pub fn may_tick_after_poll(state: State, before: Option<u64>, after: Option<u64>) -> bool {
+    state.eligible() && before.is_some() && before == after
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,6 +70,14 @@ mod tests {
         assert_eq!(plan(ready(), Duration::from_millis(49)), Action::Wait(Duration::from_millis(1)));
         assert_eq!(plan(ready(), Duration::from_millis(50)), Action::Tick(INTERVAL));
         assert_eq!(plan(ready(), Duration::from_millis(100)), Action::Tick(Duration::from_millis(100)));
+    }
+    #[test]
+    fn a_disconnect_or_replacement_during_poll_cannot_tick_the_new_session() {
+        assert!(may_tick_after_poll(ready(), Some(3), Some(3)));
+        assert!(!may_tick_after_poll(ready(), Some(3), Some(4)));
+        assert!(!may_tick_after_poll(ready(), Some(3), None));
+        assert!(!may_tick_after_poll(ready(), None, None));
+        assert!(!may_tick_after_poll(State { remote_ready: false, ..ready() }, Some(3), Some(3)));
     }
     #[test]
     fn long_suspensions_do_not_produce_an_unbounded_catch_up() {

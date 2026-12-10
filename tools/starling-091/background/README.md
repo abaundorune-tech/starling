@@ -15,7 +15,8 @@ safety gates, not evidence of safe background play.
 
 **Unresolved blockers:** the existing poll and tick path can invoke UI, audio,
 mods and renderer code; those calls have not been audited against a detached
-surface. Session replacement while polling is not proven safe. No Android
+surface. The session serial gate has a unit test but has not been tested with a real
+transfer. No Android
 foreground service, notification, wake lock or operating-system lifetime
 policy is implemented; Android may suspend or kill the process. No account,
 Bedrock bridge or multiplayer server behavior is covered by the pacer tests.
