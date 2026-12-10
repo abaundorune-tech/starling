@@ -3,7 +3,8 @@
 
 Read cargo metadata JSON from stdin. OR permits choosing either branch; AND
 requires both. Unknown identifiers, exceptions, absent licenses and malformed
-expressions are rejected. No project source is inspected.
+expressions are rejected. Known unresolved file-provenance cases are also
+blocked, even if their package metadata passes. No project source is inspected.
 """
 import json
 import re
@@ -11,6 +12,15 @@ import sys
 
 allowed = {'MIT', 'MIT-0', 'BSD-2-Clause', 'BSD-3-Clause', '0BSD', 'ISC',
            'Zlib', 'Apache-2.0', 'Unlicense', 'CC0-1.0'}
+# Both versions declare MIT OR Apache-2.0 but upstream's generators identify
+# Unicode 14.0.0 UCD as the source of their identifier tables. The applicable
+# data terms and project policy have not been resolved. Do not treat the old
+# package metadata as proof that the generated data is permitted.
+provenance_blocks = {
+    ('unicode-ident', '1.0.0'): 'Unicode 14 UCD-derived tables; provenance/license decision required',
+    ('unicode-ident', '1.0.1'): 'Unicode 14 UCD-derived tables; provenance/license decision required',
+}
+
 token_re = re.compile(r'\s*(\(|\)|AND\b|OR\b|[A-Za-z0-9.+-]+)')
 
 def acceptable(expression):
@@ -73,7 +83,12 @@ metadata = json.load(sys.stdin)
 ids = {n['id'] for n in metadata['resolve']['nodes']}
 failed = []
 for pkg in metadata['packages']:
-    if pkg['id'] in ids and not acceptable(pkg.get('license')):
+    if pkg['id'] not in ids:
+        continue
+    reason = provenance_blocks.get((pkg['name'], pkg['version']))
+    if reason:
+        failed.append(f"{pkg['name']} {pkg['version']}: {reason}")
+    elif not acceptable(pkg.get('license')):
         failed.append(f"{pkg['name']} {pkg['version']}: {pkg.get('license')!r}")
 if failed:
     print('Licenses require review; refusing to build:\n' + '\n'.join(sorted(failed)), file=sys.stderr)

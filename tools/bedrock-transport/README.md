@@ -23,11 +23,11 @@ identifier; the library consumed it as control traffic. That failure did not
 establish an ordering bug. The tests do not establish interoperability with a real
 Bedrock server, adverse network conditions, or Android runtime behavior.
 
-The prototype pins `unicode-ident` to 1.0.0 (declared MIT/Apache-2.0 at that
-release) for CI's permitted-license gate. Newer releases declare Unicode-3.0 in
-addition to MIT/Apache, which is not on this repository's allowed list. This
-pin is experimental: check data provenance, security and compatibility before
-distribution, and do not change the main app's dependency graph on this basis.
+The prototype previously pinned `unicode-ident` to 1.0.0, declared MIT/Apache-2.0
+in its manifest. Its Unicode data provenance is now a blocker despite that
+declaration; see the section below. Newer releases declare Unicode-3.0 in
+addition to MIT/Apache, which is not on this repository's allowed list. Do not
+change the main app's dependency graph on this basis.
 
 Settings code handles only a plain, single-packet batch, before compression or
 encryption. It refuses malformed, oversized, multi-packet or unknown responses
@@ -55,3 +55,11 @@ algorithm. A cancelled/failed send or receive makes that session unusable; stop
 it instead of retrying. The experimental session does not authenticate a server:
 **never send account tokens through it**. Synthetic loopback tests cannot prove
 interoperability or security; 2225-era dedicated servers generally use NetherNet.
+
+## Provenance blocker
+
+The old `unicode-ident` pin has Unicode 14 UCD-derived tables. Its permissive
+Cargo declaration does not settle the underlying data terms. CI now blocks the
+pinned version before compiling, pending a project licensing decision. Earlier
+passing CI runs predate this discovery and are not a compliance approval. See
+[UNICODE-PROVENANCE.md](../bedrock-transport/UNICODE-PROVENANCE.md).
