@@ -31,6 +31,8 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Prepare pinned 0.9.1 source outside the checkout
         run: tools/starling-091/prepare.sh "$RUNNER_TEMP/sunrise-091"
+      - name: Check foreground frame refactor preserves ordering
+        run: python3 tools/starling-091/test-foreground-tick-refactor.py "$RUNNER_TEMP/sunrise-091"
       - name: Install Rust and software Vulkan
         run: |
           set -eu
