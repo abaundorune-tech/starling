@@ -12,8 +12,8 @@ ICE servers are configured. This does not prove there are no host-network or
 privacy implications on every implementation. Do not use real SDP or tokens.
 
 `test-chrome.mjs` runs the same test with an installed Chrome over the DevTools
-protocol. CI runs on desktop Chrome, not Android WebView. Android WebView support,
-app lifecycle, background behavior, WebView provider version, integration policy,
+protocol. A separate workflow also exercises the UI in an Android emulator.
+App lifecycle, background behavior, other WebView versions, integration policy,
 security and notices require separate review and real-device tests. Calling a
 platform API is not a waiver of the project's source/license requirements and
 does not clear the blocked Rust experiments. No user data is sent.
@@ -37,3 +37,10 @@ The APK workflow uses an ephemeral 30-day debug signing key; it does not update
 Starling. Future diagnostic APKs may have a different signature and require
 uninstalling the old diagnostic before installing. Never use this test key for
 production or copy it to the repository.
+
+Android emulator CI `48532055103` passed: x86_64 Android 35, Google WebView
+124.0.6367.219. The emulator installed and exercised an APK built separately
+from the same source commit; it is not a test of a physical Samsung device.
+An independently built artifact from commit `82531c7216ac6d056b03da20288b1ceb1d8946ff`
+was signature and archive checked in CI `48532516424`. The artifact is a
+diagnostic only and is not linked into the game.
