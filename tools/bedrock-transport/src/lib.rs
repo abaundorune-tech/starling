@@ -5,6 +5,7 @@
 //! shutdown, and continuously consume incoming messages to prevent queue overflow.
 //! Only the initial settings request is supported; Login and gameplay are absent.
 
+pub mod batch;
 pub mod settings;
 
 use std::{error::Error, net::SocketAddr};
