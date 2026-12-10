@@ -22,7 +22,7 @@ async fn request_and_receive_settings_over_raknet() -> TestResult {
                 let compressed = session.recv::<Box<[u8]>>().await?;
                 assert_eq!(batch::decode(&compressed, Limits::default())?, vec![vec![0x8f, 1]]);
                 // Independent synthetic Snappy literal: decoded entry is [0x8f, 1].
-                session.send(Box::from([0xfe, 1, 3, 8, 2, 0x8f, 1]), RakReliability::ReliableOrdered, RakPriority::Normal).await?;
+                session.send(vec![0xfe, 1, 3, 8, 2, 0x8f, 1].into_boxed_slice(), RakReliability::ReliableOrdered, RakPriority::Normal).await?;
                 // Wait for an application-level acknowledgement so the server
                 // does not drop its session before its settings were received.
                 assert_eq!(&*session.recv::<Box<[u8]>>().await?, b"done");
