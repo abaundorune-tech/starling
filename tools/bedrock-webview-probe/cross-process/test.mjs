@@ -131,6 +131,10 @@ try {
   // The pinned key was pre-shared inside this test. No real identity or route
   // authentication is inferred from a valid detached signature.
   const proof = response.headers.get('x-test-fingerprint-proof');
+  const tamperedAnswer = answer.replace(/(a=fingerprint:sha-256 )([0-9A-F])/, (_, prefix, hex) => prefix + (hex === '0' ? '1' : '0'));
+  if (tamperedAnswer === answer || verifyTestProof(tamperedAnswer, proof, pinnedPublicKey)) throw new Error('tampered fingerprint was not rejected');
+  const wrongKey = generateKeyPairSync('ec', {namedCurve: 'secp384r1'}).publicKey.export({format: 'jwk'});
+  if (verifyTestProof(answer, proof, wrongKey)) throw new Error('untrusted key was not rejected');
   if (!verifyTestProof(answer, proof, pinnedPublicKey)) throw new Error('synthetic fingerprint proof failed');
   await client.evaluate(`acceptAnswer(${JSON.stringify(answer)})`);
   const sent = await client.evaluate('sendProbe()');
