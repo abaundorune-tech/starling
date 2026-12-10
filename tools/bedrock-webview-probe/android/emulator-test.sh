@@ -42,6 +42,15 @@ PY
   sleep 2
 done
 if [ "$found" -ne 1 ]; then echo 'Test button not found'; cat "$RUNNER_TEMP/probe-window.xml"; exit 1; fi
+# Android 35 is edge-to-edge: the provider label must not start at y=0.
+python3 - "$RUNNER_TEMP/probe-window.xml" <<'PYTEST'
+import sys, xml.etree.ElementTree as ET, re
+root = ET.parse(sys.argv[1]).getroot()
+labels = [n for n in root.iter('node') if n.get('text','').startswith('WebView: ')]
+assert len(labels) == 1, 'WebView provider label not visible'
+bounds = list(map(int, re.findall(r'\d+', labels[0].get('bounds',''))))
+assert len(bounds) == 4 and bounds[1] > 0, 'WebView provider label overlaps status bar'
+PYTEST
 adb shell input tap $coords
 for i in $(seq 1 20); do
   dump

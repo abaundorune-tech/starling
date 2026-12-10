@@ -3,6 +3,9 @@ package io.github.juanluci.starling.webviewprobe;
 import android.app.Activity;
 import android.content.pm.PackageInfo;
 import android.os.Bundle;
+import android.os.Build;
+import android.graphics.Insets;
+import android.view.WindowInsets;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -33,12 +36,22 @@ public final class ProbeActivity extends Activity {
         super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
+        // Android 15 enforces edge-to-edge for target SDK 35. Keep the provider
+        // label and the bottom of the page out of system status/navigation bars.
+        if (Build.VERSION.SDK_INT >= 35) {
+            layout.setOnApplyWindowInsetsListener((v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return insets;
+            });
+        }
         TextView provider = new TextView(this);
         PackageInfo info = WebView.getCurrentWebViewPackage();
         provider.setText(info == null ? "WebView: недоступен" : "WebView: " + info.packageName + " " + info.versionName);
         provider.setPadding(16, 16, 16, 16);
         layout.addView(provider);
         setContentView(layout);
+        if (Build.VERSION.SDK_INT >= 35) layout.requestApplyInsets();
         try {
             String html = asset("index.html");
             String script = asset("probe.js");

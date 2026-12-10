@@ -14,7 +14,7 @@ privacy implications on every implementation. Do not use real SDP or tokens.
 `test-chrome.mjs` runs the same test with an installed Chrome over the DevTools
 protocol. A separate workflow also exercises the UI in an Android emulator.
 App lifecycle, background behavior, other WebView versions, integration policy,
-security and notices require separate review and real-device tests. Calling a
+security and notices require separate review and further real-device tests. Calling a
 platform API is not a waiver of the project's source/license requirements and
 does not clear the blocked Rust experiments. No user data is sent.
 
@@ -44,3 +44,10 @@ from the same source commit; it is not a test of a physical Samsung device.
 An independently built artifact from commit `82531c7216ac6d056b03da20288b1ceb1d8946ff`
 was signature and archive checked in CI `48532516424`. The artifact is a
 diagnostic only and is not linked into the game.
+
+A user-provided screenshot from a previously reported Samsung Galaxy A16 4G
+shows the local diagnostic succeeding with `com.google.android.webview`
+158.0.8127.92: two ordered messages, nine bytes. This is a user-reported
+foreground result for this one device and WebView version; the screenshot
+does not independently identify the installed APK checksum. It is not a test
+of a remote peer, Bedrock server, login, background execution, or the game.
