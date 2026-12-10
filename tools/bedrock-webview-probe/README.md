@@ -17,3 +17,7 @@ app lifecycle, background behavior, WebView provider version, integration policy
 security and notices require separate review and real-device tests. Calling a
 platform API is not a waiver of the project's source/license requirements and
 does not clear the blocked Rust experiments. No user data is sent.
+
+Desktop Chrome CI run `48529193738` passed the local two-message probe. This
+is only a desktop browser result, not a result on the user's Android device or
+proof of interoperability with NetherNet.
