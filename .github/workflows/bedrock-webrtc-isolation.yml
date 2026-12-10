@@ -21,6 +21,8 @@ jobs:
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
+      - name: Test synthetic fingerprint proofs
+        run: node tools/bedrock-webview-probe/cross-process/test-proof.mjs
       - name: Test isolated peers and synthetic signaling
         working-directory: tools/bedrock-webview-probe
         run: |

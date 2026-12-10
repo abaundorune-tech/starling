@@ -98,3 +98,21 @@ lifecycle, login, or production NetherNet compatibility.
 CI run `48558172313` passed the bidirectional isolated-peer test in desktop
 Chrome with the local mock service. This result does not imply Android,
 cross-device, or real-server interoperability.
+
+### Detached fingerprint proof experiment
+
+The test harness now generates an ephemeral P-384 key and adds a **test-only HTTP
+header**, not a NetherNet `a=identity`, containing an ES384 detached signature
+over the synthetic answer's SDP fingerprints. The caller checks the proof with
+the test key supplied out of band before giving the answer to the peer. A
+separate test covers changed fingerprints, keys, signatures, malformed encodings,
+unsupported headers and algorithms; Node crypto and WebCrypto cross-check the
+signature representation. No real tokens, keys, or untrusted inputs are used.
+
+`cross-process/fingerprint-proof.mjs` deliberately accepts only a narrow set of
+SDP and JWS forms. It is **not** a general SDP/JWT parser, an implementation of
+NetherNet identity, or a production authentication API. It does not validate
+JWT issuer, expiration, account identity, TLS, TOFU, or the signaling route. A
+valid signature proves only possession of the test key and binding to the
+extracted fingerprint bytes; it does not authenticate a real server. Never use
+this experiment to approve a peer, send credentials, or join a game.

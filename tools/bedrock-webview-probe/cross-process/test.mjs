@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import http from 'node:http';
+import {generateKeyPairSync, sign} from 'node:crypto';
+import {fingerprintPayload, verifyTestProof} from './fingerprint-proof.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const children = [];
@@ -61,6 +63,17 @@ async function startBrowser() {
   return child;
 }
 
+// This ephemeral key exists only for this test; it is not an operator identity.
+const testKey = generateKeyPairSync('ec', {namedCurve: 'secp384r1'});
+const pinnedPublicKey = testKey.publicKey.export({format: 'jwk'});
+function makeTestProof(sdp) {
+  const header = Buffer.from('{"alg":"ES384"}', 'utf8').toString('base64url');
+  const payload = fingerprintPayload(sdp).toString('base64url');
+  const signature = sign('sha384', Buffer.from(`${header}.${payload}`),
+    {key: testKey.privateKey, dsaEncoding: 'ieee-p1363'});
+  return `${header}..${signature.toString('base64url')}`;
+}
+
 async function startMockSignaling(host) {
   let answered = false;
   const server = http.createServer(async (req, res) => {
@@ -87,7 +100,8 @@ async function startMockSignaling(host) {
     try {
       const answer = await host.evaluate(`acceptOffer(${JSON.stringify(sdp)})`);
       if (typeof answer !== 'string' || Buffer.byteLength(answer) > MAX_SDP) throw new Error('invalid test answer');
-      res.writeHead(200, {'content-type': 'application/sdp'}).end(answer);
+      const proof = makeTestProof(answer);
+      res.writeHead(200, {'content-type': 'application/sdp', 'x-test-fingerprint-proof': proof}).end(answer);
     } catch { res.writeHead(500).end(); }
   });
   servers.push(server);
@@ -114,13 +128,17 @@ try {
   if (response.status !== 200 || response.headers.get('content-type') !== 'application/sdp') throw new Error('mock signaling failed');
   const answer = await response.text();
   if (!answer.includes('a=candidate:')) throw new Error('answer has no gathered ICE candidate');
+  // The pinned key was pre-shared inside this test. No real identity or route
+  // authentication is inferred from a valid detached signature.
+  const proof = response.headers.get('x-test-fingerprint-proof');
+  if (!verifyTestProof(answer, proof, pinnedPublicKey)) throw new Error('synthetic fingerprint proof failed');
   await client.evaluate(`acceptAnswer(${JSON.stringify(answer)})`);
   const sent = await client.evaluate('sendProbe()');
   const [got, echoed] = await Promise.all([host.evaluate('waitReceived()'), client.evaluate('waitReceived()')]);
   if (sent?.fragments !== 4 || got?.reliableBytes !== 400 || got?.unreliableBytes !== 3 ||
       echoed?.reliableBytes !== 400 || echoed?.unreliableBytes !== 3) throw new Error('data mismatch');
   await Promise.all([client.evaluate('closePeer()'), host.evaluate('closePeer()')]);
-  console.log('Separate local browser processes: mock HTTP exchange and bidirectional framed channels passed');
+  console.log('Separate local browser processes: mock HTTP, synthetic fingerprint proof and bidirectional framed channels passed');
 } finally {
   for (const server of servers) await new Promise(resolve => server.closeAllConnections() || server.close(resolve));
   for (const {chrome, ws} of children) {
