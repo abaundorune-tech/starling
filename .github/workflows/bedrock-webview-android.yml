@@ -31,11 +31,7 @@ jobs:
           fi
           cat "$RUNNER_TEMP/build.log"
           echo "::notice title=Diagnostic APK SHA256::$(sha256sum "$RUNNER_TEMP/webview-probe/starling-webrtc-test.apk" | cut -d' ' -f1)"
+      - name: Install uploader dependencies
+        run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
       - name: Upload standalone diagnostic APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: starling-webrtc-diagnostic
-          path: ${{ runner.temp }}/webview-probe/starling-webrtc-test.apk
-          if-no-files-found: error
-          retention-days: 30
-          compression-level: 0
+        uses: ./.github/actions/webview-probe-upload
