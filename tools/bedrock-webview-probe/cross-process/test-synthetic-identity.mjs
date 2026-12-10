@@ -9,6 +9,10 @@ const operator = createSyntheticOperator();
 const other = createSyntheticOperator();
 const signed = operator.issue(base, now, now + 60);
 assert.equal(verifySyntheticAnswer(signed, operator.pin, now), base);
+// Token rotation does not change the synthetic operator's key pin.
+const rotated = operator.issue(base, now + 1, now + 61);
+assert.equal(verifySyntheticAnswer(rotated, operator.pin, now + 1), base);
+assert.notEqual(rotated, signed);
 assert.throws(() => verifySyntheticAnswer(signed, other.pin, now), /pin mismatch/);
 assert.throws(() => verifySyntheticAnswer(signed, '', now));
 assert.throws(() => verifySyntheticAnswer(base, operator.pin, now));
@@ -36,6 +40,20 @@ assert.throws(() => verifySyntheticAnswer(mutate((_, a) => {
 assert.throws(() => verifySyntheticAnswer(mutate((_, a) => {
   const p = a.token.split('.'); p[0] = Buffer.from('{"alg":"none"}').toString('base64url'); a.token = p.join('.');
 }), operator.pin, now));
+assert.throws(() => verifySyntheticAnswer(mutate((_, a) => {
+  const p = a.token.split('.');
+  const claims = JSON.parse(Buffer.from(p[1], 'base64url').toString('utf8'));
+  claims.exp += 1;
+  p[1] = Buffer.from(JSON.stringify(claims)).toString('base64url');
+  a.token = p.join('.');
+}), operator.pin, now), /signature/);
+assert.throws(() => verifySyntheticAnswer(mutate((_, a) => {
+  const p = a.token.split('.');
+  const claims = JSON.parse(Buffer.from(p[1], 'base64url').toString('utf8'));
+  const duplicate = JSON.stringify(claims).replace('"iat":', '"iat":0,"iat":');
+  p[1] = Buffer.from(duplicate).toString('base64url');
+  a.token = p.join('.');
+}), operator.pin, now), /JSON/);
 assert.throws(() => verifySyntheticAnswer(mutate((_, a) => {
   const p = a.fingerprints.split('.'); p[2] = alter(p[2]); a.fingerprints = p.join('.');
 }), operator.pin, now), /fingerprint/);
