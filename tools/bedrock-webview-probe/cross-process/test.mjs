@@ -8,6 +8,7 @@ import {pathToFileURL} from 'node:url';
 import http from 'node:http';
 import {generateKeyPairSync, sign} from 'node:crypto';
 import {fingerprintPayload, verifyTestProof} from './fingerprint-proof.mjs';
+import {createSyntheticOperator, verifySyntheticAnswer} from './synthetic-identity.mjs';
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const children = [];
@@ -65,6 +66,7 @@ async function startBrowser() {
 
 // This ephemeral key exists only for this test; it is not an operator identity.
 const testKey = generateKeyPairSync('ec', {namedCurve: 'secp384r1'});
+const testOperator = createSyntheticOperator();
 const pinnedPublicKey = testKey.publicKey.export({format: 'jwk'});
 function makeTestProof(sdp) {
   const header = Buffer.from('{"alg":"ES384"}', 'utf8').toString('base64url');
@@ -101,7 +103,9 @@ async function startMockSignaling(host) {
       const answer = await host.evaluate(`acceptOffer(${JSON.stringify(sdp)})`);
       if (typeof answer !== 'string' || Buffer.byteLength(answer) > MAX_SDP) throw new Error('invalid test answer');
       const proof = makeTestProof(answer);
-      res.writeHead(200, {'content-type': 'application/sdp', 'x-test-fingerprint-proof': proof}).end(answer);
+      const now = Math.floor(Date.now() / 1000);
+      const syntheticAnswer = testOperator.issue(answer, now, now + 60);
+      res.writeHead(200, {'content-type': 'application/sdp', 'x-test-fingerprint-proof': proof}).end(syntheticAnswer);
     } catch { res.writeHead(500).end(); }
   });
   servers.push(server);
@@ -136,13 +140,24 @@ try {
   const wrongKey = generateKeyPairSync('ec', {namedCurve: 'secp384r1'}).publicKey.export({format: 'jwk'});
   if (verifyTestProof(answer, proof, wrongKey)) throw new Error('untrusted key was not rejected');
   if (!verifyTestProof(answer, proof, pinnedPublicKey)) throw new Error('synthetic fingerprint proof failed');
-  await client.evaluate(`acceptAnswer(${JSON.stringify(answer)})`);
+  const now = Math.floor(Date.now() / 1000);
+  let rejected = false;
+  try { verifySyntheticAnswer(tamperedAnswer, testOperator.pin, now); } catch { rejected = true; }
+  if (!rejected) throw new Error('altered signed answer was not rejected');
+  rejected = false;
+  try { verifySyntheticAnswer(answer, createSyntheticOperator().pin, now); } catch { rejected = true; }
+  if (!rejected) throw new Error('unknown synthetic operator was not rejected');
+  // Verify before giving the browser a cleaned SDP; the mock trust pin is
+  // injected by the same process and does not authenticate a real operator.
+  const cleanAnswer = verifySyntheticAnswer(answer, testOperator.pin, now);
+  if (cleanAnswer.includes('a=identity:')) throw new Error('test identity was not stripped');
+  await client.evaluate(`acceptAnswer(${JSON.stringify(cleanAnswer)})`);
   const sent = await client.evaluate('sendProbe()');
   const [got, echoed] = await Promise.all([host.evaluate('waitReceived()'), client.evaluate('waitReceived()')]);
   if (sent?.fragments !== 4 || got?.reliableBytes !== 400 || got?.unreliableBytes !== 3 ||
       echoed?.reliableBytes !== 400 || echoed?.unreliableBytes !== 3) throw new Error('data mismatch');
   await Promise.all([client.evaluate('closePeer()'), host.evaluate('closePeer()')]);
-  console.log('Separate local browser processes: mock HTTP, synthetic fingerprint proof and bidirectional framed channels passed');
+  console.log('Separate local browser processes: mock HTTP, synthetic pinned assertion and bidirectional framed channels passed');
 } finally {
   for (const server of servers) await new Promise(resolve => server.closeAllConnections() || server.close(resolve));
   for (const {chrome, ws} of children) {

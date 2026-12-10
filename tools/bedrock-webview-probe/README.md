@@ -89,8 +89,8 @@ HTTP client. Full ICE uses host candidates only and no external STUN/TURN.
 
 The test verifies two channels, fragmentation, and an echo in both directions
 across process isolation.
-Neither endpoint asserts or verifies an identity: HTTP is **not authenticated**
-and is not secure for real traffic. This mock must never listen on a network
+The mock includes a synthetic identity fixture and prearranged test pin, but
+HTTP is **not authenticated** and is not secure for real traffic. This mock must never listen on a network
 interface or be used with a real server, SDP from untrusted users, or tokens.
 It does not validate cross-device networking, internet traversal, Android
 lifecycle, login, or production NetherNet compatibility.
@@ -116,3 +116,20 @@ JWT issuer, expiration, account identity, TLS, TOFU, or the signaling route. A
 valid signature proves only possession of the test key and binding to the
 extracted fingerprint bytes; it does not authenticate a real server. Never use
 this experiment to approve a peer, send credentials, or join a game.
+
+### Synthetic operator assertion
+
+A separate Node-only lab generates a disposable P-384 operator key, constructs
+a narrow `a=identity` fixture containing a self-signed JWT and detached
+fingerprint proof, and verifies it against a pin passed out of band by the test
+harness. Only after those checks does the harness strip the test attribute and
+pass the answer to WebRTC. Negative cases include a changed fingerprint, wrong
+pin, bad signatures, missing/duplicate attributes, malformed encodings and
+expired synthetic tokens. This uses only test keys, no real account tokens.
+
+`synthetic-identity.mjs` intentionally accepts only its own fixture shapes,
+rejects many legitimate forms, imposes lab-specific lifetimes and is **not** a
+production parser, JWT validator, TOFU store or security approval. The test pin
+is generated in the same process, so it is not evidence of server trust.
+There is no TLS verification, user approval flow, real issuer validation or
+account authorization. Never use these functions for a real connection.
