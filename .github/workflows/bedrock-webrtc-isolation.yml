@@ -1,0 +1,32 @@
+name: Experimental WebRTC isolated peer test
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-webview-probe/cross-process/**'
+      - '.github/workflows/bedrock-webrtc-isolation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-peers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out test
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test isolated peers and synthetic signaling
+        working-directory: tools/bedrock-webview-probe
+        run: |
+          if ! node cross-process/test.mjs > "$RUNNER_TEMP/isolated-test.log" 2>&1; then
+            cat "$RUNNER_TEMP/isolated-test.log"
+            echo "::error::$(tail -c 2500 "$RUNNER_TEMP/isolated-test.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/isolated-test.log"

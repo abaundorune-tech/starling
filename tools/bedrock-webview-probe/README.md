@@ -75,3 +75,21 @@ Bedrock packets, real peers, gameplay or a native bridge. The browser exchanges
 in-memory SDP between its own two objects. A successful synthetic test does not
 validate a NetherNet server or authorize sending tokens. The earlier Rust
 license gate remains blocked and is not bypassed by this prototype.
+
+## Isolated peers and mock signaling
+
+`cross-process/test.mjs` launches two separate local Chrome processes, each with
+its own profile and peer. A short-lived Node HTTP test service binds only to
+`127.0.0.1`. It simulates GET `/v1/join` and a single POST
+`/v1/join/local-test-client` containing a complete SDP offer and answer, without
+logging the SDP or candidates. It rejects authorization/cookies, oversized SDP,
+and non-test routes. The metadata JSON is synthetic, not an interoperability
+fixture. The caller is the test harness, not an Android app or a general-purpose
+HTTP client. Full ICE uses host candidates only and no external STUN/TURN.
+
+The test verifies the two channels and fragmentation across process isolation.
+Neither endpoint asserts or verifies an identity: HTTP is **not authenticated**
+and is not secure for real traffic. This mock must never listen on a network
+interface or be used with a real server, SDP from untrusted users, or tokens.
+It does not validate cross-device networking, internet traversal, Android
+lifecycle, login, or production NetherNet compatibility.

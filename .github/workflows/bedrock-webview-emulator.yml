@@ -2,7 +2,12 @@ name: Experimental Android WebRTC emulator test
 on:
   push:
     branches: [arena/27bbe82a-starling]
-    paths: ['tools/bedrock-webview-probe/**', '.github/workflows/bedrock-webview-emulator.yml']
+    paths:
+      - 'tools/bedrock-webview-probe/index.html'
+      - 'tools/bedrock-webview-probe/probe.js'
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-webview-probe/android/**'
+      - '.github/workflows/bedrock-webview-emulator.yml'
   workflow_dispatch:
 permissions:
   contents: read

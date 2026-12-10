@@ -1,0 +1,89 @@
+'use strict';
+// Test-only WebRTC peer controlled by the local CI harness. No production API.
+let rtc;
+const channels = [];
+let reliable;
+let unreliable;
+const expected = Uint8Array.from({length: 400}, (_, i) => i % 251);
+const receiveState = {reliable: false, unreliable: false, error: null};
+const reassembler = new NethernetFrames.ReliableReceiver(128, 1024, 10000);
+
+function createPeer() {
+  if (rtc) throw new Error('peer already created');
+  rtc = new RTCPeerConnection({iceServers: []});
+  return rtc;
+}
+async function gather(description) {
+  await rtc.setLocalDescription(description);
+  if (rtc.iceGatheringState !== 'complete') await new Promise(resolve => {
+    const handler = () => {
+      if (rtc.iceGatheringState === 'complete') {
+        rtc.removeEventListener('icegatheringstatechange', handler);
+        resolve();
+      }
+    };
+    rtc.addEventListener('icegatheringstatechange', handler);
+    handler();
+  });
+  return rtc.localDescription.sdp;
+}
+async function makeOffer() {
+  const pc = createPeer();
+  reliable = pc.createDataChannel('ReliableDataChannel', {ordered: true});
+  unreliable = pc.createDataChannel('UnreliableDataChannel', {ordered: false, maxRetransmits: 0});
+  channels.push(reliable, unreliable);
+  return await gather(await pc.createOffer());
+}
+async function acceptOffer(sdp) {
+  const pc = createPeer();
+  pc.ondatachannel = event => {
+    const ch = event.channel;
+    channels.push(ch);
+    ch.binaryType = 'arraybuffer';
+    ch.onmessage = message => {
+      try {
+        if (!(message.data instanceof ArrayBuffer)) throw new Error('not binary');
+        if (ch.label === 'ReliableDataChannel' && ch.ordered && ch.maxRetransmits === null) {
+          const data = reassembler.accept(new Uint8Array(message.data), performance.now());
+          if (data !== null) {
+            if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) throw new Error('reassembly mismatch');
+            receiveState.reliable = true;
+          }
+        } else if (ch.label === 'UnreliableDataChannel' && !ch.ordered && ch.maxRetransmits === 0) {
+          const data = NethernetFrames.decodeUnreliable(new Uint8Array(message.data), 128, 1024);
+          if (data.length !== 3 || data[0] !== 8 || data[1] !== 7 || data[2] !== 6) throw new Error('unreliable mismatch');
+          receiveState.unreliable = true;
+        } else throw new Error('unexpected channel');
+      } catch (e) { receiveState.error = e.message; }
+    };
+    ch.onerror = () => { receiveState.error = 'channel error'; };
+  };
+  await pc.setRemoteDescription({type: 'offer', sdp});
+  return await gather(await pc.createAnswer());
+}
+async function acceptAnswer(sdp) { await rtc.setRemoteDescription({type: 'answer', sdp}); }
+async function sendProbe() {
+  const end = performance.now() + 15000;
+  while (reliable.readyState !== 'open' || unreliable.readyState !== 'open') {
+    if (performance.now() >= end || rtc.connectionState === 'failed') throw new Error('channels failed to open');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  const frames = NethernetFrames.encodeReliable(expected, 128, 1024);
+  for (const f of frames) reliable.send(f);
+  unreliable.send(NethernetFrames.encodeUnreliable(Uint8Array.of(8, 7, 6), 128, 1024)[0]);
+  return {fragments: frames.length};
+}
+async function waitReceived() {
+  const end = performance.now() + 15000;
+  while (!(receiveState.reliable && receiveState.unreliable)) {
+    if (receiveState.error) throw new Error(receiveState.error);
+    reassembler.checkTimeout(performance.now());
+    if (performance.now() >= end || rtc.connectionState === 'failed') throw new Error('receive timeout');
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  return {reliableBytes: expected.length, unreliableBytes: 3};
+}
+function closePeer() {
+  for (const ch of channels) ch.close();
+  if (rtc) rtc.close();
+}
