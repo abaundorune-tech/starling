@@ -8,6 +8,7 @@
 
 pub mod batch;
 pub mod settings;
+pub mod session;
 
 use std::{error::Error, net::SocketAddr};
 use raknet_tokio::prelude::{

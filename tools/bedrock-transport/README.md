@@ -43,7 +43,15 @@ not been verified against a live server.
 
 The experimental batch codec supports raw DEFLATE, Snappy and uncompressed
 framing after settings, with explicit output selection and size/packet limits.
-It is not yet connected automatically to the settings state and does not support
-encryption; neither its compression behavior nor interoperability has been tested
+A typed prototype session now uses the settings choice for protocol 2225,
+but does not support encryption; neither its compression behavior nor interoperability has been tested
 with a real server. `flate2` (MIT/Apache-2.0) and `snap` (BSD-3-Clause) and their
 transitive dependencies require notice and provenance review before distribution.
+
+`session::AwaitSettings` owns an established RakNet transport, requests protocol
+2225 settings with a deadline and produces a `Negotiated` session. It selects
+DEFLATE, Snappy or no outgoing compression, and uses the declared incoming batch
+algorithm. A cancelled/failed send or receive makes that session unusable; stop
+it instead of retrying. The experimental session does not authenticate a server:
+**never send account tokens through it**. Synthetic loopback tests cannot prove
+interoperability or security; 2225-era dedicated servers generally use NetherNet.
