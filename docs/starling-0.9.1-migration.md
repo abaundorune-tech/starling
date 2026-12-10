@@ -31,6 +31,12 @@ separate bounded, non-rendering tick path with an explicit opt-in; verify discon
 reconnect, cleanup, pause/focus and surface recreation, including pending saves.
 Keep the integrated world's background-save/pause behavior unchanged by default.
 
+The 0.9.1 integration patch extracts the existing foreground network poll and
+clock/tick sequence into named helpers without changing their order. This is a
+preparatory refactor only: packet and tick handlers still access UI, sound and
+renderer state, so neither helper is safe to run after Android detaches its
+surface. No background loop or service is enabled by this patch.
+
 Android foreground-service eligibility, notification and lifetime must be handled
 explicitly, including starting while eligible, errors and stopping when disconnected
 or disabled. The existing `WorkService` is a `dataSync` service intended for sign-in

@@ -27,4 +27,5 @@ mkdir -p "$dest"
 tar -xzf "$archive" -C "$dest" --strip-components=1
 patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/galaxy-renderer.patch"
 patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/bedrock-raknet.patch"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/foreground-tick-refactor.patch"
 echo "Prepared experimental 0.9.1 integration in $dest"
