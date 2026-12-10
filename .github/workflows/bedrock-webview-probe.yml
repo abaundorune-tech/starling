@@ -22,4 +22,11 @@ jobs:
           git checkout --detach FETCH_HEAD
       - name: Local browser data-channel test
         working-directory: tools/bedrock-webview-probe
-        run: node test-chrome.mjs
+        run: |
+          set -o pipefail
+          if ! node test-chrome.mjs > "$RUNNER_TEMP/probe.log" 2>&1; then
+            cat "$RUNNER_TEMP/probe.log"
+            echo "::error::$(tail -c 3000 "$RUNNER_TEMP/probe.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/probe.log"
