@@ -7,8 +7,8 @@ license = "MIT"
 
 [dependencies]
 
-# Keep the prototype on the older, MIT/Apache-declared release. This is not
-# approval for distribution; its provenance and notices still need review.
+# Historical lock only. The metadata gate blocks 1.0.0 due to unresolved
+# Unicode data terms; see UNICODE-PROVENANCE.md. Do not compile or distribute.
 unicode-ident = "=1.0.0"
 raknet-tokio = { git = "https://github.com/cinnabar-mc/raknet", rev = "9c54e55d63adb1b951ec1841c7b7776b4cd52009" }
 tokio = { version = "1", features = ["rt", "time"] }

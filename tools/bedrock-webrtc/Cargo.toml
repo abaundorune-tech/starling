@@ -11,6 +11,6 @@ license = "MIT"
 # 0.25.0: algesten/str0m tag 0.25.0, commit 5f2183ce7c67117cd1960dfeb11bed11fc188b66.
 # Pure Rust crypto; WebRTC alone does not implement NetherNet or Minecraft.
 str0m = { version = "=0.25.0", default-features = false, features = ["rust-crypto"] }
-# The last metadata version declaring MIT/Apache-2.0 without Unicode terms.
-# Its provenance and correctness still require review before distribution.
+# Historical lock only. The metadata gate blocks 1.0.1 due to Unicode data
+# terms; see ../bedrock-transport/UNICODE-PROVENANCE.md. Do not compile or ship.
 unicode-ident = "=1.0.1"

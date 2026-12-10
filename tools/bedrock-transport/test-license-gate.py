@@ -19,7 +19,8 @@ for expression in [None, 'Unicode-3.0', '(MIT OR Apache-2.0) AND Unicode-3.0',
     assert not decision(expression), expression
 # A permissive manifest must not override a known unresolved data provenance.
 for version in ['1.0.0', '1.0.1']:
-    assert not decision('MIT OR Apache-2.0', 'unicode-ident', version), version
+    for license_text in ['MIT OR Apache-2.0', 'MIT', None]:
+        assert not decision(license_text, 'unicode-ident', version), (version, license_text)
 # The block is version-specific; metadata remains evaluated for other packages.
 assert decision('MIT OR Apache-2.0', 'unrelated-package', '1.0.0')
 print('license gate tests passed')
