@@ -20,6 +20,8 @@ jobs:
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
+      - name: Test bounded frame codec
+        run: node tools/bedrock-webview-probe/test-framing.cjs
       - name: Local browser data-channel test
         working-directory: tools/bedrock-webview-probe
         run: |

@@ -58,7 +58,9 @@ try {
   if (!ready) throw new Error('probe page did not load');
   const result = await evaluate('probeLocalDataChannel()', 30000);
   if (result?.messages !== 2 || result?.bytes !== 9) throw new Error(`unexpected result: ${JSON.stringify(result)}`);
-  console.log('Local browser WebRTC: two ordered binary messages passed');
+  const frames = await evaluate('probeNetherNetFraming()', 30000);
+  if (frames?.channels !== 2 || frames?.fragments !== 4 || frames?.bytes !== 400) throw new Error(`unexpected framing result: ${JSON.stringify(frames)}`);
+  console.log('Local browser WebRTC: two ordered binary messages and two framed channels passed');
 } finally {
   ws?.close();
   // Kill the whole Chrome process group, including cache-writing children.

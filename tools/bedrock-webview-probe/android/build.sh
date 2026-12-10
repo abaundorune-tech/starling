@@ -19,7 +19,7 @@ out,root=map(pathlib.Path,sys.argv[1:])
 with zipfile.ZipFile(out/'base.apk') as src, zipfile.ZipFile(out/'unsigned.apk','w') as dst:
     for info in src.infolist(): dst.writestr(info,src.read(info.filename))
     dst.write(out/'dex/classes.dex','classes.dex',compress_type=zipfile.ZIP_DEFLATED)
-    for name in ('index.html','probe.js'):
+    for name in ('index.html','framing.js','probe.js'):
         dst.write(root/name,'assets/'+name,compress_type=zipfile.ZIP_DEFLATED)
 PY
 "$build/zipalign" -f 4 "$out/unsigned.apk" "$out/aligned.apk"

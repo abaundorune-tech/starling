@@ -51,3 +51,27 @@ shows the local diagnostic succeeding with `com.google.android.webview`
 foreground result for this one device and WebView version; the screenshot
 does not independently identify the installed APK checksum. It is not a test
 of a remote peer, Bedrock server, login, background execution, or the game.
+
+## Synthetic NetherNet-style frames
+
+The second button opens the documented `ReliableDataChannel` (ordered,
+reliable) and `UnreliableDataChannel` (unordered, maxRetransmits 0) between
+two local WebRTC objects. It sends a 400-byte synthetic message in four
+countdown-prefixed reliable fragments and one small unreliable message. A
+128-byte SCTP frame limit is deliberately imposed for this test; it is not a
+claim about the device's negotiated maximum. No credentials or server are used.
+
+The standalone `framing.js` is based on the public
+[NetherNet onboarding format](https://mojang.github.io/bedrock-protocol-docs/guides/nether-net-onboarding-guide/),
+not an implementation copied from another project. It bounds frame size,
+assembled message size and fragment lifetime, rejects malformed countdowns,
+and poisons the receiver after errors. `checkTimeout()` must be scheduled by a
+future owner even if traffic stops. Its hard limits are conservative experiment
+limits, not protocol guarantees. `node test-framing.cjs` checks normal and
+error cases without any Rust dependencies.
+
+This does **not** implement HTTP/LAN signaling, `a=identity`, server trust,
+Bedrock packets, real peers, gameplay or a native bridge. The browser exchanges
+in-memory SDP between its own two objects. A successful synthetic test does not
+validate a NetherNet server or authorize sending tokens. The earlier Rust
+license gate remains blocked and is not bypassed by this prototype.

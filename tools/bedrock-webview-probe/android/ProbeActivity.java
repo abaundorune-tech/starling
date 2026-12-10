@@ -54,11 +54,13 @@ public final class ProbeActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 35) layout.requestApplyInsets();
         try {
             String html = asset("index.html");
-            String script = asset("probe.js");
-            if (script.toLowerCase(java.util.Locale.ROOT).contains("</script")) throw new IllegalStateException("unsafe script");
-            String tag = "<script src=\"probe.js\"></script>";
-            if (!html.contains(tag)) throw new IllegalStateException("missing local script");
-            html = html.replace(tag, "<script>" + script + "</script>");
+            for (String name : new String[]{"framing.js", "probe.js"}) {
+                String script = asset(name);
+                if (script.toLowerCase(java.util.Locale.ROOT).contains("</script")) throw new IllegalStateException("unsafe script");
+                String tag = "<script src=\"" + name + "\"></script>";
+                if (!html.contains(tag)) throw new IllegalStateException("missing local script");
+                html = html.replace(tag, "<script>" + script + "</script>");
+            }
             html = html.replace("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" "
                 + "content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">");
             view = new WebView(this);
