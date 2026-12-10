@@ -1,0 +1,33 @@
+[package]
+name = "starling-nethernet-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[workspace]
+
+[dependencies]
+nethernet = { git = "https://github.com/cinnabar-mc/nethernet", rev = "22bd8877a1a75de41701c817309a25f9b0c707c6" }
+nethernet-tokio = { git = "https://github.com/cinnabar-mc/nethernet", rev = "22bd8877a1a75de41701c817309a25f9b0c707c6" }
+# Only a prototype dependency constraint, not a distribution approval.
+unicode-ident = "=1.0.0"
+bytes = "1"
+tokio = { version = "1", features = ["rt", "macros", "time"] }
+[patch.crates-io]
+rtc = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-crypto = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-datachannel = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-dtls = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-ice = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-interceptor = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-media = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-mdns = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-rtcp = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-rtp = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-sctp = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-sdp = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-shared = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-srtp = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-stun = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
+rtc-turn = { git = "https://github.com/cinnabar-mc/rtc", rev = "96e92b5ffddd5d0492fd1948ce9a61657f2786df" }
