@@ -26,19 +26,37 @@ try {
   if (!page) throw new Error('test page not found');
   ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
-  const result = await new Promise((resolve, reject) => {
-    const timeout = setTimeout(() => reject(new Error('DevTools timeout')), 30000);
-    ws.onmessage = event => {
-      const msg = JSON.parse(event.data);
-      if (msg.id !== 1) return;
-      clearTimeout(timeout);
-      if (msg.error || msg.result?.exceptionDetails) reject(new Error(JSON.stringify(msg.error || msg.result.exceptionDetails)));
-      else resolve(msg.result.result.value);
-    };
-    ws.send(JSON.stringify({id: 1, method: 'Runtime.evaluate', params: {
-      expression: 'probeLocalDataChannel()', awaitPromise: true, returnByValue: true,
-    }}));
-  });
+  let nextId = 0;
+  const pending = new Map();
+  ws.onmessage = event => {
+    const msg = JSON.parse(event.data);
+    const waiter = pending.get(msg.id);
+    if (!waiter) return;
+    pending.delete(msg.id);
+    clearTimeout(waiter.timeout);
+    if (msg.error || msg.result?.exceptionDetails) waiter.reject(new Error(JSON.stringify(msg.error || msg.result.exceptionDetails)));
+    else waiter.resolve(msg.result.result.value);
+  };
+  function evaluate(expression, timeoutMs = 5000) {
+    const id = ++nextId;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { pending.delete(id); reject(new Error('DevTools timeout')); }, timeoutMs);
+      pending.set(id, {resolve, reject, timeout});
+      ws.send(JSON.stringify({id, method: 'Runtime.evaluate', params: {
+        expression, awaitPromise: true, returnByValue: true,
+      }}));
+    });
+  }
+  // DevTools may expose a target before the file and its script are loaded.
+  let ready = false;
+  for (let i = 0; i < 100; i++) {
+    try { ready = await evaluate("document.readyState === 'complete' && typeof probeLocalDataChannel === 'function'"); }
+    catch { /* Navigation may replace the initial execution context. */ }
+    if (ready) break;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  if (!ready) throw new Error('probe page did not load');
+  const result = await evaluate('probeLocalDataChannel()', 30000);
   if (result?.messages !== 2 || result?.bytes !== 9) throw new Error(`unexpected result: ${JSON.stringify(result)}`);
   console.log('Local browser WebRTC: two ordered binary messages passed');
 } finally {
