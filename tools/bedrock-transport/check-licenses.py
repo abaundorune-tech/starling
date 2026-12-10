@@ -16,6 +16,12 @@ token_re = re.compile(r'\s*(\(|\)|AND\b|OR\b|[A-Za-z0-9.+-]+)')
 def acceptable(expression):
     if not expression:
         return False
+    # Older Cargo manifests used this deprecated syntax. Treat both licenses as
+    # mandatory rather than guessing that a choice is permitted. File-level
+    # provenance and notice review are still required before distribution.
+    if expression.strip() in ('MIT/Apache-2.0', 'Apache-2.0/MIT',
+                              'MIT / Apache-2.0', 'Apache-2.0 / MIT'):
+        expression = 'MIT AND Apache-2.0'
     tokens = []
     pos = 0
     while pos < len(expression):

@@ -19,3 +19,13 @@ The default test trust policy accepts synthetic identities and is not safe as an
 Internet server-authentication policy. No real server or Android runtime test is
 implied by a passing loopback or compilation check. Network addressing, lifecycle,
 trust and authentication require explicit integration before a public dial API.
+
+## Current blocker
+
+The dependency audit currently fails before compilation. Some resolved ICU and
+Unicode packages declare `Unicode-3.0`, which is not in this repository's
+permitted license list. Pinning the old `unicode-ident` used in the RakNet
+prototype is insufficient: Cargo must also resolve a WebAssembly dependency that
+requires a newer version. The local test and Android check have therefore **not
+run**. Do not bypass the gate or ship this candidate: use a dependency graph
+that meets the project policy or obtain an explicit project licensing decision.
