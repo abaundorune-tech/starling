@@ -66,7 +66,7 @@ async function startMockSignaling(host) {
   const server = http.createServer(async (req, res) => {
     // Local test server only. Do not accidentally accept credentials, redirects,
     // non-loopback traffic, oversized messages, or non-test paths.
-    if (req.socket.remoteAddress !== '127.0.0.1' || req.headers.authorization || req.headers.cookie) {
+    if (req.socket.remoteAddress !== '127.0.0.1' || 'authorization' in req.headers || 'cookie' in req.headers) {
       res.writeHead(403).end(); return;
     }
     if (req.method === 'GET' && req.url === '/v1/join') {
@@ -104,6 +104,8 @@ try {
   if (capability.status !== 200 || !(await capability.json()).testOnly) throw new Error('mock capability check failed');
   const refused = await fetch(`${base}/v1/join/local-test-client`, {method: 'POST', headers: {'content-type':'application/sdp', authorization:'synthetic'}});
   if (refused.status !== 403) throw new Error('credential refusal failed');
+  const emptyAuth = await fetch(`${base}/v1/join`, {headers: {authorization: ''}});
+  if (emptyAuth.status !== 403) throw new Error('empty auth header refusal failed');
   const oversized = await fetch(`${base}/v1/join/local-test-client`, {method: 'POST', headers: {'content-type':'application/sdp'}, body:'x'.repeat(MAX_SDP + 1)});
   if (oversized.status !== 413) throw new Error('size limit failed');
   const offer = await client.evaluate('makeOffer()');

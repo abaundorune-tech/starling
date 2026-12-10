@@ -32,4 +32,29 @@ const first = Uint8Array.of(1, 3);
 copy.accept(first, 0); first[1] = 9;
 assert.deepEqual(copy.accept(Uint8Array.of(0, 4), 1), Uint8Array.of(3, 4));
 assert.throws(() => new F.ReliableReceiver(4, 100, 0));
+// Deterministic varied-size round trips; limits keep test data synthetic and small.
+let seed = 0x675da7;
+function random() { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed; }
+for (let i = 0; i < 500; i++) {
+  const frameLimit = 4 + random() % 253;
+  const sizeLimit = Math.min(5000, (frameLimit - 1) * 256);
+  const size = random() % (sizeLimit + 1);
+  const data = Uint8Array.from({length: size}, () => random() & 255);
+  const encoded = F.encodeReliable(data, frameLimit, 5000);
+  const receiver = new F.ReliableReceiver(frameLimit, 5000, 1000);
+  let out = null;
+  encoded.forEach((frame, index) => {
+    assert.ok(frame.length <= frameLimit);
+    assert.equal(frame[0], encoded.length - index - 1);
+    out = receiver.accept(frame, index);
+    if (index < encoded.length - 1) assert.equal(out, null);
+  });
+  assert.deepEqual(out, data);
+}
+const backwards = new F.ReliableReceiver(10, 100, 100);
+backwards.accept(Uint8Array.of(1, 3), 10);
+assert.throws(() => backwards.checkTimeout(9), /clock/);
+assert.throws(() => backwards.checkTimeout(20), /poisoned/);
+assert.throws(() => new F.ReliableReceiver(65537, 100, 10));
+assert.throws(() => new F.ReliableReceiver(10, 4 * 1024 * 1024 + 1, 10));
 console.log('NetherNet-style framing tests passed');

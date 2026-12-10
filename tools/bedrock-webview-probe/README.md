@@ -94,3 +94,7 @@ and is not secure for real traffic. This mock must never listen on a network
 interface or be used with a real server, SDP from untrusted users, or tokens.
 It does not validate cross-device networking, internet traversal, Android
 lifecycle, login, or production NetherNet compatibility.
+
+CI run `48558172313` passed the bidirectional isolated-peer test in desktop
+Chrome with the local mock service. This result does not imply Android,
+cross-device, or real-server interoperability.
