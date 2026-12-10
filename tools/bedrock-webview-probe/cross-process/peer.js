@@ -27,37 +27,40 @@ async function gather(description) {
   });
   return rtc.localDescription.sdp;
 }
+function watchChannel(ch, echoBack) {
+  channels.push(ch);
+  ch.binaryType = 'arraybuffer';
+  ch.onmessage = message => {
+    try {
+      if (!(message.data instanceof ArrayBuffer)) throw new Error('not binary');
+      if (ch.label === 'ReliableDataChannel' && ch.ordered && ch.maxRetransmits === null) {
+        const data = reassembler.accept(new Uint8Array(message.data), performance.now());
+        if (data !== null) {
+          if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) throw new Error('reassembly mismatch');
+          receiveState.reliable = true;
+          if (echoBack) for (const frame of NethernetFrames.encodeReliable(data, 128, 1024)) ch.send(frame);
+        }
+      } else if (ch.label === 'UnreliableDataChannel' && !ch.ordered && ch.maxRetransmits === 0) {
+        const data = NethernetFrames.decodeUnreliable(new Uint8Array(message.data), 128, 1024);
+        if (data.length !== 3 || data[0] !== 8 || data[1] !== 7 || data[2] !== 6) throw new Error('unreliable mismatch');
+        receiveState.unreliable = true;
+        if (echoBack) ch.send(NethernetFrames.encodeUnreliable(data, 128, 1024)[0]);
+      } else throw new Error('unexpected channel');
+    } catch (e) { receiveState.error = e.message; }
+  };
+  ch.onerror = () => { receiveState.error = 'channel error'; };
+}
 async function makeOffer() {
   const pc = createPeer();
   reliable = pc.createDataChannel('ReliableDataChannel', {ordered: true});
   unreliable = pc.createDataChannel('UnreliableDataChannel', {ordered: false, maxRetransmits: 0});
-  channels.push(reliable, unreliable);
+  watchChannel(reliable, false);
+  watchChannel(unreliable, false);
   return await gather(await pc.createOffer());
 }
 async function acceptOffer(sdp) {
   const pc = createPeer();
-  pc.ondatachannel = event => {
-    const ch = event.channel;
-    channels.push(ch);
-    ch.binaryType = 'arraybuffer';
-    ch.onmessage = message => {
-      try {
-        if (!(message.data instanceof ArrayBuffer)) throw new Error('not binary');
-        if (ch.label === 'ReliableDataChannel' && ch.ordered && ch.maxRetransmits === null) {
-          const data = reassembler.accept(new Uint8Array(message.data), performance.now());
-          if (data !== null) {
-            if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) throw new Error('reassembly mismatch');
-            receiveState.reliable = true;
-          }
-        } else if (ch.label === 'UnreliableDataChannel' && !ch.ordered && ch.maxRetransmits === 0) {
-          const data = NethernetFrames.decodeUnreliable(new Uint8Array(message.data), 128, 1024);
-          if (data.length !== 3 || data[0] !== 8 || data[1] !== 7 || data[2] !== 6) throw new Error('unreliable mismatch');
-          receiveState.unreliable = true;
-        } else throw new Error('unexpected channel');
-      } catch (e) { receiveState.error = e.message; }
-    };
-    ch.onerror = () => { receiveState.error = 'channel error'; };
-  };
+  pc.ondatachannel = event => watchChannel(event.channel, true);
   await pc.setRemoteDescription({type: 'offer', sdp});
   return await gather(await pc.createAnswer());
 }

@@ -114,10 +114,11 @@ try {
   if (!answer.includes('a=candidate:')) throw new Error('answer has no gathered ICE candidate');
   await client.evaluate(`acceptAnswer(${JSON.stringify(answer)})`);
   const sent = await client.evaluate('sendProbe()');
-  const got = await host.evaluate('waitReceived()');
-  if (sent?.fragments !== 4 || got?.reliableBytes !== 400 || got?.unreliableBytes !== 3) throw new Error('data mismatch');
+  const [got, echoed] = await Promise.all([host.evaluate('waitReceived()'), client.evaluate('waitReceived()')]);
+  if (sent?.fragments !== 4 || got?.reliableBytes !== 400 || got?.unreliableBytes !== 3 ||
+      echoed?.reliableBytes !== 400 || echoed?.unreliableBytes !== 3) throw new Error('data mismatch');
   await Promise.all([client.evaluate('closePeer()'), host.evaluate('closePeer()')]);
-  console.log('Separate local browser processes: mock HTTP exchange and both framed channels passed');
+  console.log('Separate local browser processes: mock HTTP exchange and bidirectional framed channels passed');
 } finally {
   for (const server of servers) await new Promise(resolve => server.closeAllConnections() || server.close(resolve));
   for (const {chrome, ws} of children) {
