@@ -27,18 +27,11 @@ jobs:
         run: |
           set -euo pipefail
           for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
-            if ! (cargo metadata --quiet --format-version 1 --filter-platform "$target" | python3 check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
+            if ! (cargo metadata --locked --quiet --format-version 1 --filter-platform "$target" | python3 check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
               echo "::error::$(tail -c 6000 "$RUNNER_TEMP/license-errors" | tr "\n" " ")"
               exit 1
             fi
           done
-      - name: Report generated lockfile
-        working-directory: tools/bedrock-transport
-        run: |
-          encoded=$(gzip -n -c Cargo.lock | base64 -w 0)
-          echo "::notice title=Lock 1::${encoded:0:3500}"
-          echo "::notice title=Lock 2::${encoded:3500:3500}"
-          echo "::notice title=Lock 3::${encoded:7000:3500}"
       - name: Check Android arm64 compilation
         working-directory: tools/bedrock-transport
         run: |

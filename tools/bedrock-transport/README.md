@@ -40,3 +40,10 @@ https://minecraft.wiki/w/Bedrock_Edition_protocol and
 https://minecraft.wiki/w/Bedrock_Edition_protocol/Packets (2225 schema). A
 protocol version is supplied by the caller; support for particular versions has
 not been verified against a live server.
+
+The experimental batch codec supports raw DEFLATE, Snappy and uncompressed
+framing after settings, with explicit output selection and size/packet limits.
+It is not yet connected automatically to the settings state and does not support
+encryption; neither its compression behavior nor interoperability has been tested
+with a real server. `flate2` (MIT/Apache-2.0) and `snap` (BSD-3-Clause) and their
+transitive dependencies require notice and provenance review before distribution.

@@ -172,6 +172,16 @@ mod tests {
         }
     }
     #[test]
+    fn decodes_independent_raw_deflate_and_snappy_vectors() {
+        // Raw DEFLATE produced independently by Python zlib with wbits=-15.
+        let deflate = [0xfe, 0x00, 0x63, 0xea, 0x67, 0x04, 0x00];
+        // Snappy block with an uncompressed three-byte literal: length, tag, data.
+        let snappy = [0xfe, 0x01, 0x03, 0x08, 0x02, 0x8f, 0x01];
+        for wire in [&deflate[..], &snappy[..]] {
+            assert_eq!(decode(wire, Limits::default()).unwrap(), vec![vec![0x8f, 1]]);
+        }
+    }
+    #[test]
     fn rejects_limits_malformed_and_truncated_streams() {
         let limits = Limits { max_encoded_bytes: 100, max_decoded_bytes: 10, max_packets: 1 };
         assert_eq!(decode(&[], limits), Err(BatchError::MissingMarker));

@@ -3,7 +3,8 @@
 //! Keep the endpoint alive for as long as the session exists; this wrapper owns
 //! both. Send means local admission, not remote delivery. Call `stop` on normal
 //! shutdown, and continuously consume incoming messages to prevent queue overflow.
-//! Only the initial settings request is supported; Login and gameplay are absent.
+//! The initial settings request and experimental batch codec are provided;
+//! Login, encryption, and gameplay are absent.
 
 pub mod batch;
 pub mod settings;
