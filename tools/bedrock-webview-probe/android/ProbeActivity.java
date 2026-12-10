@@ -1,0 +1,83 @@
+package io.github.juanluci.starling.webviewprobe;
+
+import android.app.Activity;
+import android.content.pm.PackageInfo;
+import android.os.Bundle;
+import android.view.ViewGroup;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/** Isolated foreground-only diagnostic; no JNI, credentials, or external content. */
+public final class ProbeActivity extends Activity {
+    private WebView view;
+
+    private String asset(String name) throws Exception {
+        try (InputStream in = getAssets().open(name); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        TextView provider = new TextView(this);
+        PackageInfo info = WebView.getCurrentWebViewPackage();
+        provider.setText(info == null ? "WebView: недоступен" : "WebView: " + info.packageName + " " + info.versionName);
+        provider.setPadding(16, 16, 16, 16);
+        layout.addView(provider);
+        setContentView(layout);
+        try {
+            String html = asset("index.html");
+            String script = asset("probe.js");
+            if (script.toLowerCase(java.util.Locale.ROOT).contains("</script")) throw new IllegalStateException("unsafe script");
+            String tag = "<script src=\"probe.js\"></script>";
+            if (!html.contains(tag)) throw new IllegalStateException("missing local script");
+            html = html.replace(tag, "<script>" + script + "</script>");
+            html = html.replace("<head>", "<head><meta http-equiv=\"Content-Security-Policy\" "
+                + "content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">");
+            view = new WebView(this);
+            WebSettings settings = view.getSettings();
+            settings.setJavaScriptEnabled(true); // Only the bundled diagnostic page is loaded.
+            settings.setAllowFileAccess(false);
+            settings.setAllowContentAccess(false);
+            settings.setAllowFileAccessFromFileURLs(false);
+            settings.setAllowUniversalAccessFromFileURLs(false);
+            settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            view.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView web, WebResourceRequest request) { return true; }
+                @Override public WebResourceResponse shouldInterceptRequest(WebView web, WebResourceRequest request) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", java.util.Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                }
+            });
+            layout.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            // HTTPS origin is synthetic; no network page, asset loader, or JS/native bridge.
+            view.loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", null, null);
+        } catch (Exception error) {
+            TextView failure = new TextView(this);
+            failure.setText("Не удалось запустить WebView: " + error.getClass().getSimpleName());
+            layout.addView(failure);
+        }
+    }
+
+    @Override protected void onDestroy() {
+        if (view != null) {
+            ((ViewGroup) view.getParent()).removeView(view);
+            view.destroy();
+            view = null;
+        }
+        super.onDestroy();
+    }
+}

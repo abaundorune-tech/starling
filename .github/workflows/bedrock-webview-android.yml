@@ -1,0 +1,41 @@
+name: Experimental Android WebRTC diagnostic APK
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['tools/bedrock-webview-probe/**', '.github/workflows/bedrock-webview-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out diagnostic
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install Android SDK tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-36" > /dev/null
+      - name: Build and verify standalone diagnostic APK
+        run: |
+          set -o pipefail
+          if ! tools/bedrock-webview-probe/android/build.sh "$RUNNER_TEMP/webview-probe" > "$RUNNER_TEMP/build.log" 2>&1; then
+            cat "$RUNNER_TEMP/build.log"
+            echo "::error::$(tail -c 3000 "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build.log"
+          echo "::notice title=Diagnostic APK SHA256::$(sha256sum "$RUNNER_TEMP/webview-probe/starling-webrtc-test.apk" | cut -d' ' -f1)"
+      - name: Upload standalone diagnostic APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: starling-webrtc-diagnostic
+          path: ${{ runner.temp }}/webview-probe/starling-webrtc-test.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
