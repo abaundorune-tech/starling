@@ -3,7 +3,9 @@
 //! Keep the endpoint alive for as long as the session exists; this wrapper owns
 //! both. Send means local admission, not remote delivery. Call `stop` on normal
 //! shutdown, and continuously consume incoming messages to prevent queue overflow.
-//! No Minecraft framing, authentication, or gameplay is implemented here.
+//! Only the initial settings request is supported; Login and gameplay are absent.
+
+pub mod settings;
 
 use std::{error::Error, net::SocketAddr};
 use raknet_tokio::prelude::{
@@ -39,6 +41,16 @@ impl Transport {
     /// Receives a complete message; the caller must keep draining this queue.
     pub async fn recv(&mut self) -> Result<Box<[u8]>, RakSessionError> {
         self.session.recv::<Box<[u8]>>().await
+    }
+
+    /// Requests the initial settings using an uncompressed RakNet batch.
+    /// On any error or cancellation the owner must stop and discard this
+    /// session: a cancelled send may already have been admitted locally. A
+    /// successful result does not install compression or perform Login.
+    pub async fn request_settings(&mut self, protocol_version: i32) -> Result<settings::SettingsResponse, Box<dyn Error + Send + Sync>> {
+        self.send(settings::request_network_settings(protocol_version)).await?;
+        let bytes = self.recv().await?;
+        Ok(settings::parse_settings_response(&bytes)?)
     }
 
     /// Ends this endpoint and its session. This does not guarantee remote delivery.

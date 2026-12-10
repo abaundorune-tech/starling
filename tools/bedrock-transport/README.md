@@ -1,8 +1,9 @@
 # Experimental connected RakNet transport
 
 This isolated prototype owns the connected UDP endpoint and session and can send
-and receive complete, reliable ordered messages. It is **not** linked into the
-app, is **not** a Minecraft client, and has no UI, authentication, packet codecs,
+and receive complete, reliable ordered messages. It can send the initial
+Request Network Settings packet and parse one response on RakNet. It is **not**
+linked into the app, is **not** a Minecraft client, and has no UI, authentication,
 gameplay translation, NetherNet, Android lifecycle integration or live server
 validation. The prior offline opener in the 0.9.1 patch is independent and is not
 used by this library. Do not offer it as a working Bedrock connection.
@@ -27,3 +28,15 @@ release) for CI's permitted-license gate. Newer releases declare Unicode-3.0 in
 addition to MIT/Apache, which is not on this repository's allowed list. This
 pin is experimental: check data provenance, security and compatibility before
 distribution, and do not change the main app's dependency graph on this basis.
+
+Settings code handles only a plain, single-packet batch, before compression or
+encryption. It refuses malformed, oversized, multi-packet or unknown responses
+rather than silently discarding data. It returns the raw compression choice and
+does **not** install or use it; a caller must stop the session after an error or
+cancellation. It does not authenticate or enter the game. The settings loopback
+is synthetic, with fixed wire bytes, not a real server or Android runtime test.
+The packet format comes from the publicly documented protocol at
+https://minecraft.wiki/w/Bedrock_Edition_protocol and
+https://minecraft.wiki/w/Bedrock_Edition_protocol/Packets (2225 schema). A
+protocol version is supplied by the caller; support for particular versions has
+not been verified against a live server.
