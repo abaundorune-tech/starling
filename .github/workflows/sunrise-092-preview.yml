@@ -1,0 +1,106 @@
+name: Starling 0.9.2 preview upgrade
+
+# This is a preview artifact, not a GitHub Release. The signing key is the same
+# persistent key as the existing 0.9.1 Preview. Fail closed on identity mismatch.
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['.github/workflows/sunrise-092-preview.yml', '.github/actions/preview-092-upload/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Check out the integration patch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare pinned 0.9.2 source
+        run: tools/starling-092/prepare.sh "$RUNNER_TEMP/sunrise-092"
+      - name: Obtain the previously issued 0.9.1 Preview for comparison
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16283028105/zip" > old-preview.zip
+          printf '%s  old-preview.zip\n' 6218b2f8a4d40edf0882cf3001f8e86ff7a1b6c3e96aa28920bbae456e9f794d | sha256sum -c -
+          mkdir old-preview
+          unzip -q old-preview.zip -d old-preview
+          test "$(find old-preview -maxdepth 1 -name '*.apk' -type f | wc -l)" -eq 1
+      - name: Install artifact uploader dependencies
+        run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
+      - name: Install Android tools and Rust
+        run: |
+          set -eu
+          test -x "$JAVA_HOME_25_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/sunrise-092/tools/ci/rustup_install.sh" --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Build the 0.9.2 native library
+        working-directory: ${{ runner.temp }}/sunrise-092
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --library-only 2>&1 | tee "$RUNNER_TEMP/native-092.log"
+      - name: Package and sign using the existing Preview key
+        working-directory: ${{ runner.temp }}/sunrise-092
+        env:
+          STARLING_PREVIEW_KEYSTORE_B64: ${{ secrets.STARLING_PREVIEW_KEYSTORE_B64 }}
+          SUNRISE_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          SUNRISE_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          SUNRISE_ANDROID_KEY_ALIAS: starling-preview
+        run: |
+          set -eu
+          if [ -z "$STARLING_PREVIEW_KEYSTORE_B64" ] || [ -z "$SUNRISE_ANDROID_STORE_PASSWORD" ]; then
+            echo 'Missing the existing Preview signing secrets; refusing to generate a different key.' >&2
+            exit 1
+          fi
+          export SUNRISE_ANDROID_KEYSTORE="$RUNNER_TEMP/starling-preview.p12"
+          umask 077
+          printf '%s' "$STARLING_PREVIEW_KEYSTORE_B64" | base64 --decode > "$SUNRISE_ANDROID_KEYSTORE"
+          unset STARLING_PREVIEW_KEYSTORE_B64
+          trap 'rm -f "$SUNRISE_ANDROID_KEYSTORE"' EXIT
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --no-build
+      - name: Verify upgrade identity and APK integrity
+        working-directory: ${{ runner.temp }}/sunrise-092
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=target/android/starling-preview-0.9.2-arm64-v8a.apk
+          old=$(find "$RUNNER_TEMP/old-preview" -maxdepth 1 -name '*.apk' -type f -print -quit)
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$signer" verify --verbose --print-certs "$old" > "$RUNNER_TEMP/old-signer.txt"
+          "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/new-signer.txt"
+          old_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/old-signer.txt")
+          new_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/new-signer.txt")
+          test -n "$old_cert" && test "$old_cert" = "$new_cert"
+          for file in "$old" "$apk"; do
+            "$aapt" dump badging "$file" | grep -m 1 '^package:'
+          done
+          old_badging=$("$aapt" dump badging "$old" | grep -m 1 '^package:')
+          new_badging=$("$aapt" dump badging "$apk" | grep -m 1 '^package:')
+          [[ "$old_badging" == *"name='io.github.juanluci.starling.preview'"*"versionCode='15'"* ]]
+          [[ "$new_badging" == *"name='io.github.juanluci.starling.preview'"*"versionCode='16'"* ]]
+          unzip -t "$apk" > /dev/null
+          sha256sum "$apk"
+          echo 'Preview package and signing certificate match the 0.9.1 artifact; version code 16 > 15.'
+      - name: Upload the Preview upgrade
+        uses: ./.github/actions/preview-092-upload

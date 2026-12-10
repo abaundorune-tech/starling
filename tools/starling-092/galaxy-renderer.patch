@@ -1,0 +1,764 @@
+--- a/crates/sunrise-client-render/src/graphics.rs
++++ b/crates/sunrise-client-render/src/graphics.rs
+@@ -883,6 +883,10 @@
+     pub shadow_cache: bool,
+     /// The graphics API (Windows only; see `GraphicsApi`).
+     pub api: GraphicsApi,
++    /// Selects the experimental Galaxy A16 Mali terrain renderer, independently of presets.
++    pub galaxy_a16_renderer: bool,
++    /// Local-only, opt-in renderer measurement log.
++    pub render_diagnostics: bool,
+     /// Translucent quads in vertex buffers of their own (`gfx`'s translucent arena), so their
+     /// back-to-front draws go out in a few calls, for a little more video memory. On by
+     /// default (Translucent Batching, Advanced graphics); read when a renderer is made (start,
+@@ -1021,6 +1025,8 @@
+             battery: false,
+             shadow_cache: false,
+             api: GraphicsApi::Auto,
++            galaxy_a16_renderer: false,
++            render_diagnostics: false,
+             translucent_batching: true,
+             hdr_smooth_gradients: true,
+             ray_tracing: false,
+@@ -1065,7 +1071,7 @@
+         self.hdr_black_level = self.hdr_black_level.min(100);
+     }
+     pub fn load(dir: &Path) -> Self {
+-        let text = fs::read_to_string(dir.join(FILE)).unwrap_or_default();
++        let text = starling::read_graphics_text(dir).unwrap_or_default();
+         Self::load_text(dir, &text)
+     }
+
+@@ -1285,6 +1291,8 @@
+                 "submitThread" => g.submit_thread = flag(g.submit_thread),
+                 "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
+                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
++                "galaxyA16Renderer" => g.galaxy_a16_renderer = flag(g.galaxy_a16_renderer),
++                "renderDiagnostics" => g.render_diagnostics = flag(g.render_diagnostics),
+                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
+                 // Starling's pick before it took this page's key (`off`: none).
+                 "shaders" if g.shader_pack.is_empty() && value != "off" => {
+@@ -1395,6 +1403,7 @@
+             self.parallel_tick.name(),
+             bool_text(self.ray_tracing),
+         );
++        text += &format!("galaxyA16Renderer:{}\nrenderDiagnostics:{}\n", bool_text(self.galaxy_a16_renderer), bool_text(self.render_diagnostics));
+         if let Some(driver) = &self.hdr_failed_start {
+             text += &format!("hdrFailedStart:{driver}\n");
+         }
+@@ -1569,6 +1578,20 @@
+         assert_eq!(g.ui_nits(reported), 120);
+         g.hdr_ui_nits = 400;
+         assert_eq!((g.ui_nits(None), g.ui_nits(reported)), (400, 400));
++    }
++
++    #[test]
++    fn galaxy_renderer_is_opt_in_and_round_trips() {
++        assert!(!Graphics::parse("").galaxy_a16_renderer);
++        assert!(!Graphics::parse("").render_diagnostics);
++        assert!(!Graphics::parse("galaxyA16Renderer:invalid").galaxy_a16_renderer);
++        let mut settings = Graphics::default();
++        settings.galaxy_a16_renderer = true;
++        settings.render_diagnostics = true;
++        assert!(Graphics::parse(&settings.serialize()).galaxy_a16_renderer);
++        assert!(Graphics::parse(&settings.serialize()).render_diagnostics);
++        settings.galaxy_a16_renderer = false;
++        assert!(!Graphics::parse(&settings.serialize()).galaxy_a16_renderer);
+     }
+
+     #[test]
+@@ -1792,6 +1815,8 @@
+             battery: true,
+             shadow_cache: true,
+             api: GraphicsApi::Dx12,
++            galaxy_a16_renderer: true,
++            render_diagnostics: true,
+             translucent_batching: false,
+             hdr_smooth_gradients: false,
+             ray_tracing: true,
+--- a/crates/sunrise-client-render/src/graphics_ui.rs
++++ b/crates/sunrise-client-render/src/graphics_ui.rs
+@@ -123,6 +123,8 @@
+     BatteryMode,
+     ShadowCache,
+     GraphicsApi,
++    GalaxyA16Renderer,
++    RenderDiagnostics,
+     TranslucentBatching,
+     /// Ray Tracing (experimental, #470): a ray-query device for `[ray_tracing]` shader packs.
+     RayTracing,
+@@ -581,6 +583,16 @@
+                             H::Pacing,
+                             None,
+                             "Efficient sleeps until the next frame; Precise spins, like vanilla.",
++                        ),
++                        h(
++                            H::GalaxyA16Renderer,
++                            None,
++                            "Experimental Mali terrain path; unsupported frames use the standard renderer.",
++                        ),
++                        h(
++                            H::RenderDiagnostics,
++                            None,
++                            "Writes local renderer performance summaries while playing; off by default.",
+                         ),
+                         h(
+                             H::GraphicsApi,
+@@ -1058,6 +1070,11 @@
+             H::HdrLighting => labelled("HDR Lighting", on_off(g.hdr_lighting)),
+             H::BatteryMode => labelled("Battery Mode", on_off(g.battery)),
+             H::ShadowCache => labelled("Shadow Cache", on_off(g.shadow_cache)),
++            H::GalaxyA16Renderer => labelled(
++                "Renderer Type",
++                if g.galaxy_a16_renderer { "Galaxy A16 (experimental)" } else { "Standard" },
++            ),
++            H::RenderDiagnostics => labelled("Renderer Diagnostics", on_off(g.render_diagnostics)),
+             H::GraphicsApi => labelled("Graphics API", g.api.label()),
+             // These two are greyed out where the device can't (`Item::blocked`): Off, as
+             // they are there, while the saved value waits for a device that can.
+@@ -1201,6 +1218,8 @@
+             H::HdrLighting => g.hdr_lighting = !g.hdr_lighting,
+             H::BatteryMode => g.battery = !g.battery,
+             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
++            H::GalaxyA16Renderer => g.galaxy_a16_renderer = !g.galaxy_a16_renderer,
++            H::RenderDiagnostics => g.render_diagnostics = !g.render_diagnostics,
+             H::GraphicsApi => g.api = step(GraphicsApi::choices(), g.api, back),
+             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
+             H::RayTracing => g.ray_tracing = !g.ray_tracing,
+@@ -1335,6 +1354,7 @@
+             Item::Sunrise(H::HdrLighting) => g.hdr_lighting,
+             Item::Sunrise(H::BatteryMode) => g.battery,
+             Item::Sunrise(H::ShadowCache) => g.shadow_cache,
++            Item::Sunrise(H::RenderDiagnostics) => g.render_diagnostics,
+             Item::Sunrise(H::TranslucentBatching) => {
+                 g.translucent_batching && crate::graphics::translucent_batching_offered()
+             }
+@@ -1446,6 +1466,8 @@
+                         | H::BatteryMode
+                         | H::ShadowCache
+                         | H::GraphicsApi
++                        | H::GalaxyA16Renderer
++                        | H::RenderDiagnostics
+                         | H::TranslucentBatching
+                         | H::RayTracing
+                         | H::MaliFastTerrain
+@@ -2710,6 +2732,34 @@
+             [DRAGGED]
+         );
+         assert_eq!(s.sunrise.entity_culling_precheck, 512);
++    }
++
++    #[test]
++    fn galaxy_diagnostics_is_a_clickable_advanced_switch_on_a_small_screen() {
++        let item = Item::Sunrise(H::RenderDiagnostics);
++        let renderer = Item::Sunrise(H::GalaxyA16Renderer);
++        let mut s = Settings::default();
++        s.sunrise.preset = Preset::Balanced;
++        let advanced: Vec<_> = items().into_iter()
++            .filter(|(page, _)| *page == Page::Advanced)
++            .map(|(_, item)| item)
++            .collect();
++        let renderer_pos = advanced.iter().position(|&i| i == renderer).unwrap();
++        assert_eq!(advanced.get(renderer_pos + 1), Some(&item));
++        assert!(shown(item, &s));
++        assert_eq!(item.switch(&s, &NONE), Some(false));
++        assert_eq!(renderer.switch(&s, &NONE), None, "renderer remains a choice");
++
++        // A phone-sized logical viewport: locate and scroll to the actual row, then click it.
++        let size = (427.0, 240.0);
++        let mut ui = ui();
++        ui.show(Page::Advanced);
++        let (x, y) = ui.point_at(&s, size, item);
++        assert_eq!(ui.click(&mut s, (x, y), size, false, false, false), [CLICK, CHANGED]);
++        assert_eq!(item.switch(&s, &NONE), Some(true));
++        assert_eq!(s.sunrise.preset, Preset::Balanced);
++        assert_eq!(ui.click(&mut s, (x, y), size, false, false, false), [CLICK, CHANGED]);
++        assert_eq!(item.switch(&s, &NONE), Some(false));
+     }
+
+     /// Translucent Batching: a switch on the Advanced page, on by default, no part of a
+--- a/crates/sunrise-client-render/src/terrain.wgsl
++++ b/crates/sunrise-client-render/src/terrain.wgsl
+@@ -80,6 +80,10 @@
+ // Solid terrain in a frame whose instances are all whole sections, without RGSS
+ // (gfx/solid_paths.rs): the same pixels from less work. Off, it takes nothing away.
+ override SETTLED_TERRAIN: bool = false;
++// Galaxy A16's experimental Mali path uses reciprocal square root in the nearest
++// texture filter. Unlike SETTLED_TERRAIN this does not assume whole sections,
++// disable fading, RGSS, or alter tiled distant terrain.
++override MALI_TERRAIN: bool = false;
+ // A sprite sampled with the given gradients, from whichever array holds its layer.
+ fn sprite_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
+     let l = i32(layer % SPRITE_SPLIT);
+@@ -123,7 +127,7 @@
+     let texel_coords = uv / pixel;
+     let center = round(texel_coords) - 0.5;
+     var offset = texel_coords - center;
+-    if SETTLED_TERRAIN {
++    if SETTLED_TERRAIN || MALI_TERRAIN {
+         // The same floor on the same value: one inverse square root for a root and a division.
+         offset = (offset - 0.5) * (pixel * inverseSqrt(max(du * du + dv * dv, vec2(1e-24)))) + 0.5;
+     } else {
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -202,6 +202,8 @@
+ }
+
+ mod adreno;
++mod galaxy_a16;
++mod galaxy_diagnostics;
+ pub(crate) mod animate;
+ mod arena;
+ /// The loading screen's own small renderer, which hands this one its open device.
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -59,6 +59,11 @@
+     /// Cheaper pipelines for those two passes, on Adreno's Vulkan (`solid_paths`).
+     pub(crate) solid_paths: Option<solid_paths::SolidPaths>,
+     pub(crate) solid_settled_single: Option<wgpu::RenderPipeline>,
++    pub(crate) galaxy_a16_solid: Option<wgpu::RenderPipeline>,
++    pub galaxy_a16_renderer: bool,
++    pub render_diagnostics_enabled: bool,
++    pub(super) galaxy_diagnostics: galaxy_diagnostics::Recorder,
++    pub(super) galaxy_diagnostic_frame: galaxy_diagnostics::Frame,
+     pub(crate) settled_single_on: bool,
+     pub settled_single_active: bool,
+     pub(crate) solid_paths_sdr: Option<solid_paths::SolidPaths>,
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2369,6 +2369,43 @@
+             )
+         })
+         .flatten();
++        // A separate, fallible single-pass terrain pipeline for Mali's Android Vulkan.
++        // Retain fs_solid's alpha, fades and fog; only the nearest sampling arithmetic
++        // differs. No settled-section assumption. A failed pipeline leaves the usual renderer.
++        let galaxy_a16_solid = galaxy_a16::supported(cfg!(target_os = "android"), info.backend, info.vendor)
++        .then(|| {
++            let constants = [plain_constants[0], plain_constants[1], plain_constants[2],
++                ("MALI_TERRAIN", 1.0)];
++            let pulled_layout = flat.as_ref().map(|flat| {
++                kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++                    label: Some("Galaxy A16 terrain layout (pulled)"),
++                    bind_group_layouts: &[Some(&bindings), Some(&flat.draw_layout)],
++                    ..Default::default()
++                })
++            });
++            let origins = [None, terrain_buffers[1].clone()];
++            let (layout, vertex, buffers) = match pulled_layout.as_ref() {
++                Some(layout) => (layout, "vs_section", origins.as_slice()),
++                None => (&layout, "vs_terrain", terrain_buffers.as_slice()),
++            };
++            adreno::TerrainModule {
++                kept: &kept,
++                shader: &shader,
++                format: frame_format,
++                constants: &constants,
++            }
++            .pipeline(
++                layout,
++                "Galaxy A16 Mali terrain",
++                vertex,
++                "fs_solid",
++                buffers,
++                Some(wgpu::Face::Back),
++                true,
++                None,
++            )
++        })
++        .flatten();
+         // Without indirect draws (OpenGL before 4.0 without indirect execution, or
+         // before 4.2 + GL_ARB_shader_draw_parameters without indirect first instance)
+         // even creating an indirect buffer fails; one draw per section reads
+@@ -2524,6 +2561,11 @@
+             solid_split,
+             solid_paths,
+             solid_settled_single,
++            galaxy_a16_solid,
++            galaxy_a16_renderer: false,
++            render_diagnostics_enabled: false,
++            galaxy_diagnostics: Default::default(),
++            galaxy_diagnostic_frame: Default::default(),
+             settled_single_on: true,
+             settled_single_active: false,
+             solid_paths_sdr,
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -2809,9 +2809,33 @@
+                 && phase1_draws > 0
+                 && solid_paths::can_use_settled(&self.origins, self.texture_filtering)
+         });
+-        self.settled_single_active = settled_single.is_some();
++        let galaxy_frame = galaxy_a16::Frame {
++            selected: self.galaxy_a16_renderer,
++            hdr,
++            title: frame.title,
++            flat: flat_frame,
++            gpu_culling: gpu_frame,
++            occlusion: cull.is_some(),
++            native_pack: self.native.is_some(),
++            shader_pack: pack_terrain,
++            post_pack: self.pack_post.is_some(),
++            split_solid: splits_solid(&self.info),
++        };
++        let galaxy_a16 = self.galaxy_a16_solid.as_ref().filter(|_| galaxy_frame.supported());
++        self.settled_single_active = galaxy_a16.is_none() && settled_single.is_some();
++        if self.render_diagnostics_enabled {
++            self.galaxy_diagnostic_frame = galaxy_diagnostics::Frame {
++                conditions: galaxy_frame,
++                device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
++                pipeline_available: self.galaxy_a16_solid.is_some(),
++                galaxy_active: galaxy_a16.is_some(),
++                settled_active: self.settled_single_active,
++                solid_draws: solid_draws.saturating_add(gpu_solid as u32),
++                world_size: [world_depth.texture().width(), world_depth.texture().height()],
++            };
++        }
+         let solid_pipeline = material.map_or(
+-            settled_single.unwrap_or_else(|| self.solid.get(hdr)),
++            galaxy_a16.or(settled_single).unwrap_or_else(|| self.solid.get(hdr)),
+             |(m, _)| &m.solid,
+         );
+         // Two solid passes only where a discard costs the GPU its hidden surface
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/galaxy_a16.rs
+@@ -0,0 +1,59 @@
++//! Opt-in experimental terrain pipeline for the Galaxy A16 4G's Mali GPU.
++//! The caller also checks that pipeline creation succeeded before using it.
++
++pub(super) fn supported(android: bool, backend: wgpu::Backend, vendor: u32) -> bool {
++    android && backend == wgpu::Backend::Vulkan && vendor == 0x13b5
++}
++
++#[derive(Clone, Copy, Default)]
++pub(super) struct Frame {
++    pub selected: bool,
++    pub hdr: bool,
++    pub title: bool,
++    pub flat: bool,
++    pub gpu_culling: bool,
++    pub occlusion: bool,
++    pub native_pack: bool,
++    pub shader_pack: bool,
++    pub post_pack: bool,
++    pub split_solid: bool,
++}
++
++impl Frame {
++    pub fn supported(&self) -> bool {
++        self.selected
++            && !self.hdr
++            && !self.title
++            && !self.flat
++            && !self.gpu_culling
++            && !self.occlusion
++            && !self.native_pack
++            && !self.shader_pack
++            && !self.post_pack
++            && !self.split_solid
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_android_mali_vulkan_is_supported() {
++        assert!(supported(true, wgpu::Backend::Vulkan, 0x13b5));
++        assert!(!supported(false, wgpu::Backend::Vulkan, 0x13b5));
++        assert!(!supported(true, wgpu::Backend::Gl, 0x13b5));
++        assert!(!supported(true, wgpu::Backend::Vulkan, 0x5143));
++    }
++
++    #[test]
++    fn incompatible_frames_fall_back() {
++        assert!(!Frame::default().supported());
++        let frame = Frame { selected: true, ..Frame::default() };
++        assert!(frame.supported());
++        macro_rules! blocked {
++            ($($field:ident),+) => { $(assert!(!Frame { $field: true, ..frame }.supported(), stringify!($field));)+ };
++        }
++        blocked!(hdr, title, flat, gpu_culling, occlusion, native_pack, shader_pack, post_pack, split_solid);
++    }
++}
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+@@ -0,0 +1,201 @@
++//! Opt-in, low-frequency, local-only renderer measurements. Never records world, player,
++//! server, chat or account data; the file is bounded and never uploaded by this module.
++use super::galaxy_a16;
++use std::time::{Duration, Instant};
++
++const WINDOW: Duration = Duration::from_secs(10);
++const MAX_SAMPLES: usize = 4096;
++const MAX_FILE: u64 = 512 * 1024;
++const REASONS: [&str; 10] = ["device_unsupported", "pipeline_unavailable", "hdr", "flat", "gpu_culling", "occlusion", "native_pack", "shader_pack", "post_pack", "split_solid"];
++
++#[derive(Clone, Copy, Default)]
++pub(super) struct Frame {
++    pub conditions: galaxy_a16::Frame,
++    pub device_supported: bool,
++    pub pipeline_available: bool,
++    pub galaxy_active: bool,
++    pub settled_active: bool,
++    pub solid_draws: u32,
++    pub world_size: [u32; 2],
++}
++
++#[derive(Default)]
++pub(super) struct Recorder {
++    start: Option<Instant>,
++    selected: bool,
++    frames: Vec<f32>,
++    cpu_sum: f64,
++    encode_sum: f64,
++    wait_sum: f64,
++    gpu_sum: f64,
++    gpu_count: u64,
++    active: u64,
++    settled: u64,
++    empty: u64,
++    reasons: [u64; 10],
++    warned: bool,
++}
++
++impl Recorder {
++    fn reset_window(&mut self) {
++        self.start = None;
++        self.frames.clear();
++        self.cpu_sum = 0.0;
++        self.encode_sum = 0.0;
++        self.wait_sum = 0.0;
++        self.gpu_sum = 0.0;
++        self.gpu_count = 0;
++        self.active = 0;
++        self.settled = 0;
++        self.empty = 0;
++        self.reasons = [0; 10];
++    }
++
++    /// Counts a successfully displayed world frame. GPU queries are asynchronous and may
++    /// describe older frames; they are only window averages, never attributed to a single path.
++    fn add(&mut self, now: Instant, f: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32]) -> bool {
++        if self.start.is_some() && self.selected != f.conditions.selected {
++            self.reset_window();
++        }
++        if self.start.is_none() {
++            self.start = Some(now);
++            self.selected = f.conditions.selected;
++        }
++        // Bound memory even on an uncapped device; stop the window at the cap.
++        self.frames.push(elapsed.as_secs_f32() * 1000.0);
++        self.cpu_sum += cpu.as_secs_f64() * 1000.0;
++        self.encode_sum += encode.as_secs_f64() * 1000.0;
++        self.wait_sum += wait.as_secs_f64() * 1000.0;
++        for &value in gpu {
++            if value.is_finite() && value >= 0.0 {
++                self.gpu_sum += f64::from(value);
++                self.gpu_count += 1;
++            }
++        }
++        self.active += u64::from(f.galaxy_active && f.solid_draws > 0);
++        self.settled += u64::from(f.settled_active && f.solid_draws > 0);
++        self.empty += u64::from(f.solid_draws == 0);
++        if f.conditions.selected && f.solid_draws > 0 && !f.galaxy_active {
++            let c = f.conditions;
++            let reasons = [!f.device_supported, f.device_supported && !f.pipeline_available,
++                c.hdr, c.flat, c.gpu_culling, c.occlusion, c.native_pack, c.shader_pack, c.post_pack, c.split_solid];
++            for (count, reason) in self.reasons.iter_mut().zip(reasons) {
++                *count += u64::from(reason);
++            }
++        }
++        now.duration_since(self.start.unwrap()) >= WINDOW || self.frames.len() >= MAX_SAMPLES
++    }
++
++    fn summary(&mut self) -> serde_json::Value {
++        let count = self.frames.len();
++        let total: f64 = self.frames.iter().map(|&x| f64::from(x)).sum();
++        self.frames.sort_by(|a, b| a.total_cmp(b));
++        let p95 = self.frames[(count - 1) * 95 / 100];
++        let p99 = self.frames[(count - 1) * 99 / 100];
++        let reasons: serde_json::Map<String, serde_json::Value> = REASONS.iter().zip(self.reasons)
++            .map(|(key, value)| ((*key).to_owned(), value.into())).collect();
++        serde_json::json!({
++            "frames":count, "fps":if total > 0.0 { Some(count as f64 * 1000.0 / total) } else { None },
++            "frame_ms_p95":p95, "frame_ms_p99":p99,
++            "cpu_frame_ms_avg":self.cpu_sum / count as f64,
++            "cpu_encode_ms_avg":self.encode_sum / count as f64,
++            "wait_ms_avg":self.wait_sum / count as f64,
++            "gpu_frame_ms_avg":(self.gpu_count > 0).then(|| self.gpu_sum / self.gpu_count as f64),
++            "gpu_samples":self.gpu_count,
++            "selected":if self.selected { "galaxy_a16" } else { "standard" },
++            "galaxy_active_frames":self.active, "standard_settled_frames":self.settled,
++            "no_solid_draw_frames":self.empty, "fallback_reasons":reasons
++        })
++    }
++
++    pub(super) fn observe(&mut self, enabled: bool, playing: bool, frame: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32], context: impl FnOnce() -> serde_json::Value) {
++        if !enabled || !playing || elapsed.is_zero() || elapsed > Duration::from_secs(5) {
++            self.reset_window();
++            if !enabled { self.warned = false; }
++            return;
++        }
++        if self.add(Instant::now(), frame, elapsed, cpu, encode, wait, gpu) {
++            let record = serde_json::json!({"schema":1, "timestamp":chrono::Local::now().to_rfc3339(), "sample":self.summary(), "context":context()});
++            if let Err(error) = append(&crate::logging::player_dir().join("logs/render-diagnostics.jsonl"), &record) {
++                if !self.warned { log::warn!("Render diagnostics: could not write local file: {error}"); self.warned = true; }
++            } else { self.warned = false; }
++            self.reset_window();
++        }
++    }
++}
++
++fn append(path: &std::path::Path, record: &serde_json::Value) -> std::io::Result<()> {
++    use std::io::Write;
++    if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
++    let line = format!("{record}\n");
++    // One short record every window; discard old data instead of growing without bound.
++    let truncate = std::fs::metadata(path).map_or(false, |m| m.len().saturating_add(line.len() as u64) > MAX_FILE);
++    let mut file = std::fs::OpenOptions::new().create(true).write(true).append(!truncate).truncate(truncate).open(path)?;
++    file.write_all(line.as_bytes())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn galaxy_diagnostics_disabled_or_not_playing_never_writes() {
++        let mut r = Recorder::default();
++        for (enabled, playing) in [(false, true), (true, false)] {
++            r.observe(enabled, playing, Frame::default(), Duration::from_millis(16),
++                Duration::ZERO, Duration::ZERO, Duration::ZERO, &[], || panic!("must not log"));
++            assert!(r.frames.is_empty());
++        }
++    }
++
++    #[test]
++    fn galaxy_diagnostics_counts_paths_and_reasons_without_inventing_gpu_times() {
++        let mut r = Recorder::default();
++        let now = Instant::now();
++        let mut frame = Frame { conditions: galaxy_a16::Frame { selected: true, ..Default::default() }, device_supported: true, pipeline_available: true, galaxy_active: true, solid_draws: 1, ..Default::default() };
++        assert!(!r.add(now, frame, Duration::from_millis(20), Duration::from_millis(5), Duration::from_millis(2), Duration::from_millis(3), &[]));
++        frame.galaxy_active = false;
++        frame.conditions.hdr = true;
++        frame.conditions.flat = true;
++        assert!(r.add(now + WINDOW, frame, Duration::from_millis(20), Duration::from_millis(5), Duration::from_millis(2), Duration::from_millis(3), &[]));
++        let v = r.summary();
++        assert_eq!(v["frames"], 2);
++        assert!((v["fps"].as_f64().unwrap() - 50.0).abs() < 0.001);
++        assert_eq!(v["galaxy_active_frames"], 1);
++        assert_eq!(v["fallback_reasons"]["hdr"], 1);
++        assert_eq!(v["fallback_reasons"]["flat"], 1);
++        assert!(v["gpu_frame_ms_avg"].is_null());
++        frame.conditions.selected = false;
++        r.add(now + WINDOW, frame, Duration::from_millis(25), Duration::ZERO, Duration::ZERO, Duration::ZERO, &[7.0]);
++        let v = r.summary();
++        assert_eq!(v["frames"], 1);
++        assert_eq!(v["selected"], "standard");
++        assert_eq!(v["gpu_frame_ms_avg"], 7.0);
++    }
++}
++
++impl super::Renderer {
++    /// Record completed world frames only, while the user has explicitly enabled diagnostics.
++    pub fn record_render_diagnostics(&mut self, playing: bool, elapsed: std::time::Duration,
++        cpu: std::time::Duration, settings: &crate::settings::Settings) {
++        let info = &self.info;
++        let config = &self.config;
++        let frame = self.galaxy_diagnostic_frame;
++        let filtering = self.texture_filtering;
++        let supported = self.gpu_timer.is_some();
++        self.galaxy_diagnostics.observe(self.render_diagnostics_enabled, playing, frame, elapsed,
++            cpu, self.last_encode, self.last_wait, &self.gpu_times, || serde_json::json!({
++                "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
++                "driver":info.driver, "driver_info":info.driver_info,
++                "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
++                "surface_size":[config.width, config.height], "world_size":frame.world_size,
++                "present_mode":format!("{:?}", config.present_mode),
++                "vsync":settings.vsync, "max_fps":settings.max_fps,
++                "render_distance":settings.render_distance,
++                "resolution_scale":settings.sunrise.resolution_scale,
++                "dynamic_resolution":settings.sunrise.dynamic_resolution,
++                "target_fps":settings.sunrise.target_fps,
++                "battery_mode":settings.sunrise.battery,
++                "texture_filtering":filtering
++            }));
++    }
++}
+--- a/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs
++++ b/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs
+@@ -658,6 +658,64 @@
+ }
+
+ #[test]
++fn galaxy_a16_pipeline_preserves_terrain_pixels() {
++    let Some(gpu) = Gpu::new() else {
++        eprintln!("no GPU adapter: skipped");
++        return;
++    };
++    eprintln!("Galaxy A16 terrain GPU test exercised");
++    let pipelines = Pipelines::new(&gpu);
++    let kept = gpu.reuse.on(&gpu.device);
++    let attributes = crate::gfx::TERRAIN_ATTRIBUTES;
++    let instance = wgpu::vertex_attr_array![5=>Float32x4];
++    let buffers = [
++        Some(wgpu::VertexBufferLayout {
++            array_stride: 24, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes,
++        }),
++        Some(wgpu::VertexBufferLayout {
++            array_stride: 16, step_mode: wgpu::VertexStepMode::Instance, attributes: &instance,
++        }),
++    ];
++    let terrain = TerrainModule {
++        kept: &kept, shader: &gpu.shader, format: FORMAT,
++        constants: &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0),
++            ("HDR_LIGHTING", 0.0), ("MALI_TERRAIN", 1.0)],
++    };
++    let regular = terrain.pipeline(&gpu.layout, "Galaxy test", "vs_terrain", "fs_solid",
++        &buffers, Some(wgpu::Face::Back), true, None).expect("Galaxy pipeline");
++    let page_layout = gpu.page_bindings.as_ref().map(|pages| {
++        gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++            label: None, bind_group_layouts: &[Some(&gpu.bindings), Some(pages)],
++            ..Default::default()
++        })
++    });
++    let origins = [None, buffers[1].clone()];
++    let pulled = page_layout.as_ref().map(|layout| {
++        terrain.pipeline(layout, "Galaxy pulled test", "vs_section", "fs_solid",
++            &origins, Some(wgpu::Face::Back), true, None).expect("Galaxy pulled pipeline")
++    });
++    for w in [WHOLE, FADING_IN] {
++        let mut cases = scenes(w);
++        cases.push(Scene { w, textured: true, filtering: 1.0, ..PLAIN });
++        for scene in cases {
++            for (usual, optimized, source) in std::iter::once((&pipelines.solid, &regular, Source::Buffers))
++                .chain(pipelines.pulled.as_ref().zip(pulled.as_ref())
++                    .map(|(p, opt)| (&p.solid, opt, Source::Page)))
++            {
++                let before = gpu.render_from(&[usual], &scene, source);
++                let after = gpu.render_from(&[optimized], &scene, source);
++                assert_drawn(&before, &scene);
++                for (i, (a, b)) in before.iter().zip(&after).enumerate() {
++                    // Reciprocal-root rounding can differ by a byte, but coverage must not.
++                    assert!(a.abs_diff(*b) <= 1, "{scene:?} {source:?}, byte {i}: {a} != {b}");
++                    if i % 4 == 3 { assert_eq!(a, b, "alpha/coverage: {scene:?} {source:?}"); }
++                }
++            }
++        }
++    }
++}
++
++#[test]
+ fn static_cutout_draws_the_usual_pixels() {
+     let Some(gpu) = Gpu::new() else {
+         eprintln!("no GPU adapter: skipped");
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -1,4 +1,12 @@
+ {
++  "Writes local renderer performance summaries while playing; off by default.": "Записывает данные рендера локально во время игры; по умолчанию выключено.",
++  "Experimental Mali terrain path; unsupported frames use the standard renderer.": "Экспериментальный рендер Mali; при несовместимости используется обычный.",
++  "Writes local renderer performance summaries every 10 seconds while playing. Off by default; no automatic upload. File: logs/render-diagnostics.jsonl.": "Записывает сводку производительности рендера каждые 10 секунд игры. По умолчанию выключено, автоматически никуда не отправляется. Файл: logs/render-diagnostics.jsonl.",
++  "Experimental Mali terrain path on Android Vulkan. Other devices, shader packs, HDR and unsupported frames use the standard renderer. Does not change graphics settings.": "Экспериментальный рендер поверхности для Mali на Android Vulkan. На других устройствах, с шейдерпаками, HDR и в неподдерживаемых кадрах используется стандартный рендер. Настройки графики не изменяются.",
++  "Renderer Diagnostics": "Логирование рендера",
++  "Standard": "Стандартный",
++  "Galaxy A16 (experimental)": "Galaxy A16 (экспериментальный)",
++  "Renderer Type": "Тип рендера",
+   "%s KiB/frame": "%s КиБ/кадр",
+   "%s MiB/frame": "%s МиБ/кадр",
+   "%s chunks": "%s чанков",
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -2194,6 +2194,10 @@
+                                 row["gpu_passes"] = r.diagnostic_pass_times();
+                             }
+                         }
++                        r.record_render_diagnostics(
++                            rendered && self.client.screen == Screen::Playing && self.client.focused && !self.common.pause,
++                            elapsed, cpu, &self.client.settings,
++                        );
+                         r.gpu_times.clear();
+                         self.platform_frame_hint(rendered, cpu);
+                     }
+@@ -5219,6 +5223,8 @@
+                 } else {
+                     sunrise_client::debug_overlay::GPU_TIMING_GAP
+                 });
++                renderer.galaxy_a16_renderer = self.client.settings.sunrise.galaxy_a16_renderer;
++                renderer.render_diagnostics_enabled = self.client.settings.sunrise.render_diagnostics;
+                 renderer.stage_prepared_draws(&prepared_draws);
+                 self.client.render_snapshot.set(Some(RenderSnapshot {
+                     framebuffer: [renderer.config.width, renderer.config.height],
+--- a/crates/sunrise-client-render/src/graphics/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/starling.rs
+@@ -4,6 +4,22 @@
+
+ #[allow(unused_imports)]
+ use super::*;
++
++/// Read legacy graphics settings only if the Sunrise file does not exist. Never overwrite
++/// the old file: the next ordinary save creates the Sunrise file, which then takes priority.
++pub(crate) fn read_graphics_text(dir: &Path) -> Option<String> {
++    use sunrise_hooks::settings::engine;
++    match engine::read(&dir.join(FILE)) {
++        Ok(Some(read)) => Some(read.text),
++        Ok(None) => engine::read(&dir.join("horizon-graphics.txt"))
++            .ok().flatten().map(|read| read.text),
++        // An unreadable new file is not an absent new file.
++        Err(error) => {
++            log::warn!("Could not read {FILE}: {error}");
++            None
++        }
++    }
++}
+
+ /// Written beside it on Android before the renderer opens its device, and removed once it has
+ /// presented a frame (`gfx::Renderer::forget_start_marker`). Found at the next start, the
+--- a/crates/sunrise-client-render/src/settings.rs
++++ b/crates/sunrise-client-render/src/settings.rs
+@@ -279,12 +279,7 @@
+         let (extras_text, keep_extras) = path
+             .parent()
+             .map_or((String::new(), false), crate::extras::Extras::read_text);
+-        let graphics_text = path.parent().and_then(|dir| {
+-            sunrise_hooks::settings::engine::read(&dir.join(crate::graphics::FILE))
+-                .ok()
+-                .flatten()
+-                .map(|read| read.text)
+-        });
++        let graphics_text = path.parent().and_then(crate::graphics::read_graphics_text);
+         // The settings stores of the crates above the engine: their lines of `sunrise-extras.txt`
+         // and `sunrise-graphics.txt`, or of their own files (docs/layers.md, "Platform
+         // registries"). First, as the graphics settings below may be saved again with them.
+--- a/crates/sunrise-client-render/src/graphics/tests/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/tests/starling.rs
+@@ -78,3 +78,28 @@
+     assert_eq!(back.render_distance, 10);
+     assert!(back.auto_jump);
+ }
++
++#[test]
++fn galaxy_migration_reads_old_graphics_without_replacing_it() {
++    let temp = tempfile::tempdir().unwrap();
++    let dir = temp.path();
++    let old = dir.join("horizon-graphics.txt");
++    let new = dir.join(FILE);
++    let legacy = "galaxyA16Renderer:true\nrenderDiagnostics:true\nresolutionScale:75\n";
++    std::fs::write(&old, legacy).unwrap();
++    assert!(!new.exists());
++    let g = Graphics::load(dir);
++    assert!(g.galaxy_a16_renderer && g.render_diagnostics);
++    assert_eq!(g.resolution_scale, 75);
++    // The actual game's Settings::load path must receive the same legacy text.
++    let settings = crate::settings::Settings::load(&dir.join("options.txt"));
++    assert!(settings.sunrise.galaxy_a16_renderer && settings.sunrise.render_diagnostics);
++    assert_eq!(settings.sunrise.resolution_scale, 75);
++    assert_eq!(std::fs::read_to_string(&old).unwrap(), legacy);
++    assert!(!new.exists());
++    // A new file, even an empty one, must win over the old file.
++    std::fs::write(&new, "galaxyA16Renderer:false\n").unwrap();
++    let g = Graphics::load(dir);
++    assert!(!g.galaxy_a16_renderer && !g.render_diagnostics);
++    assert_eq!(std::fs::read_to_string(&old).unwrap(), legacy);
++}
