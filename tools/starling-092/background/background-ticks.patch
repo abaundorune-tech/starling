@@ -5,7 +5,7 @@
 +// Only present in the isolated developer experiment, never the Preview source.
 +#[cfg(target_os = "android")]
 +#[path = "window_handler/background_pacer.rs"]
-+mod background_pacer;
++pub(in crate::game) mod background_pacer;
  #[allow(unused_imports)]
 @@ -20,4 +24,48 @@
 
@@ -56,7 +56,7 @@
 +    }
 +
      /// A run that a person's stray key, click or mouse move would spoil: a screenshot sequence, a
-@@ -441,4 +489,31 @@
+@@ -441,4 +489,32 @@
          if self.client.renderer.0.as_ref().is_some_and(|r| r.detached) {
 -            // No window to draw in (Android in the background): wake now and then for the
 -            // control socket instead of spinning.
@@ -66,8 +66,9 @@
 +            #[cfg(target_os = "android")]
 +            {
 +                let now = Instant::now();
-+                let elapsed = now.saturating_duration_since(self.client.previous);
-+                match background_pacer::plan(self.experimental_background_state(), elapsed) {
++                let state = self.experimental_background_state();
++                let session = self.client.remote.as_ref().map(|r| r.session.serial());
++                match self.client.background_clock.step(state, session, now) {
 +                    background_pacer::Action::Wait(delay) => {
 +                        event_loop.set_control_flow(ControlFlow::WaitUntil(now + delay));
 +                        return;
@@ -90,11 +91,31 @@
 +            }
 +            // Ordinary detached behavior remains unchanged when not eligible.
              event_loop.set_control_flow(ControlFlow::WaitUntil(
-@@ -685,2 +760,7 @@
+@@ -485,2 +561,4 @@
+     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
++        #[cfg(target_os = "android")]
++        self.client.background_clock.reset();
+         if let Some(window) = &self.client.window.0 {
+@@ -685,2 +763,9 @@
          self.save_for_background();
++        #[cfg(target_os = "android")]
++        self.client.background_clock.reset();
 +        // Do not replay time from the last visible frame as background ticks.
 +        #[cfg(target_os = "android")]
 +        if self.experimental_background_state().eligible() {
 +            self.client.previous = Instant::now();
 +        }
      }
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1517,2 +1517,5 @@
+     pub(in crate::game) previous: Instant,
++    /// Isolated experiment: pacing belongs to the current background session.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) background_clock: window_handler::background_pacer::SessionClock,
+     /// `SpectatorGui`: the menu a spectator opens with the hotbar keys.
+@@ -2292,2 +2295,4 @@
+             previous: now,
++            #[cfg(target_os = "android")]
++            background_clock: Default::default(),
+             spectator_gui: Default::default(),

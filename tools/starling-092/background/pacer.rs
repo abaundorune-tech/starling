@@ -1,6 +1,6 @@
 //! Bounded pacing for the *experimental*, opt-in Android background tick path.
 //! This does not establish Android process lifetime or prove tick handlers safe.
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const INTERVAL: Duration = Duration::from_millis(50);
 const MAX_ELAPSED: Duration = Duration::from_millis(250);
@@ -38,6 +38,38 @@ pub fn plan(state: State, elapsed: Duration) -> Action {
         return Action::Wait(INTERVAL - elapsed);
     }
     Action::Tick(elapsed.min(MAX_ELAPSED))
+}
+
+/// A clock belongs to one eligible session and one uninterrupted suspension.
+/// Any transition or new session starts a new interval instead of replaying old time.
+#[derive(Default)]
+pub struct SessionClock {
+    active: Option<u64>,
+    previous: Option<Instant>,
+}
+impl SessionClock {
+    pub fn reset(&mut self) {
+        self.active = None;
+        self.previous = None;
+    }
+
+    pub fn step(&mut self, state: State, serial: Option<u64>, now: Instant) -> Action {
+        let Some(serial) = serial.filter(|_| state.eligible()) else {
+            self.reset();
+            return Action::Inactive;
+        };
+        if self.active != Some(serial) || self.previous.is_none() {
+            self.active = Some(serial);
+            self.previous = Some(now);
+            return Action::Wait(INTERVAL);
+        }
+        let elapsed = now.saturating_duration_since(self.previous.expect("checked above"));
+        let action = plan(state, elapsed);
+        if matches!(action, Action::Tick(_)) {
+            self.previous = Some(now);
+        }
+        action
+    }
 }
 
 /// A poll can disconnect or replace the connection (including during transfer).
@@ -107,6 +139,27 @@ mod tests {
         assert!(!may_tick_after_poll(ready(), None, None));
         assert!(!may_tick_after_poll(State { remote_ready: false, ..ready() }, Some(3), Some(3)));
     }
+    #[test]
+    fn session_clock_rebases_on_transfer_pause_and_foreground_return() {
+        let mut clock = SessionClock::default();
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        assert_eq!(clock.step(ready(), Some(1), ms(0)), Action::Wait(INTERVAL));
+        assert_eq!(clock.step(ready(), Some(1), ms(49)), Action::Wait(Duration::from_millis(1)));
+        assert_eq!(clock.step(ready(), Some(1), ms(50)), Action::Tick(INTERVAL));
+        assert_eq!(clock.step(ready(), Some(1), ms(1000)), Action::Tick(MAX_ELAPSED));
+        // New session receives no part of the previous session's elapsed time.
+        assert_eq!(clock.step(ready(), Some(2), ms(2000)), Action::Wait(INTERVAL));
+        assert_eq!(clock.step(ready(), Some(2), ms(2050)), Action::Tick(INTERVAL));
+        let paused = State { transition_pending: true, ..ready() };
+        assert_eq!(clock.step(paused, Some(2), ms(2100)), Action::Inactive);
+        assert_eq!(clock.step(ready(), Some(2), ms(9000)), Action::Wait(INTERVAL));
+        assert_eq!(clock.step(ready(), None, ms(9050)), Action::Inactive);
+        assert_eq!(clock.step(ready(), Some(2), ms(9100)), Action::Wait(INTERVAL));
+        clock.reset(); // The activity returned to the foreground.
+        assert_eq!(clock.step(ready(), Some(2), ms(9200)), Action::Wait(INTERVAL));
+    }
+
     #[derive(Clone, Copy)]
     enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, Fail, TickFail }
     struct FakeDriver {

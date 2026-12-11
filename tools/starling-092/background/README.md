@@ -10,8 +10,10 @@ polls the remote connection, then advances the existing game tick path. It stops
 ticking if the session is not ready, when joining/reconfiguring/disconnecting,
 while saving, in integrated worlds, or during scripted runs. It clamps elapsed
 time to 250 ms per wake and drops longer gaps rather than replaying a long
-backlog. On suspend it re-bases the previous-frame time. These are initial
-safety gates, not evidence of safe background play.
+backlog. The scheduler starts a fresh interval when the session changes, when
+eligibility is lost, and across suspend/resume; it never reuses elapsed time
+from the previous session. These are initial safety gates, not evidence of safe
+background play.
 
 **Unresolved blockers:** the existing poll and tick path can invoke UI, audio,
 mods and renderer code; those calls have not been audited against a detached
