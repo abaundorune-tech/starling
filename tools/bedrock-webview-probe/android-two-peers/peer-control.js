@@ -18,6 +18,9 @@ window.addEventListener('message', event => {
     pending.set(id, {channel, value});
     port.postMessage(`frame:${id}:${value}`);
   };
+  function trace(name) { port.postMessage('trace:' + name); }
+  window.addEventListener('error', () => trace('script-error'));
+  window.addEventListener('unhandledrejection', () => trace('rejection'));
   function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }
   async function handle(data) {
     try {
@@ -29,21 +32,21 @@ window.addEventListener('message', event => {
         pending.delete(id);
         original.channel.send(Uint8Array.from(atob(match[2]), x => x.charCodeAt(0)));
       } else if (stage === 0 && data.startsWith('start:A:') && /^[A-Za-z0-9_-]{43}$/.test(data.substring(8))) {
-        role = 'A'; stage = 1; expectedPin = data.substring(8);
+        role = 'A'; stage = 1; expectedPin = data.substring(8); trace('start-a');
         port.postMessage('offer:' + await makeOffer());
       } else if (stage === 0 && data === 'start:B') {
         role = 'B'; stage = 1;
-        phase = 'create-key';
+        phase = 'create-key'; trace('create-key');
         operator = await SyntheticIdentity.createOperator();
         // Native test harness transfers this pin separately from the SDP relay.
         // Both are local test components; this does not establish real trust.
-        port.postMessage('started:' + operator.pin);
+        trace('key-created'); port.postMessage('started:' + operator.pin);
       } else if (role === 'B' && stage === 1 && data.startsWith('offer:')) {
         stage = 2;
-        phase = 'make-answer';
+        phase = 'make-answer'; trace('make-answer');
         const answer = await acceptOffer(data.substring(6));
         const now = Math.floor(Date.now() / 1000);
-        phase = 'sign-answer';
+        phase = 'sign-answer'; trace('sign-answer');
         port.postMessage('answer:' + await operator.issue(answer, now, now + 60));
         phase = 'wait-data';
         const result = await waitReceived();
@@ -51,7 +54,7 @@ window.addEventListener('message', event => {
         port.postMessage('done');
       } else if (role === 'A' && stage === 1 && data.startsWith('answer:')) {
         stage = 2;
-        phase = 'verify-answer';
+        phase = 'verify-answer'; trace('verify-answer');
         const signed = data.substring(7);
         const now = Math.floor(Date.now() / 1000);
         const badPin = (expectedPin[0] === 'A' ? 'B' : 'A') + expectedPin.substring(1);
@@ -68,7 +71,7 @@ window.addEventListener('message', event => {
         if (rejects !== 4) throw new Error('negative identity case accepted');
         // Only the verified, stripped answer is ever handed to WebRTC.
         await acceptAnswer(await SyntheticIdentity.verifyAnswer(signed, expectedPin, now));
-        phase = 'wait-echo';
+        phase = 'wait-echo'; trace('wait-echo');
         const sent = await sendProbe();
         const result = await waitReceived();
         if (sent.fragments !== 4 || result.reliableBytes !== 400 || result.unreliableBytes !== 3) throw new Error('payload');

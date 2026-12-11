@@ -74,6 +74,7 @@ public final class SplitProbeActivity extends Activity {
                     }
                     @Override public void onPageFinished(WebView w, String url) {
                         if (ended || views[index] != w || ports[index] != null || !ORIGIN.equals(url)) return;
+                        Log.i(TAG, "page-ready-" + index);
                         WebMessagePort[] pair = w.createWebMessageChannel();
                         ports[index] = pair[0];
                         ports[index].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
@@ -97,7 +98,11 @@ public final class SplitProbeActivity extends Activity {
             finishTest(false, "transferred-port"); return;
         }
         String data = message.getData();
+        if (data != null && data.matches("trace:[a-z-]{1,24}")) {
+            Log.i(TAG, "peer-" + index + "-" + data.substring(6)); return;
+        }
         if ("ready".equals(data) && !ready[index]) {
+            Log.i(TAG, "port-ready-" + index);
             ready[index] = true;
             if (ready[0] && ready[1] && !startsSent) { startsSent = true; ports[1].postMessage(new WebMessage("start:B")); }
             return;
@@ -105,6 +110,7 @@ public final class SplitProbeActivity extends Activity {
         // Direct local test pin transfer, not the mock SDP relay and NOT a
         // real out-of-band trust mechanism or persistent pin store.
         if (data != null && data.matches("started:[A-Za-z0-9_-]{43}") && index == 1 && startsSent && !bStarted) {
+            Log.i(TAG, "pin-delivered");
             bStarted = true; ports[0].postMessage(new WebMessage("start:A:" + data.substring(8))); return;
         }
         if (!bStarted) { finishTest(false, "order"); return; }
@@ -113,12 +119,14 @@ public final class SplitProbeActivity extends Activity {
         }
         if (data != null && data.startsWith("frame:")) {
             if (index != 1 || !relay.readyForFrames()) { finishTest(false, "frame-order"); return; }
+            Log.i(TAG, "frame-received");
             String echo = frameEcho.echo(data);
             if (echo == null) { finishTest(false, "frame-invalid"); return; }
             port.postMessage(new WebMessage(echo));
             return;
         }
         MockRelay.Action action = relay.accept(index == 0, data);
+        Log.i(TAG, "relay-" + action.name());
         switch (action) {
             case OFFER: ports[1].postMessage(new WebMessage(data)); break;
             case ANSWER: ports[0].postMessage(new WebMessage(data)); break;
