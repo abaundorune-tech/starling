@@ -11,20 +11,23 @@ const reassembler = new NethernetFrames.ReliableReceiver(128, 1024, 10000);
 function createPeer() {
   if (rtc) throw new Error('peer already created');
   rtc = new RTCPeerConnection({iceServers: []});
+  if (typeof globalThis.syntheticTrace === 'function') {
+    rtc.addEventListener('icecandidate', event => globalThis.syntheticTrace(event.candidate ? 'candidate-found' : 'candidate-end'));
+  }
   return rtc;
 }
 async function gather(description) {
   if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('local-start');
   await rtc.setLocalDescription(description);
   if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('local-set');
-  if (rtc.iceGatheringState !== 'complete') await new Promise(resolve => {
+  if (rtc.iceGatheringState !== 'complete') await new Promise((resolve, reject) => {
+    let timer;
+    const cleanup = () => { clearTimeout(timer); rtc.removeEventListener('icegatheringstatechange', handler); };
     const handler = () => {
       if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('ice-' + rtc.iceGatheringState);
-      if (rtc.iceGatheringState === 'complete') {
-        rtc.removeEventListener('icegatheringstatechange', handler);
-        resolve();
-      }
+      if (rtc.iceGatheringState === 'complete') { cleanup(); resolve(); }
     };
+    timer = setTimeout(() => { cleanup(); reject(new Error('ICE gathering timeout')); }, 20000);
     rtc.addEventListener('icegatheringstatechange', handler);
     handler();
   });

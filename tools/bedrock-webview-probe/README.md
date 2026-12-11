@@ -218,3 +218,8 @@ The native fixture additionally uses the existing dependency-free Rust Bedrock
 settings encoder/parser via JNI to check the synthetic request and response.
 That direct compilation does not include the blocked RakNet dependency graph;
 it also does not establish license clearance for unrelated transports.
+
+Full ICE gathering in the Android emulator has intermittently stalled before
+any offer was produced (for example CI 48836528604). The probe now times out
+rather than waiting indefinitely; it does not fall back to incomplete SDP or
+claim those runs passed. This remains an unresolved runtime reliability issue.

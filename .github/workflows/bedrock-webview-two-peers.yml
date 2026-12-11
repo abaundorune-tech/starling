@@ -30,6 +30,7 @@ jobs:
         run: |
           node tools/bedrock-webview-probe/android-two-peers/test-identity.mjs
           node tools/bedrock-webview-probe/android-two-peers/test-settings.cjs
+          node tools/bedrock-webview-probe/android-two-peers/test-gather.cjs
       - name: Test mock relay order and bounds
         run: |
           mkdir -p "$RUNNER_TEMP/classes"

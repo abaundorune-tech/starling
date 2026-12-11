@@ -52,6 +52,7 @@ window.addEventListener('message', event => {
         original.channel.send(Uint8Array.from(atob(match[2]), x => x.charCodeAt(0)));
       } else if (stage === 0 && data.startsWith('start:A:') && /^[A-Za-z0-9_-]{43}$/.test(data.substring(8))) {
         role = 'A'; stage = 1; expectedPin = data.substring(8); trace('start-a');
+        phase = 'gather-offer';
         port.postMessage('offer:' + await makeOffer());
       } else if (stage === 0 && data === 'start:B') {
         role = 'B'; stage = 1;

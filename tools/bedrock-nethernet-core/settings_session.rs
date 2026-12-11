@@ -154,6 +154,9 @@ mod tests {
     #[test]
     fn malformed_unknown_and_rejected_settings_close_or_poison() {
         let mut s = build(); s.begin(2225,Instant::now()).unwrap();
+        assert_eq!(s.receive_frame(Channel::Reliable, &[0,0xfe,0], Instant::now()), Err(Error::ResponseBeforeAdmission));
+        assert_eq!(s.phase(), Phase::Failed);
+        let mut s = build(); s.begin(2225,Instant::now()).unwrap();
         assert_eq!(send_response(&mut s, &[0xfe, 0]), Err(Error::InvalidResponse)); assert_eq!(s.phase(),Phase::Failed);
         let mut s = build(); s.begin(2225,Instant::now()).unwrap(); let mut value=fixture(); value[6]=2;
         assert_eq!(send_response(&mut s,&value),Err(Error::UnsupportedCompression(2))); assert_eq!(s.phase(),Phase::Failed);
