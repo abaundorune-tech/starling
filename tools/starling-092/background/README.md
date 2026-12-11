@@ -17,8 +17,9 @@ background play.
 
 **Unresolved blockers:** the existing poll and tick path can invoke UI, audio,
 mods and renderer code; those calls have not been audited against a detached
-surface. The session serial gate has a unit test but has not been tested with a real
-transfer. An experimental Android 14+ `specialUse` foreground service is started
+surface. The serial and service gates are checked again after both the initial poll and
+the pre-tick backlog drain, which can itself disconnect or replace a session.
+Synthetic tests cover those transitions, but no real transfer has been tested. An experimental Android 14+ `specialUse` foreground service is started
 only while the game is visible, requires notifications, and offers a stop action.
 A main-thread lifecycle gate cancels a queued start if the activity pauses or
 the session is released. The tick loop requires confirmation that promotion

@@ -85,14 +85,16 @@ pub trait Driver {
     fn state(&self) -> State;
     fn session(&self) -> Option<u64>;
     fn poll(&mut self) -> Result<(), Self::Error>;
-    fn tick(&mut self, elapsed: Duration) -> Result<(), Self::Error>;
+    // Advance the clock and drain any pre-tick backlog; return false if no tick is due.
+    fn prepare(&mut self, elapsed: Duration) -> Result<bool, Self::Error>;
+    fn tick(&mut self) -> Result<(), Self::Error>;
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Turn { Skipped, Ticked }
 
-/// Re-check both gates and connection identity after poll. A failed poll never
-/// ticks, and neither an absent nor a newly installed session consumes time.
+/// Re-check gates and identity after each packet-processing phase. A failed
+/// phase never ticks, and a replacement session never consumes the old tick.
 pub fn run_tick<D: Driver>(driver: &mut D, elapsed: Duration) -> Result<Turn, D::Error> {
     let before = driver.session();
     if !driver.state().eligible() || before.is_none() {
@@ -102,7 +104,14 @@ pub fn run_tick<D: Driver>(driver: &mut D, elapsed: Duration) -> Result<Turn, D:
     if !may_tick_after_poll(driver.state(), before, driver.session()) {
         return Ok(Turn::Skipped);
     }
-    driver.tick(elapsed.min(MAX_ELAPSED))?;
+    if !driver.prepare(elapsed.min(MAX_ELAPSED))? {
+        return Ok(Turn::Skipped);
+    }
+    // prepare can itself process packets, disconnect, or replace the session.
+    if !may_tick_after_poll(driver.state(), before, driver.session()) {
+        return Ok(Turn::Skipped);
+    }
+    driver.tick()?;
     Ok(Turn::Ticked)
 }
 
@@ -161,7 +170,8 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, LoseService, Resume, Fail, TickFail }
+    enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, LoseService, Resume, Fail, TickFail,
+        PrepareDisconnect, PrepareReplace, PrepareLoseService, PrepareFail, NoSteps }
     struct FakeDriver {
         state: State,
         serial: Option<u64>,
@@ -176,7 +186,9 @@ mod tests {
         fn poll(&mut self) -> Result<(), Self::Error> {
             self.trace.push("poll");
             match self.during {
-                DuringPoll::Stable | DuringPoll::TickFail => {},
+                DuringPoll::Stable | DuringPoll::TickFail | DuringPoll::PrepareDisconnect |
+                DuringPoll::PrepareReplace | DuringPoll::PrepareLoseService |
+                DuringPoll::PrepareFail | DuringPoll::NoSteps => {},
                 DuringPoll::Disconnect => self.serial = None,
                 DuringPoll::Replace => self.serial = Some(2),
                 DuringPoll::Reconfigure => self.state.transition_pending = true,
@@ -187,9 +199,21 @@ mod tests {
             }
             Ok(())
         }
-        fn tick(&mut self, elapsed: Duration) -> Result<(), Self::Error> {
-            self.trace.push("tick");
+        fn prepare(&mut self, elapsed: Duration) -> Result<bool, Self::Error> {
+            self.trace.push("prepare");
             self.elapsed = Some(elapsed);
+            match self.during {
+                DuringPoll::PrepareDisconnect => self.serial = None,
+                DuringPoll::PrepareReplace => self.serial = Some(2),
+                DuringPoll::PrepareLoseService => self.state.remote_ready = false,
+                DuringPoll::PrepareFail => return Err("prepare failed"),
+                DuringPoll::NoSteps => return Ok(false),
+                _ => {}
+            }
+            Ok(true)
+        }
+        fn tick(&mut self) -> Result<(), Self::Error> {
+            self.trace.push("tick");
             if matches!(self.during, DuringPoll::TickFail) { return Err("tick failed"); }
             Ok(())
         }
@@ -201,7 +225,7 @@ mod tests {
     fn turn_polls_before_tick_and_bounds_elapsed() {
         let mut d = driver(DuringPoll::Stable);
         assert_eq!(run_tick(&mut d, Duration::from_secs(10)), Ok(Turn::Ticked));
-        assert_eq!(d.trace, ["poll", "tick"]);
+        assert_eq!(d.trace, ["poll", "prepare", "tick"]);
         assert_eq!(d.elapsed, Some(MAX_ELAPSED));
     }
     #[test]
@@ -222,13 +246,26 @@ mod tests {
         }
     }
     #[test]
+    fn backlog_drain_must_recheck_session_and_service_before_tick() {
+        for change in [DuringPoll::PrepareDisconnect, DuringPoll::PrepareReplace,
+            DuringPoll::PrepareLoseService, DuringPoll::NoSteps] {
+            let mut d = driver(change);
+            assert_eq!(run_tick(&mut d, INTERVAL), Ok(Turn::Skipped));
+            assert_eq!(d.trace, ["poll", "prepare"]);
+        }
+        let mut d = driver(DuringPoll::PrepareFail);
+        assert_eq!(run_tick(&mut d, INTERVAL), Err("prepare failed"));
+        assert_eq!(d.trace, ["poll", "prepare"]);
+    }
+
+    #[test]
     fn poll_and_tick_errors_propagate_without_extra_actions() {
         let mut d = driver(DuringPoll::Fail);
         assert_eq!(run_tick(&mut d, INTERVAL), Err("poll failed"));
         assert_eq!(d.trace, ["poll"]);
         let mut d = driver(DuringPoll::TickFail);
         assert_eq!(run_tick(&mut d, INTERVAL), Err("tick failed"));
-        assert_eq!(d.trace, ["poll", "tick"]);
+        assert_eq!(d.trace, ["poll", "prepare", "tick"]);
     }
 
     /// Exercise the same poll/guard/tick turn with actual local sockets and
@@ -254,7 +291,8 @@ mod tests {
                 }
                 Ok(())
             }
-            fn tick(&mut self, _: Duration) -> Result<(), Self::Error> {
+            fn prepare(&mut self, _: Duration) -> Result<bool, Self::Error> { Ok(true) }
+            fn tick(&mut self) -> Result<(), Self::Error> {
                 self.stream.write_all(b"K")
             }
         }

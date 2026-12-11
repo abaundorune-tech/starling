@@ -7,7 +7,7 @@
 +#[path = "window_handler/background_pacer.rs"]
 +pub(in crate::game) mod background_pacer;
  #[allow(unused_imports)]
-@@ -20,4 +24,48 @@
+@@ -20,4 +24,59 @@
 
 +// This adapter is built only in the isolated Android experiment. It provides
 +// the same turn implementation used by the pure test driver.
@@ -15,6 +15,7 @@
 +struct ExperimentalBackgroundDriver<'a, 'game> {
 +    game: &'a mut crate::game::ClientGame<'game>,
 +    event_loop: &'a dyn EventLoopCtl,
++    steps: u32,
 +}
 +
 +#[cfg(all(feature = "client", target_os = "android"))]
@@ -25,8 +26,18 @@
 +        self.game.client.remote.as_ref().map(|r| r.session.serial())
 +    }
 +    fn poll(&mut self) -> std::result::Result<(), Self::Error> { self.game.poll_remote() }
-+    fn tick(&mut self, elapsed: Duration) -> std::result::Result<(), Self::Error> {
-+        self.game.advance_client_frame_ticks(elapsed, self.event_loop)
++    fn prepare(&mut self, elapsed: Duration) -> std::result::Result<bool, Self::Error> {
++        let target = self.game.tick_target_millis();
++        self.steps = self.game.common.clock.advance(elapsed, target);
++        if self.steps > 0 {
++            // This can process disconnect/transfer events. run_tick checks the
++            // original session and service gate again after returning.
++            self.game.poll_remote_before_tick()?;
++        }
++        Ok(self.steps > 0)
++    }
++    fn tick(&mut self) -> std::result::Result<(), Self::Error> {
++        self.game.client_tick_steps(self.steps, Some(self.event_loop))
 +    }
 +}
 +
@@ -75,7 +86,7 @@
 +                    }
 +                    background_pacer::Action::Tick(bounded) => {
 +                        self.client.previous = now;
-+                        let mut driver = ExperimentalBackgroundDriver { game: self, event_loop };
++                        let mut driver = ExperimentalBackgroundDriver { game: self, event_loop, steps: 0 };
 +                        if let Err(error) = background_pacer::run_tick(&mut driver, bounded) {
 +                            self.common.error = Some(error);
 +                            event_loop.exit();
