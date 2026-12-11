@@ -19,6 +19,7 @@ window.addEventListener('message', event => {
     port.postMessage(`frame:${id}:${value}`);
   };
   function trace(name) { port.postMessage('trace:' + name); }
+  globalThis.syntheticTrace = trace;
   window.addEventListener('error', () => trace('script-error'));
   window.addEventListener('unhandledrejection', () => trace('rejection'));
   function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }

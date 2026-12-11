@@ -14,9 +14,12 @@ function createPeer() {
   return rtc;
 }
 async function gather(description) {
+  if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('local-start');
   await rtc.setLocalDescription(description);
+  if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('local-set');
   if (rtc.iceGatheringState !== 'complete') await new Promise(resolve => {
     const handler = () => {
+      if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('ice-' + rtc.iceGatheringState);
       if (rtc.iceGatheringState === 'complete') {
         rtc.removeEventListener('icegatheringstatechange', handler);
         resolve();
@@ -25,6 +28,7 @@ async function gather(description) {
     rtc.addEventListener('icegatheringstatechange', handler);
     handler();
   });
+  if (typeof globalThis.syntheticTrace === 'function') globalThis.syntheticTrace('gather-done');
   return rtc.localDescription.sdp;
 }
 function watchChannel(ch, echoBack) {

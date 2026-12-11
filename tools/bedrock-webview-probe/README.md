@@ -189,3 +189,10 @@ WebRTC. The native validator permits only the fixed test pattern and fails
 closed on wrong order, duplicates and size/encoding errors. This is not a game
 transport, JNI bridge, generic packet API, real signaling endpoint or Bedrock
 login. All keys, SDP and data are ephemeral and test-only.
+
+The Android CI-only app also exercises `GET /v1/join` and a single `POST` of
+synthetic SDP through a native HTTP client and server bound to 127.0.0.1. The
+server accepts only a fixed test route, rejects credentials and enforces size
+bounds. Cleartext HTTP is enabled **only in this isolated diagnostic** for the
+loopback mock; it must not be copied into the game. There is no real endpoint,
+TLS, user authentication, or interoperability claim.

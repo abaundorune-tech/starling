@@ -29,9 +29,10 @@ jobs:
       - name: Test mock relay order and bounds
         run: |
           mkdir -p "$RUNNER_TEMP/classes"
-          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/{MockRelay,MockRelayTest,FrameEcho,FrameEchoTest}.java
+          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/{MockRelay,MockRelayTest,FrameEcho,FrameEchoTest,LoopbackSignaling,LoopbackSignalingTest}.java
           java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.MockRelayTest
           java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.FrameEchoTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.LoopbackSignalingTest
       - name: Install Android emulator and SDK
         shell: bash
         run: |

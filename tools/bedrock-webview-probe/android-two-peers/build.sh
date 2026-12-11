@@ -7,7 +7,7 @@ mkdir -p "$out/classes" "$out/dex"; out=$(cd "$out" && pwd)
 build="${ANDROID_HOME:?}/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-36/android.jar"
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml"
-javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java"
+javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java"
 mapfile -t classes < <(find "$out/classes" -name '*.class' -type f | sort)
 "$build/d8" --release --min-api 26 --lib "$android" --output "$out/dex" "${classes[@]}"
 python3 - "$out" "$root" <<'PY'

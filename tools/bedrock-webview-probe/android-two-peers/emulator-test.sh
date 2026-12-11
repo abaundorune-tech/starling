@@ -42,4 +42,4 @@ fi
 if adb logcat -d -s SplitPeerProbe:I '*:S' | grep -q 'SplitPeerProbe: PASS'; then
   echo 'Session completed unexpectedly after pause' >&2; exit 1
 fi
-echo 'Three sessions: signed synthetic identity, 2 channels, native 5-frame echo; pause cleanup passed.'
+echo 'Three sessions: one-shot localhost HTTP, signed synthetic identity, 2 channels, native 5-frame echo; pause cleanup passed.'

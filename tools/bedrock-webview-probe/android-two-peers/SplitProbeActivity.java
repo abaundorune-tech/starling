@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.CompletableFuture;
 
 /** CI-only, local test: two independent WebViews, one native in-memory relay. */
 public final class SplitProbeActivity extends Activity {
@@ -34,6 +35,8 @@ public final class SplitProbeActivity extends Activity {
     private final boolean[] ready = new boolean[2];
     private final MockRelay relay = new MockRelay();
     private final FrameEcho frameEcho = new FrameEcho();
+    private LoopbackSignaling signaling;
+    private CompletableFuture<String> pendingAnswer;
     private boolean startsSent, bStarted, ended;
     private TextView status;
 
@@ -53,6 +56,18 @@ public final class SplitProbeActivity extends Activity {
         status = new TextView(this); status.setText("Synthetic two-WebView test running");
         root.addView(status); setContentView(root);
         try {
+            // The mock socket binds 127.0.0.1 only. No user data or remote endpoints.
+            signaling = new LoopbackSignaling(offer -> {
+                CompletableFuture<String> answer = new CompletableFuture<>();
+                handler.post(() -> {
+                    if (ended || pendingAnswer != null || ports[1] == null) {
+                        answer.completeExceptionally(new IllegalStateException("test stopped")); return;
+                    }
+                    pendingAnswer = answer;
+                    ports[1].postMessage(new WebMessage("offer:" + offer));
+                });
+                return answer;
+            });
             String html = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">"
                     + "<script>" + asset("framing.js") + "</script><script>" + asset("peer.js")
                     + "</script><script>" + asset("synthetic-identity.js")
@@ -128,8 +143,18 @@ public final class SplitProbeActivity extends Activity {
         MockRelay.Action action = relay.accept(index == 0, data);
         Log.i(TAG, "relay-" + action.name());
         switch (action) {
-            case OFFER: ports[1].postMessage(new WebMessage(data)); break;
-            case ANSWER: ports[0].postMessage(new WebMessage(data)); break;
+            case OFFER:
+                signaling.exchange(data.substring(6)).whenComplete((answer, error) -> handler.post(() -> {
+                    if (ended) return;
+                    if (error != null || answer == null || ports[0] == null) { finishTest(false, "http"); return; }
+                    ports[0].postMessage(new WebMessage("answer:" + answer));
+                }));
+                break;
+            case ANSWER:
+                if (pendingAnswer == null) { finishTest(false, "http-order"); break; }
+                pendingAnswer.complete(data.substring(7));
+                pendingAnswer = null;
+                break;
             case DONE: break;
             case COMPLETE:
                 if (!frameEcho.complete()) { finishTest(false, "frame-incomplete"); break; }
@@ -140,6 +165,8 @@ public final class SplitProbeActivity extends Activity {
     private void finishTest(boolean ok, String reason) {
         if (ended) return;
         ended = true; handler.removeCallbacksAndMessages(null);
+        if (pendingAnswer != null) { pendingAnswer.cancel(true); pendingAnswer = null; }
+        if (signaling != null) { signaling.close(); signaling = null; }
         String result = ok ? "PASS" : "FAIL " + reason;
         Log.i(TAG, result);
         if (status != null) status.setText(result);
