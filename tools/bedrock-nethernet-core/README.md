@@ -13,3 +13,8 @@ the same 400-byte fixture used by the Android WebView diagnostic. It does not
 implement HTTP signaling, trust, Login, encryption, compression, the Bedrock
 packet codec, or Java-to-Bedrock translation. Android cross-compilation and
 synthetic tests are not real-server compatibility or security review.
+
+The CI cross-check runs independently generated Rust and browser framing on the
+same inputs in both directions, including empty, boundary and rejected
+unreliable messages. This checks wire agreement for the fixture set, not
+interoperability with arbitrary peers or SCTP implementations.

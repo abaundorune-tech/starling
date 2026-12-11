@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/bedrock-nethernet-core/**'
       - '.github/workflows/bedrock-nethernet-core.yml'
+      - 'tools/bedrock-webview-probe/framing.js'
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +25,10 @@ jobs:
         run: |
           rustc --edition 2021 --test tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/nethernet-framing-test"
           "$RUNNER_TEMP/nethernet-framing-test"
+      - name: Cross-check against independent WebView framing
+        run: |
+          rustc --edition 2021 tools/bedrock-nethernet-core/crosscheck.rs -o "$RUNNER_TEMP/framing-crosscheck"
+          node tools/bedrock-nethernet-core/crosscheck.cjs "$RUNNER_TEMP/framing-crosscheck"
       - name: Check Android arm64 library without an APK
         run: |
           rustup target add aarch64-linux-android
