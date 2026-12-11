@@ -161,7 +161,7 @@ mod tests {
     }
 
     #[derive(Clone, Copy)]
-    enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, Fail, TickFail }
+    enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, LoseService, Resume, Fail, TickFail }
     struct FakeDriver {
         state: State,
         serial: Option<u64>,
@@ -180,6 +180,9 @@ mod tests {
                 DuringPoll::Disconnect => self.serial = None,
                 DuringPoll::Replace => self.serial = Some(2),
                 DuringPoll::Reconfigure => self.state.transition_pending = true,
+                // remote_ready includes the Android foreground-service gate.
+                DuringPoll::LoseService => self.state.remote_ready = false,
+                DuringPoll::Resume => self.state.detached = false,
                 DuringPoll::Fail => return Err("poll failed"),
             }
             Ok(())
@@ -211,7 +214,8 @@ mod tests {
         absent.serial = None;
         assert_eq!(run_tick(&mut absent, INTERVAL), Ok(Turn::Skipped));
         assert!(absent.trace.is_empty());
-        for change in [DuringPoll::Disconnect, DuringPoll::Replace, DuringPoll::Reconfigure] {
+        for change in [DuringPoll::Disconnect, DuringPoll::Replace, DuringPoll::Reconfigure,
+            DuringPoll::LoseService, DuringPoll::Resume] {
             let mut d = driver(change);
             assert_eq!(run_tick(&mut d, INTERVAL), Ok(Turn::Skipped));
             assert_eq!(d.trace, ["poll"]);

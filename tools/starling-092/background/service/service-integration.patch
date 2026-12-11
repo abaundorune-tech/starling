@@ -15,17 +15,35 @@
          <service
 --- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
 +++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
-@@ -926,2 +926,7 @@
+@@ -76,2 +76,3 @@
+     private DisplayPreferences displayPreferences;
++    private final VisibleServiceGate experimentalServiceGate = new VisibleServiceGate(this);
+     private static final int PICK_FILE = 1;
+@@ -284,2 +285,3 @@
+         super.onResume();
++        experimentalServiceGate.resume();
+         displayPreferences.listen(true);
+@@ -290,2 +292,3 @@
+     protected void onPause() {
++        experimentalServiceGate.pause();
+         displayPreferences.listen(false);
+@@ -494,2 +497,4 @@
+     protected void onDestroy() {
++        experimentalServiceGate.pause();
++        experimentalServiceGate.release();
+         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+@@ -926,2 +931,8 @@
 
 +    // Isolated experiment only; serial is an in-process connection counter, never an address.
-+    public void experimentalBackgroundRequest(long serial) { GameBackgroundService.request(this, serial); }
++    public void experimentalBackgroundRequest(long serial) { experimentalServiceGate.request(serial); }
++    public boolean experimentalBackgroundRequestValid(long serial) { return experimentalServiceGate.valid(serial); }
 +    public boolean experimentalBackgroundReady(long serial) { return GameBackgroundService.ready(serial); }
-+    public void experimentalBackgroundRelease() { GameBackgroundService.release(); }
++    public void experimentalBackgroundRelease() { experimentalServiceGate.release(); }
 +
      /** The system's browser on an https:// page (the Microsoft sign-in); false where none can. */
 --- a/crates/sunrise-client/src/android.rs
 +++ b/crates/sunrise-client/src/android.rs
-@@ -483,2 +483,20 @@
+@@ -483,2 +483,27 @@
 
 +/// Developer-only experiment: request the Android service while the activity is visible.
 +pub fn experimental_background_request(serial: u64) {
@@ -33,6 +51,13 @@
 +    with_activity(|env, activity| {
 +        env.call_method(activity, "experimentalBackgroundRequest", "(J)V", &[jni::objects::JValue::Long(serial)]).map(drop)
 +    });
++}
++/// Whether a visible request was accepted or is still queued on the activity thread.
++pub fn experimental_background_request_valid(serial: u64) -> bool {
++    let Ok(serial) = i64::try_from(serial) else { return false; };
++    with_activity(|env, activity| {
++        env.call_method(activity, "experimentalBackgroundRequestValid", "(J)Z", &[jni::objects::JValue::Long(serial)])?.z()
++    }).unwrap_or(false)
 +}
 +/// Fail closed if the activity/JNI call fails or Android has not promoted the service.
 +pub fn experimental_background_ready(serial: u64) -> bool {
@@ -73,7 +98,7 @@
 +            detached,
 +            remote_ready: service_ready && self.client.remote.as_ref().is_some_and(|remote| {
                  remote.joined && remote.logged_in && remote.reconfiguring.is_none()
-@@ -70,2 +74,23 @@
+@@ -70,2 +74,27 @@
 
 +    /// Request only from the visible game; never attempt a new start from the background.
 +    #[cfg(target_os = "android")]
@@ -83,8 +108,12 @@
 +        let wanted = state.enabled && state.remote_ready && !state.integrated_world
 +            && !state.transition_pending;
 +        if wanted && !state.detached && self.client.focused {
-+            if serial.is_some() && self.client.background_service_session != serial {
-+                if let Some(serial) = serial {
++            if let Some(serial) = serial {
++                // A request queued just before onPause is invalidated on the UI thread.
++                // Retry it only when the activity is visible again, not in the background.
++                if self.client.background_service_session != Some(serial)
++                    || !sunrise_client::android::experimental_background_request_valid(serial)
++                {
 +                    sunrise_client::android::experimental_background_request(serial);
 +                    self.client.background_service_session = Some(serial);
 +                }
@@ -97,19 +126,19 @@
 +    }
 +
      /// A run that a person's stray key, click or mouse move would spoil: a screenshot sequence, a
-@@ -367,2 +392,6 @@
+@@ -367,2 +396,6 @@
      pub fn shut_down(&mut self) {
 +        #[cfg(target_os = "android")]
 +        if self.client.background_service_session.take().is_some() {
 +            sunrise_client::android::experimental_background_release();
 +        }
          self.client.client_quit.set(ClientQuit::Stopping);
-@@ -389,2 +418,4 @@
+@@ -389,2 +422,4 @@
      pub fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
 +        #[cfg(target_os = "android")]
 +        self.sync_experimental_background_service();
          self.fire_dropped_files();
-@@ -491,3 +522,3 @@
+@@ -491,3 +526,3 @@
              // is not suitable for a player APK: tick and packet handlers may
 -            // still touch a detached surface, and no foreground service exists.
 +            // still touch a detached surface; foreground execution is not guaranteed.

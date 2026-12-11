@@ -9,7 +9,7 @@ build="${ANDROID_HOME:?}/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-36/android.jar"
 "$build/aapt2" compile --dir "$service/res" -o "$out/compiled"
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml" "$out"/compiled/*.flat
-javac --release 8 -classpath "$android" -d "$out/classes" "$service/GameBackgroundService.java" "$here/ServiceProbeActivity.java"
+javac --release 8 -classpath "$android" -d "$out/classes" "$service/GameBackgroundService.java" "$service/VisibleServiceGate.java" "$here/ServiceProbeActivity.java"
 mapfile -t classes < <(find "$out/classes" -type f -name '*.class' | sort)
 "$build/d8" --release --min-api 26 --lib "$android" --output "$out/dex" "${classes[@]}"
 python3 - "$out" <<'PY'

@@ -50,6 +50,11 @@ public final class GameBackgroundService extends Service {
                 failed(serial);
                 return;
             }
+            NotificationChannel existing = manager.getNotificationChannel(CHANNEL);
+            if (existing != null && existing.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                failed(serial);
+                return;
+            }
             app.startForegroundService(new Intent(app, GameBackgroundService.class));
         } catch (RuntimeException error) {
             Log.w(TAG, "Foreground service request was refused", error);
@@ -70,8 +75,10 @@ public final class GameBackgroundService extends Service {
             if (serial <= 0 || serial != wanted || !foreground || blocked == serial || service == null) return false;
             try {
                 NotificationManager manager = (NotificationManager) service.getSystemService(Context.NOTIFICATION_SERVICE);
-                return manager != null && manager.areNotificationsEnabled()
-                        && service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED;
+                if (manager == null || !manager.areNotificationsEnabled()
+                        || service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false;
+                NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+                return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
             } catch (RuntimeException error) {
                 return false;
             }
@@ -104,6 +111,10 @@ public final class GameBackgroundService extends Service {
             if (manager == null) throw new IllegalStateException("NotificationManager missing");
             manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                     label("starling_bg_channel"), NotificationManager.IMPORTANCE_LOW));
+            NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+            if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                throw new IllegalStateException("Background notification channel is blocked");
+            }
             Intent open = getPackageManager().getLaunchIntentForPackage(getPackageName());
             Intent stop = new Intent(this, GameBackgroundService.class).setAction(ACTION_STOP);
             int immutable = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
