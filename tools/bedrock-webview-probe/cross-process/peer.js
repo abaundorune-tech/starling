@@ -40,7 +40,10 @@ function watchChannel(ch, echoBack) {
       if (ch.label === 'ReliableDataChannel' && ch.ordered && ch.maxRetransmits === null) {
         const data = reassembler.accept(new Uint8Array(message.data), performance.now());
         if (data !== null) {
-          if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) throw new Error('reassembly mismatch');
+          if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) {
+            if (typeof globalThis.syntheticExtraMessage === 'function') { globalThis.syntheticExtraMessage(ch, data); return; }
+            throw new Error('reassembly mismatch');
+          }
           receiveState.reliable = true;
           if (echoBack) for (const frame of NethernetFrames.encodeReliable(data, 128, 1024)) {
             if (typeof globalThis.syntheticNativeEcho === 'function') globalThis.syntheticNativeEcho(ch, frame);

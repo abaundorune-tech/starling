@@ -7,7 +7,7 @@ mkdir -p "$out/classes" "$out/dex"; out=$(cd "$out" && pwd)
 build="${ANDROID_HOME:?}/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-36/android.jar"
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml"
-javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java"
+javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java" "$here/SettingsFixture.java"
 mapfile -t classes < <(find "$out/classes" -name '*.class' -type f | sort)
 "$build/d8" --release --min-api 26 --lib "$android" --output "$out/dex" "${classes[@]}"
 python3 - "$out" "$root" <<'PY'
@@ -16,7 +16,7 @@ out,root=map(pathlib.Path,sys.argv[1:])
 with zipfile.ZipFile(out/'base.apk') as src, zipfile.ZipFile(out/'unsigned.apk','w') as dst:
     for info in src.infolist(): dst.writestr(info,src.read(info.filename))
     dst.write(out/'dex/classes.dex','classes.dex',compress_type=zipfile.ZIP_DEFLATED)
-    for source,name in [(root/'framing.js','framing.js'),(root/'cross-process/peer.js','peer.js'),(root/'android-two-peers/peer-control.js','peer-control.js'),(root/'android-two-peers/synthetic-identity.js','synthetic-identity.js')]:
+    for source,name in [(root/'framing.js','framing.js'),(root/'cross-process/peer.js','peer.js'),(root/'android-two-peers/peer-control.js','peer-control.js'),(root/'android-two-peers/synthetic-identity.js','synthetic-identity.js'),(root/'android-two-peers/bedrock-settings.js','bedrock-settings.js')]:
         dst.write(source,'assets/'+name,compress_type=zipfile.ZIP_DEFLATED)
 PY
 "$build/zipalign" -f 4 "$out/unsigned.apk" "$out/aligned.apk"

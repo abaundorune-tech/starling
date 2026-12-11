@@ -35,6 +35,7 @@ public final class SplitProbeActivity extends Activity {
     private final boolean[] ready = new boolean[2];
     private final MockRelay relay = new MockRelay();
     private final FrameEcho frameEcho = new FrameEcho();
+    private final SettingsFixture settingsFixture = new SettingsFixture();
     private LoopbackSignaling signaling;
     private CompletableFuture<String> pendingAnswer;
     private boolean startsSent, bStarted, ended;
@@ -71,6 +72,7 @@ public final class SplitProbeActivity extends Activity {
             String html = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">"
                     + "<script>" + asset("framing.js") + "</script><script>" + asset("peer.js")
                     + "</script><script>" + asset("synthetic-identity.js")
+                    + "</script><script>" + asset("bedrock-settings.js")
                     + "</script><script>" + asset("peer-control.js") + "</script>";
             for (int i = 0; i < views.length; i++) {
                 final int index = i;
@@ -132,6 +134,13 @@ public final class SplitProbeActivity extends Activity {
         if (data != null && data.matches("fail:[a-z-]{1,24}")) {
             finishTest(false, "peer-" + data.substring(5)); return;
         }
+        if (data != null && data.startsWith("settings:")) {
+            if (index != 1 || !relay.readyForFrames() || !frameEcho.complete()) { finishTest(false, "settings-order"); return; }
+            String reply = settingsFixture.reply(data);
+            if (reply == null) { finishTest(false, "settings-invalid"); return; }
+            port.postMessage(new WebMessage(reply));
+            Log.i(TAG, "settings-fixture"); return;
+        }
         if (data != null && data.startsWith("frame:")) {
             if (index != 1 || !relay.readyForFrames()) { finishTest(false, "frame-order"); return; }
             Log.i(TAG, "frame-received");
@@ -157,8 +166,8 @@ public final class SplitProbeActivity extends Activity {
                 break;
             case DONE: break;
             case COMPLETE:
-                if (!frameEcho.complete()) { finishTest(false, "frame-incomplete"); break; }
-                finishTest(true, "two-channels-identity-native"); break;
+                if (!frameEcho.complete() || !settingsFixture.complete()) { finishTest(false, "fixture-incomplete"); break; }
+                finishTest(true, "identity-native-settings"); break;
             default: finishTest(false, "protocol");
         }
     }

@@ -196,3 +196,13 @@ server accepts only a fixed test route, rejects credentials and enforces size
 bounds. Cleartext HTTP is enabled **only in this isolated diagnostic** for the
 loopback mock; it must not be copied into the game. There is no real endpoint,
 TLS, user authentication, or interoperability claim.
+
+After the synthetic identity and frame checks, the initiator sends a real
+wire-shaped (but test-only) Bedrock protocol 2225 `RequestNetworkSettings`
+batch through the reliable channel. The answering WebView forwards it to a
+fixed native fixture, which rejects anything except that exact request and
+returns a synthetic `NetworkSettings` batch. The initiator parses the reply
+with a bounded standalone codec, including version-rejection and malformed
+input tests. This establishes a mock transport-to-codec path only: there is no
+actual Bedrock server, Login, encryption, active compression, packet translation,
+or proof that protocol 2225 applies to the user's chosen server.

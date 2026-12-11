@@ -8,6 +8,19 @@ window.addEventListener('message', event => {
   let operator = null, expectedPin = null;
   let phase = 'init';
   const pending = new Map();
+  let settingsChannel = null, settingsDone = false, settingsRequested = false;
+  function toBase64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
+  function fromBase64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
+  globalThis.syntheticExtraMessage = (channel, data) => {
+    if (role === 'B' && !settingsRequested) {
+      settingsRequested = true; settingsChannel = channel;
+      port.postMessage('settings:' + toBase64(data));
+    } else if (role === 'A' && settingsRequested && !settingsDone) {
+      const value = BedrockSettings.parseResponse(data);
+      if (value.kind !== 'settings' || value.threshold !== 512 || value.algorithm !== 1 || !value.throttle || value.throttleThreshold !== 5 || value.throttleScalar !== 1) throw new Error('settings fixture');
+      settingsDone = true;
+    } else throw new Error('unexpected settings message');
+  };
   let sequence = 0;
   globalThis.syntheticNativeEcho = (channel, frame) => {
     if (role !== 'B' || pending.size >= 8) throw new Error('echo gate');
@@ -25,7 +38,12 @@ window.addEventListener('message', event => {
   function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }
   async function handle(data) {
     try {
-      if (data.startsWith('echo:') && role === 'B' && stage === 2) {
+      if (data.startsWith('settings-result:') && role === 'B' && stage === 2 && settingsChannel) {
+        const value = data.substring('settings-result:'.length);
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || toBase64(fromBase64(value)) !== value) throw new Error('settings encoding');
+        for (const frame of NethernetFrames.encodeReliable(fromBase64(value), 128, 1024)) settingsChannel.send(frame);
+        settingsChannel = null;
+      } else if (data.startsWith('echo:') && role === 'B' && stage === 2) {
         const match = /^echo:(\d{1,2}):([A-Za-z0-9+/]+={0,2})$/.exec(data);
         if (!match) throw new Error('echo shape');
         const id = Number(match[1]), original = pending.get(id);
@@ -76,6 +94,13 @@ window.addEventListener('message', event => {
         const sent = await sendProbe();
         const result = await waitReceived();
         if (sent.fragments !== 4 || result.reliableBytes !== 400 || result.unreliableBytes !== 3) throw new Error('payload');
+        phase = 'wait-settings'; trace('wait-settings'); settingsRequested = true;
+        for (const frame of NethernetFrames.encodeReliable(BedrockSettings.request(2225), 128, 1024)) reliable.send(frame);
+        const end = performance.now() + 15000;
+        while (!settingsDone) {
+          if (receiveState.error || performance.now() >= end) throw new Error('settings timeout');
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
         port.postMessage('done');
       } else if (data === 'close') { closePeer(); port.close(); }
       else throw new Error('order');
