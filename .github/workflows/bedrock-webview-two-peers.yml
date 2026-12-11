@@ -5,6 +5,7 @@ on:
     paths:
       - 'tools/bedrock-webview-probe/framing.js'
       - 'tools/bedrock-nethernet-core/**'
+      - 'tools/bedrock-transport/src/settings.rs'
       - 'tools/bedrock-webview-probe/cross-process/peer.js'
       - 'tools/bedrock-webview-probe/cross-process/synthetic-identity.mjs'
       - 'tools/bedrock-webview-probe/cross-process/fingerprint-proof.mjs'

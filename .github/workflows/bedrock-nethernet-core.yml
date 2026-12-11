@@ -6,6 +6,7 @@ on:
       - 'tools/bedrock-nethernet-core/**'
       - '.github/workflows/bedrock-nethernet-core.yml'
       - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-transport/src/settings.rs'
   workflow_dispatch:
 permissions:
   contents: read

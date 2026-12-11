@@ -24,3 +24,17 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_juanluci_starling_splitprobe_NativeF
     free(out);
     return result;
 }
+
+extern bool starling_fixture_settings(const uint8_t *, size_t, const uint8_t *, size_t);
+JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeFrames_settings(
+    JNIEnv *env, jclass cls, jbyteArray request, jbyteArray response) {
+    (void)cls;
+    if (!request || !response) return JNI_FALSE;
+    jsize n = (*env)->GetArrayLength(env, request), m = (*env)->GetArrayLength(env, response);
+    if (n < 0 || n > 64 || m < 0 || m > 64) return JNI_FALSE;
+    uint8_t req[64], resp[64];
+    (*env)->GetByteArrayRegion(env, request, 0, n, (jbyte *)req);
+    (*env)->GetByteArrayRegion(env, response, 0, m, (jbyte *)resp);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    return starling_fixture_settings(req, (size_t)n, resp, (size_t)m) ? JNI_TRUE : JNI_FALSE;
+}

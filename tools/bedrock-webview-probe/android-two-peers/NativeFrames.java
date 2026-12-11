@@ -4,6 +4,7 @@ import java.util.Arrays;
 /** JNI is linked only into this disposable CI fixture, never the game APK. */
 final class NativeFrames {
     static { System.loadLibrary("nethernet_fixture"); }
+    static native boolean settings(byte[] request, byte[] response);
     private static native byte[] encode(byte[] payload, int frame, int message, boolean reliable);
     private static byte[] segment(byte[] packed, int wanted) {
         if (packed == null) return null;

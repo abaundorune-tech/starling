@@ -214,3 +214,7 @@ encoded fixture before sending the echo. The shim has a deliberately tiny
 input cap and is not a production bridge or a player-data interface. The game
 and Preview remain unchanged; a test-only ARM64 library is linked and checked
 separately, but not exercised by this x86_64 emulator build.
+The native fixture additionally uses the existing dependency-free Rust Bedrock
+settings encoder/parser via JNI to check the synthetic request and response.
+That direct compilation does not include the blocked RakNet dependency graph;
+it also does not establish license clearance for unrelated transports.

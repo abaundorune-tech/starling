@@ -1,6 +1,7 @@
 //! Test-app-only C ABI. Never use with untrusted pointers or player data.
 //! Android JNI owns and bounds the input/output memory before calling this.
 #[path = "framing.rs"] mod framing;
+#[path = "../bedrock-transport/src/settings.rs"] mod settings;
 use std::{slice, time::Duration};
 
 /// Writes a big-endian u32 length followed by bytes for each frame. Returns
@@ -25,9 +26,35 @@ pub unsafe extern "C" fn starling_fixture_encode(
     total as isize
 }
 
+/// Tests only one fixed synthetic exchange; pointers must be valid for their lengths.
+#[no_mangle]
+pub unsafe extern "C" fn starling_fixture_settings(
+    request: *const u8, request_len: usize, response: *const u8, response_len: usize,
+) -> bool {
+    if request.is_null() || response.is_null() || request_len > 64 || response_len > 64 { return false; }
+    let req = unsafe { slice::from_raw_parts(request, request_len) };
+    let resp = unsafe { slice::from_raw_parts(response, response_len) };
+    let expected = settings::request_network_settings(2225);
+    if req != &*expected { return false; }
+    match settings::parse_settings_response(resp) {
+        Ok(settings::SettingsResponse::Settings(s)) => s.compression_threshold == 512
+            && s.compression_algorithm == 1 && s.client_throttle_enabled
+            && s.client_throttle_threshold == 5 && s.client_throttle_scalar == 1.0,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ffi_settings_checks_synthetic_request_and_response() {
+        let request = [0xfe,6,0xc1,1,0,0,8,0xb1];
+        let response = [0xfe,12,0x8f,1,0,2,1,0,1,5,0,0,0x80,0x3f];
+        assert!(unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()) });
+        assert!(!unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()-1) });
+        assert!(!unsafe { starling_fixture_settings(std::ptr::null(),0,response.as_ptr(),response.len()) });
+    }
     #[test]
     fn bounded_ffi_encodes_and_rejects_small_output() {
         let input = [8,7,6]; let mut output = [0u8; 8];
