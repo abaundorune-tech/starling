@@ -16,6 +16,13 @@ export EMULATOR_PID=$pid
 if ! timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" | grep -qx 1; do kill -0 "$EMULATOR_PID" || exit 1; sleep 3; done'; then
   tail -80 "$RUNNER_TEMP/emulator.log"; exit 1
 fi
+# Android can report boot completion before the emulator network route exists.
+# Wait for the emulator's own host alias, never for an external address.
+if ! timeout 90 bash -c 'until adb shell ip -4 route get 10.0.2.2 >/dev/null 2>&1; do sleep 2; done'; then
+  echo 'Emulator network route was not ready' >&2
+  adb shell ip -4 route || true
+  exit 1
+fi
 adb shell input keyevent 82
 adb install -r "$apk"
 pkg=io.github.juanluci.starling.splitprobe
@@ -26,6 +33,9 @@ for round in 1 2 3; do
   adb shell am start -W -n "$pkg/.SplitProbeActivity" >/dev/null
   if ! timeout 80 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: PASS"; do if adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: FAIL"; then exit 1; fi; sleep 1; done'; then
     adb logcat -d -s SplitPeerProbe:I AndroidRuntime:E '*:S'
+    echo 'Synthetic emulator network state:'
+    adb shell ip -4 route || true
+    adb shell ip -4 addr show || true
     echo "Synthetic two-WebView test failed in session $round" >&2; exit 1
   fi
   adb logcat -d -s SplitPeerProbe:I '*:S'
