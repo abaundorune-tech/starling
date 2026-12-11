@@ -38,7 +38,10 @@ for round in 1 2 3; do
     adb shell ip -4 addr show || true
     echo "Synthetic two-WebView test failed in session $round" >&2; exit 1
   fi
-  adb logcat -d -s SplitPeerProbe:I '*:S'
+  adb logcat -d -s SplitPeerProbe:I '*:S' > "$RUNNER_TEMP/session-$round.log"
+  cat "$RUNNER_TEMP/session-$round.log"
+  grep -q 'SplitPeerProbe: native-settings' "$RUNNER_TEMP/session-$round.log"
+  grep -q 'SplitPeerProbe: native-plain' "$RUNNER_TEMP/session-$round.log"
 done
 # Foreground-only: force the activity away while the asynchronous connection is starting.
 adb shell am force-stop "$pkg"
@@ -52,4 +55,4 @@ fi
 if adb logcat -d -s SplitPeerProbe:I '*:S' | grep -q 'SplitPeerProbe: PASS'; then
   echo 'Session completed unexpectedly after pause' >&2; exit 1
 fi
-echo 'Three sessions: one-shot localhost HTTP, signed synthetic identity, 2 channels, native 5-frame echo, protocol 2225 synthetic settings; pause cleanup passed.'
+echo 'Three sessions: one-shot localhost HTTP, signed synthetic identity, 2 channels, native 5-frame echo, protocol 2225 synthetic settings and plain batch through Rust session; pause cleanup passed.'

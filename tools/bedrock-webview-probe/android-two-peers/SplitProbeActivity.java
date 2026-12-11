@@ -152,6 +152,23 @@ public final class SplitProbeActivity extends Activity {
             if (pendingSettings != null) { String value = pendingSettings; pendingSettings = null; completeSettings(value); }
             return;
         }
+        if (data != null && data.startsWith("settings-response:")) {
+            if (index != 0 || !nativeAdmitted || nativeReady || !settingsFixture.complete()) { finishTest(false, "native-settings-order"); return; }
+            try {
+                String encoded = data.substring("settings-response:".length());
+                if (encoded.length() > 172) { finishTest(false, "native-settings-size"); return; }
+                byte[] batch = java.util.Base64.getDecoder().decode(encoded);
+                if (!java.util.Base64.getEncoder().encodeToString(batch).equals(encoded) || batch.length > 127) { finishTest(false, "native-settings-invalid"); return; }
+                // The fixture response arrived over WebRTC and was reassembled by
+                // the initiating WebView. Wrap it as a reliable frame for Rust.
+                byte[] frame = new byte[batch.length + 1];
+                System.arraycopy(batch, 0, frame, 1, batch.length);
+                if (!NativeSession.receive(nativeSession, frame)) { finishTest(false, "native-settings"); return; }
+                nativeReady = true;
+                port.postMessage(new WebMessage("settings-verified"));
+                Log.i(TAG, "native-settings"); return;
+            } catch (RuntimeException e) { finishTest(false, "native-response"); return; }
+        }
         if ("plain-start".equals(data) && index == 0 && nativeReady && !nativePlainStarted) {
             byte[] request = NativeSession.plainRequest(nativeSession);
             if (request == null) { finishTest(false, "plain-open"); return; }
@@ -222,16 +239,9 @@ public final class SplitProbeActivity extends Activity {
         }
     }
     private void completeSettings(String reply) {
-        try {
-            String encoded = reply.substring("settings-result:".length());
-            byte[] batch = java.util.Base64.getDecoder().decode(encoded);
-            byte[] frame = new byte[batch.length + 1];
-            System.arraycopy(batch, 0, frame, 1, batch.length);
-            if (!NativeSession.receive(nativeSession, frame)) { finishTest(false, "native-settings"); return; }
-            nativeReady = true;
-            ports[1].postMessage(new WebMessage(reply));
-            Log.i(TAG, "native-settings");
-        } catch (RuntimeException e) { finishTest(false, "native-response"); }
+        // Only send the mock reply here; Rust accepts it after it returns over
+        // the data channel, not directly from the in-process fixture.
+        ports[1].postMessage(new WebMessage(reply));
     }
     private void finishTest(boolean ok, String reason) {
         if (ended) return;

@@ -8,7 +8,7 @@ window.addEventListener('message', event => {
   let operator = null, expectedPin = null;
   let phase = 'init';
   const pending = new Map();
-  let settingsChannel = null, settingsDone = false, settingsRequested = false, nativeRequest = null;
+  let settingsChannel = null, settingsDone = false, settingsVerified = false, settingsRequested = false, nativeRequest = null;
   let plainChannel = null, plainRequested = false, plainFrame = null, plainVerified = false;
   function toBase64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
   function fromBase64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
@@ -23,6 +23,7 @@ window.addEventListener('message', event => {
       const value = BedrockSettings.parseResponse(data);
       if (value.kind !== 'settings' || value.threshold !== 512 || value.algorithm !== 65535 || !value.throttle || value.throttleThreshold !== 5 || value.throttleScalar !== 1) throw new Error('settings fixture');
       settingsDone = true;
+      port.postMessage('settings-response:' + toBase64(data));
     } else if (role === 'A' && plainRequested && !plainVerified) {
       port.postMessage('plain-response:' + toBase64(data));
     } else throw new Error('unexpected settings message');
@@ -44,7 +45,9 @@ window.addEventListener('message', event => {
   function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }
   async function handle(data) {
     try {
-      if (data.startsWith('plain-request:') && role === 'A' && stage === 2 && plainRequested && !plainFrame) {
+      if (data === 'settings-verified' && role === 'A' && stage === 2 && settingsDone && !settingsVerified) {
+        settingsVerified = true;
+      } else if (data.startsWith('plain-request:') && role === 'A' && stage === 2 && plainRequested && !plainFrame) {
         const value = data.substring('plain-request:'.length);
         if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || toBase64(fromBase64(value)) !== value) throw new Error('plain encoding');
         plainFrame = fromBase64(value);
@@ -129,7 +132,7 @@ window.addEventListener('message', event => {
         }
         reliable.send(nativeRequest); // local admission; not remote delivery
         port.postMessage('request-sent');
-        while (!settingsDone) {
+        while (!settingsVerified) {
           if (receiveState.error || performance.now() >= end) throw new Error('settings timeout');
           await new Promise(resolve => setTimeout(resolve, 50));
         }
