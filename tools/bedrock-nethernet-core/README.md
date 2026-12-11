@@ -47,3 +47,6 @@ settings-to-plain state transitions entirely with synthetic bytes.
 sessions; it supports generating, admitting and receiving a single synthetic
 settings frame and closes handles on cleanup. It is NOT a production JNI API
 and does not authenticate its caller or a server.
+The test-only session handle also exercises a fixed unencrypted/plain packet
+after successful settings. It intentionally rejects all other transport
+operations, and must not be treated as a general-purpose JNI API.

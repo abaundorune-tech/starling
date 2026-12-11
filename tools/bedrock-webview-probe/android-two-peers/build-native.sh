@@ -21,3 +21,4 @@ grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeFrames_encode' "$out/
 grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeFrames_settings' "$out/symbols.txt"
 grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeSession_open' "$out/symbols.txt"
 grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeSession_receive' "$out/symbols.txt"
+grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeSession_plainReceive' "$out/symbols.txt"

@@ -230,3 +230,9 @@ reliable channel to the second WebView, and the mock settings reply returns to
 the same Rust session. Local-admission ordering, malformed replies, bounded
 handles and teardown are checked. Handles and data are test-only; this still
 is not connected to the game and "verified" means only a synthetic fixture.
+
+The same test-only Rust handle now continues beyond synthetic settings into an
+unencrypted/uncompressed batch: it queues a fixed harmless packet, sends its
+NetherNet frame through both WebViews, and decodes the returned batch in the
+same Rust session. This is a synthetic echo, not a game packet or Login, and
+compressed/encrypted sessions remain unsupported by this test path.

@@ -4,7 +4,11 @@
 use std::{collections::HashMap, slice, sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use settings_session::{session::{self, framing::Limits, Channel}, Phase, SettingsSession};
 
-struct Entry { session: SettingsSession, requested: bool, admitted: bool, ready: bool }
+struct Entry {
+    session: Option<SettingsSession>, plain: Option<settings_session::PlainSession>,
+    requested: bool, admitted: bool, ready: bool,
+    plain_requested: bool, plain_admitted: bool, plain_done: bool,
+}
 static SESSIONS: OnceLock<Mutex<HashMap<u64, Entry>>> = OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(1);
 fn registry() -> &'static Mutex<HashMap<u64, Entry>> { SESSIONS.get_or_init(|| Mutex::new(HashMap::new())) }
@@ -23,7 +27,8 @@ pub extern "C" fn starling_fixture_session_open() -> u64 {
     if session.begin(2225, Instant::now()).is_err() { return 0; }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     if id == 0 || id > i64::MAX as u64 || sessions.contains_key(&id) { return 0; }
-    sessions.insert(id, Entry { session, requested:false, admitted:false, ready:false }); id
+    sessions.insert(id, Entry { session:Some(session), plain:None, requested:false, admitted:false, ready:false,
+        plain_requested:false, plain_admitted:false, plain_done:false }); id
 }
 /// Caller owns valid output memory for `capacity` bytes, non-overlapping all inputs.
 #[no_mangle]
@@ -32,7 +37,8 @@ pub unsafe extern "C" fn starling_fixture_session_request(id: u64, output: *mut 
     let Ok(mut sessions) = registry().lock() else { return -1; };
     let Some(entry) = sessions.get_mut(&id) else { return -1; };
     if entry.requested || entry.admitted || entry.ready { return -1; }
-    let Ok(Some(frame)) = entry.session.next_frame() else { return -1; };
+    let Some(session) = entry.session.as_ref() else { return -1; };
+    let Ok(Some(frame)) = session.next_frame() else { return -1; };
     if frame.channel != Channel::Reliable || frame.bytes.len() > capacity { return -1; }
     let len = frame.bytes.len();
     let dst = unsafe { slice::from_raw_parts_mut(output, capacity) };
@@ -44,7 +50,8 @@ pub extern "C" fn starling_fixture_session_admit(id: u64) -> bool {
     let Ok(mut sessions) = registry().lock() else { return false; };
     let Some(entry) = sessions.get_mut(&id) else { return false; };
     if !entry.requested || entry.admitted || entry.ready { return false; }
-    if entry.session.frame_admitted().is_err() { entry.session.transport_failed(); return false; }
+    let Some(session) = entry.session.as_mut() else { return false; };
+    if session.frame_admitted().is_err() { session.transport_failed(); return false; }
     entry.admitted = true; true
 }
 /// Caller owns a valid frame buffer for `len` bytes. No credentials or player data.
@@ -53,17 +60,65 @@ pub unsafe extern "C" fn starling_fixture_session_receive(id: u64, input: *const
     if input.is_null() || len == 0 || len > 128 { return false; }
     let Ok(mut sessions) = registry().lock() else { return false; };
     let Some(entry) = sessions.get_mut(&id) else { return false; };
-    if !entry.admitted || entry.ready { entry.session.transport_failed(); return false; }
+    let Some(session) = entry.session.as_mut() else { return false; };
+    if !entry.admitted || entry.ready { session.transport_failed(); return false; }
     let frame = unsafe { slice::from_raw_parts(input, len) };
-    if entry.session.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return false; }
-    if entry.session.phase() != Phase::Ready { return false; }
-    let Some(value) = entry.session.negotiated() else { return false; };
-    if value.algorithm != settings_session::Algorithm::None || value.threshold != 512 { entry.session.transport_failed(); return false; }
-    entry.ready = true; true
+    if session.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return false; }
+    if session.phase() != Phase::Ready { return false; }
+    let Some(value) = session.negotiated() else { return false; };
+    if value.algorithm != settings_session::Algorithm::None || value.threshold != 512 { session.transport_failed(); return false; }
+    let Some(session) = entry.session.take() else { return false; };
+    let Ok(limits) = settings_session::plain_batch::Limits::new(1024, 8) else { return false; };
+    let Ok(plain) = session.into_plain(limits) else { return false; };
+    entry.plain = Some(plain); entry.ready = true; true
+}
+/// Returns a single fixed test packet, encoded through the same live Rust session.
+#[no_mangle]
+pub unsafe extern "C" fn starling_fixture_plain_request(id: u64, output: *mut u8, capacity: usize) -> isize {
+    if output.is_null() || capacity > 128 { return -1; }
+    let Ok(mut sessions) = registry().lock() else { return -1; };
+    let Some(entry) = sessions.get_mut(&id) else { return -1; };
+    if !entry.ready || entry.plain_requested || entry.plain_admitted || entry.plain_done { return -1; }
+    let Some(plain) = entry.plain.as_mut() else { return -1; };
+    if plain.send_packets(Channel::Reliable, &[&[0x55,1]]).is_err() { plain.transport_failed(); return -1; }
+    let Ok(Some(frame)) = plain.next_frame() else { plain.transport_failed(); return -1; };
+    if frame.channel != Channel::Reliable || frame.bytes.len() > capacity { plain.transport_failed(); return -1; }
+    let len = frame.bytes.len();
+    let dst = unsafe { slice::from_raw_parts_mut(output, capacity) };
+    dst[..len].copy_from_slice(&frame.bytes);
+    entry.plain_requested = true; len as isize
+}
+#[no_mangle]
+pub extern "C" fn starling_fixture_plain_admit(id: u64) -> bool {
+    let Ok(mut sessions) = registry().lock() else { return false; };
+    let Some(entry) = sessions.get_mut(&id) else { return false; };
+    if !entry.plain_requested || entry.plain_admitted || entry.plain_done { return false; }
+    let Some(plain) = entry.plain.as_mut() else { return false; };
+    if plain.frame_admitted().is_err() { plain.transport_failed(); return false; }
+    entry.plain_admitted = true; true
+}
+#[no_mangle]
+pub unsafe extern "C" fn starling_fixture_plain_receive(id: u64, input: *const u8, len: usize) -> bool {
+    if input.is_null() || len == 0 || len > 128 { return false; }
+    let Ok(mut sessions) = registry().lock() else { return false; };
+    let Some(entry) = sessions.get_mut(&id) else { return false; };
+    let Some(plain) = entry.plain.as_mut() else { return false; };
+    if !entry.plain_admitted || entry.plain_done { plain.transport_failed(); return false; }
+    let frame = unsafe { slice::from_raw_parts(input, len) };
+    if plain.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return false; }
+    match plain.next_packets() {
+        Ok(Some((Channel::Reliable, packets))) if packets == vec![vec![0x55,1]] => { entry.plain_done = true; true },
+        _ => { plain.transport_failed(); false }
+    }
 }
 #[no_mangle]
 pub extern "C" fn starling_fixture_session_close(id: u64) {
-    if let Ok(mut sessions) = registry().lock() { if let Some(mut entry) = sessions.remove(&id) { entry.session.close(); } }
+    if let Ok(mut sessions) = registry().lock() {
+        if let Some(mut entry) = sessions.remove(&id) {
+            if let Some(mut session) = entry.session.take() { session.close(); }
+            if let Some(mut plain) = entry.plain.take() { plain.close(); }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -80,6 +135,11 @@ mod tests {
         let reply = [0,0xfe,12,0x8f,1,0,2,0xff,0xff,1,5,0,0,0x80,0x3f];
         assert!(unsafe { starling_fixture_session_receive(id,reply.as_ptr(),reply.len()) });
         assert!(!unsafe { starling_fixture_session_receive(id,reply.as_ptr(),reply.len()) });
+        let len = unsafe { starling_fixture_plain_request(id,buffer.as_mut_ptr(),buffer.len()) };
+        assert_eq!(&buffer[..len as usize], &[0,0xfe,0xff,2,0x55,1]);
+        assert!(starling_fixture_plain_admit(id));
+        assert!(unsafe { starling_fixture_plain_receive(id,buffer.as_ptr(),len as usize) });
+        assert!(!unsafe { starling_fixture_plain_receive(id,buffer.as_ptr(),len as usize) });
         starling_fixture_session_close(id); assert!(!starling_fixture_session_admit(id));
     }
     #[test]

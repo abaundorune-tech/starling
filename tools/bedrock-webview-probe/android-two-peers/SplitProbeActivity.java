@@ -36,10 +36,11 @@ public final class SplitProbeActivity extends Activity {
     private final MockRelay relay = new MockRelay();
     private final FrameEcho frameEcho = new FrameEcho(NativeFrames::matches);
     private final SettingsFixture settingsFixture = new SettingsFixture(NativeFrames::settings);
+    private final BatchFixture batchFixture = new BatchFixture();
     private LoopbackSignaling signaling;
     private CompletableFuture<String> pendingAnswer;
     private long nativeSession;
-    private boolean nativeAdmitted, nativeReady;
+    private boolean nativeAdmitted, nativeReady, nativePlainStarted, nativePlainAdmitted, nativePlainDone;
     private String pendingSettings;
     private boolean startsSent, bStarted, ended;
     private TextView status;
@@ -151,6 +152,35 @@ public final class SplitProbeActivity extends Activity {
             if (pendingSettings != null) { String value = pendingSettings; pendingSettings = null; completeSettings(value); }
             return;
         }
+        if ("plain-start".equals(data) && index == 0 && nativeReady && !nativePlainStarted) {
+            byte[] request = NativeSession.plainRequest(nativeSession);
+            if (request == null) { finishTest(false, "plain-open"); return; }
+            nativePlainStarted = true;
+            port.postMessage(new WebMessage("plain-request:" + java.util.Base64.getEncoder().encodeToString(request)));
+            return;
+        }
+        if ("plain-sent".equals(data) && index == 0 && nativePlainStarted && !nativePlainAdmitted) {
+            if (!NativeSession.plainAdmit(nativeSession)) { finishTest(false, "plain-admit"); return; }
+            nativePlainAdmitted = true; return;
+        }
+        if (data != null && data.startsWith("batch:")) {
+            if (index != 1 || !nativePlainStarted) { finishTest(false, "batch-order"); return; }
+            String reply = batchFixture.reply(data);
+            if (reply == null) { finishTest(false, "batch-invalid"); return; }
+            port.postMessage(new WebMessage(reply)); return;
+        }
+        if (data != null && data.startsWith("plain-response:")) {
+            if (index != 0 || !nativePlainAdmitted || nativePlainDone) { finishTest(false, "plain-order"); return; }
+            try {
+                String value = data.substring("plain-response:".length());
+                byte[] batch = java.util.Base64.getDecoder().decode(value);
+                if (!java.util.Base64.getEncoder().encodeToString(batch).equals(value) || batch.length > 127) { finishTest(false, "plain-invalid"); return; }
+                byte[] frame = new byte[batch.length+1]; System.arraycopy(batch,0,frame,1,batch.length);
+                if (!NativeSession.plainReceive(nativeSession, frame)) { finishTest(false, "plain-native"); return; }
+                nativePlainDone = true; port.postMessage(new WebMessage("plain-verified"));
+                Log.i(TAG, "native-plain"); return;
+            } catch (RuntimeException e) { finishTest(false, "plain-invalid"); return; }
+        }
         if (data != null && data.startsWith("settings:")) {
             if (index != 1 || !relay.readyForFrames() || !frameEcho.complete()) { finishTest(false, "settings-order"); return; }
             String reply = settingsFixture.reply(data);
@@ -186,7 +216,7 @@ public final class SplitProbeActivity extends Activity {
                 break;
             case DONE: break;
             case COMPLETE:
-                if (!frameEcho.complete() || !settingsFixture.complete() || !nativeReady) { finishTest(false, "fixture-incomplete"); break; }
+                if (!frameEcho.complete() || !settingsFixture.complete() || !nativeReady || !batchFixture.complete() || !nativePlainDone) { finishTest(false, "fixture-incomplete"); break; }
                 finishTest(true, "identity-native-settings"); break;
             default: finishTest(false, "protocol");
         }
