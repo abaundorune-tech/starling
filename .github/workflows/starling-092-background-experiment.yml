@@ -42,6 +42,7 @@ jobs:
         run: |
           rustc --edition 2024 --test tools/starling-092/background/pacer.rs -o "$RUNNER_TEMP/background-pacer-tests"
           "$RUNNER_TEMP/background-pacer-tests"
+          timeout 20s "$RUNNER_TEMP/background-pacer-tests" --ignored --nocapture
       - name: Typecheck experimental Android path (no APK)
         working-directory: ${{ runner.temp }}/sunrise-background
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check

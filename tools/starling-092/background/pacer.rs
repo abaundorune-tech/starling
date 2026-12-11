@@ -46,6 +46,34 @@ pub fn may_tick_after_poll(state: State, before: Option<u64>, after: Option<u64>
     state.eligible() && before.is_some() && before == after
 }
 
+/// The actual background poll/tick turn is shared with a test driver so that
+/// ordering and disconnect/transfer behavior can be checked without a world.
+pub trait Driver {
+    type Error;
+    fn state(&self) -> State;
+    fn session(&self) -> Option<u64>;
+    fn poll(&mut self) -> Result<(), Self::Error>;
+    fn tick(&mut self, elapsed: Duration) -> Result<(), Self::Error>;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn { Skipped, Ticked }
+
+/// Re-check both gates and connection identity after poll. A failed poll never
+/// ticks, and neither an absent nor a newly installed session consumes time.
+pub fn run_tick<D: Driver>(driver: &mut D, elapsed: Duration) -> Result<Turn, D::Error> {
+    let before = driver.session();
+    if !driver.state().eligible() || before.is_none() {
+        return Ok(Turn::Skipped);
+    }
+    driver.poll()?;
+    if !may_tick_after_poll(driver.state(), before, driver.session()) {
+        return Ok(Turn::Skipped);
+    }
+    driver.tick(elapsed.min(MAX_ELAPSED))?;
+    Ok(Turn::Ticked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +107,128 @@ mod tests {
         assert!(!may_tick_after_poll(ready(), None, None));
         assert!(!may_tick_after_poll(State { remote_ready: false, ..ready() }, Some(3), Some(3)));
     }
+    #[derive(Clone, Copy)]
+    enum DuringPoll { Stable, Disconnect, Replace, Reconfigure, Fail, TickFail }
+    struct FakeDriver {
+        state: State,
+        serial: Option<u64>,
+        during: DuringPoll,
+        trace: Vec<&'static str>,
+        elapsed: Option<Duration>,
+    }
+    impl Driver for FakeDriver {
+        type Error = &'static str;
+        fn state(&self) -> State { self.state }
+        fn session(&self) -> Option<u64> { self.serial }
+        fn poll(&mut self) -> Result<(), Self::Error> {
+            self.trace.push("poll");
+            match self.during {
+                DuringPoll::Stable | DuringPoll::TickFail => {},
+                DuringPoll::Disconnect => self.serial = None,
+                DuringPoll::Replace => self.serial = Some(2),
+                DuringPoll::Reconfigure => self.state.transition_pending = true,
+                DuringPoll::Fail => return Err("poll failed"),
+            }
+            Ok(())
+        }
+        fn tick(&mut self, elapsed: Duration) -> Result<(), Self::Error> {
+            self.trace.push("tick");
+            self.elapsed = Some(elapsed);
+            if matches!(self.during, DuringPoll::TickFail) { return Err("tick failed"); }
+            Ok(())
+        }
+    }
+    fn driver(during: DuringPoll) -> FakeDriver {
+        FakeDriver { state: ready(), serial: Some(1), during, trace: vec![], elapsed: None }
+    }
+    #[test]
+    fn turn_polls_before_tick_and_bounds_elapsed() {
+        let mut d = driver(DuringPoll::Stable);
+        assert_eq!(run_tick(&mut d, Duration::from_secs(10)), Ok(Turn::Ticked));
+        assert_eq!(d.trace, ["poll", "tick"]);
+        assert_eq!(d.elapsed, Some(MAX_ELAPSED));
+    }
+    #[test]
+    fn no_tick_for_ineligible_disconnect_transfer_or_reconfiguration() {
+        let mut inactive = driver(DuringPoll::Stable);
+        inactive.state.integrated_world = true;
+        assert_eq!(run_tick(&mut inactive, INTERVAL), Ok(Turn::Skipped));
+        assert!(inactive.trace.is_empty());
+        let mut absent = driver(DuringPoll::Stable);
+        absent.serial = None;
+        assert_eq!(run_tick(&mut absent, INTERVAL), Ok(Turn::Skipped));
+        assert!(absent.trace.is_empty());
+        for change in [DuringPoll::Disconnect, DuringPoll::Replace, DuringPoll::Reconfigure] {
+            let mut d = driver(change);
+            assert_eq!(run_tick(&mut d, INTERVAL), Ok(Turn::Skipped));
+            assert_eq!(d.trace, ["poll"]);
+        }
+    }
+    #[test]
+    fn poll_and_tick_errors_propagate_without_extra_actions() {
+        let mut d = driver(DuringPoll::Fail);
+        assert_eq!(run_tick(&mut d, INTERVAL), Err("poll failed"));
+        assert_eq!(d.trace, ["poll"]);
+        let mut d = driver(DuringPoll::TickFail);
+        assert_eq!(run_tick(&mut d, INTERVAL), Err("tick failed"));
+        assert_eq!(d.trace, ["poll", "tick"]);
+    }
+
+    /// Exercise the same poll/guard/tick turn with actual local sockets and
+    /// synthetic messages. This does not implement Minecraft's protocol.
+    #[test]
+    #[ignore = "uses loopback networking and a helper thread"]
+    fn synthetic_loopback_dispatches_only_the_original_live_session() {
+        use std::{io::{Read, Write}, net::{TcpListener, TcpStream}, thread};
+        struct SocketDriver { stream: TcpStream, state: State, serial: Option<u64> }
+        impl Driver for SocketDriver {
+            type Error = std::io::Error;
+            fn state(&self) -> State { self.state }
+            fn session(&self) -> Option<u64> { self.serial }
+            fn poll(&mut self) -> Result<(), Self::Error> {
+                let mut cmd = [0];
+                self.stream.read_exact(&mut cmd)?;
+                match cmd[0] {
+                    b'T' => {},
+                    b'D' => self.serial = None,
+                    b'R' => self.serial = Some(2),
+                    b'C' => self.state.transition_pending = true,
+                    _ => return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "bad mock command")),
+                }
+                Ok(())
+            }
+            fn tick(&mut self, _: Duration) -> Result<(), Self::Error> {
+                self.stream.write_all(b"K")
+            }
+        }
+        for command in [b'T', b'D', b'R', b'C', b'E'] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                stream.write_all(&[command]).unwrap();
+                let mut reply = [0];
+                match stream.read_exact(&mut reply) {
+                    Ok(()) => Some(reply[0]),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => None,
+                    Err(e) => panic!("mock server read failed: {e}"),
+                }
+            });
+            let stream = TcpStream::connect(address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut driver = SocketDriver { stream, state: ready(), serial: Some(1) };
+            let result = run_tick(&mut driver, INTERVAL);
+            match command {
+                b'T' => assert_eq!(result.unwrap(), Turn::Ticked),
+                b'D' | b'R' | b'C' => assert_eq!(result.unwrap(), Turn::Skipped),
+                _ => assert!(result.is_err()),
+            }
+            drop(driver);
+            assert_eq!(server.join().unwrap(), if command == b'T' { Some(b'K') } else { None });
+        }
+    }
+
     #[test]
     fn long_suspensions_do_not_produce_an_unbounded_catch_up() {
         assert_eq!(plan(ready(), Duration::from_millis(250)), Action::Tick(MAX_ELAPSED));

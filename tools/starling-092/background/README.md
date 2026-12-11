@@ -26,4 +26,7 @@ Do not test with player worlds/accounts or distribute this experiment.
 tree and applies this extra patch. The path is inert unless compiled with
 `STARLING_EXPERIMENTAL_BACKGROUND_TICKS=1`; do not use that variable with a
 player build. CI only compiles the experimental Android code and tests the pure
-pacer; it does not build or distribute an APK or demonstrate phone behavior.
+pacer and the same poll/guard/tick dispatch through a synthetic localhost socket.
+The socket test checks disconnect, replacement, reconfiguration and error paths;
+it is not a Minecraft server or an Android lifecycle test. CI does not build or
+distribute an APK or demonstrate phone behavior.
