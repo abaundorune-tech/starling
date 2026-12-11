@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Test-only JNI library, never linked into Starling or a player APK.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+out=${1:?usage: build-native.sh OUTPUT_DIR ABI}
+abi=${2:?usage: build-native.sh OUTPUT_DIR ABI}
+case "$abi" in
+  x86_64) rust=x86_64-linux-android; cc=x86_64-linux-android26-clang; machine='Advanced Micro Devices X86-64' ;;
+  arm64-v8a) rust=aarch64-linux-android; cc=aarch64-linux-android26-clang; machine='AArch64' ;;
+  *) echo 'Unsupported test ABI' >&2; exit 2 ;;
+esac
+mkdir -p "$out"; out=$(cd "$out" && pwd)
+ndk="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+rustc --edition 2021 --crate-type staticlib -C panic=abort --target "$rust" \
+  "$here/../../bedrock-nethernet-core/fixture_ffi.rs" -o "$out/libframes.a"
+"$ndk/$cc" -shared -Wl,--no-undefined -Wl,--exclude-libs,ALL \
+  "$here/native-frames.c" "$out/libframes.a" -llog -ldl -lm -o "$out/libnethernet_fixture.so"
+"$ndk/llvm-readelf" -h "$out/libnethernet_fixture.so" | grep -F "$machine"
+"$ndk/llvm-readelf" -Ws "$out/libnethernet_fixture.so" | grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeFrames_encode'

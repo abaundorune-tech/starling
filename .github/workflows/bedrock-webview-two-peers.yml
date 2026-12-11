@@ -46,8 +46,16 @@ jobs:
             "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
       - name: Install Rust Android emulator target
         run: |
-          rustup target add x86_64-linux-android
+          rustup target add x86_64-linux-android aarch64-linux-android
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Link test-only JNI library for Android arm64
+        run: |
+          if ! tools/bedrock-webview-probe/android-two-peers/build-native.sh "$RUNNER_TEMP/two-peers-arm64" arm64-v8a > "$RUNNER_TEMP/arm64.log" 2>&1; then
+            cat "$RUNNER_TEMP/arm64.log"
+            echo "::error::base64-arm64:$(tail -c 4500 "$RUNNER_TEMP/arm64.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/arm64.log"
       - name: Build temporary test app
         run: |
           if ! tools/bedrock-webview-probe/android-two-peers/build.sh "$RUNNER_TEMP/two-peers" > "$RUNNER_TEMP/build.log" 2>&1; then

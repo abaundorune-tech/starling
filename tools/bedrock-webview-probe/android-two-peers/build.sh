@@ -6,12 +6,8 @@ out=${1:?usage: build.sh OUTPUT_DIR}
 mkdir -p "$out/classes" "$out/dex" "$out/native"; out=$(cd "$out" && pwd)
 build="${ANDROID_HOME:?}/build-tools/35.0.0"
 android="$ANDROID_HOME/platforms/android-36/android.jar"
-# x86_64 CI emulator only; real-device packaging remains out of scope.
-ndk="${ANDROID_NDK_HOME:?}/toolchains/llvm/prebuilt/linux-x86_64/bin"
-rustc --edition 2021 --crate-type staticlib -C panic=abort --target x86_64-linux-android \
-  "$root/../bedrock-nethernet-core/fixture_ffi.rs" -o "$out/native/libframes.a"
-"$ndk/x86_64-linux-android26-clang" -shared -Wl,--no-undefined -Wl,--exclude-libs,ALL \
-  "$here/native-frames.c" "$out/native/libframes.a" -llog -ldl -lm -o "$out/native/libnethernet_fixture.so"
+# x86_64 CI emulator only; arm64 is linked separately, never packaged here.
+"$here/build-native.sh" "$out/native" x86_64
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml"
 javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java" "$here/SettingsFixture.java" "$here/NativeFrames.java"
 mapfile -t classes < <(find "$out/classes" -name '*.class' -type f | sort)

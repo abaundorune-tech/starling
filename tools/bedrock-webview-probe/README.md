@@ -212,5 +212,5 @@ the x86_64 emulator app through a bounded C/JNI shim. For each of the five
 fixed native-echo frames, Android compares the WebView frame against Rust's
 encoded fixture before sending the echo. The shim has a deliberately tiny
 input cap and is not a production bridge or a player-data interface. The game
-and Preview remain unchanged; ARM64 is type-checked separately, not exercised
-by this x86_64 emulator build.
+and Preview remain unchanged; a test-only ARM64 library is linked and checked
+separately, but not exercised by this x86_64 emulator build.
