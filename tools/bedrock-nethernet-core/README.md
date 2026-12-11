@@ -42,3 +42,8 @@ uncompressed batches only after the fixture selects the protocol's `None`
 algorithm. Deflate, Snappy, encryption and Login are deliberately rejected;
 no credentials or player data may be sent. An Android JNI fixture exercises
 settings-to-plain state transitions entirely with synthetic bytes.
+
+`fixture_session_ffi.rs` is a test-only registry with at most four bounded Rust
+sessions; it supports generating, admitting and receiving a single synthetic
+settings frame and closes handles on cleanup. It is NOT a production JNI API
+and does not authenticate its caller or a server.

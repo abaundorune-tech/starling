@@ -38,6 +38,9 @@ public final class SplitProbeActivity extends Activity {
     private final SettingsFixture settingsFixture = new SettingsFixture(NativeFrames::settings);
     private LoopbackSignaling signaling;
     private CompletableFuture<String> pendingAnswer;
+    private long nativeSession;
+    private boolean nativeAdmitted, nativeReady;
+    private String pendingSettings;
     private boolean startsSent, bStarted, ended;
     private TextView status;
 
@@ -134,11 +137,28 @@ public final class SplitProbeActivity extends Activity {
         if (data != null && data.matches("fail:[a-z-]{1,24}")) {
             finishTest(false, "peer-" + data.substring(5)); return;
         }
+        if ("verified".equals(data) && index == 0 && relay.readyForFrames() && nativeSession == 0) {
+            // Only a synthetic test assertion was checked, NOT real trust.
+            nativeSession = NativeSession.open();
+            byte[] request = nativeSession == 0 ? null : NativeSession.request(nativeSession);
+            if (request == null) { finishTest(false, "native-open"); return; }
+            port.postMessage(new WebMessage("native-request:" + java.util.Base64.getEncoder().encodeToString(request)));
+            Log.i(TAG, "native-request"); return;
+        }
+        if ("request-sent".equals(data) && index == 0 && nativeSession != 0 && !nativeAdmitted) {
+            if (!NativeSession.admit(nativeSession)) { finishTest(false, "native-admit"); return; }
+            nativeAdmitted = true;
+            if (pendingSettings != null) { String value = pendingSettings; pendingSettings = null; completeSettings(value); }
+            return;
+        }
         if (data != null && data.startsWith("settings:")) {
             if (index != 1 || !relay.readyForFrames() || !frameEcho.complete()) { finishTest(false, "settings-order"); return; }
             String reply = settingsFixture.reply(data);
             if (reply == null) { finishTest(false, "settings-invalid"); return; }
-            port.postMessage(new WebMessage(reply));
+            if (!nativeAdmitted) {
+                if (nativeSession == 0 || pendingSettings != null) { finishTest(false, "native-order"); return; }
+                pendingSettings = reply;
+            } else completeSettings(reply);
             Log.i(TAG, "settings-fixture"); return;
         }
         if (data != null && data.startsWith("frame:")) {
@@ -166,16 +186,29 @@ public final class SplitProbeActivity extends Activity {
                 break;
             case DONE: break;
             case COMPLETE:
-                if (!frameEcho.complete() || !settingsFixture.complete()) { finishTest(false, "fixture-incomplete"); break; }
+                if (!frameEcho.complete() || !settingsFixture.complete() || !nativeReady) { finishTest(false, "fixture-incomplete"); break; }
                 finishTest(true, "identity-native-settings"); break;
             default: finishTest(false, "protocol");
         }
+    }
+    private void completeSettings(String reply) {
+        try {
+            String encoded = reply.substring("settings-result:".length());
+            byte[] batch = java.util.Base64.getDecoder().decode(encoded);
+            byte[] frame = new byte[batch.length + 1];
+            System.arraycopy(batch, 0, frame, 1, batch.length);
+            if (!NativeSession.receive(nativeSession, frame)) { finishTest(false, "native-settings"); return; }
+            nativeReady = true;
+            ports[1].postMessage(new WebMessage(reply));
+            Log.i(TAG, "native-settings");
+        } catch (RuntimeException e) { finishTest(false, "native-response"); }
     }
     private void finishTest(boolean ok, String reason) {
         if (ended) return;
         ended = true; handler.removeCallbacksAndMessages(null);
         if (pendingAnswer != null) { pendingAnswer.cancel(true); pendingAnswer = null; }
         if (signaling != null) { signaling.close(); signaling = null; }
+        if (nativeSession != 0) { NativeSession.close(nativeSession); nativeSession = 0; }
         String result = ok ? "PASS" : "FAIL " + reason;
         Log.i(TAG, result);
         if (status != null) status.setText(result);

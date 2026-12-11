@@ -8,7 +8,7 @@ window.addEventListener('message', event => {
   let operator = null, expectedPin = null;
   let phase = 'init';
   const pending = new Map();
-  let settingsChannel = null, settingsDone = false, settingsRequested = false;
+  let settingsChannel = null, settingsDone = false, settingsRequested = false, nativeRequest = null;
   function toBase64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
   function fromBase64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
   globalThis.syntheticExtraMessage = (channel, data) => {
@@ -38,7 +38,13 @@ window.addEventListener('message', event => {
   function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }
   async function handle(data) {
     try {
-      if (data.startsWith('settings-result:') && role === 'B' && stage === 2 && settingsChannel) {
+      if (data.startsWith('native-request:') && role === 'A' && stage === 2 && !nativeRequest) {
+        const value = data.substring('native-request:'.length);
+        if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || toBase64(fromBase64(value)) !== value) throw new Error('native request encoding');
+        nativeRequest = fromBase64(value);
+        const expected = BedrockSettings.request(2225);
+        if (nativeRequest.length !== expected.length+1 || nativeRequest[0] !== 0 || expected.some((v,i) => nativeRequest[i+1] !== v)) throw new Error('native request');
+      } else if (data.startsWith('settings-result:') && role === 'B' && stage === 2 && settingsChannel) {
         const value = data.substring('settings-result:'.length);
         if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || toBase64(fromBase64(value)) !== value) throw new Error('settings encoding');
         for (const frame of NethernetFrames.encodeReliable(fromBase64(value), 128, 1024)) settingsChannel.send(frame);
@@ -90,14 +96,21 @@ window.addEventListener('message', event => {
         }
         if (rejects !== 4) throw new Error('negative identity case accepted');
         // Only the verified, stripped answer is ever handed to WebRTC.
-        await acceptAnswer(await SyntheticIdentity.verifyAnswer(signed, expectedPin, now));
+        const verifiedAnswer = await SyntheticIdentity.verifyAnswer(signed, expectedPin, now);
+        port.postMessage('verified'); // test-only signal, not independent trust
+        await acceptAnswer(verifiedAnswer);
         phase = 'wait-echo'; trace('wait-echo');
         const sent = await sendProbe();
         const result = await waitReceived();
         if (sent.fragments !== 4 || result.reliableBytes !== 400 || result.unreliableBytes !== 3) throw new Error('payload');
         phase = 'wait-settings'; trace('wait-settings'); settingsRequested = true;
-        for (const frame of NethernetFrames.encodeReliable(BedrockSettings.request(2225), 128, 1024)) reliable.send(frame);
         const end = performance.now() + 15000;
+        while (!nativeRequest) {
+          if (receiveState.error || performance.now() >= end) throw new Error('native request timeout');
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        reliable.send(nativeRequest); // local admission; not remote delivery
+        port.postMessage('request-sent');
         while (!settingsDone) {
           if (receiveState.error || performance.now() >= end) throw new Error('settings timeout');
           await new Promise(resolve => setTimeout(resolve, 50));

@@ -38,3 +38,33 @@ JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeFra
     if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
     return starling_fixture_settings(req, (size_t)n, resp, (size_t)m) ? JNI_TRUE : JNI_FALSE;
 }
+
+extern uint64_t starling_fixture_session_open(void);
+extern intptr_t starling_fixture_session_request(uint64_t, uint8_t *, size_t);
+extern bool starling_fixture_session_admit(uint64_t);
+extern bool starling_fixture_session_receive(uint64_t, const uint8_t *, size_t);
+extern void starling_fixture_session_close(uint64_t);
+JNIEXPORT jlong JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_open(JNIEnv *env, jclass cls) {
+    (void)env; (void)cls; return (jlong)starling_fixture_session_open();
+}
+JNIEXPORT jbyteArray JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_request(JNIEnv *env, jclass cls, jlong handle) {
+    (void)cls; uint8_t buffer[128];
+    intptr_t len = starling_fixture_session_request((uint64_t)handle, buffer, sizeof(buffer));
+    if (len < 0 || len > (intptr_t)sizeof(buffer)) return NULL;
+    jbyteArray out = (*env)->NewByteArray(env, (jsize)len);
+    if (out) (*env)->SetByteArrayRegion(env, out, 0, (jsize)len, (jbyte *)buffer);
+    return out;
+}
+JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_admit(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env; (void)cls; return starling_fixture_session_admit((uint64_t)handle) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_receive(JNIEnv *env, jclass cls, jlong handle, jbyteArray frame) {
+    (void)cls; if (!frame) return JNI_FALSE;
+    jsize len = (*env)->GetArrayLength(env, frame); if (len <= 0 || len > 128) return JNI_FALSE;
+    uint8_t buffer[128]; (*env)->GetByteArrayRegion(env, frame, 0, len, (jbyte *)buffer);
+    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    return starling_fixture_session_receive((uint64_t)handle, buffer, (size_t)len) ? JNI_TRUE : JNI_FALSE;
+}
+JNIEXPORT void JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_close(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env; (void)cls; starling_fixture_session_close((uint64_t)handle);
+}

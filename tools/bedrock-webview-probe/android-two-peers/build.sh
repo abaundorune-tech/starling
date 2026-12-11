@@ -9,7 +9,7 @@ android="$ANDROID_HOME/platforms/android-36/android.jar"
 # x86_64 CI emulator only; arm64 is linked separately, never packaged here.
 "$here/build-native.sh" "$out/native" x86_64
 "$build/aapt2" link -o "$out/base.apk" -I "$android" --manifest "$here/AndroidManifest.xml"
-javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java" "$here/SettingsFixture.java" "$here/NativeFrames.java"
+javac --release 8 -classpath "$android" -d "$out/classes" "$here/SplitProbeActivity.java" "$here/MockRelay.java" "$here/FrameEcho.java" "$here/LoopbackSignaling.java" "$here/SettingsFixture.java" "$here/NativeFrames.java" "$here/NativeSession.java"
 mapfile -t classes < <(find "$out/classes" -name '*.class' -type f | sort)
 "$build/d8" --release --min-api 26 --lib "$android" --output "$out/dex" "${classes[@]}"
 python3 - "$out" "$root" <<'PY'

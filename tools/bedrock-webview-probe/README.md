@@ -223,3 +223,10 @@ Full ICE gathering in the Android emulator has intermittently stalled before
 any offer was produced (for example CI 48836528604). The probe now times out
 rather than waiting indefinitely; it does not fall back to incomplete SDP or
 claim those runs passed. This remains an unresolved runtime reliability issue.
+
+In the CI fixture the outgoing RequestNetworkSettings frame now originates in
+an in-memory Rust session, passes through JNI and the initiating WebView's
+reliable channel to the second WebView, and the mock settings reply returns to
+the same Rust session. Local-admission ordering, malformed replies, bounded
+handles and teardown are checked. Handles and data are test-only; this still
+is not connected to the game and "verified" means only a synthetic fixture.

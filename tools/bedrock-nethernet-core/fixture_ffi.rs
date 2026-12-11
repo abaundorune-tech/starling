@@ -3,6 +3,7 @@
 #[path = "framing.rs"] mod framing;
 #[path = "../bedrock-transport/src/settings.rs"] mod settings;
 #[path = "settings_session.rs"] mod settings_session;
+#[path = "fixture_session_ffi.rs"] mod fixture_session_ffi;
 use std::{slice, time::Duration};
 
 /// Writes a big-endian u32 length followed by bytes for each frame. Returns
