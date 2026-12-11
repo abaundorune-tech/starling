@@ -24,7 +24,12 @@ public final class ServiceProbeActivity extends Activity {
     }
     @Override protected void onResume() { super.onResume(); gate.resume(); }
     @Override protected void onPause() { gate.pause(); super.onPause(); }
-    @Override public void onNewIntent(Intent intent) { super.onNewIntent(intent); handle(intent); }
+    @Override public void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        // Android delivers a new intent while the activity is paused; exercise
+        // the gate only after the subsequent onResume, as the game does.
+        new Handler(Looper.getMainLooper()).postDelayed(() -> handle(intent), 250);
+    }
     private void handle(Intent intent) {
         String mode = intent.getStringExtra("mode");
         if (mode == null) mode = "check";
