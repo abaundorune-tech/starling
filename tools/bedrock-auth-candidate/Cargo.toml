@@ -1,0 +1,17 @@
+[package]
+name = "starling-bedrock-auth-metadata-only"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[lib]
+path = "stub.rs"
+
+[workspace]
+
+# Metadata-only candidate. Do not compile, sign in, or ship without a separate
+# licensing/provenance decision and security review. Version selection is
+# intentionally not locked, so a metadata result is not a release approval.
+[dependencies]
+bedrock-services = { git = "https://github.com/cinnabar-mc/bedrock-services", rev = "cf4bfc5f59eaade09b0d075463e5f77b7d8c2e63", default-features = false }
