@@ -26,6 +26,8 @@ jobs:
         run: |
           rustc --edition 2021 --test tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/nethernet-framing-test"
           "$RUNNER_TEMP/nethernet-framing-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/session.rs -o "$RUNNER_TEMP/nethernet-session-test"
+          "$RUNNER_TEMP/nethernet-session-test"
           rustc --edition 2021 --test tools/bedrock-nethernet-core/fixture_ffi.rs -o "$RUNNER_TEMP/nethernet-ffi-test"
           "$RUNNER_TEMP/nethernet-ffi-test"
       - name: Cross-check against independent WebView framing
@@ -36,3 +38,4 @@ jobs:
         run: |
           rustup target add aarch64-linux-android
           rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/libnethernet_framing.rlib"
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/session.rs -o "$RUNNER_TEMP/libnethernet_session.rlib"

@@ -23,3 +23,10 @@ interoperability with arbitrary peers or SCTP implementations.
 synthetic Android emulator test. It accepts caller-owned raw pointers and is not
 a safe production JNI interface. The diagnostic compares Rust-generated frames
 to WebRTC fixtures; no player data or credentials enter this test shim.
+
+`session.rs` adds a dependency-free, bounded queue and channel state machine:
+all fragments of a send are admitted atomically, the owner acknowledges local
+frame admission, and inbound overflow, timeout or transport error fails the
+session closed. The activation method is only a call-site contract: it does not
+verify a key, authenticate the server, or authorize credentials. No production
+transport or player API consumes it yet.
