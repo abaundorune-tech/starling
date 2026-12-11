@@ -30,3 +30,9 @@ frame admission, and inbound overflow, timeout or transport error fails the
 session closed. The activation method is only a call-site contract: it does not
 verify a key, authenticate the server, or authorize credentials. No production
 transport or player API consumes it yet.
+
+`settings_session.rs` connects this queue to the initial uncompressed Bedrock
+protocol-2225 settings request, with a bounded deadline and fail-closed parsing.
+It records a compression selection but does not enable compression or send a
+Login packet. The external-verification activation still proves nothing by
+itself. This is standalone Rust and is not wired into a player application.
