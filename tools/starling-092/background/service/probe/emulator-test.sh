@@ -24,6 +24,7 @@ activity="$pkg/io.github.juanluci.starling.ServiceProbeActivity"
 adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS
 check() {
   mode=$1 expected=$2
+  echo "Checking $mode expects $expected"
   adb logcat -c
   adb shell am start -W -n "$activity" --es mode "$mode" >/dev/null
   if ! timeout 20 bash -c 'until adb logcat -d -s StarlingServiceProbe:I "*:S" | grep -Fq "$1"; do sleep 1; done' _ "result mode=$mode ready=$expected"; then
