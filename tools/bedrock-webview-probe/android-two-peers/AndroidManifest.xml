@@ -2,7 +2,7 @@
     package="io.github.juanluci.starling.splitprobe" android:versionCode="1" android:versionName="0.1">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="Synthetic WebRTC test" android:allowBackup="false" android:usesCleartextTraffic="true"
+    <application android:label="Synthetic WebRTC test" android:allowBackup="false" android:usesCleartextTraffic="true" android:extractNativeLibs="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".SplitProbeActivity" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" />

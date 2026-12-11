@@ -206,3 +206,11 @@ with a bounded standalone codec, including version-rejection and malformed
 input tests. This establishes a mock transport-to-codec path only: there is no
 actual Bedrock server, Login, encryption, active compression, packet translation,
 or proof that protocol 2225 applies to the user's chosen server.
+
+The CI-only Android test now links the dependency-free Rust framing codec into
+the x86_64 emulator app through a bounded C/JNI shim. For each of the five
+fixed native-echo frames, Android compares the WebView frame against Rust's
+encoded fixture before sending the echo. The shim has a deliberately tiny
+input cap and is not a production bridge or a player-data interface. The game
+and Preview remain unchanged; ARM64 is type-checked separately, not exercised
+by this x86_64 emulator build.

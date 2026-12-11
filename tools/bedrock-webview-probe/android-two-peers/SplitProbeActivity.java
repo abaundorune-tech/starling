@@ -34,7 +34,7 @@ public final class SplitProbeActivity extends Activity {
     private final WebMessagePort[] ports = new WebMessagePort[2];
     private final boolean[] ready = new boolean[2];
     private final MockRelay relay = new MockRelay();
-    private final FrameEcho frameEcho = new FrameEcho();
+    private final FrameEcho frameEcho = new FrameEcho(NativeFrames::matches);
     private final SettingsFixture settingsFixture = new SettingsFixture();
     private LoopbackSignaling signaling;
     private CompletableFuture<String> pendingAnswer;

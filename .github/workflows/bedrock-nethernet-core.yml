@@ -25,6 +25,8 @@ jobs:
         run: |
           rustc --edition 2021 --test tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/nethernet-framing-test"
           "$RUNNER_TEMP/nethernet-framing-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/fixture_ffi.rs -o "$RUNNER_TEMP/nethernet-ffi-test"
+          "$RUNNER_TEMP/nethernet-ffi-test"
       - name: Cross-check against independent WebView framing
         run: |
           rustc --edition 2021 tools/bedrock-nethernet-core/crosscheck.rs -o "$RUNNER_TEMP/framing-crosscheck"

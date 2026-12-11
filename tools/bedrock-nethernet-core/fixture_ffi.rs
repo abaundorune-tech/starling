@@ -1,0 +1,40 @@
+//! Test-app-only C ABI. Never use with untrusted pointers or player data.
+//! Android JNI owns and bounds the input/output memory before calling this.
+#[path = "framing.rs"] mod framing;
+use std::{slice, time::Duration};
+
+/// Writes a big-endian u32 length followed by bytes for each frame. Returns
+/// byte count or -1. Pointers must identify valid, non-overlapping memory for
+/// the declared lengths. The JNI test shim enforces those preconditions.
+#[no_mangle]
+pub unsafe extern "C" fn starling_fixture_encode(
+    input: *const u8, len: usize, frame: usize, message: usize, reliable: bool,
+    output: *mut u8, capacity: usize,
+) -> isize {
+    if input.is_null() || output.is_null() || len > 4096 || capacity > 8192 { return -1; }
+    let limits = match framing::Limits::new(frame, message, Duration::from_secs(10)) { Ok(x) => x, Err(_) => return -1 };
+    let payload = unsafe { slice::from_raw_parts(input, len) };
+    let frames = match framing::encode(payload, limits, reliable) { Ok(x) => x, Err(_) => return -1 };
+    let total = match frames.iter().try_fold(0usize, |n, f| n.checked_add(4)?.checked_add(f.len())) { Some(x) if x <= capacity => x, _ => return -1 };
+    let dst = unsafe { slice::from_raw_parts_mut(output, capacity) };
+    let mut at = 0;
+    for f in frames {
+        dst[at..at+4].copy_from_slice(&(f.len() as u32).to_be_bytes()); at += 4;
+        dst[at..at+f.len()].copy_from_slice(&f); at += f.len();
+    }
+    total as isize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_ffi_encodes_and_rejects_small_output() {
+        let input = [8,7,6]; let mut output = [0u8; 8];
+        let n = unsafe { starling_fixture_encode(input.as_ptr(), 3, 128, 1024, false, output.as_mut_ptr(), output.len()) };
+        assert_eq!(n, 8); assert_eq!(output, [0,0,0,4,0,8,7,6]);
+        let n = unsafe { starling_fixture_encode(input.as_ptr(), 3, 128, 1024, false, output.as_mut_ptr(), 7) };
+        assert_eq!(n, -1);
+        assert_eq!(unsafe { starling_fixture_encode(std::ptr::null(), 0, 128, 1024, false, output.as_mut_ptr(), 8) }, -1);
+    }
+}

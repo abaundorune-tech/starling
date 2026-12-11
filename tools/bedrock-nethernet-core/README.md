@@ -18,3 +18,8 @@ The CI cross-check runs independently generated Rust and browser framing on the
 same inputs in both directions, including empty, boundary and rejected
 unreliable messages. This checks wire agreement for the fixture set, not
 interoperability with arbitrary peers or SCTP implementations.
+
+`fixture_ffi.rs` is a separate, strictly bounded C ABI used **only** by the
+synthetic Android emulator test. It accepts caller-owned raw pointers and is not
+a safe production JNI interface. The diagnostic compares Rust-generated frames
+to WebRTC fixtures; no player data or credentials enter this test shim.
