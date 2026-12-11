@@ -154,3 +154,21 @@ The synthetic WebRTC → Android port → WebRTC round trip passed on the Androi
 accepted the fixed payload and rejected malformed/modified inputs in run
 `48582570657`. These tests have not been run on the user's phone and do not
 exercise authentication, a real server, production lifecycle, or the game.
+
+### Synthetic two-WebView relay experiment
+
+`android-two-peers/` builds a separate, CI-only test app with two independent
+WebView instances and two local WebRTC peers. An in-memory, one-shot Java relay
+moves a full offer and answer over two origin-scoped `WebMessagePort`s; the
+peers exchange and echo four framed reliable fragments (400 bytes) plus one
+small unreliable message. The relay rejects invalid order, duplicates, extra
+ports and oversized signaling; pausing or destroying the activity closes the
+ports and WebViews. No real credentials, server, TLS, STUN/TURN, game packets,
+or persistent storage are involved. SDP and candidates are not logged.
+
+The peers run on the same device and may share a WebView renderer process;
+this is not a two-device or process-isolation test. Android and WebRTC may
+still gather local host candidates. The relay intentionally does **not** parse
+SDP, verify identity, implement NetherNet signaling or establish trust. It is
+not a reusable bridge and is not included in Preview. This cannot authorize a
+real server connection; security, trust, lifecycle and licensing remain open.

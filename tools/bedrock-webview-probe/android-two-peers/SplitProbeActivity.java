@@ -1,0 +1,129 @@
+package io.github.juanluci.starling.splitprobe;
+
+import android.app.Activity;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** CI-only, local test: two independent WebViews, one native in-memory relay. */
+public final class SplitProbeActivity extends Activity {
+    private static final String ORIGIN = "https://appassets.androidplatform.net/";
+    private static final String TAG = "SplitPeerProbe";
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final WebView[] views = new WebView[2];
+    private final WebMessagePort[] ports = new WebMessagePort[2];
+    private final boolean[] ready = new boolean[2];
+    private final MockRelay relay = new MockRelay();
+    private boolean startsSent, bStarted, ended;
+    private TextView status;
+
+    private String asset(String name) throws Exception {
+        try (InputStream in = getAssets().open(name); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[4096]; int n;
+            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+            String content = new String(out.toByteArray(), StandardCharsets.UTF_8);
+            if (content.toLowerCase(Locale.ROOT).contains("</script")) throw new IllegalArgumentException("script");
+            return content;
+        }
+    }
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        status = new TextView(this); status.setText("Synthetic two-WebView test running");
+        root.addView(status); setContentView(root);
+        try {
+            String html = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">"
+                    + "<script>" + asset("framing.js") + "</script><script>" + asset("peer.js")
+                    + "</script><script>" + asset("peer-control.js") + "</script>";
+            for (int i = 0; i < views.length; i++) {
+                final int index = i;
+                WebView web = new WebView(this); views[i] = web;
+                WebSettings settings = web.getSettings();
+                settings.setJavaScriptEnabled(true);
+                settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
+                settings.setAllowFileAccessFromFileURLs(false); settings.setAllowUniversalAccessFromFileURLs(false);
+                settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                web.setWebViewClient(new WebViewClient() {
+                    final AtomicBoolean first = new AtomicBoolean(true);
+                    @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest r) { return true; }
+                    @Override public WebResourceResponse shouldInterceptRequest(WebView w, WebResourceRequest r) {
+                        if (r.isForMainFrame() && "data".equals(r.getUrl().getScheme()) && first.compareAndSet(true, false)) return null;
+                        return new WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                    }
+                    @Override public void onPageFinished(WebView w, String url) {
+                        if (ended || views[index] != w || ports[index] != null || !ORIGIN.equals(url)) return;
+                        WebMessagePort[] pair = w.createWebMessageChannel();
+                        ports[index] = pair[0];
+                        ports[index].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                            @Override public void onMessage(WebMessagePort port, WebMessage message) { received(index, port, message); }
+                        });
+                        w.postWebMessage(new WebMessage("synthetic-peer-v1", new WebMessagePort[]{pair[1]}), Uri.parse(ORIGIN));
+                    }
+                    @Override public boolean onRenderProcessGone(WebView w, RenderProcessGoneDetail detail) { finishTest(false, "renderer"); return true; }
+                });
+                root.addView(web, new LinearLayout.LayoutParams(2, 2));
+                web.loadDataWithBaseURL(ORIGIN, html, "text/html", null, null);
+            }
+            handler.postDelayed(() -> finishTest(false, "timeout"), 35000);
+        } catch (Exception e) { finishTest(false, "setup"); }
+    }
+    private void received(int index, WebMessagePort port, WebMessage message) {
+        if (ended || ports[index] != port) return;
+        WebMessagePort[] extra = message.getPorts();
+        if (extra != null && extra.length > 0) {
+            for (WebMessagePort p : extra) p.close();
+            finishTest(false, "transferred-port"); return;
+        }
+        String data = message.getData();
+        if ("ready".equals(data) && !ready[index]) {
+            ready[index] = true;
+            if (ready[0] && ready[1] && !startsSent) { startsSent = true; ports[1].postMessage(new WebMessage("start:B")); }
+            return;
+        }
+        if ("started".equals(data) && index == 1 && startsSent && !bStarted) {
+            bStarted = true; ports[0].postMessage(new WebMessage("start:A")); return;
+        }
+        if (!bStarted) { finishTest(false, "order"); return; }
+        MockRelay.Action action = relay.accept(index == 0, data);
+        switch (action) {
+            case OFFER: ports[1].postMessage(new WebMessage(data)); break;
+            case ANSWER: ports[0].postMessage(new WebMessage(data)); break;
+            case DONE: break;
+            case COMPLETE: finishTest(true, "two-channels"); break;
+            default: finishTest(false, "protocol");
+        }
+    }
+    private void finishTest(boolean ok, String reason) {
+        if (ended) return;
+        ended = true; handler.removeCallbacksAndMessages(null);
+        String result = ok ? "PASS" : "FAIL " + reason;
+        Log.i(TAG, result);
+        if (status != null) status.setText(result);
+        for (int i = 0; i < ports.length; i++) {
+            if (ports[i] != null) { ports[i].close(); ports[i] = null; }
+            if (views[i] != null) { views[i].destroy(); views[i] = null; }
+        }
+    }
+    @Override protected void onPause() { finishTest(false, "paused"); super.onPause(); }
+    @Override protected void onDestroy() { finishTest(false, "destroyed"); super.onDestroy(); }
+}

@@ -1,0 +1,46 @@
+name: Android synthetic two-WebView WebRTC probe
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-webview-probe/cross-process/peer.js'
+      - 'tools/bedrock-webview-probe/android-two-peers/**'
+      - '.github/workflows/bedrock-webview-two-peers.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out isolated probe
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test mock relay order and bounds
+        run: |
+          mkdir -p "$RUNNER_TEMP/classes"
+          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/MockRelay{,Test}.java
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.MockRelayTest
+      - name: Install Android emulator and SDK
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
+      - name: Build temporary test app
+        run: tools/bedrock-webview-probe/android-two-peers/build.sh "$RUNNER_TEMP/two-peers"
+      - name: Run two-WebView test on emulator
+        run: |
+          if ! tools/bedrock-webview-probe/android-two-peers/emulator-test.sh "$RUNNER_TEMP/two-peers/two-peers.apk" > "$RUNNER_TEMP/two-peers.log" 2>&1; then
+            cat "$RUNNER_TEMP/two-peers.log"
+            echo "::error::base64-log:$(tail -c 4500 "$RUNNER_TEMP/two-peers.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/two-peers.log"

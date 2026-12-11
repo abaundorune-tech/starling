@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Isolated emulator test: no player data, real SDP, accounts, or server.
+set -euo pipefail
+apk=${1:?usage: emulator-test.sh APK}
+export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+export ANDROID_USER_HOME="$RUNNER_TEMP/android-user" ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+mkdir -p "$ANDROID_USER_HOME" "$ANDROID_AVD_HOME"
+test -c /dev/kvm
+sudo chmod 666 /dev/kvm
+printf 'no\n' | avdmanager create avd --force --name split_probe \
+  --package 'system-images;android-35;google_apis;x86_64' --path "$ANDROID_AVD_HOME/split_probe.avd"
+emulator -avd split_probe -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+pid=$!
+trap 'adb emu kill >/dev/null 2>&1 || true; kill "$pid" >/dev/null 2>&1 || true' EXIT
+export EMULATOR_PID=$pid
+if ! timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | tr -d "\r" | grep -qx 1; do kill -0 "$EMULATOR_PID" || exit 1; sleep 3; done'; then
+  tail -80 "$RUNNER_TEMP/emulator.log"; exit 1
+fi
+adb shell input keyevent 82
+adb install -r "$apk"
+adb logcat -c
+adb shell am start -W -n io.github.juanluci.starling.splitprobe/.SplitProbeActivity >/dev/null
+if ! timeout 55 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: PASS"; do if adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: FAIL"; then exit 1; fi; sleep 1; done'; then
+  adb logcat -d -s SplitPeerProbe:I AndroidRuntime:E '*:S'
+  echo 'Synthetic two-WebView test failed' >&2; exit 1
+fi
+echo 'Two separate WebViews: synthetic native SDP relay, 2 channels, 4 reliable fragments and echo passed.'
