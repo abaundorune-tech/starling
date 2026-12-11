@@ -91,7 +91,7 @@ jobs:
         run: |
           if ! tools/starling-092/background/service/probe/emulator-test.sh "$RUNNER_TEMP/service-probe/service-probe.apk" > "$RUNNER_TEMP/service-test.log" 2>&1; then
             cat "$RUNNER_TEMP/service-test.log"
-            echo "::error::$(tail -c 3000 "$RUNNER_TEMP/service-test.log" | tr '\n' ' ')"
+            echo "::error::base64-log:$(tail -c 4500 "$RUNNER_TEMP/service-test.log" | base64 -w 0)"
             exit 1
           fi
           cat "$RUNNER_TEMP/service-test.log"
