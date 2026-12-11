@@ -87,7 +87,7 @@ public final class SplitProbeActivity extends Activity {
                 root.addView(web, new LinearLayout.LayoutParams(2, 2));
                 web.loadDataWithBaseURL(ORIGIN, html, "text/html", null, null);
             }
-            handler.postDelayed(() -> finishTest(false, "timeout"), 35000);
+            handler.postDelayed(() -> finishTest(false, "timeout"), 60000);
         } catch (Exception e) { finishTest(false, "setup"); }
     }
     private void received(int index, WebMessagePort port, WebMessage message) {

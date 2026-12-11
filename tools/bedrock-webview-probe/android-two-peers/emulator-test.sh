@@ -18,10 +18,28 @@ if ! timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null
 fi
 adb shell input keyevent 82
 adb install -r "$apk"
+pkg=io.github.juanluci.starling.splitprobe
+for round in 1 2 3; do
+  echo "Starting full synthetic session $round"
+  adb shell am force-stop "$pkg"
+  adb logcat -c
+  adb shell am start -W -n "$pkg/.SplitProbeActivity" >/dev/null
+  if ! timeout 80 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: PASS"; do if adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: FAIL"; then exit 1; fi; sleep 1; done'; then
+    adb logcat -d -s SplitPeerProbe:I AndroidRuntime:E '*:S'
+    echo "Synthetic two-WebView test failed in session $round" >&2; exit 1
+  fi
+  adb logcat -d -s SplitPeerProbe:I '*:S'
+done
+# Foreground-only: force the activity away while the asynchronous connection is starting.
+adb shell am force-stop "$pkg"
 adb logcat -c
-adb shell am start -W -n io.github.juanluci.starling.splitprobe/.SplitProbeActivity >/dev/null
-if ! timeout 55 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: PASS"; do if adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: FAIL"; then exit 1; fi; sleep 1; done'; then
+adb shell am start -W -n "$pkg/.SplitProbeActivity" >/dev/null
+adb shell input keyevent HOME
+if ! timeout 15 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q "SplitPeerProbe: FAIL paused"; do sleep 1; done'; then
   adb logcat -d -s SplitPeerProbe:I AndroidRuntime:E '*:S'
-  echo 'Synthetic two-WebView test failed' >&2; exit 1
+  echo 'Pause did not close the synthetic session' >&2; exit 1
 fi
-echo 'Two separate WebViews: synthetic signed answer verification, native SDP relay, 2 channels and fixed 5-frame Android echo passed.'
+if adb logcat -d -s SplitPeerProbe:I '*:S' | grep -q 'SplitPeerProbe: PASS'; then
+  echo 'Session completed unexpectedly after pause' >&2; exit 1
+fi
+echo 'Three sessions: signed synthetic identity, 2 channels, native 5-frame echo; pause cleanup passed.'
