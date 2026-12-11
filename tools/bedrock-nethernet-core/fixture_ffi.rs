@@ -2,6 +2,7 @@
 //! Android JNI owns and bounds the input/output memory before calling this.
 #[path = "framing.rs"] mod framing;
 #[path = "../bedrock-transport/src/settings.rs"] mod settings;
+#[path = "settings_session.rs"] mod settings_session;
 use std::{slice, time::Duration};
 
 /// Writes a big-endian u32 length followed by bytes for each frame. Returns
@@ -37,11 +38,37 @@ pub unsafe extern "C" fn starling_fixture_settings(
     let expected = settings::request_network_settings(2225);
     if req != &*expected { return false; }
     match settings::parse_settings_response(resp) {
-        Ok(settings::SettingsResponse::Settings(s)) => s.compression_threshold == 512
-            && s.compression_algorithm == 1 && s.client_throttle_enabled
-            && s.client_throttle_threshold == 5 && s.client_throttle_scalar == 1.0,
-        _ => false,
+        Ok(settings::SettingsResponse::Settings(s)) if s.compression_threshold == 512
+            && s.compression_algorithm == 65535 && s.client_throttle_enabled
+            && s.client_throttle_threshold == 5 && s.client_throttle_scalar == 1.0 => {},
+        _ => return false,
     }
+    // Isolated synthetic session only. This call asserts no real trust.
+    let run = || -> Option<()> {
+        use settings_session::{session::{self, Channel}, Phase};
+        use session::framing::{self, Limits};
+        let limits = Limits::new(128, 1024, Duration::from_secs(10)).ok()?;
+        let queues = session::QueueLimits::new(8, 2048, 8, 2048).ok()?;
+        let mut transport = session::Session::new(limits, queues);
+        transport.activate_after_external_verification().ok()?;
+        let mut session = settings_session::SettingsSession::new(transport);
+        let now = std::time::Instant::now();
+        session.begin(2225, now).ok()?;
+        let frame = &session.next_frame().ok()??.bytes;
+        if frame.first() != Some(&0) || &frame[1..] != req { return None; }
+        session.frame_admitted().ok()?;
+        for frame in framing::encode(resp, limits, true).ok()? { session.receive_frame(Channel::Reliable, &frame, now).ok()?; }
+        if session.phase() != Phase::Ready { return None; }
+        let mut plain = session.into_plain(settings_session::plain_batch::Limits::new(1024,8).ok()?).ok()?;
+        plain.send_packets(Channel::Reliable, &[&[0x55,1]]).ok()?;
+        let frame = plain.next_frame().ok()??.bytes.clone();
+        plain.frame_admitted().ok()?;
+        plain.receive_frame(Channel::Reliable, &frame, now).ok()?;
+        let (channel, packets) = plain.next_packets().ok()??;
+        if channel != Channel::Reliable || packets != vec![vec![0x55,1]] { return None; }
+        Some(())
+    };
+    run().is_some()
 }
 
 #[cfg(test)]
@@ -50,7 +77,7 @@ mod tests {
     #[test]
     fn ffi_settings_checks_synthetic_request_and_response() {
         let request = [0xfe,6,0xc1,1,0,0,8,0xb1];
-        let response = [0xfe,12,0x8f,1,0,2,1,0,1,5,0,0,0x80,0x3f];
+        let response = [0xfe,12,0x8f,1,0,2,0xff,0xff,1,5,0,0,0x80,0x3f];
         assert!(unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()) });
         assert!(!unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()-1) });
         assert!(!unsafe { starling_fixture_settings(std::ptr::null(),0,response.as_ptr(),response.len()) });

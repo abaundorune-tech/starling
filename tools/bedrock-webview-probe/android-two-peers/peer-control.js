@@ -17,7 +17,7 @@ window.addEventListener('message', event => {
       port.postMessage('settings:' + toBase64(data));
     } else if (role === 'A' && settingsRequested && !settingsDone) {
       const value = BedrockSettings.parseResponse(data);
-      if (value.kind !== 'settings' || value.threshold !== 512 || value.algorithm !== 1 || !value.throttle || value.throttleThreshold !== 5 || value.throttleScalar !== 1) throw new Error('settings fixture');
+      if (value.kind !== 'settings' || value.threshold !== 512 || value.algorithm !== 65535 || !value.throttle || value.throttleThreshold !== 5 || value.throttleScalar !== 1) throw new Error('settings fixture');
       settingsDone = true;
     } else throw new Error('unexpected settings message');
   };

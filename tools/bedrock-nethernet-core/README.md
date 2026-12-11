@@ -36,3 +36,9 @@ protocol-2225 settings request, with a bounded deadline and fail-closed parsing.
 It records a compression selection but does not enable compression or send a
 Login packet. The external-verification activation still proves nothing by
 itself. This is standalone Rust and is not wired into a player application.
+
+`plain_batch.rs` and `SettingsSession::into_plain` support bounded, unencrypted,
+uncompressed batches only after the fixture selects the protocol's `None`
+algorithm. Deflate, Snappy, encryption and Login are deliberately rejected;
+no credentials or player data may be sent. An Android JNI fixture exercises
+settings-to-plain state transitions entirely with synthetic bytes.

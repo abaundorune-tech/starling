@@ -15,3 +15,9 @@ licensing decision, not a version downgrade or bypass. Even a clean metadata
 result does not replace per-file, security and third-party notice review. No
 real credentials, network login, account storage, or identity proof is tested.
 This is not part of Preview and cannot log in.
+
+Metadata-only CI run 48836194939 blocked both the Linux and Android dependency
+graphs. Its unlocked resolution included Unicode-3.0 packages (including ICU
+and `unicode-ident`) and ambiguous slash-style license expressions; the report
+is a snapshot, not a full provenance or legal analysis. The candidate was not
+compiled. No licensing exception is assumed.

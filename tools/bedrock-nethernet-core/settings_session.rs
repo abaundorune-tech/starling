@@ -2,6 +2,7 @@
 //! No real server, Login, compression implementation, crypto or gameplay.
 #[path = "session.rs"] pub mod session;
 #[path = "../bedrock-transport/src/settings.rs"] pub mod settings;
+#[path = "plain_batch.rs"] pub mod plain_batch;
 use std::time::{Duration, Instant};
 use session::{Channel, Frame, Session};
 
@@ -15,6 +16,7 @@ pub struct Negotiated { pub threshold: u16, pub algorithm: Algorithm }
 pub enum Error {
     WrongPhase, UnsupportedVersion, Session(session::Error), InvalidResponse,
     UnexpectedChannel, UnsupportedCompression(u16), ResponseBeforeAdmission, Deadline,
+    Batch(plain_batch::Error),
 }
 
 pub struct SettingsSession { phase: Phase, transport: Session, negotiated: Option<Negotiated>, deadline: Option<Instant> }
@@ -80,8 +82,44 @@ impl SettingsSession {
         if let Err(e) = self.transport.check_timeout(now) { return self.fail(Error::Session(e)); }
         Ok(())
     }
+    /// Move into the unencrypted/plain stage only if the server selected None.
+    /// This experiment must not send Login, keys, or any player data.
+    pub fn into_plain(self, limits: plain_batch::Limits) -> Result<PlainSession, Error> {
+        if self.phase != Phase::Ready { return Err(Error::WrongPhase); }
+        match self.negotiated {
+            Some(Negotiated {algorithm:Algorithm::None, ..}) => Ok(PlainSession { transport:self.transport, limits }),
+            Some(Negotiated {algorithm:Algorithm::Deflate, ..}) => Err(Error::UnsupportedCompression(0)),
+            Some(Negotiated {algorithm:Algorithm::Snappy, ..}) => Err(Error::UnsupportedCompression(1)),
+            None => Err(Error::WrongPhase),
+        }
+    }
     pub fn transport_failed(&mut self) { self.transport.transport_failed(); self.phase = Phase::Failed; self.negotiated = None; self.deadline = None; }
     pub fn close(&mut self) { self.transport.close(); self.phase = Phase::Closed; self.negotiated = None; self.deadline = None; }
+}
+
+/// Unencrypted and uncompressed batches only; not authenticated gameplay.
+/// Incoming compression, encryption or malformed batches poison the transport.
+pub struct PlainSession { transport: Session, limits: plain_batch::Limits }
+impl PlainSession {
+    pub fn send_packets(&mut self, channel: Channel, packets: &[&[u8]]) -> Result<(), Error> {
+        let batch = plain_batch::encode(packets, self.limits).map_err(Error::Batch)?;
+        self.transport.send(channel, &batch).map_err(Error::Session)
+    }
+    pub fn next_frame(&self) -> Result<Option<&Frame>, Error> { self.transport.next_frame().map_err(Error::Session) }
+    pub fn frame_admitted(&mut self) -> Result<(), Error> { self.transport.frame_admitted().map_err(Error::Session) }
+    pub fn receive_frame(&mut self, channel: Channel, bytes: &[u8], now: Instant) -> Result<(), Error> {
+        self.transport.receive_frame(channel, bytes, now).map_err(Error::Session)
+    }
+    pub fn next_packets(&mut self) -> Result<Option<(Channel, Vec<Vec<u8>>)>, Error> {
+        let Some(message) = self.transport.next_message().map_err(Error::Session)? else { return Ok(None); };
+        match plain_batch::decode(&message.bytes, self.limits) {
+            Ok(packets) => Ok(Some((message.channel, packets))),
+            Err(error) => { self.transport.transport_failed(); Err(Error::Batch(error)) }
+        }
+    }
+    pub fn check_timeout(&mut self, now: Instant) -> Result<(), Error> { self.transport.check_timeout(now).map_err(Error::Session) }
+    pub fn transport_failed(&mut self) { self.transport.transport_failed(); }
+    pub fn close(&mut self) { self.transport.close(); }
 }
 
 #[cfg(test)]
@@ -123,6 +161,24 @@ mod tests {
         send_response(&mut s,&[0xfe,5,2,0,0,0,1]).unwrap(); assert_eq!(s.phase(),Phase::Rejected(1));
         let mut s = build(); s.begin(2225,Instant::now()).unwrap(); s.frame_admitted().unwrap();
         assert_eq!(s.receive_frame(Channel::Unreliable,&[0,1],Instant::now()),Err(Error::UnexpectedChannel));
+    }
+    #[test]
+    fn uncompressed_session_preserves_packets_and_poisoning() {
+        let mut s=build(); s.begin(2225,Instant::now()).unwrap();
+        let mut response=fixture(); response[6]=0xff; response[7]=0xff;
+        send_response(&mut s,&response).unwrap();
+        let mut plain=s.into_plain(plain_batch::Limits::new(1024,8).unwrap()).unwrap();
+        plain.send_packets(Channel::Reliable,&[&[0x55,1],&[0x66,2,3]]).unwrap();
+        let frame=plain.next_frame().unwrap().unwrap().bytes.clone();
+        assert_eq!(frame,[0,0xfe,0xff,2,0x55,1,3,0x66,2,3]);
+        plain.frame_admitted().unwrap();
+        plain.receive_frame(Channel::Reliable,&frame,Instant::now()).unwrap();
+        assert_eq!(plain.next_packets().unwrap(),Some((Channel::Reliable,vec![vec![0x55,1],vec![0x66,2,3]])));
+        plain.receive_frame(Channel::Reliable,&[0,0xfe,0,1,2],Instant::now()).unwrap();
+        assert_eq!(plain.next_packets(),Err(Error::Batch(plain_batch::Error::UnsupportedAlgorithm)));
+        assert_eq!(plain.next_frame(),Err(Error::Session(session::Error::Failed)));
+        let mut s=build(); s.begin(2225,Instant::now()).unwrap(); send_response(&mut s,&fixture()).unwrap();
+        assert!(matches!(s.into_plain(plain_batch::Limits::new(1024,8).unwrap()),Err(Error::UnsupportedCompression(1))));
     }
     #[test]
     fn timeout_and_disconnect_are_fatal() {
