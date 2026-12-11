@@ -16,4 +16,5 @@ rustc --edition 2021 --crate-type staticlib -C panic=abort --target "$rust" \
 "$ndk/$cc" -shared -Wl,--no-undefined -Wl,--exclude-libs,ALL \
   "$here/native-frames.c" "$out/libframes.a" -llog -ldl -lm -o "$out/libnethernet_fixture.so"
 "$ndk/llvm-readelf" -h "$out/libnethernet_fixture.so" | grep -F "$machine"
-"$ndk/llvm-readelf" -Ws "$out/libnethernet_fixture.so" | grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeFrames_encode'
+"$ndk/llvm-readelf" -Ws "$out/libnethernet_fixture.so" > "$out/symbols.txt"
+grep -q 'Java_io_github_juanluci_starling_splitprobe_NativeFrames_encode' "$out/symbols.txt"
