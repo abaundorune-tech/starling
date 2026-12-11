@@ -18,17 +18,21 @@ background play.
 **Unresolved blockers:** the existing poll and tick path can invoke UI, audio,
 mods and renderer code; those calls have not been audited against a detached
 surface. The session serial gate has a unit test but has not been tested with a real
-transfer. No Android
-foreground service, notification, wake lock or operating-system lifetime
-policy is implemented; Android may suspend or kill the process. No account,
-Bedrock bridge or multiplayer server behavior is covered by the pacer tests.
-Do not test with player worlds/accounts or distribute this experiment.
+transfer. An experimental Android 14+ `specialUse` foreground service is started
+only while the game is visible, requires notifications, and offers a stop action.
+The tick loop requires confirmation that promotion succeeded; a stopped/refused
+service disables background ticks. It has no player-facing opt-in UI or wake lock,
+and Android may still suspend or kill the process. Suitability of `specialUse` for
+distribution requires policy review. No account, Bedrock bridge or real multiplayer
+server behavior is covered by the tests. Do not test with player worlds/accounts or
+distribute this experiment.
 
 `prepare-background-experiment.sh NEW_DIRECTORY` prepares an isolated source
 tree and applies this extra patch. The path is inert unless compiled with
 `STARLING_EXPERIMENTAL_BACKGROUND_TICKS=1`; do not use that variable with a
 player build. CI only compiles the experimental Android code and tests the pure
 pacer and the same poll/guard/tick dispatch through a synthetic localhost socket.
-The socket test checks disconnect, replacement, reconfiguration and error paths;
-it is not a Minecraft server or an Android lifecycle test. CI does not build or
-distribute an APK or demonstrate phone behavior.
+A separate synthetic APK exercises the service lifecycle on an Android emulator;
+it contains no game, network, account or player data. Neither test establishes
+Minecraft server compatibility or verifies the game on a phone. CI does not
+build or distribute a player APK.

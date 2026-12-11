@@ -10,5 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 "$here/prepare.sh" "$1"
 cp "$here/background/pacer.rs" "$1/crates/sunrise-client-gameplay/src/game/runtime/window_handler/background_pacer.rs"
 patch --directory "$1" --strip 1 --fuzz 0 --batch < "$here/background/background-ticks.patch"
+cp "$here/background/service/GameBackgroundService.java" "$1/packaging/android/java/io/github/juanluci/starling/GameBackgroundService.java"
+cp -R "$here/background/service/res/." "$1/packaging/android/res/"
+patch --directory "$1" --strip 1 --fuzz 0 --batch < "$here/background/service/service-integration.patch"
 echo 'Prepared experimental source ONLY. No player-ready APK has been built.'
 echo 'To compile the experimental branch set STARLING_EXPERIMENTAL_BACKGROUND_TICKS=1.'

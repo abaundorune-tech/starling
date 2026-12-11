@@ -43,6 +43,55 @@ jobs:
           rustc --edition 2024 --test tools/starling-092/background/pacer.rs -o "$RUNNER_TEMP/background-pacer-tests"
           "$RUNNER_TEMP/background-pacer-tests"
           timeout 20s "$RUNNER_TEMP/background-pacer-tests" --ignored --nocapture
+      - name: Compile experimental Android Java and manifest
+        working-directory: ${{ runner.temp }}/sunrise-background
+        run: |
+          python3 - <<'PYJAVA'
+          import importlib.util, os
+          from pathlib import Path
+          root = Path.cwd()
+          spec = importlib.util.spec_from_file_location("starling_apk", root / "packaging/android/build_apk.py")
+          mod = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(mod)
+          out = Path(os.environ["RUNNER_TEMP"]) / "background-java-check"
+          out.mkdir()
+          assets = out / "empty-assets"
+          assets.mkdir()
+          sdk = Path(os.environ["ANDROID_HOME"])
+          tools = sdk / "build-tools/35.0.0"
+          android = sdk / "platforms/android-36/android.jar"
+          mod.link_resources(tools / "aapt2", android, out, assets, "dev")
+          mod.compile_java(tools, android, out)
+          PYJAVA
       - name: Typecheck experimental Android path (no APK)
         working-directory: ${{ runner.temp }}/sunrise-background
         run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check
+
+  service-emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out service and synthetic probe
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install Android emulator and SDK
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
+      - name: Build synthetic service test APK
+        run: tools/starling-092/background/service/probe/build.sh "$RUNNER_TEMP/service-probe"
+      - name: Test foreground service lifecycle on Android 35
+        run: |
+          if ! tools/starling-092/background/service/probe/emulator-test.sh "$RUNNER_TEMP/service-probe/service-probe.apk" > "$RUNNER_TEMP/service-test.log" 2>&1; then
+            cat "$RUNNER_TEMP/service-test.log"
+            echo "::error::$(tail -c 3000 "$RUNNER_TEMP/service-test.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/service-test.log"
