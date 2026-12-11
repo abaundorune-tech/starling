@@ -172,3 +172,20 @@ still gather local host candidates. The relay intentionally does **not** parse
 SDP, verify identity, implement NetherNet signaling or establish trust. It is
 not a reusable bridge and is not included in Preview. This cannot authorize a
 real server connection; security, trust, lifecycle and licensing remain open.
+
+The two-WebView experiment now also constructs a **synthetic** ES384 operator
+assertion in the answering WebView and verifies its self-signed JWT, detached
+fingerprint proof, timestamp and explicitly supplied test-key pin in the other
+WebView before calling `setRemoteDescription`. The pin is transferred by the
+same local test harness, so it is *not* independent server authentication. Bad
+pins, tampered fingerprints, missing assertions and expired fixtures must be
+rejected. A Node-crypto implementation cross-checks WebCrypto signatures in
+both directions. These intentionally narrow fixture parsers reject legitimate
+variants and must not be reused for production trust or real keys.
+
+On the same synthetic connection, the answering WebView passes five known binary
+frames to Android through its port, receives them back, and then echoes them via
+WebRTC. The native validator permits only the fixed test pattern and fails
+closed on wrong order, duplicates and size/encoding errors. This is not a game
+transport, JNI bridge, generic packet API, real signaling endpoint or Bedrock
+login. All keys, SDP and data are ephemeral and test-only.

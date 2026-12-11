@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/bedrock-webview-probe/framing.js'
       - 'tools/bedrock-webview-probe/cross-process/peer.js'
+      - 'tools/bedrock-webview-probe/cross-process/synthetic-identity.mjs'
+      - 'tools/bedrock-webview-probe/cross-process/fingerprint-proof.mjs'
       - 'tools/bedrock-webview-probe/android-two-peers/**'
       - '.github/workflows/bedrock-webview-two-peers.yml'
   workflow_dispatch:
@@ -22,11 +24,14 @@ jobs:
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
           git checkout --detach FETCH_HEAD
+      - name: Test WebCrypto synthetic identity and cross-implementation signatures
+        run: node tools/bedrock-webview-probe/android-two-peers/test-identity.mjs
       - name: Test mock relay order and bounds
         run: |
           mkdir -p "$RUNNER_TEMP/classes"
-          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/MockRelay{,Test}.java
+          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/{MockRelay,MockRelayTest,FrameEcho,FrameEchoTest}.java
           java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.MockRelayTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.FrameEchoTest
       - name: Install Android emulator and SDK
         shell: bash
         run: |

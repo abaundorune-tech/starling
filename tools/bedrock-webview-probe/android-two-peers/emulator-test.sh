@@ -24,4 +24,4 @@ if ! timeout 55 bash -c 'until adb logcat -d -s SplitPeerProbe:I "*:S" | grep -q
   adb logcat -d -s SplitPeerProbe:I AndroidRuntime:E '*:S'
   echo 'Synthetic two-WebView test failed' >&2; exit 1
 fi
-echo 'Two separate WebViews: synthetic native SDP relay, 2 channels, 4 reliable fragments and echo passed.'
+echo 'Two separate WebViews: synthetic signed answer verification, native SDP relay, 2 channels and fixed 5-frame Android echo passed.'

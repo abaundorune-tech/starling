@@ -33,6 +33,7 @@ public final class SplitProbeActivity extends Activity {
     private final WebMessagePort[] ports = new WebMessagePort[2];
     private final boolean[] ready = new boolean[2];
     private final MockRelay relay = new MockRelay();
+    private final FrameEcho frameEcho = new FrameEcho();
     private boolean startsSent, bStarted, ended;
     private TextView status;
 
@@ -54,6 +55,7 @@ public final class SplitProbeActivity extends Activity {
         try {
             String html = "<!doctype html><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'\">"
                     + "<script>" + asset("framing.js") + "</script><script>" + asset("peer.js")
+                    + "</script><script>" + asset("synthetic-identity.js")
                     + "</script><script>" + asset("peer-control.js") + "</script>";
             for (int i = 0; i < views.length; i++) {
                 final int index = i;
@@ -100,16 +102,30 @@ public final class SplitProbeActivity extends Activity {
             if (ready[0] && ready[1] && !startsSent) { startsSent = true; ports[1].postMessage(new WebMessage("start:B")); }
             return;
         }
-        if ("started".equals(data) && index == 1 && startsSent && !bStarted) {
-            bStarted = true; ports[0].postMessage(new WebMessage("start:A")); return;
+        // Direct local test pin transfer, not the mock SDP relay and NOT a
+        // real out-of-band trust mechanism or persistent pin store.
+        if (data != null && data.matches("started:[A-Za-z0-9_-]{43}") && index == 1 && startsSent && !bStarted) {
+            bStarted = true; ports[0].postMessage(new WebMessage("start:A:" + data.substring(8))); return;
         }
         if (!bStarted) { finishTest(false, "order"); return; }
+        if (data != null && data.matches("fail:[a-z-]{1,24}")) {
+            finishTest(false, "peer-" + data.substring(5)); return;
+        }
+        if (data != null && data.startsWith("frame:")) {
+            if (index != 1 || !relay.readyForFrames()) { finishTest(false, "frame-order"); return; }
+            String echo = frameEcho.echo(data);
+            if (echo == null) { finishTest(false, "frame-invalid"); return; }
+            port.postMessage(new WebMessage(echo));
+            return;
+        }
         MockRelay.Action action = relay.accept(index == 0, data);
         switch (action) {
             case OFFER: ports[1].postMessage(new WebMessage(data)); break;
             case ANSWER: ports[0].postMessage(new WebMessage(data)); break;
             case DONE: break;
-            case COMPLETE: finishTest(true, "two-channels"); break;
+            case COMPLETE:
+                if (!frameEcho.complete()) { finishTest(false, "frame-incomplete"); break; }
+                finishTest(true, "two-channels-identity-native"); break;
             default: finishTest(false, "protocol");
         }
     }

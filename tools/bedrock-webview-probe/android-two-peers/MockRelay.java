@@ -22,6 +22,7 @@ final class MockRelay {
         }
         return reject();
     }
+    boolean readyForFrames() { return stage == 2; }
     private boolean validSdp(String sdp) {
         // Only a crude memory bound and marker for this test. No SDP validation/trust.
         return sdp.length() >= 32 && sdp.length() <= 65536 && sdp.startsWith("v=0\r\n");

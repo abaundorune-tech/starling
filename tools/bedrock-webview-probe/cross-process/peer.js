@@ -38,13 +38,20 @@ function watchChannel(ch, echoBack) {
         if (data !== null) {
           if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) throw new Error('reassembly mismatch');
           receiveState.reliable = true;
-          if (echoBack) for (const frame of NethernetFrames.encodeReliable(data, 128, 1024)) ch.send(frame);
+          if (echoBack) for (const frame of NethernetFrames.encodeReliable(data, 128, 1024)) {
+            if (typeof globalThis.syntheticNativeEcho === 'function') globalThis.syntheticNativeEcho(ch, frame);
+            else ch.send(frame);
+          }
         }
       } else if (ch.label === 'UnreliableDataChannel' && !ch.ordered && ch.maxRetransmits === 0) {
         const data = NethernetFrames.decodeUnreliable(new Uint8Array(message.data), 128, 1024);
         if (data.length !== 3 || data[0] !== 8 || data[1] !== 7 || data[2] !== 6) throw new Error('unreliable mismatch');
         receiveState.unreliable = true;
-        if (echoBack) ch.send(NethernetFrames.encodeUnreliable(data, 128, 1024)[0]);
+        if (echoBack) {
+          const frame = NethernetFrames.encodeUnreliable(data, 128, 1024)[0];
+          if (typeof globalThis.syntheticNativeEcho === 'function') globalThis.syntheticNativeEcho(ch, frame);
+          else ch.send(frame);
+        }
       } else throw new Error('unexpected channel');
     } catch (e) { receiveState.error = e.message; }
   };

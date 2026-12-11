@@ -5,25 +5,70 @@ window.addEventListener('message', event => {
   const port = event.ports[0];
   let role = null;
   let stage = 0;
-  function fail() { try { port.postMessage('fail'); } finally { closePeer(); port.close(); } }
+  let operator = null, expectedPin = null;
+  let phase = 'init';
+  const pending = new Map();
+  let sequence = 0;
+  globalThis.syntheticNativeEcho = (channel, frame) => {
+    if (role !== 'B' || pending.size >= 8) throw new Error('echo gate');
+    const id = sequence++;
+    let raw = '';
+    for (const byte of frame) raw += String.fromCharCode(byte);
+    const value = btoa(raw);
+    pending.set(id, {channel, value});
+    port.postMessage(`frame:${id}:${value}`);
+  };
+  function fail() { try { port.postMessage('fail:' + phase); } finally { closePeer(); port.close(); } }
   async function handle(data) {
     try {
-      if (stage === 0 && data === 'start:A') {
-        role = 'A'; stage = 1;
+      if (data.startsWith('echo:') && role === 'B' && stage === 2) {
+        const match = /^echo:(\d{1,2}):([A-Za-z0-9+/]+={0,2})$/.exec(data);
+        if (!match) throw new Error('echo shape');
+        const id = Number(match[1]), original = pending.get(id);
+        if (!original || original.value !== match[2]) throw new Error('echo mismatch');
+        pending.delete(id);
+        original.channel.send(Uint8Array.from(atob(match[2]), x => x.charCodeAt(0)));
+      } else if (stage === 0 && data.startsWith('start:A:') && /^[A-Za-z0-9_-]{43}$/.test(data.substring(8))) {
+        role = 'A'; stage = 1; expectedPin = data.substring(8);
         port.postMessage('offer:' + await makeOffer());
       } else if (stage === 0 && data === 'start:B') {
         role = 'B'; stage = 1;
-        port.postMessage('started');
+        phase = 'create-key';
+        operator = await SyntheticIdentity.createOperator();
+        // Native test harness transfers this pin separately from the SDP relay.
+        // Both are local test components; this does not establish real trust.
+        port.postMessage('started:' + operator.pin);
       } else if (role === 'B' && stage === 1 && data.startsWith('offer:')) {
         stage = 2;
+        phase = 'make-answer';
         const answer = await acceptOffer(data.substring(6));
-        port.postMessage('answer:' + answer);
+        const now = Math.floor(Date.now() / 1000);
+        phase = 'sign-answer';
+        port.postMessage('answer:' + await operator.issue(answer, now, now + 60));
+        phase = 'wait-data';
         const result = await waitReceived();
         if (result.reliableBytes !== 400 || result.unreliableBytes !== 3) throw new Error('payload');
         port.postMessage('done');
       } else if (role === 'A' && stage === 1 && data.startsWith('answer:')) {
         stage = 2;
-        await acceptAnswer(data.substring(7));
+        phase = 'verify-answer';
+        const signed = data.substring(7);
+        const now = Math.floor(Date.now() / 1000);
+        const badPin = (expectedPin[0] === 'A' ? 'B' : 'A') + expectedPin.substring(1);
+        let rejects = 0;
+        for (const [answer, pin, time] of [
+          [signed, badPin, now],
+          [signed.replace(/a=fingerprint:sha-256 [0-9A-F]/, m => m.slice(0, -1) + (m.endsWith('A') ? 'B' : 'A')), expectedPin, now],
+          [signed.replace(/a=identity:[^\r\n]*\r\n/, ''), expectedPin, now],
+          [signed, expectedPin, now + 61]
+        ]) {
+          try { await SyntheticIdentity.verifyAnswer(answer, pin, time); }
+          catch (_) { rejects++; }
+        }
+        if (rejects !== 4) throw new Error('negative identity case accepted');
+        // Only the verified, stripped answer is ever handed to WebRTC.
+        await acceptAnswer(await SyntheticIdentity.verifyAnswer(signed, expectedPin, now));
+        phase = 'wait-echo';
         const sent = await sendProbe();
         const result = await waitReceived();
         if (sent.fragments !== 4 || result.reliableBytes !== 400 || result.unreliableBytes !== 3) throw new Error('payload');
