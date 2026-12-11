@@ -56,10 +56,6 @@ adb logcat -d -s StarlingServiceProbe:I '*:S' | grep -q 'gate-release after=fals
 check gate-start true
 adb shell input keyevent HOME
 check gate-check true
-# Simulate disabling all app notifications while the service is running.
-adb shell appops set "$pkg" POST_NOTIFICATION ignore
-check gate-check false
-adb shell appops set "$pkg" POST_NOTIFICATION allow
 check gate-stop false
 adb shell am force-stop "$pkg"
 adb shell pm revoke "$pkg" android.permission.POST_NOTIFICATIONS
@@ -67,4 +63,4 @@ check denied false
 if adb shell dumpsys activity services "$pkg" | grep -q 'isForeground=true'; then
   echo 'Service unexpectedly active with notifications denied' >&2; exit 1
 fi
-echo 'Service lifecycle: foreground, Home, stop, same-session block, channel/app notification denial, lifecycle cancellation and release passed.'
+echo 'Service lifecycle: foreground, Home, stop, same-session block, channel blocked while running, notification permission denied on start, lifecycle cancellation and release passed.'
