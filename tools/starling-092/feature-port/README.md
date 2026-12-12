@@ -11,13 +11,14 @@ resource-generation and leader-lease guards, state
 translations and the local dialog implementation. The dialogs are included in
 the compile-only port but not reachable until session management is ready; clicks must remain
 local-only. The online-only and allowed-provider restrictions remain in force.
-None of these modules starts a second gameplay session yet.
+The factory for an independently authenticated headless game is present but
+is not connected to the event loop. The feature cannot start a second session yet.
 
 The existing 0.9.0 multiaccount feature used the old `Game` and split-window
 scheduler. In 0.9.2 the state, resources, event loop and network handling live in
 separate crates and cannot be copied wholesale. The remaining work includes
-integrating real second-session lifecycle, UI/actions, independent identity and
-resource scopes, movement and renderer handoff.
+connecting the real second-session lifecycle to the event loop and UI, auditing
+shared global state, completing resource-pack handling, movement and renderer handoff.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.

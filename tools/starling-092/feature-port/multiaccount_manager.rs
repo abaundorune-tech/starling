@@ -13,6 +13,8 @@ const PREPARATION_POLL: Duration = Duration::from_millis(100);
 pub(in crate::game) trait Session {
     /// Run at most one due nonblocking turn. None means the connection ended.
     fn step(&mut self, now: Instant) -> Option<Instant>;
+    /// False while its resource worker is still preparing the game.
+    fn ready(&self) -> bool;
     fn online(&self) -> bool;
     fn send(&mut self, message: &str);
     /// Close the socket and release the game without saving the leader's state.
@@ -23,7 +25,7 @@ pub(in crate::game) trait Session {
 /// A failure must not leave a live session or alter the window player's account.
 pub(in crate::game) trait Factory {
     type Session: Session;
-    fn start(&mut self, identity: Identity, address: &str) -> Result<Self::Session, Failure>;
+    fn start(&mut self, key: &str, identity: Identity, address: &str) -> Result<Self::Session, Failure>;
 }
 
 /// Snapshot of the window connection and resource generation for this turn.
@@ -31,6 +33,9 @@ pub(in crate::game) struct Context<'a> {
     pub leader: Option<u64>,
     pub route: Option<&'a str>,
     pub generation: u64,
+    /// Identity of the currently published render/resource bundle, not its
+    /// numeric generation alone (different bundles can reuse a counter).
+    pub pack_identity: usize,
     pub reloading: bool,
     pub active_key: Option<&'a str>,
     pub active_uuid: Option<u128>,
@@ -38,9 +43,9 @@ pub(in crate::game) struct Context<'a> {
 }
 
 enum Entry<S: Session> {
-    Queued { leader: u64, generation: u64, address: String, create: bool },
-    Preparing { pending: Pending, address: String },
-    Running { session: S, name: String, uuid: u128 },
+    Queued { leader: u64, generation: u64, pack_identity: usize, address: String, create: bool },
+    Preparing { pending: Pending, pack_identity: usize, address: String },
+    Running { session: S, name: String, uuid: u128, generation: u64, pack_identity: usize },
 }
 
 /// Owns the one-at-a-time authorizer and all live helper connections.
@@ -115,7 +120,7 @@ impl<S: Session> Manager<S> {
             return;
         };
         state.status.insert(key.clone(), Status::Preparing);
-        self.entries.insert(key, Entry::Queued { leader, generation: ctx.generation, address, create });
+        self.entries.insert(key, Entry::Queued { leader, generation: ctx.generation, pack_identity: ctx.pack_identity, address, create });
     }
 
     /// Processes only session commands. The caller retains other commands for
@@ -162,25 +167,25 @@ impl<S: Session> Manager<S> {
         for key in keys {
             let Some(entry) = self.entries.remove(&key) else { continue; };
             let (next, at) = match entry {
-                Entry::Queued { leader, generation, address, create } => {
-                    if ctx.reloading || generation != ctx.generation || ctx.leader != Some(leader) {
+                Entry::Queued { leader, generation, pack_identity, address, create } => {
+                    if ctx.reloading || generation != ctx.generation || pack_identity != ctx.pack_identity || ctx.leader != Some(leader) {
                         state.status.insert(key.clone(), Status::Failed(Failure::ResourcesChanged));
                         (None, None)
                     } else {
                         match self.authorizer.start(key.clone(), ctx.active_key, create, leader, generation) {
-                            Ok(pending) => (Some(Entry::Preparing { pending, address }), Some(now + PREPARATION_POLL)),
-                            Err(AuthError::Busy) => (Some(Entry::Queued { leader, generation, address, create }), Some(now + PREPARATION_POLL)),
+                            Ok(pending) => (Some(Entry::Preparing { pending, pack_identity, address }), Some(now + PREPARATION_POLL)),
+                            Err(AuthError::Busy) => (Some(Entry::Queued { leader, generation, pack_identity, address, create }), Some(now + PREPARATION_POLL)),
                             Err(_) => { state.status.insert(key.clone(), Status::Failed(Failure::Authorization)); (None, None) }
                         }
                     }
                 }
-                Entry::Preparing { pending, address } => {
-                    if ctx.reloading || pending.resource_generation != ctx.generation || ctx.leader != Some(pending.leader_serial) {
+                Entry::Preparing { pending, pack_identity, address } => {
+                    if ctx.reloading || pending.resource_generation != ctx.generation || pack_identity != ctx.pack_identity || ctx.leader != Some(pending.leader_serial) {
                         state.status.insert(key.clone(), Status::Failed(Failure::ResourcesChanged));
                         (None, None)
                     } else {
                         match pending.poll() {
-                            Ok(None) => (Some(Entry::Preparing { pending, address }), Some(now + PREPARATION_POLL)),
+                            Ok(None) => (Some(Entry::Preparing { pending, pack_identity, address }), Some(now + PREPARATION_POLL)),
                             Err(_) => { state.status.insert(key.clone(), Status::Failed(Failure::Authorization)); (None, None) }
                             Ok(Some(identity)) => {
                                 let duplicate = ctx.active_uuid == Some(identity.uuid)
@@ -193,10 +198,10 @@ impl<S: Session> Manager<S> {
                                 } else {
                                     let name = identity.name.clone();
                                     let uuid = identity.uuid;
-                                    match factory.start(identity, &address) {
+                                    match factory.start(&key, identity, &address) {
                                         Ok(session) => {
                                             state.status.insert(key.clone(), Status::Connecting(name.clone()));
-                                            (Some(Entry::Running { session, name, uuid }), Some(now))
+                                            (Some(Entry::Running { session, name, uuid, generation: ctx.generation, pack_identity }), Some(now))
                                         }
                                         Err(reason) => { state.status.insert(key.clone(), Status::Failed(reason)); (None, None) }
                                     }
@@ -205,12 +210,19 @@ impl<S: Session> Manager<S> {
                         }
                     }
                 }
-                Entry::Running { mut session, name, uuid } => {
+                Entry::Running { mut session, name, uuid, generation, pack_identity } => {
+                    if !session.ready() && (ctx.reloading || generation != ctx.generation || pack_identity != ctx.pack_identity) {
+                        session.disconnect();
+                        state.status.insert(key.clone(), Status::Failed(Failure::ResourcesChanged));
+                        continue;
+                    }
                     match session.step(now) {
                         Some(at) => {
-                            let status = if session.online() { Status::Online(name.clone()) } else { Status::Connecting(name.clone()) };
+                            let status = if session.online() { Status::Online(name.clone()) }
+                                else if session.ready() { Status::Connecting(name.clone()) }
+                                else { Status::Preparing };
                             state.status.insert(key.clone(), status);
-                            (Some(Entry::Running { session, name, uuid }), Some(at))
+                            (Some(Entry::Running { session, name, uuid, generation, pack_identity }), Some(at))
                         }
                         None => {
                             session.disconnect();
