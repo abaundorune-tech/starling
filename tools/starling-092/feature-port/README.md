@@ -8,12 +8,13 @@ finished port and must not be represented as restoring either feature.
 account without selecting it, and saving a helper name without changing the active
 profile. The original 0.9.2 online-only and allowed-provider restrictions remain. A
 nonblocking single-worker helper identity preparation module and account-specific
-skin upload are prepared, but no additional gameplay session is started by them.
+skin upload are prepared, along with resource-generation and leader-lease guards;
+no additional gameplay session is started by them.
 
 The verification port currently includes bounded packet queue, packet field/NBT
 editing modules, dialog constructors, an opt-in connection hook, and codec field
-tracing. Nothing in these files installs a
-network interceptor or exposes a control in the game. The port is **not yet wired
+tracing. A fail-closed experimental login path and local-only dialog dispatch are
+prepared, but normal sessions never enable them and no control is exposed in the game. The port is **not yet wired
 into the actual 0.9.2 network path**, is incomplete, and must not be treated as a
 security gate. The upstream 0.9.2 tree has no legacy protocol adapter, so the old
 adapter-specific queue handling requires an explicit port if such support returns.

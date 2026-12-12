@@ -324,6 +324,8 @@ pub struct VerificationQueue {
 }
 
 impl VerificationQueue {
+    pub(crate) fn is_cancelled(&self) -> bool { self.cancelled }
+
     /// Classify without blocking the network worker. With history disabled this
     /// retains only packets for which the player must make a decision.
     pub fn inspect(

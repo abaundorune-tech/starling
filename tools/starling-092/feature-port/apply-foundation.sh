@@ -10,7 +10,7 @@ for change in account-foundation.patch account-client.patch account-skins.patch 
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 for name in verification_nbt verification_nbt_browser verification_nbt_fields \
-            verification_packet verification_trace verification_queue verification_policy verification_early; do
+            verification_packet verification_trace verification_queue verification_policy verification_early verification_queued; do
     test ! -e "$root/crates/sunrise-client/src/net/$name.rs"
     cp "$here/$name.rs" "$root/crates/sunrise-client/src/net/$name.rs"
 done
@@ -21,7 +21,7 @@ s = path.read_text()
 anchor = 'mod client_inbox;\n'
 assert s.count(anchor) == 1
 modules = ''.join(f'pub mod verification_{name};\n' for name in
-    ('nbt', 'nbt_browser', 'nbt_fields', 'packet', 'trace', 'queue', 'policy', 'early'))
+    ('nbt', 'nbt_browser', 'nbt_fields', 'packet', 'trace', 'queue', 'policy', 'early', 'queued'))
 path.write_text(s.replace(anchor, anchor + modules, 1))
 PY
 cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
@@ -36,12 +36,19 @@ PYLIB
 game="$root/crates/sunrise-client-gameplay/src/game"
 test ! -e "$game/interface/verification_port.rs"
 cp "$here/verification_dialogs.rs" "$game/interface/verification_port.rs"
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation; do
+    test ! -e "$game/runtime/$module.rs"
+    cp "$here/$module.rs" "$game/runtime/$module.rs"
+done
 python3 - "$game/client_side.rs" <<'PYGAME'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 s = path.read_text()
 anchor = '#[path = "interface/dialogs.rs"]' + chr(10) + 'pub(in crate::game) mod dialogs;'
-addition = chr(10).join(['', '#[path = "interface/verification_port.rs"]', 'pub(in crate::game) mod verification_port;'])
+addition = chr(10).join(['', '#[path = "interface/verification_port.rs"]', 'pub(in crate::game) mod verification_port;',
+    '#[path = "runtime/multiaccount_leader.rs"]', 'pub(in crate::game) mod multiaccount_leader;',
+    '#[path = "runtime/multiaccount_pack_compat.rs"]', 'pub(in crate::game) mod multiaccount_pack_compat;',
+    '#[path = "runtime/multiaccount_preparation.rs"]', 'pub(in crate::game) mod multiaccount_preparation;'])
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
