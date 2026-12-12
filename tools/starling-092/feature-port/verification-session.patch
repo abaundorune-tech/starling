@@ -1,0 +1,147 @@
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -494,6 +494,8 @@
+     /// The recording running, if any.
+     recorder: RecorderSlot,
+     pings: PingSamples,
++    /// Experimental verification control, not installed by normal sessions.
++    verification: Option<Arc<verification_queue::VerificationControl>>,
+     /// This connection's number, new for each one ([`Session::serial`]).
+     serial: u64,
+     /// The one payload output this session shares with every endpoint it hands out.
+@@ -579,6 +581,34 @@
+             lan: false,
+         })
+     }
++    /// Incomplete verification path: fails closed before the queued writer.
++    /// Do not enable it in the UI until queued, prepared and raw sends are gated.
++    #[allow(dead_code)]
++    pub(crate) fn connect_with_verification(
++        address: &str,
++        name: &str,
++        auth: Option<Arc<AuthSession>>,
++        info: cfg::ClientInformation,
++        lang: Arc<Language>,
++        resources: Arc<ItemData>,
++        reports: Arc<crate::chunk_io::Reports>,
++        inventory: LocalInventory,
++        verification: Arc<verification_queue::VerificationControl>,
++    ) -> Self {
++        Self::start_verified(StartRequest {
++            address, name, auth, info, lang, local: None, transfer_from: None,
++            resources, reports, inventory, lan: false,
++        }, Some(verification))
++    }
++    pub fn verification(&self) -> Option<&Arc<verification_queue::VerificationControl>> {
++        self.verification.as_ref()
++    }
++    /// Only synchronous pre-writer packets are supported by this incomplete port.
++    pub fn resolve_verification(&self, ticket: u64, choice: verification_queue::Resolution) -> Result<(), String> {
++        self.verification.as_ref().ok_or("Verification is not enabled")?
++            .resolve_early(ticket, &choice)
++            .unwrap_or_else(|| Err("Queued verification is not available".into()))
++    }
+     /// `ClientHandshakePacketListenerImpl.handleHello`: LAN entries can continue
+     /// after session authentication fails; the server still decides whether to admit them.
+     /// Only for entries selected from LAN discovery, not addresses classified by IP.
+@@ -679,11 +709,15 @@
+             far: Arc::new(crate::lod_net::Inbox::default()),
+             recorder: Arc::new(Mutex::new(None)),
+             pings: Arc::default(),
++            verification: None,
+             serial: next_serial(),
+             payload_output: std::sync::OnceLock::new(),
+         }
+     }
+     fn start(req: StartRequest<'_>) -> Self {
++        Self::start_verified(req, None)
++    }
++    fn start_verified(req: StartRequest<'_>, verification: Option<Arc<verification_queue::VerificationControl>>) -> Self {
+         let StartRequest {
+             address,
+             name,
+@@ -722,6 +756,7 @@
+         let pings = Arc::default();
+         let thread_pings = Arc::clone(&pings);
+         let (address_owned, name_owned) = (address.to_owned(), name.to_owned());
++        let thread_verification = verification.clone();
+         // Standalone NETWORK payload handlers run on this thread.
+         let thread = std::thread::Builder::new()
+             .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
+@@ -751,12 +786,14 @@
+                         &thread_pings,
+                         &reports,
+                         &inventory,
++                        thread_verification.as_ref(),
+                         &mut after_login,
+                     )
+                 });
+                 // The physical close is immediate. Session::disconnect retires
+                 // the payload epoch when main drops the listener, so a bundle
+                 // already in its member loop still has its handler table.
++                if let Some(control) = &thread_verification { control.cancel(); }
+                 report_connection_end(result, &thread_writer, &send, after_login);
+                 thread_far.cancel();
+             })
+@@ -786,6 +823,7 @@
+             far,
+             recorder,
+             pings,
++            verification,
+             serial: next_serial(),
+             payload_output: std::sync::OnceLock::new(),
+         }
+@@ -1056,6 +1094,7 @@
+     /// doesn't wake a read already waiting, so joining it held the window until
+     /// the server dropped the connection, many seconds later.
+     pub fn disconnect(&mut self) {
++        if let Some(control) = &self.verification { control.cancel(); }
+         self.payloads.close();
+         if let Some(w) = self.writer.lock().unwrap().take()
+             && !w.is_terminal()
+@@ -1598,6 +1637,7 @@
+     pings: &PingSamples,
+     reports: &Arc<crate::chunk_io::Reports>,
+     inventory: &LocalInventory,
++    verification: Option<&Arc<verification_queue::VerificationControl>>,
+     after_login: &mut bool,
+ ) -> Result<Reason, Reason> {
+     let singleplayer = local.is_some();
+@@ -1630,6 +1670,7 @@
+         }
+         (host, port, c)
+     };
++    let early_gate = verification.map(|control| verification_early::EarlyGate::install(&mut c.writer, control.clone()));
+     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
+     let e = |e: sunrise_protocol::Error| connection_lost(e, lang);
+     // ConnectScreen constructs ClientHandshakePacketListenerImpl only once
+@@ -1653,6 +1694,8 @@
+         .encode(),
+     )
+     .map_err(e)?;
++    // The intention is the last handshake packet.
++    if let Some(gate) = &early_gate { gate.set_login(); }
+     // Vanilla's login sends the account's profile id, or the offline one.
+     let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
+     c.send(
+@@ -1674,6 +1717,7 @@
+                 *after_login = true;
+                 c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+                     .map_err(e)?;
++                if let Some(gate) = &early_gate { gate.set_configuration(); }
+                 break p.profile;
+             }
+             login::Clientbound::Disconnect(p) => {
+@@ -1761,6 +1805,12 @@
+     native_client_identity(&mut c, network, &payloads.local).map_err(e)?;
+     c.send(&cfg::Serverbound::ClientInformation(info).encode())
+         .map_err(e)?;
++    // Until all queued, prepared and raw sends have the same gate, never silently
++    // continue a verified connection in a partly unverified mode.
++    if let Some(gate) = early_gate {
++        let _control = gate.handover(&mut c.writer);
++        return Err(Reason::plain("Packet verification is not yet available after login"));
++    }
+     let (mut reader, writer) = c.split();
+     let writer = QueuedWriter::new(writer).map_err(|error| Reason::plain(error.to_string()))?;
+     if let Some(queue) = payloads

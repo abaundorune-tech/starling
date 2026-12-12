@@ -969,3 +969,590 @@ fn history_detail(entry: &HistoryEntry, serial: u64, requested_page: usize) -> D
         inputs: vec![],
     }
 }
+
+impl crate::game::ClientGame<'_> {
+    pub(in crate::game) fn show_verification_history(&mut self) {
+        let Some(remote) = self.client.remote.as_ref() else {
+            return;
+        };
+        let Some(control) = remote.session.verification() else {
+            return;
+        };
+        let screen = history_list(&control.history_headers(), remote.session.serial());
+        self.show_local_parsed_dialog(screen);
+    }
+
+    /// Login waits on its network thread; post-login movement and keepalive can pass.
+    pub(in crate::game) fn poll_verification_dialog(&mut self) {
+        let current = self.client.remote.as_ref().and_then(|remote| {
+            remote
+                .session
+                .verification()
+                .and_then(|v| v.front())
+                .map(|packet| (remote.session.serial(), packet))
+        });
+        self.close_stale_verification_dialog(
+            current
+                .as_ref()
+                .map(|(serial, packet)| (*serial, packet.ticket)),
+        );
+        if self.dialog_open() {
+            return;
+        }
+        let Some((serial, packet)) = current else {
+            return;
+        };
+        let dialog = dialog(&packet, serial, false, None);
+        self.show_local_parsed_dialog(dialog);
+    }
+
+    /// Only local dialogs may dispatch these actions (checked by dialogs.rs).
+    pub(in crate::game) fn verification_dialog_click(&mut self, id: &str, payload: Option<&Tag>) {
+        if id.starts_with("starling:verification_history_") {
+            let Some(serial) = number(payload, "session") else {
+                return;
+            };
+            let Some(remote) = self
+                .client.remote
+                .as_ref()
+                .filter(|r| r.session.serial() == serial)
+            else {
+                return;
+            };
+            let Some(control) = remote.session.verification() else {
+                return;
+            };
+            match id {
+                "starling:verification_history_list" => {
+                    let screen = history_list(&control.history_headers(), serial);
+                    self.show_local_parsed_dialog(screen);
+                }
+                "starling:verification_history_entry" => {
+                    let Some(sequence) = number(payload, "sequence") else {
+                        return;
+                    };
+                    let page = number(payload, "page")
+                        .and_then(|p| usize::try_from(p).ok())
+                        .unwrap_or(0);
+                    let screen = match control.history_entry(sequence) {
+                        Some(entry) => history_detail(&entry, serial, page),
+                        None => history_list(&control.history_headers(), serial),
+                    };
+                    self.show_local_parsed_dialog(screen);
+                }
+                _ => {}
+            }
+            return;
+        }
+        let (Some(serial), Some(ticket)) = (number(payload, "session"), number(payload, "ticket"))
+        else {
+            return;
+        };
+        let Some(remote) = self
+            .client.remote
+            .as_ref()
+            .filter(|r| r.session.serial() == serial)
+        else {
+            return;
+        };
+        let Some(mut packet) = remote
+            .session
+            .verification()
+            .and_then(|v| v.front())
+            .filter(|p| p.ticket == ticket)
+        else {
+            return;
+        };
+        // Structured field dialogs can be opened after editing an NBT tree.
+        // Decode and apply against that staged body, not the initial packet.
+        if matches!(
+            id,
+            "starling:verification_typed"
+                | "starling:verification_simple"
+                | "starling:verification_trace"
+                | "starling:verification_replace"
+        ) {
+            if let Some(draft) = packet.draft.take() {
+                packet.body = draft;
+            }
+        }
+        if id == "starling:verification_edit" || id == "starling:verification_prompt" {
+            let editing = id.ends_with("_edit");
+            if editing
+                && packet.wire_version.is_none()
+                && let Some(tree) = tree_dialog(&packet, serial, &[], 0, 0, None)
+            {
+                self.show_local_parsed_dialog(tree);
+                return;
+            }
+            if editing
+                && packet.body.len() > MAX_HEX_EDIT_BYTES
+                && typed_document(&packet).is_none()
+            {
+                self.show_local_parsed_dialog(raw_page_dialog(&packet, serial, 0, None, None));
+            } else {
+                self.show_local_parsed_dialog(dialog(&packet, serial, editing, None));
+            }
+            return;
+        }
+        if matches!(
+            id,
+            "starling:verification_tree_send" | "starling:verification_tree_change"
+        ) {
+            let indexes = submitted_text(payload, "path")
+                .and_then(|p| tree_path(&p))
+                .unwrap_or_default();
+            let page = number(payload, "page")
+                .and_then(|p| usize::try_from(p).ok())
+                .unwrap_or(0);
+            let nbt_index = number(payload, "nbt_index")
+                .and_then(|p| usize::try_from(p).ok())
+                .unwrap_or(0);
+            let result = (|| -> Result<(Vec<u8>, Vec<usize>, usize, usize, bool, bool), String> {
+                let mut browser = Browser::decode_index(
+                    packet.state,
+                    packet.draft.as_ref().unwrap_or(&packet.body).clone(),
+                    nbt_index,
+                )
+                .ok_or("Invalid packet")?;
+                let path = if browser.root().is_some() {
+                    browser.path(&indexes)?
+                } else if indexes.is_empty() {
+                    Vec::new()
+                } else {
+                    return Err("Invalid NBT path".into());
+                };
+                if browser.id().is_some() {
+                    let click_id = submitted_text(payload, "tree_id").ok_or("Missing id")?;
+                    browser.update_id(&click_id);
+                }
+                if let Some(field) = browser.scalar(&path) {
+                    let value = submitted_text(payload, "tree_value").ok_or("Missing value")?;
+                    browser.update_scalar(&field, &value)?;
+                }
+                let mut next_path = indexes.clone();
+                let pages = browser.child_count(&path).max(1).div_ceil(TREE_PAGE);
+                let mut next_page = page.min(pages - 1);
+                let mut raw = false;
+                let mut fields = false;
+                let mut next_nbt = nbt_index;
+                // Navigation commands are applied only by the change button;
+                // the send button sends the displayed value and current draft.
+                if id == "starling:verification_tree_change" {
+                    let op = submitted_text(payload, "tree_op").ok_or("Missing action")?;
+                    match op.as_str() {
+                        "stay" => {}
+                        "open" => {
+                            let index: usize = submitted_text(payload, "tree_index")
+                                .ok_or("Enter a child index")?
+                                .parse()
+                                .map_err(|_| "Invalid child index")?;
+                            next_path.push(index);
+                            browser.path(&next_path)?;
+                            next_page = 0;
+                        }
+                        "up" => {
+                            next_path.pop();
+                            next_page = 0;
+                        }
+                        "prev" => next_page = next_page.saturating_sub(1),
+                        "next" => next_page = (next_page + 1).min(pages - 1),
+                        "add" => {
+                            let key = submitted_text(payload, "tree_index")
+                                .ok_or("Missing key or index")?;
+                            let value =
+                                submitted_text(payload, "tree_snbt").ok_or("Missing new node")?;
+                            browser.insert(&path, &key, &value)?;
+                            next_page = 0;
+                        }
+                        "delete" => {
+                            browser.delete(&path)?;
+                            next_path.pop();
+                            next_page = 0;
+                        }
+                        "select_nbt" => {
+                            let selected: usize = submitted_text(payload, "tree_nbt_index")
+                                .ok_or("Missing NBT index")?
+                                .parse()
+                                .map_err(|_| "Invalid NBT index")?;
+                            let (_, count, _) = browser
+                                .nbt_selection()
+                                .ok_or("This packet has one NBT root")?;
+                            if selected >= count {
+                                return Err("Invalid NBT index".into());
+                            }
+                            next_nbt = selected;
+                            next_path.clear();
+                            next_page = 0;
+                        }
+                        "fields" => fields = true,
+                        "raw" => raw = true,
+                        _ => return Err("Unknown action".into()),
+                    }
+                }
+                Ok((
+                    browser.encode()?,
+                    next_path,
+                    next_page,
+                    next_nbt,
+                    raw,
+                    fields,
+                ))
+            })();
+            match result {
+                Err(error) => {
+                    if let Some(mut screen) =
+                        tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(&error))
+                    {
+                        restore_tree_inputs(&mut screen, payload);
+                        self.show_local_parsed_dialog(screen);
+                    }
+                }
+                Ok((body, next_path, next_page, next_nbt, raw, fields)) => {
+                    if let Err(error) = remote
+                        .session
+                        .verification()
+                        .unwrap()
+                        .stage_body(ticket, body.clone())
+                    {
+                        if let Some(mut screen) =
+                            tree_dialog(&packet, serial, &indexes, page, nbt_index, Some(error))
+                        {
+                            restore_tree_inputs(&mut screen, payload);
+                            self.show_local_parsed_dialog(screen);
+                        }
+                        return;
+                    }
+                    if id == "starling:verification_tree_send" {
+                        if let Err(error) = remote
+                            .session
+                            .resolve_verification(ticket, Resolution::Replace(body))
+                        {
+                            let updated = remote
+                                .session
+                                .verification()
+                                .and_then(|v| v.front())
+                                .unwrap_or(packet);
+                            if let Some(screen) = tree_dialog(
+                                &updated,
+                                serial,
+                                &indexes,
+                                page,
+                                nbt_index,
+                                Some(&error),
+                            ) {
+                                self.show_local_parsed_dialog(screen);
+                            }
+                        }
+                    } else if let Some(updated) = remote
+                        .session
+                        .verification()
+                        .and_then(|v| v.front())
+                        .filter(|p| p.ticket == ticket)
+                    {
+                        if raw {
+                            self.show_local_parsed_dialog(raw_page_dialog(
+                                &updated, serial, 0, None, None,
+                            ));
+                        } else if fields {
+                            let mut editable = updated;
+                            if let Some(draft) = editable.draft.take() {
+                                editable.body = draft;
+                            }
+                            if editable.body.len() > MAX_HEX_EDIT_BYTES
+                                && typed_document(&editable).is_none()
+                            {
+                                self.show_local_parsed_dialog(raw_page_dialog(
+                                    &editable, serial, 0, None, None,
+                                ));
+                            } else {
+                                self.show_local_parsed_dialog(dialog(
+                                    &editable, serial, true, None,
+                                ));
+                            }
+                        } else if let Some(screen) =
+                            tree_dialog(&updated, serial, &next_path, next_page, next_nbt, None)
+                        {
+                            self.show_local_parsed_dialog(screen);
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        if matches!(
+            id,
+            "starling:verification_paged_send" | "starling:verification_paged_next"
+        ) {
+            let page = number(payload, "page")
+                .and_then(|p| usize::try_from(p).ok())
+                .unwrap_or(usize::MAX);
+            let submitted = submitted_text(payload, "hex");
+            let start = page.checked_mul(RAW_PAGE_BYTES);
+            let result = (|| -> Result<Vec<u8>, String> {
+                let start = start.ok_or("Invalid page")?;
+                let current = packet.draft.as_ref().unwrap_or(&packet.body);
+                if start >= current.len() {
+                    return Err("Invalid page".into());
+                }
+                let length = (current.len() - start).min(RAW_PAGE_BYTES);
+                let bytes = unhex(submitted.as_deref().ok_or("Missing hex data")?)
+                    .map_err(str::to_owned)?;
+                if bytes.len() != length {
+                    return Err(format!("Expected exactly {length} bytes"));
+                }
+                remote
+                    .session
+                    .verification()
+                    .unwrap()
+                    .stage_page(ticket, start, &bytes)
+                    .map_err(str::to_owned)
+            })();
+            match result {
+                Err(error) => self.show_local_parsed_dialog(raw_page_dialog(
+                    &packet,
+                    serial,
+                    page,
+                    Some(&error),
+                    submitted.as_deref(),
+                )),
+                Ok(body) if id.ends_with("_next") => {
+                    let Some(updated) = remote
+                        .session
+                        .verification()
+                        .and_then(|v| v.front())
+                        .filter(|p| p.ticket == ticket)
+                    else {
+                        return;
+                    };
+                    let pages = body.len().div_ceil(RAW_PAGE_BYTES);
+                    self.show_local_parsed_dialog(raw_page_dialog(
+                        &updated,
+                        serial,
+                        (page + 1) % pages,
+                        None,
+                        None,
+                    ));
+                }
+                Ok(body) => {
+                    if let Err(error) = remote
+                        .session
+                        .resolve_verification(ticket, Resolution::Replace(body))
+                    {
+                        let updated = remote
+                            .session
+                            .verification()
+                            .and_then(|v| v.front())
+                            .unwrap_or(packet);
+                        self.show_local_parsed_dialog(raw_page_dialog(
+                            &updated,
+                            serial,
+                            page,
+                            Some(&error),
+                            submitted.as_deref(),
+                        ));
+                    }
+                }
+            }
+            return;
+        }
+        let choice = match id {
+            "starling:verification_send" => Resolution::Send,
+            "starling:verification_reject" => Resolution::Reject,
+            "starling:verification_replace" => {
+                let text = submitted_text(payload, "hex");
+                match text.as_deref().ok_or("Missing hex data").and_then(unhex) {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => {
+                        self.show_local_parsed_dialog(edit_error_dialog(
+                            &packet, serial, error, payload,
+                        ));
+                        return;
+                    }
+                }
+            }
+            "starling:verification_trace" => {
+                let Some(document) =
+                    verification_trace::Document::decode(packet.state, packet.body.clone())
+                else {
+                    return;
+                };
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let mut values = Vec::with_capacity(document.fields.len());
+                    for i in 0..document.fields.len() {
+                        values.push(
+                            submitted_text(payload, &format!("trace_{i}"))
+                                .ok_or("Missing field")?,
+                        );
+                    }
+                    let fields_changed = values
+                        .iter()
+                        .zip(&document.fields)
+                        .any(|(value, row)| value != &row.original);
+                    let raw = submitted_text(payload, "trace_raw").ok_or("Missing packet bytes")?;
+                    let raw_body = unhex(&raw).map_err(str::to_owned)?;
+                    if fields_changed && raw_body != packet.body {
+                        return Err("Change either packet fields or raw bytes, not both".into());
+                    }
+                    if raw_body != packet.body {
+                        Ok(raw_body)
+                    } else {
+                        document.encode(&values)
+                    }
+                })();
+                match result {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => {
+                        self.show_local_parsed_dialog(edit_error_dialog(
+                            &packet, serial, &error, payload,
+                        ));
+                        return;
+                    }
+                }
+            }
+            "starling:verification_simple" => {
+                let Some((decoded, fields)) = simple_packet(&packet) else {
+                    return;
+                };
+                let result = (|| -> Result<Vec<u8>, String> {
+                    let mut values = Vec::with_capacity(fields.len());
+                    for i in 0..fields.len() {
+                        values.push(
+                            submitted_text(payload, &format!("simple_{i}"))
+                                .ok_or("Missing field")?,
+                        );
+                    }
+                    let simple_changed = values
+                        .iter()
+                        .zip(&fields)
+                        .any(|(value, (_, original))| value != original);
+                    let mut trace_changed = false;
+                    let mut trace_result = None;
+                    let mut raw_body = packet.body.clone();
+                    if packet.body.len() <= MAX_HEX_EDIT_BYTES {
+                        raw_body = unhex(
+                            &submitted_text(payload, "trace_raw").ok_or("Missing packet bytes")?,
+                        )
+                        .map_err(str::to_owned)?;
+                        if let Some(document) =
+                            verification_trace::Document::decode(packet.state, packet.body.clone())
+                        {
+                            let mut trace_values = Vec::with_capacity(document.fields.len());
+                            for i in 0..document.fields.len() {
+                                trace_values.push(
+                                    submitted_text(payload, &format!("trace_{i}"))
+                                        .ok_or("Missing field")?,
+                                );
+                            }
+                            trace_changed = trace_values
+                                .iter()
+                                .zip(&document.fields)
+                                .any(|(value, row)| value != &row.original);
+                            if trace_changed {
+                                trace_result = Some(document.encode(&trace_values)?);
+                            }
+                        }
+                    }
+                    let raw_changed = raw_body != packet.body;
+                    if usize::from(simple_changed)
+                        + usize::from(trace_changed)
+                        + usize::from(raw_changed)
+                        > 1
+                    {
+                        return Err("Change only one section at a time".into());
+                    }
+                    if simple_changed {
+                        encode_simple(decoded, &values)
+                    } else if let Some(body) = trace_result {
+                        Ok(body)
+                    } else {
+                        Ok(raw_body)
+                    }
+                })();
+                match result {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => {
+                        self.show_local_parsed_dialog(edit_error_dialog(
+                            &packet, serial, &error, payload,
+                        ));
+                        return;
+                    }
+                }
+            }
+            "starling:verification_typed" => {
+                let Some((mut document, rows)) = typed_document(&packet) else {
+                    return;
+                };
+                let updated = (|| -> Result<Vec<u8>, String> {
+                    let id = submitted_text(payload, "click_id").ok_or("Missing id")?;
+                    let fields_unchanged = rows.iter().enumerate().all(|(i, row)| {
+                        submitted_text(payload, &format!("field_{i}")).as_deref()
+                            == Some(row.original.as_str())
+                    });
+                    let old_snbt = structural_text(
+                        document
+                            .custom_click()
+                            .ok_or("Missing packet schema")?
+                            .payload
+                            .as_ref(),
+                    );
+                    let new_snbt = old_snbt
+                        .as_ref()
+                        .map(|_| submitted_text(payload, "nbt_snbt").ok_or("Missing NBT text"))
+                        .transpose()?;
+                    let structural_changed = old_snbt != new_snbt;
+                    if structural_changed && !fields_unchanged {
+                        return Err(
+                            "Change either SNBT or individual fields, not both at once".into()
+                        );
+                    }
+                    if fields_unchanged
+                        && !structural_changed
+                        && document.custom_click().is_some_and(|click| click.id == id)
+                    {
+                        return document.encode().map_err(|e| e.to_string());
+                    }
+                    let click = document.custom_click_mut().ok_or("Missing packet schema")?;
+                    click.id = id;
+                    if structural_changed {
+                        click.payload =
+                            parse_structural_text(new_snbt.as_deref().ok_or("Missing NBT text")?)?;
+                    } else if let Some(root) = click.payload.as_mut() {
+                        for (i, row) in rows.iter().enumerate() {
+                            let value = submitted_text(payload, &format!("field_{i}"))
+                                .ok_or("Missing NBT field")?;
+                            verification_nbt_fields::apply(root, row, &value)
+                                .map_err(|e| format!("{}: {e}", row.label))?;
+                        }
+                    }
+                    document.encode().map_err(|e| e.to_string())
+                })();
+                match updated {
+                    Ok(body) => Resolution::Replace(body),
+                    Err(error) => {
+                        self.show_local_parsed_dialog(edit_error_dialog(
+                            &packet, serial, &error, payload,
+                        ));
+                        return;
+                    }
+                }
+            }
+            _ => return,
+        };
+        if let Err(error) = remote.session.resolve_verification(ticket, choice) {
+            let editing = matches!(
+                id,
+                "starling:verification_typed"
+                    | "starling:verification_simple"
+                    | "starling:verification_trace"
+                    | "starling:verification_replace"
+            );
+            let screen = if editing {
+                edit_error_dialog(&packet, serial, &error, payload)
+            } else {
+                dialog(&packet, serial, false, Some(&error))
+            };
+            self.show_local_parsed_dialog(screen);
+        }
+    }
+}

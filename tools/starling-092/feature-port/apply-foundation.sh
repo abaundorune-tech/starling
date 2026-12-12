@@ -5,11 +5,12 @@ set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
 for change in account-foundation.patch account-client.patch account-skins.patch verification-codec.patch \
-              verification-packets.patch verification-payload.patch verification-connection.patch; do
+              verification-packets.patch verification-payload.patch verification-connection.patch \
+              verification-dialog-bridge.patch verification-session.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 for name in verification_nbt verification_nbt_browser verification_nbt_fields \
-            verification_packet verification_trace verification_queue verification_policy; do
+            verification_packet verification_trace verification_queue verification_policy verification_early; do
     test ! -e "$root/crates/sunrise-client/src/net/$name.rs"
     cp "$here/$name.rs" "$root/crates/sunrise-client/src/net/$name.rs"
 done
@@ -20,7 +21,7 @@ s = path.read_text()
 anchor = 'mod client_inbox;\n'
 assert s.count(anchor) == 1
 modules = ''.join(f'pub mod verification_{name};\n' for name in
-    ('nbt', 'nbt_browser', 'nbt_fields', 'packet', 'trace', 'queue', 'policy'))
+    ('nbt', 'nbt_browser', 'nbt_fields', 'packet', 'trace', 'queue', 'policy', 'early'))
 path.write_text(s.replace(anchor, anchor + modules, 1))
 PY
 cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
