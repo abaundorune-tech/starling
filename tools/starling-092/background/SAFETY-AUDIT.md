@@ -12,11 +12,12 @@ phone test, and does not enable or certify background play.
   the foreground-service gate after polling and before each tick. A concurrent
   stop can occur immediately after any check: an already-started poll or tick
   is not cancelled or joined by the service gate.
-* `runtime/client_tick_steps.rs`: the guarded method calls
-  `common.join_world_rest()` before its per-tick guard when steps are nonzero;
-  the tick body then runs presence, native hooks, world/client and UI-related
-  work. It is not a headless-only simulation contract. The per-tick check does
-  not prove any of these operations are surface-, audio- or lifecycle-safe.
+* `runtime/client_tick_steps.rs`: when steps are nonzero, the guarded method
+  checks the gate before `common.join_world_rest()` and again before each tick.
+  A failed tick check returns without the post-loop animation update. The tick
+  body runs presence, native hooks, world/client and UI-related work. It is not
+  a headless-only simulation contract. These checks are not atomic with a stop
+  and do not prove surface-, audio- or lifecycle-safety.
 * `network/remote/raw_ingress_client.rs`: `poll_remote_events` dispatches real
   ordered packets, may wait for chunk decoding, sends suggestion requests and
   runs pending client tasks. A background poll is therefore not just a socket

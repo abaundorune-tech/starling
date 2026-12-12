@@ -19,9 +19,10 @@ background play.
 mods and renderer code; those calls have not been audited against a detached
 surface. The serial and service gates are checked again after both the initial poll and
 the pre-tick backlog drain, which can itself disconnect or replace a session.
-The same session and service checks are repeated before each tick within a
-catch-up batch; remaining ticks are discarded if a gate closes. Synthetic tests
-cover these transitions, but no real transfer has been tested. An experimental Android 14+ `specialUse` foreground service is started
+The same session and service checks are repeated before world-rest preparation
+and before each tick within a catch-up batch; remaining ticks and the post-loop
+animation update are skipped if a gate closes. Synthetic tests cover transitions
+in the pacing driver, and a structural check covers the placement of these guards, but no real transfer has been tested. An experimental Android 14+ `specialUse` foreground service is started
 only while the game is visible, requires notifications, and offers a stop action.
 A main-thread lifecycle gate cancels a queued start if the activity pauses or
 the session is released. The tick loop requires confirmation that promotion
