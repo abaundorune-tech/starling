@@ -151,4 +151,63 @@ mod tests {
         assert_eq!(gate.quiescent(), Ok(true));
     }
 
+    #[test]
+    fn invalid_serial_and_exhausted_epoch_fail_closed() {
+        let gate = Gate::default();
+        assert_eq!(gate.open(0), Err(Error::InvalidSerial));
+        gate.state.lock().unwrap().epoch = u64::MAX;
+        assert_eq!(gate.open(1), Err(Error::Exhausted));
+        assert_eq!(gate.quiescent(), Ok(true));
+    }
+
+    #[test]
+    fn leaked_guard_never_falsely_reports_quiescence() {
+        let gate = Gate::default();
+        let ticket = gate.open(1).unwrap();
+        std::mem::forget(gate.begin(ticket).unwrap());
+        assert_eq!(gate.revoke(ticket), Ok(false));
+        assert_eq!(gate.quiescent(), Ok(false));
+        assert_eq!(gate.open(2), Err(Error::Busy));
+    }
+
+    #[test]
+    fn poisoned_state_never_reopens_even_if_a_guard_is_dropped() {
+        let gate = Gate::default();
+        let ticket = gate.open(1).unwrap();
+        let turn = gate.begin(ticket).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            let _locked = gate.state.lock().unwrap();
+            panic!("synthetic poison");
+        });
+        assert!(result.is_err());
+        drop(turn); // drop must not panic during unwinding, even if poisoned
+        assert_eq!(gate.open(2), Err(Error::Poisoned));
+        assert!(matches!(gate.begin(ticket), Err(Error::Poisoned)));
+        assert_eq!(gate.revoke(ticket), Err(Error::Poisoned));
+        assert_eq!(gate.quiescent(), Err(Error::Poisoned));
+    }
+
+    #[test]
+    fn simultaneous_admissions_allow_exactly_one_worker() {
+        use std::sync::Barrier;
+        use std::thread;
+        for _ in 0..32 {
+            let gate = Gate::default();
+            let ticket = gate.open(1).unwrap();
+            let barrier = Barrier::new(2);
+            thread::scope(|scope| {
+                let worker = || {
+                    let result = gate.begin(ticket);
+                    // Retain any successful guard until both attempts finished.
+                    barrier.wait();
+                    result.is_ok()
+                };
+                let a = scope.spawn(worker);
+                let b = scope.spawn(worker);
+                assert_ne!(a.join().unwrap(), b.join().unwrap());
+            });
+            assert_eq!(gate.revoke(ticket), Ok(true));
+        }
+    }
+
 }
