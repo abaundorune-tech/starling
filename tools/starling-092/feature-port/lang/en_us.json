@@ -30,7 +30,6 @@
   "starling.multiaccount.no_accounts": "Add another profile in Accounts first.",
   "starling.multiaccount.next": "More accounts",
   "starling.multiaccount.unsupported_route": "This server route cannot safely be reused for a helper.",
-  "starling.multiaccount.verification_enabled": "Turn off packet verification and reconnect before starting a helper.",
   "starling.multiaccount.authorization_failed": "Could not sign in the helper account. Check its sign-in and try again.",
   "starling.multiaccount.start_named": "Connect: %s",
   "starling.multiaccount.retry_named": "Retry: %s",

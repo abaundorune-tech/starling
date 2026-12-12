@@ -12,7 +12,6 @@ const PAGE_SIZE: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::game) enum Failure {
     UnsupportedRoute,
-    VerificationEnabled,
     Authorization,
     Duplicate,
     Resources,
@@ -79,9 +78,6 @@ fn status_key(status: &Status) -> &'static str {
 fn failure_key(status: &Status) -> Option<&'static str> {
     Some(match status {
         Status::Failed(Failure::UnsupportedRoute) => "starling.multiaccount.unsupported_route",
-        Status::Failed(Failure::VerificationEnabled) => {
-            "starling.multiaccount.verification_enabled"
-        }
         Status::Failed(Failure::Authorization) => "starling.multiaccount.authorization_failed",
         Status::Failed(Failure::Duplicate) => "starling.multiaccount.duplicate",
         Status::Failed(Failure::Resources) => "starling.multiaccount.resources_failed",

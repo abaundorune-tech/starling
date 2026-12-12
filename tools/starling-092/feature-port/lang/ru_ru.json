@@ -30,7 +30,6 @@
   "starling.multiaccount.no_accounts": "Сначала добавьте ещё один аккаунт в меню аккаунтов.",
   "starling.multiaccount.next": "Другие аккаунты",
   "starling.multiaccount.unsupported_route": "Этот способ подключения к серверу нельзя безопасно использовать повторно для помощника.",
-  "starling.multiaccount.verification_enabled": "Выключите проверку пакетов и переподключитесь перед запуском помощника.",
   "starling.multiaccount.authorization_failed": "Не удалось войти в аккаунт помощника. Проверьте вход и повторите попытку.",
   "starling.multiaccount.start_named": "Подключить: %s",
   "starling.multiaccount.retry_named": "Повторить: %s",
