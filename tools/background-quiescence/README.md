@@ -67,3 +67,5 @@ Neither option cancels work or proves detached-surface safety. The actor model
 is intentionally incomplete: it does not implement transport, acknowledgements,
 backpressure, gate-bound ticket identities or actual asynchronous work. There is
 no benchmark; neither approach is claimed faster or safer in the real game.
+
+See [REPORT.md](REPORT.md) for the phase-by-phase checks and open risks.
