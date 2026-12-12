@@ -118,8 +118,9 @@ mod tests {
         let (started_tx, started_rx) = sync_channel(0);
         let (finish_tx, finish_rx) = sync_channel(0);
         thread::scope(|scope| {
-            scope.spawn(|| {
-                let _turn = gate.begin(ticket).unwrap();
+            let worker_gate = &gate;
+            scope.spawn(move || {
+                let _turn = worker_gate.begin(ticket).unwrap();
                 started_tx.send(()).unwrap();
                 finish_rx.recv().unwrap();
             });

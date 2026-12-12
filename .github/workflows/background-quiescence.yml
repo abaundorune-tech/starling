@@ -24,5 +24,10 @@ jobs:
         run: |
           set -eu
           rustc --version
-          rustc --edition 2021 -D warnings --test tools/background-quiescence/turn_gate.rs -o "$RUNNER_TEMP/turn-gate-tests"
-          "$RUNNER_TEMP/turn-gate-tests" --nocapture
+          if ! (rustc --edition 2021 -D warnings --test tools/background-quiescence/turn_gate.rs -o "$RUNNER_TEMP/turn-gate-tests" && \
+            "$RUNNER_TEMP/turn-gate-tests" --nocapture) > "$RUNNER_TEMP/turn-gate.log" 2>&1; then
+            cat "$RUNNER_TEMP/turn-gate.log"
+            echo "::error::base64-log:$(tail -c 5000 "$RUNNER_TEMP/turn-gate.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/turn-gate.log"
