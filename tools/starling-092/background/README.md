@@ -19,13 +19,15 @@ background play.
 mods and renderer code; those calls have not been audited against a detached
 surface. The serial and service gates are checked again after both the initial poll and
 the pre-tick backlog drain, which can itself disconnect or replace a session.
-Synthetic tests cover those transitions, but no real transfer has been tested. An experimental Android 14+ `specialUse` foreground service is started
+The same session and service checks are repeated before each tick within a
+catch-up batch; remaining ticks are discarded if a gate closes. Synthetic tests
+cover these transitions, but no real transfer has been tested. An experimental Android 14+ `specialUse` foreground service is started
 only while the game is visible, requires notifications, and offers a stop action.
 A main-thread lifecycle gate cancels a queued start if the activity pauses or
 the session is released. The tick loop requires confirmation that promotion
 succeeded and that app and channel notifications remain enabled; a stopped/refused
 service disables background ticks. An in-flight poll or tick is not atomic with a
-concurrent Android stop; at most the next state check observes it. It has no player-facing opt-in UI or wake lock,
+concurrent Android stop; only the next state check observes it. It has no player-facing opt-in UI or wake lock,
 and Android may still suspend or kill the process. Suitability of `specialUse` for
 distribution requires policy review. No account, Bedrock bridge or real multiplayer
 server behavior is covered by the tests. Do not test with player worlds/accounts or

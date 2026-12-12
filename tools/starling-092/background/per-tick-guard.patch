@@ -1,0 +1,65 @@
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -28,6 +28,7 @@
+ struct ExperimentalBackgroundDriver<'a, 'game> {
+     game: &'a mut crate::game::ClientGame<'game>,
+     event_loop: &'a dyn EventLoopCtl,
++    expected_session: Option<u64>,
+     steps: u32,
+ }
+
+@@ -50,7 +51,13 @@
+         Ok(self.steps > 0)
+     }
+     fn tick(&mut self) -> std::result::Result<(), Self::Error> {
+-        self.game.client_tick_steps(self.steps, Some(self.event_loop))
++        let expected = self.expected_session;
++        self.game.client_tick_steps_guarded(self.steps, Some(self.event_loop), |game| {
++            background_pacer::may_tick_after_poll(
++                game.experimental_background_state(), expected,
++                game.client.remote.as_ref().map(|r| r.session.serial()),
++            )
++        })
+     }
+ }
+
+@@ -548,7 +555,9 @@
+                     }
+                     background_pacer::Action::Tick(bounded) => {
+                         self.client.previous = now;
+-                        let mut driver = ExperimentalBackgroundDriver { game: self, event_loop, steps: 0 };
++                        let mut driver = ExperimentalBackgroundDriver {
++                            game: self, event_loop, expected_session: session, steps: 0,
++                        };
+                         if let Err(error) = background_pacer::run_tick(&mut driver, bounded) {
+                             self.common.error = Some(error);
+                             event_loop.exit();
+--- a/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
+@@ -30,6 +30,18 @@
+         steps: u32,
+         event_loop: Option<&dyn EventLoopCtl>,
+     ) -> Result<()> {
++        self.client_tick_steps_guarded(steps, event_loop, |_| true)
++    }
++
++    /// Experimental caller can stop between ticks if its session or service changed.
++    /// A tick already in progress cannot be interrupted; callers must still treat
++    /// every tick and handler as unsafe with a detached surface until audited.
++    pub(in crate::game) fn client_tick_steps_guarded(
++        &mut self,
++        steps: u32,
++        event_loop: Option<&dyn EventLoopCtl>,
++        mut may_step: impl FnMut(&Self) -> bool,
++    ) -> Result<()> {
+         if steps != 0 {
+             // Client hooks run in menus too. Their Host can read the world-rest tables even
+             // before a level is open, so every entry path (not only the desktop loading
+@@ -37,6 +49,7 @@
+             self.common.join_world_rest()?;
+         }
+         for _ in 0..steps {
++            if !may_step(self) { break; }
+             let started = Instant::now();
+             sunrise_client::social::set_presence_status(self.presence_status());
+             sunrise_client::social::tick();

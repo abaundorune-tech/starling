@@ -13,5 +13,6 @@ patch --directory "$1" --strip 1 --fuzz 0 --batch < "$here/background/background
 cp "$here/background/service/GameBackgroundService.java" "$here/background/service/VisibleServiceGate.java" "$1/packaging/android/java/io/github/juanluci/starling/"
 cp -R "$here/background/service/res/." "$1/packaging/android/res/"
 patch --directory "$1" --strip 1 --fuzz 0 --batch < "$here/background/service/service-integration.patch"
+patch --directory "$1" --strip 1 --fuzz 0 --batch < "$here/background/per-tick-guard.patch"
 echo 'Prepared experimental source ONLY. No player-ready APK has been built.'
 echo 'To compile the experimental branch set STARLING_EXPERIMENTAL_BACKGROUND_TICKS=1.'

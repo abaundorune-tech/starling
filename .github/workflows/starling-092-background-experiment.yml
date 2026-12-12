@@ -40,6 +40,7 @@ jobs:
           cargo install cargo-ndk --version 3.5.4 --locked
       - name: Test bounded pacing and session gates
         run: |
+          python3 tools/starling-092/background/test-per-tick-guard.py "$RUNNER_TEMP/sunrise-background"
           rustc --edition 2024 --test tools/starling-092/background/pacer.rs -o "$RUNNER_TEMP/background-pacer-tests"
           "$RUNNER_TEMP/background-pacer-tests"
           timeout 20s "$RUNNER_TEMP/background-pacer-tests" --ignored --nocapture

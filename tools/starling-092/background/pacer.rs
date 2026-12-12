@@ -149,6 +149,31 @@ mod tests {
         assert!(!may_tick_after_poll(State { remote_ready: false, ..ready() }, Some(3), Some(3)));
     }
     #[test]
+    fn per_step_gate_stops_remaining_ticks_after_session_or_service_change() {
+        // Model a 5-step catch-up: the same predicate used by the Android
+        // driver is called before each step, not only before the batch.
+        for scenario in 0..4 {
+            let mut state = ready();
+            let mut serial = Some(11);
+            let mut applied = 0;
+            for _ in 0..5 {
+                if !may_tick_after_poll(state, Some(11), serial) { break; }
+                applied += 1;
+                if applied == 2 {
+                    match scenario {
+                        0 => serial = None,
+                        1 => serial = Some(12),
+                        2 => state.remote_ready = false,
+                        _ => state.detached = false,
+                    }
+                }
+            }
+            assert_eq!(applied, 2);
+        }
+        assert_eq!((0..5).filter(|_| may_tick_after_poll(ready(), Some(11), Some(11))).count(), 5);
+    }
+
+    #[test]
     fn session_clock_rebases_on_transfer_pause_and_foreground_return() {
         let mut clock = SessionClock::default();
         let now = Instant::now();
