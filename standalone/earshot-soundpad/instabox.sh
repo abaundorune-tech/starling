@@ -69,11 +69,19 @@ note "git $(git --version | awk '{print $3}'), tar, unzip — на месте"
 log "2/5 Исходники ($BRANCH)"
 if [ ! -d "$SRC/.git" ]; then
   rm -rf "$SRC"
-  git clone --depth 1 --filter=blob:none --sparse --branch "$BRANCH" "$REPO" "$SRC" \
-    >>"$OUT/logs/clone.log" 2>&1 || {
-      tail -15 "$OUT/logs/clone.log" >&2
-      die "git clone не удался. Есть ли ветка?
-    git ls-remote --heads $REPO | grep -F '$BRANCH'"; }
+  # Ветка сессии может исчезнуть после слияния: тогда берём основную.
+  for branch in "$BRANCH" starling main; do
+    if git clone --depth 1 --filter=blob:none --sparse --branch "$branch" "$REPO" "$SRC" \
+         >>"$OUT/logs/clone.log" 2>&1; then
+      BRANCH=$branch
+      break
+    fi
+    rm -rf "$SRC"
+  done
+  [ -d "$SRC/.git" ] || {
+    tail -15 "$OUT/logs/clone.log" >&2
+    die "git clone не удался. Какие ветки есть:
+    git ls-remote --heads $REPO"; }
   git -C "$SRC" sparse-checkout set standalone/earshot-soundpad >>"$OUT/logs/clone.log" 2>&1
 else
   git -C "$SRC" fetch --depth 1 origin "$BRANCH" >>"$OUT/logs/clone.log" 2>&1 || true
