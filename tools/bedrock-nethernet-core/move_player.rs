@@ -98,6 +98,26 @@ mod tests {
         }
     }
     #[test]
+    fn literal_wire_vector_not_constructed_by_test_encoder() {
+        // Hand-specified synthetic bytes, not a capture from a server. Little-endian
+        // floats, a two-byte runtime ID, signed fixed-width teleport fields, then tick.
+        let wire: &[u8] = &[
+            0x13, 0xac, 0x02,
+            0x00, 0x00, 0x40, 0x41, 0x00, 0x00, 0x80, 0xc0,
+            0x00, 0x00, 0x08, 0x41, 0x00, 0x00, 0xf0, 0x41,
+            0x00, 0x00, 0x34, 0x43, 0x00, 0x00, 0xb4, 0xc2,
+            0x02, 0x01, 0x80, 0x04,
+            0xfe, 0xff, 0xff, 0xff, 0x07, 0x00, 0x00, 0x00,
+            0xc0, 0xc4, 0x07,
+        ];
+        assert_eq!(decode(wire), Ok(MovePlayer {
+            runtime_id: 300, position: [12.0, -4.0, 8.5], rotation: [30.0, 180.0],
+            head_y: -90.0, mode: Mode::Teleport, on_ground: true, riding_runtime_id: 512,
+            teleport: Some(Teleport { cause: -2, source_actor_type: 7 }), tick: 123456,
+        }));
+    }
+
+    #[test]
     fn malformed_packets_do_not_become_positions() {
         let p=packet(2);
         for n in 0..p.len() { assert!(decode(&p[..n]).is_err(),"prefix {n}"); }

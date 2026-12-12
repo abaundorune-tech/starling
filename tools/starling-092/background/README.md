@@ -42,3 +42,6 @@ A separate synthetic APK exercises the service lifecycle on an Android emulator;
 it contains no game, network, account or player data. Neither test establishes
 Minecraft server compatibility or verifies the game on a phone. CI does not
 build or distribute a player APK.
+
+See [SAFETY-AUDIT.md](SAFETY-AUDIT.md) for the current partial call-path audit
+and the remaining stop/surface/session proof obligations.
