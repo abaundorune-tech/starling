@@ -59,3 +59,9 @@ The settings and plain-batch functions now explicitly distinguish the two
 transports. This is based on the public
 [Bedrock packet format](https://minecraft.wiki/w/Bedrock_Edition_protocol#Packet_Format);
 it remains unverified against a real Bedrock peer.
+
+
+`move_player.rs` decodes protocol 2225's clientbound movement packet after the
+batch layer, preserving position, rotations, runtime IDs, mode and tick. It is
+not a complete movement implementation: Bedrock entity identity, Java movement
+translation, teleports and acknowledgements are not wired into the game.

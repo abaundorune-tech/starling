@@ -8,6 +8,8 @@ mod plain_batch;
 
 #[path = "../../bedrock-nethernet-core/settings_session.rs"]
 pub mod settings_session;
+#[path = "../../bedrock-nethernet-core/move_player.rs"]
+pub mod move_player;
 // CI diagnostic only; exposes a narrowly bounded C ABI, never production JNI.
 #[cfg(feature = "fixture-compression")]
 #[path = "../../bedrock-nethernet-core/fixture_ffi.rs"]
@@ -179,6 +181,24 @@ mod tests {
         assert!(b.next_packets().is_err());
         assert_eq!(b.next_frame(),Err(Error::Session(session::Error::Failed)));
         assert!(matches!(BatchSession::from_settings(negotiated(1,20),1024,1000,8),Err(Error::Unsupported)));
+    }
+
+    #[test]
+    fn decoded_compressed_batch_exposes_documented_move_player_fields() {
+        let mut a=BatchSession::from_settings(negotiated(0,1),1024,1000,8).unwrap();
+        let mut b=BatchSession::from_settings(negotiated(0,1),1024,1000,8).unwrap();
+        let mut packet=vec![19,42];
+        for f in [1.5f32,64.0,-3.25,15.0,90.0,90.0] { packet.extend_from_slice(&f.to_le_bytes()); }
+        packet.extend_from_slice(&[0,1,0,7]);
+        a.send(Channel::Reliable,&[&packet]).unwrap();
+        while let Some(frame)=a.next_frame().unwrap() {
+            let bytes=frame.bytes.clone(); b.receive_frame(Channel::Reliable,&bytes,Instant::now()).unwrap();
+            a.frame_admitted().unwrap();
+        }
+        let (_, packets)=b.next_packets().unwrap().unwrap();
+        let movement=move_player::decode(&packets[0]).unwrap();
+        assert_eq!(movement.runtime_id,42); assert_eq!(movement.position,[1.5,64.0,-3.25]);
+        assert_eq!(movement.mode,move_player::Mode::Normal); assert_eq!(movement.tick,7);
     }
 
     #[test]
