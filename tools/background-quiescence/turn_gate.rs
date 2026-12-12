@@ -1,6 +1,6 @@
 //! Standalone experiment: revoke admission and observe when one turn has ended.
 //! This is not wired into Android or the game; the owner must use it consistently.
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ticket { serial: u64, epoch: u64 }
@@ -19,10 +19,15 @@ struct State {
 pub struct Gate { state: Mutex<State> }
 
 impl Gate {
+    // Never recover poison in admission/state queries: callers must fail closed.
+    fn lock(&self) -> Result<MutexGuard<'_, State>, Error> {
+        self.state.lock().map_err(|_| Error::Poisoned)
+    }
+
     /// Only the lifecycle owner may open; it must not reopen a stopped session.
     pub fn open(&self, serial: u64) -> Result<Ticket, Error> {
         if serial == 0 { return Err(Error::InvalidSerial); }
-        let mut state = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let mut state = self.lock()?;
         if state.active.is_some() { return Err(Error::AlreadyOpen); }
         if state.in_flight { return Err(Error::Busy); }
         let epoch = state.epoch.checked_add(1).ok_or(Error::Exhausted)?;
@@ -34,7 +39,7 @@ impl Gate {
 
     /// At most one turn per gate. Work must end before its guard is dropped.
     pub fn begin(&self, ticket: Ticket) -> Result<Turn<'_>, Error> {
-        let mut state = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let mut state = self.lock()?;
         if state.active != Some(ticket) { return Err(Error::Stale); }
         if state.in_flight { return Err(Error::Busy); }
         state.in_flight = true;
@@ -43,7 +48,7 @@ impl Gate {
 
     /// Atomically refuse later begins for this ticket. Does not interrupt a turn.
     pub fn revoke(&self, ticket: Ticket) -> Result<bool, Error> {
-        let mut state = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let mut state = self.lock()?;
         if state.active != Some(ticket) { return Err(Error::Stale); }
         state.active = None;
         Ok(!state.in_flight)
@@ -51,7 +56,7 @@ impl Gate {
 
     /// A snapshot: true only when closed and the admitted turn has finished.
     pub fn quiescent(&self) -> Result<bool, Error> {
-        let state = self.state.lock().map_err(|_| Error::Poisoned)?;
+        let state = self.lock()?;
         Ok(state.active.is_none() && !state.in_flight)
     }
 }
