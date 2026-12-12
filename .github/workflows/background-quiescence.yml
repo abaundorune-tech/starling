@@ -40,7 +40,7 @@ jobs:
           "$RUNNER_TEMP/turn-gate-example"
       - name: Test alternative sequential-owner model
         run: |
-          set -eu
+          set -euo pipefail
           rustc --edition 2021 -D warnings --test tools/background-quiescence/actor_model.rs --extern turn_gate="$RUNNER_TEMP/libturn_gate.rlib" -o "$RUNNER_TEMP/actor-model-tests"
           "$RUNNER_TEMP/actor-model-tests" | tee "$RUNNER_TEMP/actor-model.log"
           echo "::notice::$(grep '^test result:' "$RUNNER_TEMP/actor-model.log")"
