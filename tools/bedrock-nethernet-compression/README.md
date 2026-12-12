@@ -5,7 +5,9 @@ compression envelope (`0x00` raw DEFLATE or `0xff` uncompressed, without the
 RakNet-only `0xfe` byte), threshold selection, length-delimited packets and
 bounded expansion. A zero threshold disables compression. Snappy, login,
 authentication, server trust and gameplay are deliberately not implemented.
-It is not linked to the app or the synthetic WebView transport.
+It is not linked to the app or the synthetic WebView transport. A separate
+`BatchSession` consumes a `SettingsSession` and selects only the negotiated
+Deflate/None algorithms; Snappy and malformed inbound batches fail closed.
 
 The pinned `flate2` Rust backend and all resolved transitive dependencies must
 pass the repository's license/provenance metadata gate **before compilation**.

@@ -82,6 +82,14 @@ impl SettingsSession {
         if let Err(e) = self.transport.check_timeout(now) { return self.fail(Error::Session(e)); }
         Ok(())
     }
+    /// Hand the transport and negotiated parameters to a separate codec owner.
+    /// Does not authenticate a peer, perform Login, or authorize credentials.
+    /// The caller must close its transport on any later protocol error.
+    pub fn into_negotiated_parts(self) -> Result<(Session, Negotiated), Error> {
+        if self.phase != Phase::Ready { return Err(Error::WrongPhase); }
+        let negotiated = self.negotiated.ok_or(Error::WrongPhase)?;
+        Ok((self.transport, negotiated))
+    }
     /// Move into the unencrypted/plain stage only if the server selected None.
     /// This experiment must not send Login, keys, or any player data.
     pub fn into_plain(self, limits: plain_batch::Limits) -> Result<PlainSession, Error> {

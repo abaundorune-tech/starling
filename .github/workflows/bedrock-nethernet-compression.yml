@@ -4,7 +4,8 @@ on:
     branches: [arena/27bbe82a-starling]
     paths:
       - 'tools/bedrock-nethernet-compression/**'
-      - 'tools/bedrock-nethernet-core/plain_batch.rs'
+      - 'tools/bedrock-nethernet-core/**'
+      - 'tools/bedrock-transport/src/settings.rs'
       - 'tools/bedrock-transport/check-licenses.py'
       - 'tools/bedrock-transport/test-license-gate.py'
       - '.github/workflows/bedrock-nethernet-compression.yml'

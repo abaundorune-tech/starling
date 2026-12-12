@@ -6,10 +6,16 @@ use flate2::{write::DeflateEncoder, Compression, Decompress, FlushDecompress, St
 #[path = "../../bedrock-nethernet-core/plain_batch.rs"]
 mod plain_batch;
 
+#[path = "../../bedrock-nethernet-core/settings_session.rs"]
+pub mod settings_session;
+use settings_session::session::{self, Channel, Frame, Session};
+use std::time::Instant;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Algorithm { None, Deflate }
 #[derive(Debug, PartialEq, Eq)]
-pub enum Error { InvalidLimits, WireTooLarge, PlainTooLarge, Malformed, Unsupported, Batch, Allocation }
+pub enum Error { InvalidLimits, WireTooLarge, PlainTooLarge, Malformed, Unsupported, Batch, Allocation,
+    Settings(settings_session::Error), Session(session::Error) }
 
 /// Separate wire and expansion budgets; values are policy limits, not protocol maxima.
 pub struct Codec { algorithm: Algorithm, threshold: usize, wire: usize, plain: usize, packets: usize }
@@ -58,6 +64,46 @@ impl Codec {
     }
 }
 
+/// A compression-aware owner of one already-negotiated NetherNet session.
+/// This does not provide signaling, trust, authentication or Login. Its owner
+/// must shut down WebRTC on fatal errors and schedule `check_timeout`.
+pub struct BatchSession { transport: Session, codec: Codec }
+impl BatchSession {
+    pub fn from_settings(settings: settings_session::SettingsSession, wire: usize, plain: usize, packets: usize) -> Result<Self, Error> {
+        let (mut transport, negotiated) = settings.into_negotiated_parts().map_err(Error::Settings)?;
+        let algorithm = match negotiated.algorithm {
+            settings_session::Algorithm::None => Algorithm::None,
+            settings_session::Algorithm::Deflate => Algorithm::Deflate,
+            settings_session::Algorithm::Snappy => { transport.transport_failed(); return Err(Error::Unsupported); }
+        };
+        let codec = match Codec::new(algorithm, negotiated.threshold, wire, plain, packets) {
+            Ok(codec) => codec,
+            Err(error) => { transport.transport_failed(); return Err(error); }
+        };
+        Ok(Self { transport, codec })
+    }
+    /// A failed queue admission leaves no frame queued; backpressure is retryable.
+    pub fn send(&mut self, channel: Channel, packets: &[&[u8]]) -> Result<(), Error> {
+        let bytes = self.codec.encode(packets)?;
+        self.transport.send(channel, &bytes).map_err(Error::Session)
+    }
+    pub fn next_frame(&self) -> Result<Option<&Frame>, Error> { self.transport.next_frame().map_err(Error::Session) }
+    pub fn frame_admitted(&mut self) -> Result<(), Error> { self.transport.frame_admitted().map_err(Error::Session) }
+    pub fn receive_frame(&mut self, channel: Channel, bytes: &[u8], now: Instant) -> Result<(), Error> {
+        self.transport.receive_frame(channel, bytes, now).map_err(Error::Session)
+    }
+    pub fn next_packets(&mut self) -> Result<Option<(Channel, Vec<Vec<u8>>)>, Error> {
+        let Some(message) = self.transport.next_message().map_err(Error::Session)? else { return Ok(None); };
+        match self.codec.decode(&message.bytes) {
+            Ok(packets) => Ok(Some((message.channel, packets))),
+            Err(error) => { self.transport.transport_failed(); Err(error) }
+        }
+    }
+    pub fn check_timeout(&mut self, now: Instant) -> Result<(), Error> { self.transport.check_timeout(now).map_err(Error::Session) }
+    pub fn transport_failed(&mut self) { self.transport.transport_failed(); }
+    pub fn close(&mut self) { self.transport.close(); }
+}
+
 fn inflate_bounded(input: &[u8], limit: usize) -> Result<Vec<u8>, Error> {
     let mut inflater = Decompress::new(false); // false = raw DEFLATE, not zlib/gzip
     let mut output = Vec::new();
@@ -96,6 +142,38 @@ mod tests {
         assert_eq!(c.encode(&[&large]).unwrap()[0],0xff);
         assert_eq!(c.decode(&zipped),Err(Error::Unsupported));
     }
+    fn negotiated(algorithm: u16, threshold: u16) -> settings_session::SettingsSession {
+        use settings_session::session::{self, framing::Limits, QueueLimits};
+        use std::time::Duration;
+        let mut transport = session::Session::new(
+            Limits::new(128,1024,Duration::from_secs(10)).unwrap(),
+            QueueLimits::new(16,4096,8,4096).unwrap());
+        transport.activate_after_external_verification().unwrap(); // test fixture only, not trust
+        let mut s = settings_session::SettingsSession::new(transport);
+        let now = Instant::now(); s.begin(2225,now).unwrap(); s.frame_admitted().unwrap();
+        let [t0,t1] = threshold.to_le_bytes(); let [a0,a1] = algorithm.to_le_bytes();
+        s.receive_frame(Channel::Reliable,&[0,12,0x8f,1,t0,t1,a0,a1,0,0,0,0,0,0],now).unwrap();
+        s
+    }
+    #[test]
+    fn negotiated_session_uses_selected_compression_and_rejects_snappy() {
+        let mut a=BatchSession::from_settings(negotiated(0,20),1024,1000,8).unwrap();
+        let mut b=BatchSession::from_settings(negotiated(0,20),1024,1000,8).unwrap();
+        let packet:Vec<u8>=(0..500).map(|x| (x%251) as u8).collect();
+        a.send(Channel::Reliable,&[&packet]).unwrap();
+        let mut frames=0;
+        while let Some(frame)=a.next_frame().unwrap() {
+            let frame=frame.bytes.clone(); b.receive_frame(Channel::Reliable,&frame,Instant::now()).unwrap();
+            a.frame_admitted().unwrap(); frames+=1;
+        }
+        assert!(frames>=2); // compressed, but deliberately requires fragmentation
+        assert_eq!(b.next_packets().unwrap(),Some((Channel::Reliable,vec![packet])));
+        b.receive_frame(Channel::Reliable,&[0,0,1,2,3],Instant::now()).unwrap();
+        assert!(b.next_packets().is_err());
+        assert_eq!(b.next_frame(),Err(Error::Session(session::Error::Failed)));
+        assert!(matches!(BatchSession::from_settings(negotiated(1,20),1024,1000,8),Err(Error::Unsupported)));
+    }
+
     #[test]
     fn rejects_bombs_trailing_truncated_and_bad_framing() {
         let c=codec(1,2048,1024); let zipped=c.encode(&[&[0x55;200]]).unwrap();
