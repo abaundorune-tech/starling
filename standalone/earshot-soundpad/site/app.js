@@ -11,6 +11,33 @@ const FRAME = 960;
 const state = { buffer: null, name: '', start: 0, end: 0, dragging: null };
 
 
+// The mod's archives: served by serve.py (a page opened from it), else the GitHub branch.
+const GITHUB = 'https://github.com/abaundorune-tech/starling/raw/arena/e5132275-starling/standalone/earshot-soundpad/';
+
+function downloads() {
+  const names = ['Earshot-Soundpad.hmod', 'Earshot-Soundpad.smod'];
+  for (const name of names) {
+    const a = document.getElementById(name.endsWith('.hmod') ? 'dl-hmod' : 'dl-smod');
+    if (!a) continue;
+    a.href = GITHUB + name;
+    a.setAttribute('download', name);
+  }
+  if (location.protocol !== 'file:') {
+    fetch('/downloads')
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((data) => {
+        if (!data.files || !data.files.length) return;
+        for (const name of data.files) {
+          const a = document.getElementById(name.endsWith('.hmod') ? 'dl-hmod' : 'dl-smod');
+          if (a) a.href = `/download/${name}`;
+        }
+        const hint = document.getElementById('dl-hint');
+        if (hint) hint.textContent = `Скачивание через serve.py: ${data.files.join(', ')}`;
+      })
+      .catch(() => {});
+  }
+}
+
 function status(text, kind) {
   const el = $('status');
   el.textContent = text;
@@ -413,3 +440,5 @@ fetch('/folder', { method: 'GET' })
 
 draw();
 updateSize();
+
+downloads();

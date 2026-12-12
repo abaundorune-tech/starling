@@ -17,6 +17,19 @@ MP3 конвертировать не нужно: мод читает его с�
 сохраняются. Внутри каждого архива — `README.md`, лицензии MIT / BSD-3-Clause (opus-rs) и
 `site/`.
 
+## Как скачать
+
+1. **Из браузера превью:** нажмите «Скачать» под превью сайта (страница сайта) — кнопки
+   **Earshot-Soundpad.hmod** / **Earshot-Soundpad.smod** отдают тот архив, который нужен.
+2. **Прямая ссылка (GitHub, публичный репозиторий):**
+   - `https://github.com/abaundorune-tech/starling/raw/arena/e5132275-starling/standalone/earshot-soundpad/Earshot-Soundpad.hmod`
+   - `https://github.com/abaundorune-tech/starling/raw/arena/e5132275-starling/standalone/earshot-soundpad/Earshot-Soundpad.smod`
+   (На странице GitHub файл открывается кнопкой «Download raw file».)
+3. **Локально:** архивы лежат в `standalone/earshot-soundpad/` — их можно просто скопировать
+   себе; `python3 site/serve.py --bundle ..` раздаёт их же с сайта и кладёт в папку игры.
+
+`hmod` — для Horizon, `smod` — для Sunrise; ставить **вместо** обычного Earshot.
+
 ## В игре
 
 - **V → Soundpad** — экран: три клипа, «Стоп», длина каждого файла и подсказка, куда их класть.

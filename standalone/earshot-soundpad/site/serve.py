@@ -2,8 +2,12 @@
 
 Открывает сайт и (если страница открыта через него) принимает готовый WAV от страницы:
 
-  GET  /folder  — куда пишутся файлы
-  POST /save    — {"files":[{"name":"Song.wav","data":"<base64>"}]}
+  GET  /folder       — куда пишутся файлы
+  GET  /downloads    — какие версии мода лежат рядом (для кнопок «Скачать мод»);
+                     --bundle «B:/Starling/standalone/earshot-soundpad» кладёт архивы
+                     в папку экземпляра игры, и они появляются в этом списке
+  GET  /download/<f> — сам архив .hmod/.smod
+  POST /save         — {"files":[{"name":"Song.wav","data":"<base64>"}]}
 
 Файлы ложатся в папку Soundpad рядом с `saves` экземпляра игры — в `Library`, чтобы
 браузер мода видел их в списке (и `1.wav`…`3.wav` в корне, если имя такое). Проверяется
@@ -22,6 +26,19 @@ from urllib.parse import urlparse
 HERE = Path(__file__).resolve().parent
 MAX_BODY = 200 * 1024 * 1024
 CLIPS = {'1.wav', '2.wav', '3.wav'}
+# The mod's archives live one folder up; only these two names are served.
+MODS = {'Earshot-Soundpad.hmod', 'Earshot-Soundpad.smod'}
+
+
+def archive(name: str) -> Path | None:
+    """The archive `name`, next to the site or next to the saves. Only the two known names."""
+    if name not in MODS:
+        return None
+    for folder in (HERE.parent, FOLDER.parent):
+        path = folder / name
+        if path.is_file():
+            return path
+    return None
 NAME = re.compile(r'^[\w \-().]+\.wav$', re.IGNORECASE)
 FOLDER = HERE.parent / 'Soundpad'
 
@@ -40,7 +57,31 @@ class Handler(SimpleHTTPRequestHandler):
         sys.stderr.write('%s %s\n' % (self.command, self.path))
 
     def do_GET(self):
-        if urlparse(self.path).path == '/folder':
+        path = urlparse(self.path).path
+        if path == '/downloads':
+            found = [name for name in sorted(MODS) if archive(name)]
+            body = json.dumps({'files': found}, ensure_ascii=False).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        if path.startswith('/download/'):
+            found = archive(path[len('/download/'):])
+            if not found:
+                self.send_error(404)
+                return
+            data = found.read_bytes()
+            name = found.name
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/octet-stream')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if path == '/folder':
             body = json.dumps({'folder': str(FOLDER)}, ensure_ascii=False).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -98,9 +139,18 @@ def main():
     parser.add_argument('--port', type=int, default=8765)
     parser.add_argument('--host', default='127.0.0.1', help='адрес (0.0.0.0 — доступ с других устройств сети)')
     parser.add_argument('--no-browser', action='store_true', help='не открывать браузер')
+    parser.add_argument('--bundle', help='папка с архивами .hmod/.smod: скопировать их для скачивания')
     args = parser.parse_args()
     if args.folder:
         FOLDER = Path(args.folder).expanduser().resolve()
+    if args.bundle:
+        import shutil
+        source = Path(args.bundle).expanduser().resolve()
+        for name in sorted(MODS):
+            if (source / name).is_file():
+                FOLDER.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source / name, FOLDER / name)
+                print(f'Архив для скачивания: {FOLDER / name}')
     server = HTTPServer((args.host, args.port), Handler)
     shown = '127.0.0.1' if args.host in ('0.0.0.0', '') else args.host
     url = f'http://{shown}:{args.port}/'

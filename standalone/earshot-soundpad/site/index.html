@@ -61,12 +61,26 @@
       <label>Имя трека <input id="name" type="text" maxlength="60" placeholder="Например, Моя песня" size="22"></label>
       <button id="send" class="primary" title="В Soundpad/Library: мод увидит файл в браузере (V → Browser → Rescan)">В браузер мода</button>
     </div>
-    <p id="local-hint" class="hint">Чтобы клипы сразу попадали в папку игры, запустите
-    <code>python3 serve.py</code> из этой папки (Windows: <code>py serve.py</code>).</p>
+    <p id="local-hint" class="hint">Чтобы файлы сразу попадали в папку игры, запустите
+    <code>python3 serve.py --folder "путь/к/Soundpad" --bundle ..</code> из этой папки
+    (Windows: <code>py serve.py ...</code>). Кнопки «Скачать мод» выше тогда отдают архивы
+    тоже отсюда.</p>
     <div id="preview-row" class="row">
       <button id="preview">▶ Проверить в наушниках</button>
       <span id="size" class="hint"></span>
     </div>
+  </section>
+
+  <section class="card" id="mod">
+    <h2>2. Скачать мод</h2>
+    <p>Скачайте архив и поставьте его <b>вместо</b> обычного Earshot (идентификатор тот же,
+    настройки сохранятся):</p>
+    <div class="row">
+      <a class="button" id="dl-hmod" href="#">Earshot-Soundpad.hmod <span class="dim">(Horizon)</span></a>
+      <a class="button" id="dl-smod" href="#">Earshot-Soundpad.smod <span class="dim">(Sunrise)</span></a>
+    </div>
+    <p class="hint" id="dl-hint">Если кнопки не работают — файлы лежат рядом с этой страницей
+    (в архиве мода, папка <code>standalone/earshot-soundpad/</code>), их можно просто скопировать.</p>
   </section>
 
   <section class="card">
