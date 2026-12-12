@@ -41,6 +41,7 @@ public final class SplitProbeActivity extends Activity {
     private CompletableFuture<String> pendingAnswer;
     private long nativeSession;
     private boolean nativeAdmitted, nativeReady, nativePlainStarted, nativePlainAdmitted, nativePlainDone;
+    private int nativePlainFrames;
     private String pendingSettings;
     private boolean startsSent, bStarted, ended;
     private TextView status;
@@ -157,12 +158,9 @@ public final class SplitProbeActivity extends Activity {
             try {
                 String encoded = data.substring("settings-response:".length());
                 if (encoded.length() > 172) { finishTest(false, "native-settings-size"); return; }
-                byte[] batch = java.util.Base64.getDecoder().decode(encoded);
-                if (!java.util.Base64.getEncoder().encodeToString(batch).equals(encoded) || batch.length > 127) { finishTest(false, "native-settings-invalid"); return; }
-                // The fixture response arrived over WebRTC and was reassembled by
-                // the initiating WebView. Wrap it as a reliable frame for Rust.
-                byte[] frame = new byte[batch.length + 1];
-                System.arraycopy(batch, 0, frame, 1, batch.length);
+                byte[] frame = java.util.Base64.getDecoder().decode(encoded);
+                if (!java.util.Base64.getEncoder().encodeToString(frame).equals(encoded) || frame.length == 0 || frame.length > 128) { finishTest(false, "native-settings-invalid"); return; }
+                // Forward the exact WebRTC frame to the Rust session.
                 if (!NativeSession.receive(nativeSession, frame)) { finishTest(false, "native-settings"); return; }
                 nativeReady = true;
                 port.postMessage(new WebMessage("settings-verified"));
@@ -190,10 +188,12 @@ public final class SplitProbeActivity extends Activity {
             if (index != 0 || !nativePlainAdmitted || nativePlainDone) { finishTest(false, "plain-order"); return; }
             try {
                 String value = data.substring("plain-response:".length());
-                byte[] batch = java.util.Base64.getDecoder().decode(value);
-                if (!java.util.Base64.getEncoder().encodeToString(batch).equals(value) || batch.length > 127) { finishTest(false, "plain-invalid"); return; }
-                byte[] frame = new byte[batch.length+1]; System.arraycopy(batch,0,frame,1,batch.length);
-                if (!NativeSession.plainReceive(nativeSession, frame)) { finishTest(false, "plain-native"); return; }
+                if (value.length() > 172 || ++nativePlainFrames > 2) { finishTest(false, "plain-size"); return; }
+                byte[] frame = java.util.Base64.getDecoder().decode(value);
+                if (!java.util.Base64.getEncoder().encodeToString(frame).equals(value) || frame.length == 0 || frame.length > 128) { finishTest(false, "plain-invalid"); return; }
+                int result = NativeSession.plainReceive(nativeSession, frame);
+                if (nativePlainFrames == 1 && result == 0) { Log.i(TAG, "native-plain-fragment"); return; }
+                if (nativePlainFrames != 2 || result != 1) { finishTest(false, "plain-native"); return; }
                 nativePlainDone = true; port.postMessage(new WebMessage("plain-verified"));
                 Log.i(TAG, "native-plain"); return;
             } catch (RuntimeException e) { finishTest(false, "plain-invalid"); return; }

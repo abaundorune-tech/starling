@@ -97,18 +97,26 @@ pub extern "C" fn starling_fixture_plain_admit(id: u64) -> bool {
     if plain.frame_admitted().is_err() { plain.transport_failed(); return false; }
     entry.plain_admitted = true; true
 }
+/// -1 = invalid/failed, 0 = fragment accepted but message incomplete, 1 = complete.
+/// This is a fixed fixture ABI, not a production transport API.
 #[no_mangle]
-pub unsafe extern "C" fn starling_fixture_plain_receive(id: u64, input: *const u8, len: usize) -> bool {
-    if input.is_null() || len == 0 || len > 128 { return false; }
-    let Ok(mut sessions) = registry().lock() else { return false; };
-    let Some(entry) = sessions.get_mut(&id) else { return false; };
-    let Some(plain) = entry.plain.as_mut() else { return false; };
-    if !entry.plain_admitted || entry.plain_done { plain.transport_failed(); return false; }
+pub unsafe extern "C" fn starling_fixture_plain_receive(id: u64, input: *const u8, len: usize) -> i32 {
+    if input.is_null() || len == 0 || len > 128 { return -1; }
+    let Ok(mut sessions) = registry().lock() else { return -1; };
+    let Some(entry) = sessions.get_mut(&id) else { return -1; };
+    let Some(plain) = entry.plain.as_mut() else { return -1; };
+    if !entry.plain_admitted || entry.plain_done { plain.transport_failed(); return -1; }
     let frame = unsafe { slice::from_raw_parts(input, len) };
-    if plain.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return false; }
+    if plain.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return -1; }
     match plain.next_packets() {
-        Ok(Some((Channel::Reliable, packets))) if packets == vec![vec![0x55,1]] => { entry.plain_done = true; true },
-        _ => { plain.transport_failed(); false }
+        Ok(None) => 0,
+        Ok(Some((Channel::Reliable, packets))) => {
+            let mut expected = vec![0x55];
+            expected.extend(1u8..200);
+            if packets == vec![expected] { entry.plain_done = true; 1 }
+            else { plain.transport_failed(); -1 }
+        },
+        _ => { plain.transport_failed(); -1 }
     }
 }
 #[no_mangle]
@@ -138,9 +146,30 @@ mod tests {
         let len = unsafe { starling_fixture_plain_request(id,buffer.as_mut_ptr(),buffer.len()) };
         assert_eq!(&buffer[..len as usize], &[0,0xfe,0xff,2,0x55,1]);
         assert!(starling_fixture_plain_admit(id));
-        assert!(unsafe { starling_fixture_plain_receive(id,buffer.as_ptr(),len as usize) });
-        assert!(!unsafe { starling_fixture_plain_receive(id,buffer.as_ptr(),len as usize) });
+        let mut packet = vec![0x55]; packet.extend(1u8..200);
+        let batch = settings_session::plain_batch::encode(&[&packet], settings_session::plain_batch::Limits::new(1024,8).unwrap()).unwrap();
+        let frames = session::framing::encode(&batch, Limits::new(128,1024,Duration::from_secs(10)).unwrap(),true).unwrap();
+        assert_eq!(frames.len(),2); assert_eq!((frames[0][0],frames[1][0]),(1,0));
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,frames[0].as_ptr(),frames[0].len()) }, 0);
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,frames[1].as_ptr(),frames[1].len()) }, 1);
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,frames[1].as_ptr(),frames[1].len()) }, -1);
         starling_fixture_session_close(id); assert!(!starling_fixture_session_admit(id));
+    }
+    #[test]
+    fn bad_plain_fragment_countdown_poisoned() {
+        let id = starling_fixture_session_open(); assert_ne!(id,0);
+        let mut buffer = [0u8;128];
+        assert!(unsafe { starling_fixture_session_request(id,buffer.as_mut_ptr(),buffer.len()) } > 0);
+        assert!(starling_fixture_session_admit(id));
+        let reply = [0,0xfe,12,0x8f,1,0,2,0xff,0xff,1,5,0,0,0x80,0x3f];
+        assert!(unsafe { starling_fixture_session_receive(id,reply.as_ptr(),reply.len()) });
+        assert!(unsafe { starling_fixture_plain_request(id,buffer.as_mut_ptr(),buffer.len()) } > 0);
+        assert!(starling_fixture_plain_admit(id));
+        let first = [1,0xfe,0xff];
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,first.as_ptr(),first.len()) }, 0);
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,first.as_ptr(),first.len()) }, -1);
+        assert_eq!(unsafe { starling_fixture_plain_receive(id,[0,1].as_ptr(),2) }, -1);
+        starling_fixture_session_close(id);
     }
     #[test]
     fn malformed_input_poisoned_and_handle_removed() {

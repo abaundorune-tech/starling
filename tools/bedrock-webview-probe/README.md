@@ -201,9 +201,8 @@ After the synthetic identity and frame checks, the initiator sends a real
 wire-shaped (but test-only) Bedrock protocol 2225 `RequestNetworkSettings`
 batch through the reliable channel. The answering WebView forwards it to a
 fixed native fixture, which rejects anything except that exact request and
-returns a synthetic `NetworkSettings` batch. The initiator parses the reply
-with a bounded standalone codec, including version-rejection and malformed
-input tests. This establishes a mock transport-to-codec path only: there is no
+returns a synthetic `NetworkSettings` batch. The initiating Rust session parses the returned frame, and an independent
+bounded codec has version-rejection and malformed-input tests. This establishes a mock transport-to-codec path only: there is no
 actual Bedrock server, Login, encryption, active compression, packet translation,
 or proof that protocol 2225 applies to the user's chosen server.
 
@@ -233,6 +232,8 @@ is not connected to the game and "verified" means only a synthetic fixture.
 
 The same test-only Rust handle now continues beyond synthetic settings into an
 unencrypted/uncompressed batch: it queues a fixed harmless packet, sends its
-NetherNet frame through both WebViews, and decodes the returned batch in the
-same Rust session. This is a synthetic echo, not a game packet or Login, and
+NetherNet frame through both WebViews, and decodes a larger synthetic response
+in the same Rust session. The exact received WebRTC frames pass through JNI;
+Rust reassembles their two fragments and validates the fixed 200-byte packet.
+This is a synthetic exchange, not a game packet or Login, and
 compressed/encrypted sessions remain unsupported by this test path.

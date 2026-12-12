@@ -41,7 +41,8 @@ for round in 1 2 3; do
   adb logcat -d -s SplitPeerProbe:I '*:S' > "$RUNNER_TEMP/session-$round.log"
   cat "$RUNNER_TEMP/session-$round.log"
   grep -q 'SplitPeerProbe: native-settings' "$RUNNER_TEMP/session-$round.log"
-  grep -q 'SplitPeerProbe: native-plain' "$RUNNER_TEMP/session-$round.log"
+  grep -q 'SplitPeerProbe: native-plain-fragment' "$RUNNER_TEMP/session-$round.log"
+  grep -q 'SplitPeerProbe: native-plain$' "$RUNNER_TEMP/session-$round.log"
 done
 # Foreground-only: force the activity away while the asynchronous connection is starting.
 adb shell am force-stop "$pkg"

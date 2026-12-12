@@ -10,6 +10,20 @@ window.addEventListener('message', event => {
   const pending = new Map();
   let settingsChannel = null, settingsDone = false, settingsVerified = false, settingsRequested = false, nativeRequest = null;
   let plainChannel = null, plainRequested = false, plainFrame = null, plainVerified = false;
+  let receivedPlainFrames = 0;
+  globalThis.syntheticRawFrame = (channel, frame) => {
+    if (role !== 'A' || channel !== reliable) return false;
+    if (settingsRequested && !settingsVerified) {
+      if (settingsDone || frame.length === 0 || frame.length > 128) throw new Error('settings frame');
+      settingsDone = true;
+      port.postMessage('settings-response:' + toBase64(frame)); return true;
+    }
+    if (plainRequested && !plainVerified) {
+      if (++receivedPlainFrames > 2 || frame.length === 0 || frame.length > 128) throw new Error('plain frame');
+      port.postMessage('plain-response:' + toBase64(frame)); return true;
+    }
+    return false;
+  };
   function toBase64(bytes) { let s = ''; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
   function fromBase64(text) { return Uint8Array.from(atob(text), c => c.charCodeAt(0)); }
   globalThis.syntheticExtraMessage = (channel, data) => {
@@ -19,13 +33,6 @@ window.addEventListener('message', event => {
     } else if (role === 'B' && settingsRequested && !plainRequested) {
       plainRequested = true; plainChannel = channel;
       port.postMessage('batch:' + toBase64(data));
-    } else if (role === 'A' && settingsRequested && !settingsDone) {
-      const value = BedrockSettings.parseResponse(data);
-      if (value.kind !== 'settings' || value.threshold !== 512 || value.algorithm !== 65535 || !value.throttle || value.throttleThreshold !== 5 || value.throttleScalar !== 1) throw new Error('settings fixture');
-      settingsDone = true;
-      port.postMessage('settings-response:' + toBase64(data));
-    } else if (role === 'A' && plainRequested && !plainVerified) {
-      port.postMessage('plain-response:' + toBase64(data));
     } else throw new Error('unexpected settings message');
   };
   let sequence = 0;
@@ -56,8 +63,11 @@ window.addEventListener('message', event => {
         plainVerified = true;
       } else if (data.startsWith('batch-result:') && role === 'B' && stage === 2 && plainChannel) {
         const value = data.substring('batch-result:'.length);
-        if (value !== '/v8CVQE=') throw new Error('batch fixture');
-        for (const frame of NethernetFrames.encodeReliable(fromBase64(value),128,1024)) plainChannel.send(frame);
+        const batch = fromBase64(value);
+        if (toBase64(batch) !== value || batch.length !== 204 || batch[0] !== 0xfe || batch[1] !== 0xff || batch[2] !== 0xc8 || batch[3] !== 1 || batch[4] !== 0x55 || batch.some((b,i) => i >= 5 && b !== i - 4)) throw new Error('batch fixture');
+        const frames = NethernetFrames.encodeReliable(batch,128,1024);
+        if (frames.length !== 2 || frames[0][0] !== 1 || frames[1][0] !== 0) throw new Error('batch fragments');
+        for (const frame of frames) plainChannel.send(frame);
         plainChannel = null;
       } else if (data.startsWith('native-request:') && role === 'A' && stage === 2 && !nativeRequest) {
         const value = data.substring('native-request:'.length);

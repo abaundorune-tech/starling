@@ -8,6 +8,6 @@ final class NativeSession {
     static native boolean receive(long handle, byte[] frame);
     static native byte[] plainRequest(long handle);
     static native boolean plainAdmit(long handle);
-    static native boolean plainReceive(long handle, byte[] frame);
+    static native int plainReceive(long handle, byte[] frame);
     static native void close(long handle);
 }

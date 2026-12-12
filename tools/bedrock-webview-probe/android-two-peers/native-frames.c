@@ -71,7 +71,7 @@ JNIEXPORT void JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession
 
 extern intptr_t starling_fixture_plain_request(uint64_t, uint8_t *, size_t);
 extern bool starling_fixture_plain_admit(uint64_t);
-extern bool starling_fixture_plain_receive(uint64_t, const uint8_t *, size_t);
+extern int32_t starling_fixture_plain_receive(uint64_t, const uint8_t *, size_t);
 JNIEXPORT jbyteArray JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_plainRequest(JNIEnv *env, jclass cls, jlong handle) {
     (void)cls; uint8_t buffer[128];
     intptr_t len = starling_fixture_plain_request((uint64_t)handle, buffer, sizeof(buffer));
@@ -83,10 +83,10 @@ JNIEXPORT jbyteArray JNICALL Java_io_github_juanluci_starling_splitprobe_NativeS
 JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_plainAdmit(JNIEnv *env, jclass cls, jlong handle) {
     (void)env; (void)cls; return starling_fixture_plain_admit((uint64_t)handle) ? JNI_TRUE : JNI_FALSE;
 }
-JNIEXPORT jboolean JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_plainReceive(JNIEnv *env, jclass cls, jlong handle, jbyteArray frame) {
-    (void)cls; if (!frame) return JNI_FALSE;
-    jsize len = (*env)->GetArrayLength(env, frame); if (len <= 0 || len > 128) return JNI_FALSE;
+JNIEXPORT jint JNICALL Java_io_github_juanluci_starling_splitprobe_NativeSession_plainReceive(JNIEnv *env, jclass cls, jlong handle, jbyteArray frame) {
+    (void)cls; if (!frame) return -1;
+    jsize len = (*env)->GetArrayLength(env, frame); if (len <= 0 || len > 128) return -1;
     uint8_t buffer[128]; (*env)->GetByteArrayRegion(env, frame, 0, len, (jbyte *)buffer);
-    if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
-    return starling_fixture_plain_receive((uint64_t)handle, buffer, (size_t)len) ? JNI_TRUE : JNI_FALSE;
+    if ((*env)->ExceptionCheck(env)) return -1;
+    return (jint)starling_fixture_plain_receive((uint64_t)handle, buffer, (size_t)len);
 }

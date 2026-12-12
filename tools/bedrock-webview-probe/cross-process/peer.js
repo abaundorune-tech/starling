@@ -41,7 +41,11 @@ function watchChannel(ch, echoBack) {
     try {
       if (!(message.data instanceof ArrayBuffer)) throw new Error('not binary');
       if (ch.label === 'ReliableDataChannel' && ch.ordered && ch.maxRetransmits === null) {
-        const data = reassembler.accept(new Uint8Array(message.data), performance.now());
+        const frame = new Uint8Array(message.data);
+        // Only the isolated Android fixture installs this hook. It lets Rust
+        // receive the exact data-channel frames, including fragment headers.
+        if (typeof globalThis.syntheticRawFrame === 'function' && globalThis.syntheticRawFrame(ch, frame)) return;
+        const data = reassembler.accept(frame, performance.now());
         if (data !== null) {
           if (data.length !== expected.length || data.some((x, i) => x !== expected[i])) {
             if (typeof globalThis.syntheticExtraMessage === 'function') { globalThis.syntheticExtraMessage(ch, data); return; }
