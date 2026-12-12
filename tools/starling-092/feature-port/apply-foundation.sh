@@ -30,7 +30,7 @@ for locale in ('en_us', 'ru_ru'):
     target.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + chr(10))
 PYLANG
 game="$root/crates/sunrise-client-gameplay/src/game"
-for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands; do
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager; do
     test ! -e "$game/runtime/$module.rs"
     cp "$here/$module.rs" "$game/runtime/$module.rs"
 done
@@ -48,7 +48,9 @@ addition = chr(10).join(['',
     '#[path = "runtime/multiaccount_baritone.rs"]', 'pub(in crate::game) mod multiaccount_baritone;',
     '#[path = "runtime/multiaccount_movement.rs"]', 'pub(in crate::game) mod multiaccount_movement;',
     '#[cfg(target_os = "android")]',
-    '#[path = "runtime/multiaccount_chat_commands.rs"]', 'pub(in crate::game) mod multiaccount_chat_commands;'])
+    '#[path = "runtime/multiaccount_chat_commands.rs"]', 'pub(in crate::game) mod multiaccount_chat_commands;',
+    '#[cfg(target_os = "android")]',
+    '#[path = "runtime/multiaccount_manager.rs"]', 'pub(in crate::game) mod multiaccount_manager;'])
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
