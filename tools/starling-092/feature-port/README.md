@@ -6,7 +6,8 @@ works on a disposable 0.9.2 tree created by `../prepare.sh`.
 The port currently includes per-account renewal and profile storage, asynchronous
 helper identity preparation, per-game authentication override, a non-blocking
 headless scheduler primitive, a fail-closed manager for queued authorizations and
-real session factories, resource-generation and leader-lease guards, state
+real session factories, scoped options/widget/hook-seat isolation,
+resource-generation and leader-lease guards, state
 translations and the local dialog implementation. The dialogs are included in
 the compile-only port but not reachable until session management is ready; clicks must remain
 local-only. The online-only and allowed-provider restrictions remain in force.
