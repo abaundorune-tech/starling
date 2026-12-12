@@ -19,7 +19,8 @@ The existing 0.9.0 multiaccount feature used the old `Game` and split-window
 scheduler. In 0.9.2 the state, resources, event loop and network handling live in
 separate crates and cannot be copied wholesale. The remaining work includes
 connecting the controls, auditing shared global state, and completing
-resource-pack handling, movement and renderer handoff.
+resource-pack handling, mirror movement and renderer handoff. The per-session
+follow/navigation port is still under compile-only integration.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.

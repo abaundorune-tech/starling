@@ -172,6 +172,8 @@ pub(in crate::game) struct State {
     pub(in crate::game) camera: Option<(String, std::sync::Arc<sunrise_client::hud::pictures::Picture>)>,
     pub(in crate::game) camera_failed: Option<String>,
     pub(in crate::game) commands: VecDeque<Command>,
+    /// Bounded local automation output to display on the window player.
+    pub(in crate::game) reports: VecDeque<Text>,
     /// The connection for which the visible state and outstanding commands were created.
     pub(in crate::game) leader: Option<u64>,
     /// `None` names the original host; a key names a separate connected game.

@@ -44,6 +44,7 @@ impl<'a> Runtime<'a> {
         state.host_serial = leader;
         let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone(), workers: self.workers.clone() };
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
+        while let Some(report) = state.reports.pop_front() { host.chat_line(report); }
         host.client.multiaccount = state;
         wake
     }

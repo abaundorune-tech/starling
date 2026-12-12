@@ -4,7 +4,7 @@
 set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
-for change in account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch multiaccount-ui-wiring.patch multiaccount-options-turn.patch multiaccount-launch-options.patch multiaccount-agent-cancel.patch multiaccount-event-loop.patch; do
+for change in account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch multiaccount-ui-wiring.patch multiaccount-options-turn.patch multiaccount-launch-options.patch multiaccount-agent-cancel.patch multiaccount-event-loop.patch multiaccount-bot-wiring.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
@@ -30,7 +30,7 @@ for locale in ('en_us', 'ru_ru'):
     target.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + chr(10))
 PYLANG
 game="$root/crates/sunrise-client-gameplay/src/game"
-for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_session multiaccount_follow multiaccount_runtime; do
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_session multiaccount_follow multiaccount_runtime multiaccount_bot; do
     test ! -e "$game/runtime/$module.rs"
     cp "$here/$module.rs" "$game/runtime/$module.rs"
 done
@@ -58,7 +58,9 @@ addition = chr(10).join(['',
     '#[cfg(target_os = "android")]',
     '#[path = "runtime/multiaccount_follow.rs"]', 'pub(in crate::game) mod multiaccount_follow;',
     '#[cfg(target_os = "android")]',
-    '#[path = "runtime/multiaccount_runtime.rs"]', 'pub(in crate::game) mod multiaccount_runtime;'])
+    '#[path = "runtime/multiaccount_runtime.rs"]', 'pub(in crate::game) mod multiaccount_runtime;',
+    '#[cfg(target_os = "android")]',
+    '#[path = "runtime/multiaccount_bot.rs"]', 'pub(in crate::game) mod multiaccount_bot;'])
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME

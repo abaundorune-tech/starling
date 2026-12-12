@@ -17,6 +17,12 @@ pub(in crate::game) trait Session {
     fn ready(&self) -> bool;
     fn online(&self) -> bool;
     fn send(&mut self, message: &str);
+    fn bot(&mut self, command: super::multiaccount_baritone::Command);
+    fn take_reports(&mut self) -> Vec<sunrise_client::text::Text>;
+    fn snapshot(&mut self) -> Option<super::multiaccount_state::AccountSnapshot>;
+    fn following(&self) -> bool;
+    fn valid_target(&mut self, session: Option<u64>, uuid: u128, name: &str) -> bool;
+    fn follow(&mut self, target: Option<(u128, String)>);
     /// Close the socket and release the game without saving the leader's state.
     fn disconnect(&mut self);
 }
@@ -53,10 +59,11 @@ pub(in crate::game) struct Manager<S: Session> {
     leader: Option<u64>,
     authorizer: Authorizer,
     entries: BTreeMap<String, Entry<S>>,
+    snapshot_at: Option<Instant>,
 }
 impl<S: Session> Default for Manager<S> {
     fn default() -> Self {
-        Self { leader: None, authorizer: Authorizer::default(), entries: BTreeMap::new() }
+        Self { leader: None, authorizer: Authorizer::default(), entries: BTreeMap::new(), snapshot_at: None }
     }
 }
 
@@ -93,6 +100,7 @@ impl<S: Session> Manager<S> {
     pub(in crate::game) fn shutdown(&mut self, state: &mut State) {
         self.stop_all(state);
         state.commands.clear();
+        state.reports.clear();
         state.status.clear();
         state.snapshots.clear();
         state.movement_modes.clear();
@@ -100,6 +108,7 @@ impl<S: Session> Manager<S> {
         state.leader = None;
         state.host_serial = None;
         self.leader = None;
+        self.snapshot_at = None;
     }
 
     fn queue(&mut self, state: &mut State, ctx: &Context<'_>, key: String, leader: u64,
@@ -171,11 +180,37 @@ impl<S: Session> Manager<S> {
                         && !message.chars().any(char::is_control)
                     { session.send(&message); }
                 }
+                Command::Bot { key, command, .. } => {
+                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                        && session.online()
+                    { session.bot(command); }
+                }
+                Command::SelectFollowTarget { key, target, .. } => {
+                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                        && session.online()
+                        && session.valid_target(Some(target.clone_session), target.uuid, &target.name)
+                    {
+                        if session.following() { session.follow(Some((target.uuid, target.name.clone()))); }
+                        state.follow_targets.insert(key, target);
+                    }
+                }
+                Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Follow, uuid, name, target_session, .. } => {
+                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                        && session.online()
+                    {
+                        if session.following() { session.follow(None); }
+                        else if session.valid_target(target_session, uuid, &name) { session.follow(Some((uuid, name))); }
+                    }
+                }
                 other => remaining.push_back(other),
             }
         }
         state.commands = remaining;
         let mut wake = None::<Instant>;
+        let selected = state.dashboard_key.clone();
+        state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
+        let update_snapshot = self.snapshot_at.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(1));
+        if update_snapshot { self.snapshot_at = Some(now); }
         let keys: Vec<_> = self.entries.keys().cloned().collect();
         for key in keys {
             let Some(entry) = self.entries.remove(&key) else { continue; };
@@ -231,9 +266,25 @@ impl<S: Session> Manager<S> {
                     }
                     match session.step(now) {
                         Some(at) => {
+                            for report in session.take_reports() {
+                                if state.reports.len() < 64 { state.reports.push_back(report); }
+                            }
                             let status = if session.online() { Status::Online(name.clone()) }
                                 else if session.ready() { Status::Connecting(name.clone()) }
                                 else { Status::Preparing };
+                            if session.online() {
+                                state.movement_modes.insert(key.clone(), if session.following() {
+                                    super::multiaccount_movement::Mode::Follow
+                                } else { super::multiaccount_movement::Mode::Off });
+                                if selected.as_deref() == Some(key.as_str()) && (update_snapshot || !state.snapshots.contains_key(&key)) {
+                                    if let Some(snapshot) = session.snapshot() { state.snapshots.insert(key.clone(), snapshot); }
+                                    else { state.snapshots.remove(&key); }
+                                }
+                            } else {
+                                state.snapshots.remove(&key);
+                                state.follow_targets.remove(&key);
+                                state.movement_modes.remove(&key);
+                            }
                             state.status.insert(key.clone(), status);
                             (Some(Entry::Running { session, name, uuid, generation, pack_identity }), Some(at))
                         }

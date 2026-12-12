@@ -221,6 +221,51 @@ impl Session for GameSession<'_> {
         let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return; };
         if let Some(game) = self.game.as_mut() { let _ = game.send_chat(message); }
     }
+    fn bot(&mut self, command: super::multiaccount_baritone::Command) {
+        let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return; };
+        if let Some(game) = self.game.as_mut() { game.baritone_queue(command); }
+    }
+    fn take_reports(&mut self) -> Vec<sunrise_client::text::Text> {
+        let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return Vec::new(); };
+        self.game.as_mut().map_or_else(Vec::new, |game| game.take_baritone_reports())
+    }
+    fn snapshot(&mut self) -> Option<super::multiaccount_state::AccountSnapshot> {
+        let _turn = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number)?;
+        let game = self.game.as_mut()?;
+        let player = game.common.player.as_ref()?;
+        let serial = game.client.remote.as_ref()?.session.serial();
+        Some(super::multiaccount_state::AccountSnapshot {
+            inventory: game.common.inventory.iter().take(36).map(|item| item.as_ref().map(|stack|
+                sunrise_items::item_nbt::item_to_nbt(stack, game.common.res.items())
+            )).collect(),
+            selected: game.common.selected.min(8),
+            position: [player.position.x, player.position.y, player.position.z],
+            health: player.health.health(), food: player.health.food.food,
+            server: game.server_address().map(str::to_owned),
+            follow_targets: game.follow_candidates().into_iter().map(|(uuid, name)|
+                super::multiaccount_state::FollowTarget { uuid, name, clone_session: serial }
+            ).collect(),
+        })
+    }
+    fn following(&self) -> bool {
+        self.game.as_ref().is_some_and(|game| game.baritone_following())
+    }
+    fn valid_target(&mut self, session: Option<u64>, uuid: u128, name: &str) -> bool {
+        let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return false; };
+        let Some(game) = self.game.as_mut() else { return false; };
+        let Some(current) = game.client.remote.as_ref().map(|r| r.session.serial()) else { return false; };
+        session.is_none_or(|selected| selected == current)
+            && game.valid_follow_candidate(current, uuid, name)
+    }
+    fn follow(&mut self, target: Option<(u128, String)>) {
+        let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return; };
+        if let Some(game) = self.game.as_mut() {
+            game.baritone_stop_follow();
+            if let Some((uuid, name)) = target {
+                game.baritone_queue(super::multiaccount_baritone::Command::FollowTarget { uuid, name });
+            }
+        }
+    }
     fn disconnect(&mut self) {
         self.cancelled.store(true, Ordering::Release);
         if let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) {
