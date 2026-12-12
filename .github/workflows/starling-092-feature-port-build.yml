@@ -1,0 +1,44 @@
+name: Build unfinished 0.9.2 feature foundations
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/starling-092/feature-port/**'
+      - '.github/workflows/starling-092-feature-port-build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Fetch current branch source
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare 0.9.2 Preview source and unfinished port
+        run: |
+          set -eu
+          tools/starling-092/prepare.sh "$RUNNER_TEMP/source"
+          python3 tools/starling-092/resource-export/apply.py "$RUNNER_TEMP/source"
+          tools/starling-092/feature-port/apply-foundation.sh "$RUNNER_TEMP/source"
+      - name: Install Android and Rust build tools
+        run: |
+          set -eu
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" >/dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/source/tools/ci/rustup_install.sh" --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Compile native library only, without tests or APK upload
+        working-directory: ${{ runner.temp }}/source
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --library-only
