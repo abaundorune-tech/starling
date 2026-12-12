@@ -1,0 +1,45 @@
+name: Bedrock bounded raw DEFLATE experiment
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-nethernet-compression/**'
+      - 'tools/bedrock-nethernet-core/plain_batch.rs'
+      - 'tools/bedrock-transport/check-licenses.py'
+      - 'tools/bedrock-transport/test-license-gate.py'
+      - '.github/workflows/bedrock-nethernet-compression.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out isolated experiment
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Check license gate before any build
+        run: |
+          set -eu
+          python3 tools/bedrock-transport/test-license-gate.py
+          cd tools/bedrock-nethernet-compression
+          for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
+            cargo metadata --locked --format-version 1 --filter-platform "$target" > "$RUNNER_TEMP/compression-metadata.json"
+            python3 ../bedrock-transport/check-licenses.py < "$RUNNER_TEMP/compression-metadata.json"
+          done
+      - name: Test bounded codec and independent zlib
+        working-directory: tools/bedrock-nethernet-compression
+        run: |
+          cargo test --locked
+          cargo build --locked --example interop
+          python3 interop.py target/debug/examples/interop
+      - name: Typecheck Android arm64
+        working-directory: tools/bedrock-nethernet-compression
+        run: |
+          rustup target add aarch64-linux-android
+          cargo check --locked --target aarch64-linux-android
