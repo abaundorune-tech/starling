@@ -180,15 +180,28 @@ horizon_tool() {
   [ -x "$bin" ] && { echo "$bin"; return; }
   log "cargo-horizon-mod: из исходников Horizon @ ${HZ_REV:0:12}… (несколько минут)"
   mkdir -p "$TOOLS/horizon"
-  # --locked, а при рассинхронизированном Cargo.lock — без него.
-  cargo install --locked --git https://github.com/horizon-rust/horizon \
-    --rev "$HZ_REV" --root "$TOOLS/horizon" cargo-horizon-mod \
-    >>"$OUT/logs/horizon-tool.log" 2>&1 \
-    || cargo install --git https://github.com/horizon-rust/horizon \
+
+  # Тарбол одного коммита быстрее и надёжнее полного git-клона (репозиторий большой).
+  mkdir -p "$TOOLS/horizon/src"
+  if curl -fsSL -m 900 "https://codeload.github.com/horizon-rust/horizon/tar.gz/$HZ_REV" \
+       -o "$TOOLS/horizon/src.tar.gz" >>"$OUT/logs/horizon-tool.log" 2>&1 \
+     && tar -xzf "$TOOLS/horizon/src.tar.gz" -C "$TOOLS/horizon/src" --strip-components=1 >>"$OUT/logs/horizon-tool.log" 2>&1; then
+    cargo install --locked --path "$TOOLS/horizon/src/crates/cargo-horizon-mod" \
+      --root "$TOOLS/horizon" >>"$OUT/logs/horizon-tool.log" 2>&1 \
+      || cargo install --path "$TOOLS/horizon/src/crates/cargo-horizon-mod" \
+        --root "$TOOLS/horizon" >>"$OUT/logs/horizon-tool.log" 2>&1 || true
+  fi
+  # Тарбол не подошёл — полный клон на том же коммите.
+  if [ ! -x "$bin" ]; then
+    cargo install --locked --git https://github.com/horizon-rust/horizon \
       --rev "$HZ_REV" --root "$TOOLS/horizon" cargo-horizon-mod \
-      >>"$OUT/logs/horizon-tool.log" 2>&1 || {
-      tail -25 "$OUT/logs/horizon-tool.log" >&2
-      die "cargo-horizon-mod не собрался (лог: $OUT/logs/horizon-tool.log)"; }
+      >>"$OUT/logs/horizon-tool.log" 2>&1 \
+      || cargo install --git https://github.com/horizon-rust/horizon \
+        --rev "$HZ_REV" --root "$TOOLS/horizon" cargo-horizon-mod \
+        >>"$OUT/logs/horizon-tool.log" 2>&1 || {
+        tail -25 "$OUT/logs/horizon-tool.log" >&2
+        die "cargo-horizon-mod не собрался (лог: $OUT/logs/horizon-tool.log)"; }
+  fi
   echo "$bin"
 }
 
