@@ -17,6 +17,31 @@ MP3 конвертировать не нужно: мод читает его с�
 сохраняются. Внутри каждого архива — `README.md`, лицензии MIT / BSD-3-Clause (opus-rs) и
 `site/`.
 
+## Собрать самому (если лаунчер не собирает)
+
+Мод — это Rust-исходники; лаунчер компилирует их на вашей машине. Если хочется
+собрать в отдельной Linux-песочнице (Ubuntu, Instant Box, Codespaces, VM):
+
+```bash
+git clone --depth 1 --branch arena/e5132275-starling \
+  https://github.com/abaundorune-tech/starling.git /tmp/starling
+cd /tmp/starling/standalone/earshot-soundpad
+
+# Horizon (.hmod): официальный инструмент, ставится из исходников горизонта
+cargo install --git https://github.com/ludovic111/horizon \
+  --rev f1bb66f353cf67f2aa4665293fc75c8d91186fc7 cargo-horizon-mod
+cargo horizon-mod build          # соберёт target/horizon-mod/earshot.hmod
+
+# Sunrise (.smod): инструмент живёт в ядре Sunrise (starling 0.9.2), имя crate —
+# cargo-sunrise-mod; собирайте той же командой, что и лаунчер:
+#   cargo sunrise-mod build
+```
+
+Инструмент сам скачает SDK для пина из `horizon-mod.toml` (`[native] horizon`) — он
+лежит среди релизов `horizon-rust/horizon` (файл `api-source.tar.xz`). `build` пишет
+`uses.json`, чтобы сборка «влезала» в другие билды. Требуется настоящий Rust (`cargo`),
+а не только `rustc`; при сборке под Android — NDK и `cargo ndk` (как у лаунчера).
+
 ## Как скачать
 
 1. **Из браузера превью:** нажмите «Скачать» под превью сайта (страница сайта) — кнопки
