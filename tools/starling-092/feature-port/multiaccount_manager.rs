@@ -89,6 +89,19 @@ impl<S: Session> Manager<S> {
         for key in keys { self.stop(&key, state); }
     }
 
+    /// End all helper sockets before the window or its surface is destroyed.
+    pub(in crate::game) fn shutdown(&mut self, state: &mut State) {
+        self.stop_all(state);
+        state.commands.clear();
+        state.status.clear();
+        state.snapshots.clear();
+        state.movement_modes.clear();
+        state.follow_targets.clear();
+        state.leader = None;
+        state.host_serial = None;
+        self.leader = None;
+    }
+
     fn queue(&mut self, state: &mut State, ctx: &Context<'_>, key: String, leader: u64,
              address: Option<String>, create: bool) {
         if ctx.leader != Some(leader) || key.is_empty() || key.len() > 256
