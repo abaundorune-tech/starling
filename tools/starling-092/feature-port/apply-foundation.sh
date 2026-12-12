@@ -6,7 +6,7 @@ root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
 for change in account-foundation.patch account-client.patch account-skins.patch verification-codec.patch \
               verification-packets.patch verification-payload.patch verification-connection.patch \
-              verification-dialog-bridge.patch verification-session.patch; do
+              verification-dialog-bridge.patch verification-session.patch verification-approved-writer.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 for name in verification_nbt verification_nbt_browser verification_nbt_fields \

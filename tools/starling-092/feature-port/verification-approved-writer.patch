@@ -1,0 +1,35 @@
+--- a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
++++ b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+@@ -443,6 +443,32 @@
+         self.send_checked(body, bypass_revocable)
+             .map_err(SendFailure::into_error)
+     }
++    /// Publish one previously approved body only on the same live protocol
++    /// incarnation. Generation 0 belongs to synchronous login; queued
++    /// generations use the internal incarnation plus one.
++    ///
++    /// This is plumbing for the unfinished verification port: callers must first
++    /// remove a single ticket from that connection's queue. It does not install
++    /// verification and must not be used as a general packet-send API.
++    pub fn publish_verified(
++        &self,
++        generation: u64,
++        protocol: Phase,
++        body: &[u8],
++    ) -> Result<()> {
++        let phase = self.phase.lock().unwrap();
++        if phase.0.checked_add(1) != Some(generation) || phase.1 != protocol
++            || !self.alive.load(Ordering::Acquire)
++            || self.terminal.load(Ordering::Acquire)
++            || self.retired.load(Ordering::Acquire)
++        {
++            return Err(Error::new("verification packet belongs to a stale connection phase"));
++        }
++        let sender = self.sender.lock().unwrap();
++        let sender = sender.as_ref().ok_or_else(|| Error::new("writer retired"))?;
++        self.send_with(sender, body, false).map_err(SendFailure::into_error)
++    }
++
+     /// A play send that tells held-packet pressure (refused, writer untouched) from a failure
+     /// of the writer itself (which closes it).
+     pub fn send_play(&self, body: &[u8]) -> std::result::Result<(), SendFailure> {
