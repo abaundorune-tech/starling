@@ -46,3 +46,22 @@ rustc --edition 2021 --test tools/background-quiescence/turn_gate.rs -o /tmp/tur
   it does not prove Android lifecycle or foreground-service policy compliance.
   Integrating it would require a separate design, instrumentation and tests on
   a clean emulator/device; ordinary Preview remains unchanged.
+
+## Alternative: a serialized owner
+
+`actor_model.rs` is an executable **state model**, not an Android actor or a
+queue. An owner could serialize Open/Begin/Revoke/Finish messages instead of
+sharing a mutex. Its tests check ordered commands and stale completions.
+
+| Concern | Mutex + RAII guard (prototype) | Serialized-owner model (alternative) |
+|---|---|---|
+| Admission and revoke | Same mutex orders both immediately | Ordered only once the owner processes commands |
+| End of work | Guard drop records completion | Worker must send a matching Finish; owner must remain alive |
+| Shutdown | Observe closed + no guard; no blocking wait provided | Revoke acknowledgement and later Finish/query required |
+| Failure | Poison or lost guard fails closed | Lost Finish/owner or full queue needs an explicit failure policy |
+| Integration | Requires every relevant operation to hold the guard | Requires an owned queue, routing, backpressure and lifecycle acknowledgements |
+
+Neither option cancels work or proves detached-surface safety. The actor model
+is intentionally incomplete: it does not implement transport, acknowledgements,
+backpressure, gate-bound ticket identities or actual asynchronous work. There is
+no benchmark; neither approach is claimed faster or safer in the real game.

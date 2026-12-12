@@ -38,3 +38,8 @@ jobs:
           rustc --edition 2021 -D warnings --crate-type lib --crate-name turn_gate tools/background-quiescence/turn_gate.rs -o "$RUNNER_TEMP/libturn_gate.rlib"
           rustc --edition 2021 -D warnings tools/background-quiescence/example.rs --extern turn_gate="$RUNNER_TEMP/libturn_gate.rlib" -o "$RUNNER_TEMP/turn-gate-example"
           "$RUNNER_TEMP/turn-gate-example"
+      - name: Test alternative sequential-owner model
+        run: |
+          set -eu
+          rustc --edition 2021 -D warnings --test tools/background-quiescence/actor_model.rs -o "$RUNNER_TEMP/actor-model-tests"
+          "$RUNNER_TEMP/actor-model-tests"
