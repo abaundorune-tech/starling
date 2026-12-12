@@ -2,6 +2,8 @@
 //! Public field specification: https://mojang.github.io/bedrock-protocol-docs/1.26.60/packets/move-player-packet/
 //! This retains Bedrock coordinates, modes and tick; it does not yet map entity
 //! identities, eye heights, teleport acknowledgements or Java gameplay.
+//! For this experiment non-finite floats and non-canonical varints are refused;
+//! these are local safety restrictions, not claims about all peer decoders.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode { Normal, Respawn, Teleport, HeadOnly }
@@ -21,7 +23,7 @@ pub struct MovePlayer {
     pub tick: u64,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error { TooLarge, Truncated, InvalidVarint, WrongPacket, Subclient, InvalidMode, InvalidBool, NonFinite, Trailing }
+pub enum Error { TooLarge, Truncated, InvalidVarint, WrongPacket, Subclient, InvalidMode, NonFinite, Trailing }
 
 struct Reader<'a> { bytes: &'a [u8], pos: usize }
 impl Reader<'_> {
@@ -66,7 +68,8 @@ pub fn decode(packet: &[u8]) -> Result<MovePlayer, Error> {
     let rotation=[r.float()?,r.float()?];
     let head_y=r.float()?;
     let mode=match r.byte()? { 0=>Mode::Normal,1=>Mode::Respawn,2=>Mode::Teleport,3=>Mode::HeadOnly,_=>return Err(Error::InvalidMode) };
-    let on_ground=match r.byte()? { 0=>false,1=>true,_=>return Err(Error::InvalidBool) };
+    // Mojang's boolean reader accepts any nonzero byte, not just the writer's 1.
+    let on_ground=r.byte()? != 0;
     let riding_runtime_id=r.u64()?;
     let teleport=if mode==Mode::Teleport {
         Some(Teleport {cause:i32::from_le_bytes(r.fixed()?),source_actor_type:i32::from_le_bytes(r.fixed()?)})
@@ -125,7 +128,9 @@ mod tests {
         let mut wrong=p.clone(); wrong[0]=20; assert_eq!(decode(&wrong),Err(Error::WrongPacket));
         let mut sub=p.clone(); sub.splice(0..1,[0x93,0x08]); assert_eq!(decode(&sub),Err(Error::Subclient));
         let mut mode=packet(0); mode[27]=4; assert_eq!(decode(&mode),Err(Error::InvalidMode));
-        let mut boolean=packet(0); boolean[28]=2; assert_eq!(decode(&boolean),Err(Error::InvalidBool));
+        let mut boolean=packet(0); boolean[28]=2; assert!(decode(&boolean).unwrap().on_ground);
+        boolean[28]=255; assert!(decode(&boolean).unwrap().on_ground);
+        boolean[28]=0; assert!(!decode(&boolean).unwrap().on_ground);
         let mut float=packet(0); float[3..7].copy_from_slice(&f32::NAN.to_le_bytes()); assert_eq!(decode(&float),Err(Error::NonFinite));
         assert_eq!(decode(&[19,0x80,0]),Err(Error::InvalidVarint));
         assert_eq!(decode(&[19,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,2]),Err(Error::InvalidVarint));

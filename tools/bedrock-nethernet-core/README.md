@@ -65,3 +65,8 @@ it remains unverified against a real Bedrock peer.
 batch layer, preserving position, rotations, runtime IDs, mode and tick. It is
 not a complete movement implementation: Bedrock entity identity, Java movement
 translation, teleports and acknowledgements are not wired into the game.
+
+The movement decoder follows Mojang's documented boolean *reader* semantics
+(nonzero is true), while intentionally rejecting non-finite coordinates and
+non-canonical varints as stricter experimental policy. The literal fixture is
+hand-authored, not a capture from a real server.
