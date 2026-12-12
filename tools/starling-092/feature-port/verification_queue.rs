@@ -20,13 +20,7 @@ pub const MAX_HISTORY_PACKETS: usize = 256;
 /// Maximum payload bytes retained in history, independent of the pending queue.
 pub const MAX_HISTORY_BYTES: usize = 16 * 1024 * 1024;
 
-/// Decision for the synchronous pre-writer path; not wired into a connection yet.
-#[derive(Debug)]
-pub(crate) enum OutboundAction {
-    Send,
-    Modify(Vec<u8>),
-    Fail(String),
-}
+use sunrise_protocol::connection::OutboundAction;
 
 /// A packet waiting for a decision, including its original state and full body.
 #[derive(Clone, Debug, PartialEq, Eq)]

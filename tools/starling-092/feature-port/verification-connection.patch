@@ -1,0 +1,78 @@
+--- a/crates/sunrise-protocol/src/connection.rs
++++ b/crates/sunrise-protocol/src/connection.rs
+@@ -122,12 +122,22 @@
+     }
+ }
+ 
++/// Decision for a connection-local outbound body interceptor.
++/// Raw, pre-framed and detached writes do not pass through this hook.
++pub enum OutboundAction {
++    Send,
++    Drop,
++    Modify(Vec<u8>),
++    Fail(String),
++}
++
+ pub struct ConnWriter {
+     memory: bool,
+     stream: Stream,
+     encrypt: Option<Cfb8>,
+     pub threshold: Option<usize>,
+     counters: Arc<Counters>,
++    outbound_interceptor: Option<Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>>,
+ }
+ /// `InetAddress.getByName` under Java's default `java.net.preferIPv6Addresses=false`: IPv4
+ /// addresses first, whatever order the system resolver gives (macOS lists IPv6 first). Vanilla
+@@ -277,6 +287,7 @@
+                 encrypt: None,
+                 threshold: None,
+                 counters,
++                outbound_interceptor: None,
+             },
+         })
+     }
+@@ -557,6 +568,7 @@
+             encrypt: None,
+             threshold: None,
+             counters: self.counters.clone(),
++            outbound_interceptor: None,
+         };
+         std::mem::replace(self, placeholder)
+     }
+@@ -586,8 +598,36 @@
+         self.stream.flush()?;
+         Ok(())
+     }
++    /// Install a connection-local hook for non-preframed bodies.
++    /// The caller must remove this before passing the writer to an asynchronous
++    /// writer: blocking on the async writer thread would stall all replies.
++    pub fn set_outbound_interceptor(
++        &mut self,
++        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
++    ) {
++        self.outbound_interceptor = Some(interceptor);
++    }
++    pub fn clear_outbound_interceptor(&mut self) {
++        self.outbound_interceptor = None;
++    }
+     /// Send one packet body (VarInt id + payload).
+     pub fn send(&mut self, body: &[u8]) -> Result<()> {
++        let action = match self.outbound_interceptor.as_mut() {
++            Some(intercept) => {
++                let id = Reader::new(body).varint()?;
++                Some(intercept(id, body))
++            }
++            None => None,
++        };
++        match action {
++            Some(OutboundAction::Drop) => Ok(()),
++            Some(OutboundAction::Modify(body)) => self.send_approved(&body),
++            Some(OutboundAction::Fail(message)) => Err(Error::new(message)),
++            Some(OutboundAction::Send) | None => self.send_approved(body),
++        }
++    }
++    /// Bypass only for an explicit decision on the same connection.
++    pub fn send_approved(&mut self, body: &[u8]) -> Result<()> {
+         self.send_contents(&self.contents(body)?)
+     }
+     /// Send a frame whose contents [`Self::contents`] made for this transport.

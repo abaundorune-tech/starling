@@ -6,10 +6,13 @@ finished port and must not be represented as restoring either feature.
 `apply-foundation.sh` applies work in progress to a disposable tree prepared by
 `../prepare.sh`. It adds account-store operations for renewing a permitted saved
 account without selecting it, and saving a helper name without changing the active
-profile. The original 0.9.2 online-only and allowed-provider restrictions remain.
+profile. The original 0.9.2 online-only and allowed-provider restrictions remain. A
+nonblocking single-worker helper identity preparation module and account-specific
+skin upload are prepared, but no additional gameplay session is started by them.
 
 The verification port currently includes bounded packet queue, packet field/NBT
-editing modules and opt-in codec field tracing. Nothing in these files installs a
+editing modules, dialog constructors, an opt-in connection hook, and codec field
+tracing. Nothing in these files installs a
 network interceptor or exposes a control in the game. The port is **not yet wired
 into the actual 0.9.2 network path**, is incomplete, and must not be treated as a
 security gate. The upstream 0.9.2 tree has no legacy protocol adapter, so the old

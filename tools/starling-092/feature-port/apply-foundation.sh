@@ -4,8 +4,8 @@
 set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
-for change in account-foundation.patch account-client.patch verification-codec.patch \
-              verification-packets.patch verification-payload.patch; do
+for change in account-foundation.patch account-client.patch account-skins.patch verification-codec.patch \
+              verification-packets.patch verification-payload.patch verification-connection.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 for name in verification_nbt verification_nbt_browser verification_nbt_fields \
@@ -23,4 +23,25 @@ modules = ''.join(f'pub mod verification_{name};\n' for name in
     ('nbt', 'nbt_browser', 'nbt_fields', 'packet', 'trace', 'queue', 'policy'))
 path.write_text(s.replace(anchor, anchor + modules, 1))
 PY
+cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
+python3 - "$root/crates/sunrise-client/src/client_lib.rs" <<'PYLIB'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+s = path.read_text()
+anchor = 'pub mod accounts;'
+assert s.count(anchor) == 1
+path.write_text(s.replace(anchor, anchor + chr(10) + 'pub mod multiaccount_authorize;', 1))
+PYLIB
+game="$root/crates/sunrise-client-gameplay/src/game"
+test ! -e "$game/interface/verification_port.rs"
+cp "$here/verification_dialogs.rs" "$game/interface/verification_port.rs"
+python3 - "$game/client_side.rs" <<'PYGAME'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+s = path.read_text()
+anchor = '#[path = "interface/dialogs.rs"]' + chr(10) + 'pub(in crate::game) mod dialogs;'
+addition = chr(10).join(['', '#[path = "interface/verification_port.rs"]', 'pub(in crate::game) mod verification_port;'])
+assert s.count(anchor) == 1
+path.write_text(s.replace(anchor, anchor + addition, 1))
+PYGAME
 echo 'Applied incomplete foundations only; these do not activate the features.'
