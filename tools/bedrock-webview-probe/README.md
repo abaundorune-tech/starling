@@ -237,3 +237,12 @@ in the same Rust session. The exact received WebRTC frames pass through JNI;
 Rust reassembles their two fragments and validates the fixed 200-byte packet.
 This is a synthetic exchange, not a game packet or Login, and
 compressed/encrypted sessions remain unsupported by this test path.
+
+
+**Wire-format correction:** earlier test sessions used the RakNet-only `0xFE`
+marker inside NetherNet data messages. Those sessions verified only agreement
+between our own fixtures and were not wire-compatible evidence. The current
+fixture omits that marker before and after settings; RakNet's separate codec
+retains it. This follows the documented transport distinction in
+[Bedrock protocol](https://minecraft.wiki/w/Bedrock_Edition_protocol#Packet_Format).
+No real-server or version interoperability claim is made by this correction.

@@ -31,11 +31,19 @@ fn read(input: &[u8], cursor: &mut usize) -> Result<usize, Error> {
 }
 /// Packets include their Bedrock packet headers and payloads, not length prefixes.
 pub fn encode(packets: &[&[u8]], limits: Limits) -> Result<Vec<u8>, Error> {
+    encode_for(packets, limits, true)
+}
+/// NetherNet has no RakNet 0xFE marker; the compression byte is first.
+pub fn encode_nethernet(packets: &[&[u8]], limits: Limits) -> Result<Vec<u8>, Error> {
+    encode_for(packets, limits, false)
+}
+fn encode_for(packets: &[&[u8]], limits: Limits, raknet: bool) -> Result<Vec<u8>, Error> {
     if packets.is_empty() { return Err(Error::EmptyBatch); }
     if packets.len() > limits.packets { return Err(Error::TooManyPackets); }
     let mut out = Vec::new();
     out.try_reserve(2).map_err(|_| Error::Allocation)?;
-    out.extend_from_slice(&[0xfe,0xff]);
+    if raknet { out.push(0xfe); }
+    out.push(0xff);
     for packet in packets {
         if packet.is_empty() { return Err(Error::EmptyPacket); }
         let n = u32::try_from(packet.len()).map_err(|_| Error::TooLarge)?;
@@ -49,10 +57,17 @@ pub fn encode(packets: &[&[u8]], limits: Limits) -> Result<Vec<u8>, Error> {
 }
 /// Returns all packets, or none on malformed/truncated/unsupported batches.
 pub fn decode(bytes: &[u8], limits: Limits) -> Result<Vec<Vec<u8>>, Error> {
+    decode_for(bytes, limits, true)
+}
+pub fn decode_nethernet(bytes: &[u8], limits: Limits) -> Result<Vec<Vec<u8>>, Error> {
+    decode_for(bytes, limits, false)
+}
+fn decode_for(bytes: &[u8], limits: Limits, raknet: bool) -> Result<Vec<Vec<u8>>, Error> {
     if bytes.len() > limits.bytes { return Err(Error::TooLarge); }
-    if bytes.len() < 2 { return Err(Error::Truncated); }
-    if bytes[0] != 0xfe || bytes[1] != 0xff { return Err(Error::UnsupportedAlgorithm); }
-    let mut cursor = 2usize; let mut packets = Vec::new();
+    let prefix = if raknet { 2 } else { 1 };
+    if bytes.len() < prefix { return Err(Error::Truncated); }
+    if (raknet && bytes[0] != 0xfe) || bytes[prefix-1] != 0xff { return Err(Error::UnsupportedAlgorithm); }
+    let mut cursor = prefix; let mut packets = Vec::new();
     while cursor < bytes.len() {
         if packets.len() == limits.packets { return Err(Error::TooManyPackets); }
         let n = read(bytes, &mut cursor)?;
@@ -75,6 +90,16 @@ mod tests {
         let result = encode(&[&[0x8f,1], &[0x02,7,8]], limits).unwrap();
         assert_eq!(result, [0xfe,0xff,2,0x8f,1,3,2,7,8]);
         assert_eq!(decode(&result, limits).unwrap(), vec![vec![0x8f,1],vec![2,7,8]]);
+    }
+    #[test]
+    fn nethernet_does_not_accept_raknet_marker() {
+        let limits = Limits::new(256, 4).unwrap();
+        let packets = [&[0x55,1][..], &[0x66,2,3][..]];
+        let encoded = encode_nethernet(&packets, limits).unwrap();
+        assert_eq!(encoded, [0xff,2,0x55,1,3,0x66,2,3]);
+        assert_eq!(decode_nethernet(&encoded, limits).unwrap(), vec![vec![0x55,1],vec![0x66,2,3]]);
+        assert_eq!(decode_nethernet(&encode(&packets, limits).unwrap(), limits), Err(Error::UnsupportedAlgorithm));
+        assert_eq!(decode(&encoded, limits), Err(Error::UnsupportedAlgorithm));
     }
     #[test]
     fn rejects_compression_truncation_bad_lengths_and_bounds() {

@@ -73,24 +73,37 @@ fn read_varint(input: &mut &[u8]) -> Result<u32, DecodeError> {
     Err(DecodeError::InvalidVarInt)
 }
 
-/// Encode a plain RakNet batch containing only Request Network Settings.
-pub fn request_network_settings(protocol_version: i32) -> Box<[u8]> {
+/// Encode Request Network Settings without a transport-specific batch marker.
+pub fn request_network_settings_nethernet(protocol_version: i32) -> Box<[u8]> {
     let mut packet = Vec::with_capacity(6);
     write_varint(REQUEST_NETWORK_SETTINGS, &mut packet);
     packet.extend_from_slice(&protocol_version.to_be_bytes());
-    let mut batch = Vec::with_capacity(8);
-    batch.push(BATCH_MARKER);
+    let mut batch = Vec::with_capacity(7);
     write_varint(packet.len() as u32, &mut batch);
     batch.extend_from_slice(&packet);
     batch.into_boxed_slice()
 }
 
-/// Decode one initial, uncompressed, unencrypted RakNet batch. Multi-packet
-/// batches are rejected rather than returning a response and dropping siblings.
+/// RakNet adds 0xFE; NetherNet delivers only the length-prefixed batch.
+pub fn request_network_settings(protocol_version: i32) -> Box<[u8]> {
+    let body = request_network_settings_nethernet(protocol_version);
+    let mut batch = Vec::with_capacity(body.len() + 1);
+    batch.push(BATCH_MARKER);
+    batch.extend_from_slice(&body);
+    batch.into_boxed_slice()
+}
+
+/// Decode one initial uncompressed RakNet batch.
 pub fn parse_settings_response(batch: &[u8]) -> Result<SettingsResponse, DecodeError> {
     if batch.len() > MAX_SETTINGS_BATCH { return Err(DecodeError::BatchTooLarge); }
-    let (&marker, mut remaining) = batch.split_first().ok_or(DecodeError::MissingMarker)?;
+    let (&marker, remaining) = batch.split_first().ok_or(DecodeError::MissingMarker)?;
     if marker != BATCH_MARKER { return Err(DecodeError::MissingMarker); }
+    parse_settings_response_nethernet(remaining)
+}
+
+/// NetherNet has no 0xFE RakNet packet marker. Multiple packets fail closed.
+pub fn parse_settings_response_nethernet(mut remaining: &[u8]) -> Result<SettingsResponse, DecodeError> {
+    if remaining.len() > MAX_SETTINGS_BATCH { return Err(DecodeError::BatchTooLarge); }
     let mut result = None;
     while !remaining.is_empty() {
         let size = read_varint(&mut remaining)? as usize;
@@ -130,11 +143,14 @@ mod tests {
     #[test]
     fn version_is_big_endian_and_packet_is_uncompressed() {
         assert_eq!(&*request_network_settings(2225), &[0xfe, 6, 0xc1, 1, 0, 0, 8, 0xb1]);
+        assert_eq!(&*request_network_settings_nethernet(2225), &[6, 0xc1, 1, 0, 0, 8, 0xb1]);
+        assert!(parse_settings_response_nethernet(&[0xfe, 12, 0x8f, 1, 0, 2, 0xff, 0xff, 1, 5, 0, 0, 0x80, 0x3f]).is_err());
     }
 
     #[test]
     fn parses_settings_and_play_status() {
         let settings = [0xfe, 12, 0x8f, 1, 0x00, 0x02, 0x01, 0x00, 1, 5, 0, 0, 0x80, 0x3f];
+        assert_eq!(parse_settings_response_nethernet(&settings[1..]), parse_settings_response(&settings));
         assert_eq!(parse_settings_response(&settings), Ok(SettingsResponse::Settings(NetworkSettings {
             compression_threshold: 512, compression_algorithm: 1, client_throttle_enabled: true,
             client_throttle_threshold: 5, client_throttle_scalar: 1.0,

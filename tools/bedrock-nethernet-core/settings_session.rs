@@ -35,7 +35,7 @@ impl SettingsSession {
         if self.phase != Phase::New { return Err(Error::WrongPhase); }
         if version != 2225 { return Err(Error::UnsupportedVersion); }
         let deadline = now.checked_add(Duration::from_secs(15)).ok_or(Error::Deadline)?;
-        let request = settings::request_network_settings(version);
+        let request = settings::request_network_settings_nethernet(version);
         self.transport.send(Channel::Reliable, &request).map_err(Error::Session)?;
         self.deadline = Some(deadline);
         self.phase = Phase::AwaitingSettings;
@@ -58,7 +58,7 @@ impl SettingsSession {
             Ok(m) => m, Err(e) => return self.fail(Error::Session(e)),
         };
         let Some(message) = message else { return Ok(()); };
-        let reply = match settings::parse_settings_response(&message.bytes) {
+        let reply = match settings::parse_settings_response_nethernet(&message.bytes) {
             Ok(r) => r, Err(_) => return self.fail(Error::InvalidResponse),
         };
         self.deadline = None;
@@ -102,7 +102,7 @@ impl SettingsSession {
 pub struct PlainSession { transport: Session, limits: plain_batch::Limits }
 impl PlainSession {
     pub fn send_packets(&mut self, channel: Channel, packets: &[&[u8]]) -> Result<(), Error> {
-        let batch = plain_batch::encode(packets, self.limits).map_err(Error::Batch)?;
+        let batch = plain_batch::encode_nethernet(packets, self.limits).map_err(Error::Batch)?;
         self.transport.send(channel, &batch).map_err(Error::Session)
     }
     pub fn next_frame(&self) -> Result<Option<&Frame>, Error> { self.transport.next_frame().map_err(Error::Session) }
@@ -112,7 +112,7 @@ impl PlainSession {
     }
     pub fn next_packets(&mut self) -> Result<Option<(Channel, Vec<Vec<u8>>)>, Error> {
         let Some(message) = self.transport.next_message().map_err(Error::Session)? else { return Ok(None); };
-        match plain_batch::decode(&message.bytes, self.limits) {
+        match plain_batch::decode_nethernet(&message.bytes, self.limits) {
             Ok(packets) => Ok(Some((message.channel, packets))),
             Err(error) => { self.transport.transport_failed(); Err(Error::Batch(error)) }
         }
@@ -131,7 +131,7 @@ mod tests {
         let mut transport = Session::new(Limits::new(128,1024,Duration::from_secs(10)).unwrap(), QueueLimits::new(8,2048,8,2048).unwrap());
         transport.activate_after_external_verification().unwrap(); SettingsSession::new(transport)
     }
-    fn fixture() -> [u8;14] { [0xfe,12,0x8f,1,0,2,1,0,1,5,0,0,0x80,0x3f] }
+    fn fixture() -> [u8;13] { [12,0x8f,1,0,2,1,0,1,5,0,0,0x80,0x3f] }
     fn send_response(s: &mut SettingsSession, payload: &[u8]) -> Result<(), Error> {
         if s.next_frame()?.is_some() { s.frame_admitted()?; }
         let limit = Limits::new(128,1024,Duration::from_secs(10)).unwrap();
@@ -143,7 +143,7 @@ mod tests {
         let mut s = build(); assert_eq!(s.begin(1,Instant::now()), Err(Error::UnsupportedVersion));
         s.begin(2225,Instant::now()).unwrap(); assert_eq!(s.phase(), Phase::AwaitingSettings);
         assert_eq!(s.begin(2225,Instant::now()), Err(Error::WrongPhase));
-        assert_eq!(s.next_frame().unwrap().unwrap().bytes, [0,0xfe,6,0xc1,1,0,0,8,0xb1]);
+        assert_eq!(s.next_frame().unwrap().unwrap().bytes, [0,6,0xc1,1,0,0,8,0xb1]);
         s.frame_admitted().unwrap();
         send_response(&mut s, &fixture()).unwrap();
         assert_eq!(s.negotiated(), Some(Negotiated {threshold:512,algorithm:Algorithm::Snappy}));
@@ -157,27 +157,27 @@ mod tests {
         assert_eq!(s.receive_frame(Channel::Reliable, &[0,0xfe,0], Instant::now()), Err(Error::ResponseBeforeAdmission));
         assert_eq!(s.phase(), Phase::Failed);
         let mut s = build(); s.begin(2225,Instant::now()).unwrap();
-        assert_eq!(send_response(&mut s, &[0xfe, 0]), Err(Error::InvalidResponse)); assert_eq!(s.phase(),Phase::Failed);
-        let mut s = build(); s.begin(2225,Instant::now()).unwrap(); let mut value=fixture(); value[6]=2;
+        assert_eq!(send_response(&mut s, &[0]), Err(Error::InvalidResponse)); assert_eq!(s.phase(),Phase::Failed);
+        let mut s = build(); s.begin(2225,Instant::now()).unwrap(); let mut value=fixture(); value[5]=2;
         assert_eq!(send_response(&mut s,&value),Err(Error::UnsupportedCompression(2))); assert_eq!(s.phase(),Phase::Failed);
         let mut s = build(); s.begin(2225,Instant::now()).unwrap();
-        send_response(&mut s,&[0xfe,5,2,0,0,0,1]).unwrap(); assert_eq!(s.phase(),Phase::Rejected(1));
+        send_response(&mut s,&[5,2,0,0,0,1]).unwrap(); assert_eq!(s.phase(),Phase::Rejected(1));
         let mut s = build(); s.begin(2225,Instant::now()).unwrap(); s.frame_admitted().unwrap();
         assert_eq!(s.receive_frame(Channel::Unreliable,&[0,1],Instant::now()),Err(Error::UnexpectedChannel));
     }
     #[test]
     fn uncompressed_session_preserves_packets_and_poisoning() {
         let mut s=build(); s.begin(2225,Instant::now()).unwrap();
-        let mut response=fixture(); response[6]=0xff; response[7]=0xff;
+        let mut response=fixture(); response[5]=0xff; response[6]=0xff;
         send_response(&mut s,&response).unwrap();
         let mut plain=s.into_plain(plain_batch::Limits::new(1024,8).unwrap()).unwrap();
         plain.send_packets(Channel::Reliable,&[&[0x55,1],&[0x66,2,3]]).unwrap();
         let frame=plain.next_frame().unwrap().unwrap().bytes.clone();
-        assert_eq!(frame,[0,0xfe,0xff,2,0x55,1,3,0x66,2,3]);
+        assert_eq!(frame,[0,0xff,2,0x55,1,3,0x66,2,3]);
         plain.frame_admitted().unwrap();
         plain.receive_frame(Channel::Reliable,&frame,Instant::now()).unwrap();
         assert_eq!(plain.next_packets().unwrap(),Some((Channel::Reliable,vec![vec![0x55,1],vec![0x66,2,3]])));
-        plain.receive_frame(Channel::Reliable,&[0,0xfe,0,1,2],Instant::now()).unwrap();
+        plain.receive_frame(Channel::Reliable,&[0,0,1,2],Instant::now()).unwrap();
         assert_eq!(plain.next_packets(),Err(Error::Batch(plain_batch::Error::UnsupportedAlgorithm)));
         assert_eq!(plain.next_frame(),Err(Error::Session(session::Error::Failed)));
         let mut s=build(); s.begin(2225,Instant::now()).unwrap(); send_response(&mut s,&fixture()).unwrap();

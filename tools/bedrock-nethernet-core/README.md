@@ -51,3 +51,11 @@ The test-only session handle also sends one fixed unencrypted/plain packet and
 reassembles a two-frame, fixed synthetic reply after successful settings. It
 intentionally rejects other fixture operations and must not be treated as a
 general-purpose JNI API.
+
+
+NetherNet messages do not include RakNet's `0xFE` batch marker. Earlier local
+fixtures incorrectly included it and do not demonstrate wire compatibility.
+The settings and plain-batch functions now explicitly distinguish the two
+transports. This is based on the public
+[Bedrock packet format](https://minecraft.wiki/w/Bedrock_Edition_protocol#Packet_Format);
+it remains unverified against a real Bedrock peer.

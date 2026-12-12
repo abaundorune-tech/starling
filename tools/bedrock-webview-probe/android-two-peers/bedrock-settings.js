@@ -22,12 +22,12 @@
     if (!Number.isInteger(version) || version < 0 || version > 0x7fffffff) throw new Error('protocol version');
     const packet = []; varint(0xc1, packet);
     packet.push((version >>> 24) & 255, (version >>> 16) & 255, (version >>> 8) & 255, version & 255);
-    const out = [0xfe]; varint(packet.length, out); out.push(...packet);
+    const out = []; varint(packet.length, out); out.push(...packet);
     return Uint8Array.from(out);
   }
   function parseResponse(bytes) {
-    if (!(bytes instanceof Uint8Array) || bytes.length < 2 || bytes.length > MAX || bytes[0] !== 0xfe) throw new Error('batch');
-    const cursor = {pos: 1};
+    if (!(bytes instanceof Uint8Array) || bytes.length < 1 || bytes.length > MAX) throw new Error('batch');
+    const cursor = {pos: 0};
     const size = readVar(bytes, cursor);
     if (!size || size !== bytes.length - cursor.pos) throw new Error('packet size/count');
     const id = readVar(bytes, cursor);

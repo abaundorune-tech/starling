@@ -36,9 +36,9 @@ pub unsafe extern "C" fn starling_fixture_settings(
     if request.is_null() || response.is_null() || request_len > 64 || response_len > 64 { return false; }
     let req = unsafe { slice::from_raw_parts(request, request_len) };
     let resp = unsafe { slice::from_raw_parts(response, response_len) };
-    let expected = settings::request_network_settings(2225);
+    let expected = settings::request_network_settings_nethernet(2225);
     if req != &*expected { return false; }
-    match settings::parse_settings_response(resp) {
+    match settings::parse_settings_response_nethernet(resp) {
         Ok(settings::SettingsResponse::Settings(s)) if s.compression_threshold == 512
             && s.compression_algorithm == 65535 && s.client_throttle_enabled
             && s.client_throttle_threshold == 5 && s.client_throttle_scalar == 1.0 => {},
@@ -77,8 +77,8 @@ mod tests {
     use super::*;
     #[test]
     fn ffi_settings_checks_synthetic_request_and_response() {
-        let request = [0xfe,6,0xc1,1,0,0,8,0xb1];
-        let response = [0xfe,12,0x8f,1,0,2,0xff,0xff,1,5,0,0,0x80,0x3f];
+        let request = [6,0xc1,1,0,0,8,0xb1];
+        let response = [12,0x8f,1,0,2,0xff,0xff,1,5,0,0,0x80,0x3f];
         assert!(unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()) });
         assert!(!unsafe { starling_fixture_settings(request.as_ptr(),request.len(),response.as_ptr(),response.len()-1) });
         assert!(!unsafe { starling_fixture_settings(std::ptr::null(),0,response.as_ptr(),response.len()) });

@@ -58,13 +58,13 @@ window.addEventListener('message', event => {
         const value = data.substring('plain-request:'.length);
         if (!/^[A-Za-z0-9+/]+={0,2}$/.test(value) || toBase64(fromBase64(value)) !== value) throw new Error('plain encoding');
         plainFrame = fromBase64(value);
-        if (toBase64(plainFrame) !== 'AP7/AlUB') throw new Error('plain frame');
+        if (toBase64(plainFrame) !== 'AP8CVQE=') throw new Error('plain frame');
       } else if (data === 'plain-verified' && role === 'A' && stage === 2 && plainRequested && !plainVerified) {
         plainVerified = true;
       } else if (data.startsWith('batch-result:') && role === 'B' && stage === 2 && plainChannel) {
         const value = data.substring('batch-result:'.length);
         const batch = fromBase64(value);
-        if (toBase64(batch) !== value || batch.length !== 204 || batch[0] !== 0xfe || batch[1] !== 0xff || batch[2] !== 0xc8 || batch[3] !== 1 || batch[4] !== 0x55 || batch.some((b,i) => i >= 5 && b !== i - 4)) throw new Error('batch fixture');
+        if (toBase64(batch) !== value || batch.length !== 203 || batch[0] !== 0xff || batch[1] !== 0xc8 || batch[2] !== 1 || batch[3] !== 0x55 || batch.some((b,i) => i >= 4 && b !== i - 3)) throw new Error('batch fixture');
         const frames = NethernetFrames.encodeReliable(batch,128,1024);
         if (frames.length !== 2 || frames[0][0] !== 1 || frames[1][0] !== 0) throw new Error('batch fragments');
         for (const frame of frames) plainChannel.send(frame);
