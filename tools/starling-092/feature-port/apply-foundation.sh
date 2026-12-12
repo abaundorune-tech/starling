@@ -33,10 +33,23 @@ anchor = 'pub mod accounts;'
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + chr(10) + 'pub mod multiaccount_authorize;', 1))
 PYLIB
+python3 - "$root" "$here" <<'PYLANG'
+import json, pathlib, sys
+root, here = map(pathlib.Path, sys.argv[1:])
+for locale in ('en_us', 'ru_ru'):
+    target = root / 'crates/sunrise-client/assets/sunrise/lang' / (locale + '.json')
+    existing = json.loads(target.read_text())
+    incoming = json.loads((here / 'lang' / (locale + '.json')).read_text())
+    for key, value in incoming.items():
+        if key in existing and existing[key] != value:
+            raise SystemExit('refusing to overwrite existing translation: ' + key)
+        existing[key] = value
+    target.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + chr(10))
+PYLANG
 game="$root/crates/sunrise-client-gameplay/src/game"
 test ! -e "$game/interface/verification_port.rs"
 cp "$here/verification_dialogs.rs" "$game/interface/verification_port.rs"
-for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation; do
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement; do
     test ! -e "$game/runtime/$module.rs"
     cp "$here/$module.rs" "$game/runtime/$module.rs"
 done
@@ -48,7 +61,10 @@ anchor = '#[path = "interface/dialogs.rs"]' + chr(10) + 'pub(in crate::game) mod
 addition = chr(10).join(['', '#[path = "interface/verification_port.rs"]', 'pub(in crate::game) mod verification_port;',
     '#[path = "runtime/multiaccount_leader.rs"]', 'pub(in crate::game) mod multiaccount_leader;',
     '#[path = "runtime/multiaccount_pack_compat.rs"]', 'pub(in crate::game) mod multiaccount_pack_compat;',
-    '#[path = "runtime/multiaccount_preparation.rs"]', 'pub(in crate::game) mod multiaccount_preparation;'])
+    '#[path = "runtime/multiaccount_preparation.rs"]', 'pub(in crate::game) mod multiaccount_preparation;',
+    '#[path = "runtime/multiaccount_state.rs"]', 'pub(in crate::game) mod multiaccount_state;',
+    '#[path = "runtime/multiaccount_baritone.rs"]', 'pub(in crate::game) mod multiaccount_baritone;',
+    '#[path = "runtime/multiaccount_movement.rs"]', 'pub(in crate::game) mod multiaccount_movement;'])
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
