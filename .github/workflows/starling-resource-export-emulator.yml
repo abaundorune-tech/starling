@@ -1,0 +1,43 @@
+name: Synthetic resource exporter on Android
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/starling-092/resource-export/**'
+      - '.github/workflows/starling-resource-export-emulator.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out test code
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare identical resource-only exporter
+        run: |
+          tools/starling-092/prepare.sh "$RUNNER_TEMP/prepared"
+          python3 tools/starling-092/resource-export/apply.py "$RUNNER_TEMP/prepared"
+      - name: Install Android tools
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
+      - name: Build synthetic APK with same exporter
+        run: tools/starling-092/resource-export/probe/build.sh "$RUNNER_TEMP/prepared" "$RUNNER_TEMP/probe"
+      - name: Exercise provider on Android 35
+        run: |
+          if ! tools/starling-092/resource-export/probe/emulator-test.sh "$RUNNER_TEMP/probe/probe.apk" > "$RUNNER_TEMP/probe.log" 2>&1; then
+            cat "$RUNNER_TEMP/probe.log"
+            echo "::error::base64-log:$(tail -c 5000 "$RUNNER_TEMP/probe.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/probe.log"
