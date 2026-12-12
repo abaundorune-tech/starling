@@ -16,6 +16,8 @@ horizon-mod-api-gen = { path = "../horizon-mod-api-gen" }
 winresource = "0.1"
 
 [dependencies]
+# Multi-account session code is shared by Android and desktop clients.
+starling-account = { path = "../starling-account" }
 horizon-guest-stack = { path = "../horizon-guest-stack" }
 horizon-cosmetics = { path = "../horizon-cosmetics" }
 horizon-hooks = { path = "../horizon-hooks" }
@@ -114,9 +116,6 @@ winit = { version = "0.30.13", features = ["android-native-activity"] }
 jni = "0.21.1"
 # The mods, resource packs and shader packs catalog (game/mod_catalog.rs).
 starling-catalog = { path = "../starling-catalog" }
-# Horizon Android's launcher (ha_launcher/): the accounts it lists and signs in, the links it
-# checks, and the skins it reads and draws in the wardrobe.
-starling-account = { path = "../starling-account" }
 # Its proxy settings and the Java mods' checks, as Horizon's launcher shares them.
 horizon-port-pack = { path = "../horizon-port-pack" }
 url = "2"

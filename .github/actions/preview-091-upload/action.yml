@@ -1,0 +1,5 @@
+name: Upload Starling 0.9.1 preview APK
+description: Upload the signed 0.9.1 preview upgrade after identity checks
+runs:
+  using: node20
+  main: upload.js

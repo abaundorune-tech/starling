@@ -1,0 +1,79 @@
+name: Android synthetic two-WebView WebRTC probe
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-nethernet-core/**'
+      - 'tools/bedrock-nethernet-compression/**'
+      - 'tools/bedrock-transport/check-licenses.py'
+      - 'tools/bedrock-transport/src/settings.rs'
+      - 'tools/bedrock-webview-probe/cross-process/peer.js'
+      - 'tools/bedrock-webview-probe/cross-process/synthetic-identity.mjs'
+      - 'tools/bedrock-webview-probe/cross-process/fingerprint-proof.mjs'
+      - 'tools/bedrock-webview-probe/android-two-peers/**'
+      - '.github/workflows/bedrock-webview-two-peers.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  synthetic-android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out isolated probe
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test WebCrypto synthetic identity and cross-implementation signatures
+        run: |
+          node tools/bedrock-webview-probe/android-two-peers/test-identity.mjs
+          node tools/bedrock-webview-probe/android-two-peers/test-settings.cjs
+          node tools/bedrock-webview-probe/android-two-peers/test-gather.cjs
+      - name: Test mock relay order and bounds
+        run: |
+          mkdir -p "$RUNNER_TEMP/classes"
+          javac --release 8 -d "$RUNNER_TEMP/classes" tools/bedrock-webview-probe/android-two-peers/{MockRelay,MockRelayTest,FrameEcho,FrameEchoTest,LoopbackSignaling,LoopbackSignalingTest,SettingsFixture,SettingsFixtureTest,BatchFixture,BatchFixtureTest}.java
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.MockRelayTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.FrameEchoTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.LoopbackSignalingTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.SettingsFixtureTest
+          java -cp "$RUNNER_TEMP/classes" io.github.juanluci.starling.splitprobe.BatchFixtureTest
+      - name: Install Android emulator and SDK
+        shell: bash
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "platform-tools" "emulator" "ndk;28.2.13676358" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
+      - name: Install Rust Android emulator target
+        run: |
+          rustup target add x86_64-linux-android aarch64-linux-android
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - name: Link test-only JNI library for Android arm64
+        run: |
+          if ! tools/bedrock-webview-probe/android-two-peers/build-native.sh "$RUNNER_TEMP/two-peers-arm64" arm64-v8a > "$RUNNER_TEMP/arm64.log" 2>&1; then
+            cat "$RUNNER_TEMP/arm64.log"
+            echo "::error::base64-arm64:$(tail -c 4500 "$RUNNER_TEMP/arm64.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/arm64.log"
+      - name: Build temporary test app
+        run: |
+          if ! tools/bedrock-webview-probe/android-two-peers/build.sh "$RUNNER_TEMP/two-peers" > "$RUNNER_TEMP/build.log" 2>&1; then
+            cat "$RUNNER_TEMP/build.log"
+            echo "::error::base64-build:$(tail -c 4500 "$RUNNER_TEMP/build.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build.log"
+      - name: Run two-WebView test on emulator
+        run: |
+          if ! tools/bedrock-webview-probe/android-two-peers/emulator-test.sh "$RUNNER_TEMP/two-peers/two-peers.apk" > "$RUNNER_TEMP/two-peers.log" 2>&1; then
+            cat "$RUNNER_TEMP/two-peers.log"
+            echo "::error::base64-log:$(tail -c 4500 "$RUNNER_TEMP/two-peers.log" | base64 -w 0)"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/two-peers.log"

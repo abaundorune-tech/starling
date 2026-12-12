@@ -1,0 +1,6 @@
+<resources>
+    <string name="starling_bg_channel">Background session experiment</string>
+    <string name="starling_bg_title">Starling background experiment</string>
+    <string name="starling_bg_body">Keeping the experimental session active</string>
+    <string name="starling_bg_stop">Stop background mode</string>
+</resources>

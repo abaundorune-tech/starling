@@ -1,0 +1,51 @@
+name: Experimental Android WebRTC emulator test
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webview-probe/index.html'
+      - 'tools/bedrock-webview-probe/probe.js'
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-webview-probe/android/**'
+      - '.github/workflows/bedrock-webview-emulator.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out diagnostic
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install Android emulator and SDK
+        run: |
+          set -o pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "platform-tools" "emulator" \
+            "system-images;android-35;google_apis;x86_64" > /dev/null || test "${PIPESTATUS[1]}" = 0
+      - name: Build diagnostic
+        run: tools/bedrock-webview-probe/android/build.sh "$RUNNER_TEMP/webview-probe"
+      - name: Run user-facing WebView test in emulator
+        run: |
+          if ! tools/bedrock-webview-probe/android/emulator-test.sh "$RUNNER_TEMP/webview-probe/starling-webrtc-test.apk" > "$RUNNER_TEMP/test.log" 2>&1; then
+            cat "$RUNNER_TEMP/test.log"
+            echo "::error::$(tail -c 3500 "$RUNNER_TEMP/test.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/test.log"
+          echo "::notice title=Android emulator test::$(tail -c 1000 "$RUNNER_TEMP/test.log" | tr '\n' ' ')"
+      - name: Preserve emulator diagnostics
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/test.log" ]; then
+            DATA=$(tail -c 16000 "$RUNNER_TEMP/test.log" | gzip -c | base64 -w0)
+            echo "::notice title=Emulator diagnostic base64::$DATA"
+          else
+            echo "::notice::Emulator test log was not created"
+          fi

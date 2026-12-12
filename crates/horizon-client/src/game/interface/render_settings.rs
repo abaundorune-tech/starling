@@ -262,6 +262,9 @@ impl Game<'_> {
         self.clear_lod();
         self.pending_uploads.clear();
         let context = self.worker_context();
+        // A headless step disables meshing. Once visible again, update_world no longer
+        // enters its headless branch, so restore it before queuing the rebuild.
+        self.streaming.mesh = true;
         self.streaming.reload_resources(&mut self.world, context);
         self.native_shaders = native_shaders::NativeShaders::picking(&std::mem::take(
             &mut self.native_shaders.picked,

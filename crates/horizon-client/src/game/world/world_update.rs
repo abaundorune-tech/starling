@@ -3,6 +3,35 @@
 //! and block entities saved out first); and far terrain (`prepare_lod`, `clear_lod`).
 use super::*;
 
+/// Headless frames disable meshing. A newly attached renderer must re-enable it,
+/// including after headless is cleared during a window handoff.
+fn frame_meshing(previous: bool, headless: bool, has_renderer: bool) -> bool {
+    if headless || has_renderer {
+        has_renderer
+    } else {
+        previous
+    }
+}
+
+#[cfg(test)]
+mod meshing_handoff_tests {
+    use super::frame_meshing;
+
+    #[test]
+    fn meshing_resumes_after_each_headless_to_visible_handoff() {
+        let mut mesh = true;
+        mesh = frame_meshing(mesh, true, false);
+        assert!(!mesh);
+        mesh = frame_meshing(mesh, false, true);
+        assert!(mesh);
+        mesh = frame_meshing(mesh, true, false);
+        assert!(!mesh);
+        mesh = frame_meshing(mesh, false, true);
+        assert!(mesh);
+        assert!(!frame_meshing(false, false, false));
+    }
+}
+
 impl Game<'_> {
     pub(super) fn clear_lod(&mut self) {
         // The samplers waiting on the server stop first: dropping the far
@@ -189,9 +218,11 @@ impl Game<'_> {
         horizon_client::spans::time("tick_pregen", || self.tick_pregen());
         // A headless game has nothing to draw sections with: like a server's, they aren't
         // meshed while it has no renderer.
-        if self.options.headless {
-            self.streaming.mesh = self.renderer.is_some();
-        }
+        self.streaming.mesh = frame_meshing(
+            self.streaming.mesh,
+            self.options.headless,
+            self.renderer.is_some(),
+        );
         let areas = self.streaming.extra.len();
         let waiting = std::mem::take(&mut self.spawn_wait);
         self.streaming

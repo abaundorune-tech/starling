@@ -1,0 +1,18 @@
+[package]
+name = "starling-bedrock-compression-experiment"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+fixture-compression = []
+
+[dependencies]
+# Only this small graph is audited below; no auth/WebRTC gate is bypassed.
+flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
+
+[workspace]

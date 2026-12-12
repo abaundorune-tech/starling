@@ -303,3 +303,143 @@ fn movement_input_disabled_listener_keeps_vanilla_keys() {
 
 #[path = "local_rotation_tests.rs"]
 mod local_rotation_tests;
+
+#[test]
+#[ignore = "daily"]
+fn mirror_copies_only_walking_and_jump_and_releases_on_pause() {
+    use crate::game::split::movement_mirror::Movement;
+    with_client_game(|game| {
+        let server = connect(game);
+        game.title = None;
+        reset_player(game, 20);
+        let movement = Movement { active: true, forward: true, jump: true, yaw: 45.0, ..Movement::default() };
+        game.mirror_movement = Some(movement);
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 1 | 16);
+        assert_eq!(game.yaw, 45.0);
+        assert!(!game.left && !game.right && game.mining.is_none() && game.using.is_none());
+        game.mirror_movement = Some(Movement::default());
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 0);
+        assert_eq!(game.yaw, 45.0, "pause must not turn to zero");
+        game.mirror_movement = None;
+        game.keys.insert(KeyCode::KeyS);
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 127, 2);
+        server.shutdown();
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn mirror_reads_the_visible_clients_processed_movement() {
+    with_client_game(|game| {
+        let server = connect(game);
+        game.title = None;
+        game.focused = true;
+        reset_player(game, 20);
+        game.keys.insert(KeyCode::KeyW);
+        game.keys.insert(KeyCode::Space);
+        tick(game);
+        let source = game.movement_source().expect("connected client");
+        assert!(source.movement.active && source.movement.forward && source.movement.jump);
+        assert!(!source.movement.backward && !source.movement.left && !source.movement.right);
+        // A spawned player can still be loading. Do not replay the previous
+        // movement, and do not plan until the server load handshake completes.
+        game.remote.as_mut().unwrap().loaded_sent = false;
+        assert!(!game.remote_movement_ready());
+        assert!(!game.movement_source().unwrap().movement.active);
+        game.remote.as_mut().unwrap().loaded_sent = true;
+        assert!(game.remote_movement_ready());
+        assert!(!game.movement_source().unwrap().movement.active, "a stale sample must not return after loading");
+        tick(game);
+        assert!(game.movement_source().unwrap().movement.forward, "the next tick refreshes input");
+        game.player.as_mut().unwrap().position.x = 40.0;
+        assert!(!game.remote_movement_ready(), "missing current chunk must block stale input");
+        assert!(!game.movement_source().unwrap().movement.active);
+        game.tick_remote_player(true, false).unwrap();
+        assert!(!game.remote.as_ref().unwrap().processed_movement.active);
+        game.player.as_mut().unwrap().position.x = 8.0;
+        game.keys.clear();
+        game.settings.controller.enabled = true;
+        game.settings.controller.move_deadzone = 0.0;
+        game.pad.state.left = [0.0, 0.2];
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 15, 0, "small analog tilt has no digital packet bits");
+        let analog = game.movement_source().unwrap().movement;
+        assert!(analog.forward && analog.analog.is_some());
+        assert!((analog.analog.unwrap()[1] - 0.2).abs() < 0.001);
+        game.pad.state.left = [0.0, 0.0];
+        tick(game);
+        let released = game.movement_source().unwrap().movement;
+        assert!(!released.forward && !released.jump);
+        game.focused = false;
+        assert!(!game.movement_source().unwrap().movement.active);
+        server.shutdown();
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn follow_picker_rechecks_live_entity_and_clone_connection() {
+    with_client_game(|game| {
+        let server = connect(game);
+        let remote = game.remote.as_mut().unwrap();
+        remote.profile = 456;
+        remote.level_players.insert(66, 789);
+        remote.level_player_names.insert(66, "Steve".into());
+        let serial = remote.session.serial();
+        let kind = remote.player_type.as_ref().unwrap().clone();
+        assert!(game.follow_candidates().is_empty(), "a tab-list entry alone is not visible");
+        game.mobs.push(horizon_client::mobs::Mob::new(66, kind, Vec3::new(8.0, 64.0, 10.0), 0.0));
+        assert_eq!(game.follow_candidates(), vec![(789, "Steve".to_owned())]);
+        assert!(game.valid_follow_candidate(serial, 789, "Steve"));
+        assert!(!game.valid_follow_candidate(serial + 1, 789, "Steve"));
+        assert!(!game.valid_follow_candidate(serial, 790, "Steve"));
+        game.mobs.clear();
+        assert!(!game.valid_follow_candidate(serial, 789, "Steve"));
+        server.shutdown();
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn follow_waits_for_clone_loading_then_drives_and_releases_real_input() {
+    use crate::game::baritone_commands::Command;
+    use horizon_client::held::Source;
+    use std::time::Instant;
+    with_client_game(|game| {
+        let server = connect(game);
+        game.title = None;
+        game.options.headless = true;
+        game.options.split_guest = true;
+        reset_player(game, 20);
+        let stone = game.pack.assets.registry.default_state("minecraft:stone").unwrap();
+        for x in 4..13 { for z in 4..15 { game.world.set(x, 63, z, stone).unwrap(); } }
+        let remote = game.remote.as_mut().unwrap();
+        remote.profile = 456;
+        remote.loaded_sent = false;
+        remote.level_players.insert(66, 789);
+        remote.level_player_names.insert(66, "Steve".into());
+        let kind = remote.player_type.as_ref().unwrap().clone();
+        game.mobs.push(horizon_client::mobs::Mob::new(66, kind, Vec3::new(8.0, 64.0, 13.0), 0.0));
+        let event_loop = crate::game::headless::HeadlessLoop::new(Instant::now());
+        game.baritone_queue(Command::FollowTarget { uuid: 789, name: "Steve".into() });
+        for _ in 0..10 { game.advance_baritone(&event_loop); }
+        assert!(game.baritone_following());
+        assert!(!game.agent_busy(), "follow must not plan before loading");
+        assert!(!game.keys.held_by(&KeyCode::KeyW, Source::Agent));
+        game.remote.as_mut().unwrap().loaded_sent = true;
+        game.advance_baritone(&event_loop);
+        assert!(game.agent_busy(), "follow should start a path when the chunk is ready");
+        game.advance_agent();
+        assert!(game.keys.held_by(&KeyCode::KeyW, Source::Agent));
+        tick(game);
+        assert_ne!(game.remote.as_ref().unwrap().last_input & 1, 0);
+        game.baritone_stop_follow();
+        assert!(!game.keys.held_by(&KeyCode::KeyW, Source::Agent));
+        tick(game);
+        assert_eq!(game.remote.as_ref().unwrap().last_input & 1, 0);
+        server.shutdown();
+    });
+}

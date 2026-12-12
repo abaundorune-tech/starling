@@ -1,0 +1,50 @@
+--- a/crates/sunrise-gameplay-common/src/game/runtime/launch_options.rs
++++ b/crates/sunrise-gameplay-common/src/game/runtime/launch_options.rs
+@@ -88,6 +88,47 @@
+ }
+ 
+ impl Options {
++    /// An explicit secondary network client must never inherit the window's
++    /// world launch, automation, report paths, login input or control socket.
++    /// Resource and content selections stay aligned with the window's bundle.
++    pub fn multiaccount_headless(&self, name: String, distance: i32) -> Self {
++        let mut options = self.clone();
++        options.player_name = Some(name);
++        options.world = None;
++        options.server = None;
++        options.read_creation_packs = None;
++        options.quick_play = None;
++        options.seed = None;
++        options.look = None;
++        options.time = None;
++        options.weather = None;
++        options.dimension = None;
++        options.frames = None;
++        options.world_frames = None;
++        options.screenshot_after = None;
++        options.timeout = None;
++        options.report = None;
++        options.control = None;
++        options.benchmark = None;
++        options.benchmark_set = None;
++        options.benchmark_profile = false;
++        options.session_file = None;
++        options.session_stdin = false;
++        options.offline_reason = None;
++        options.dedicated = None;
++        options.transfers = None;
++        options.developer_single_player = false;
++        options.creative = false;
++        options.test_terrain = false;
++        options.pregen = false;
++        options.no_pause = true;
++        options.offscreen = true;
++        options.headless = true;
++        options.fullscreen = false;
++        options.distance_override = Some(distance.clamp(2, 4));
++        options
++    }
++
+     /// The name to join servers with: the one given, else the offline name kept
+     /// next to options.txt (created on first use).
+     pub fn player_name(&self) -> String {

@@ -124,6 +124,40 @@ impl Closer {
     }
 }
 
+/// What an outbound interceptor decides for a packet the client is about to send.
+///
+/// Returned by the hook set with [`ConnWriter::set_outbound_interceptor`]: it lets
+/// a caller inspect (and optionally change or drop) packet bodies sent through
+/// [`ConnWriter::send`]. Pre-framed writes through [`ConnWriter::send_contents`]
+/// and [`ConnWriter::frame_into`] bypass this hook.
+pub enum OutboundAction {
+    /// Send the (possibly unchanged) body as normal.
+    Send,
+    /// Drop the packet: do not send it.
+    Drop,
+    /// Replace the body with the given bytes and send those instead.
+    Modify(Vec<u8>),
+    /// Abort the write instead of silently dropping a packet (e.g. queue full).
+    Fail(String),
+}
+
+/// Read the first VarInt from `bytes` (a packet's id); returns 0 if `bytes` is empty.
+fn read_first_varint(bytes: &[u8]) -> i32 {
+    let mut value: i32 = 0;
+    let mut shift = 0;
+    for &b in bytes {
+        value |= ((b & 0x7F) as i32) << shift;
+        if b & 0x80 == 0 {
+            return value;
+        }
+        shift += 7;
+        if shift >= 32 {
+            return value;
+        }
+    }
+    value
+}
+
 pub struct ConnWriter {
     memory: bool,
     stream: Stream,
@@ -134,6 +168,12 @@ pub struct ConnWriter {
     adapter: Option<Arc<crate::adapter::Session>>,
     /// Set on a server for a client of an older release: what is sent is renumbered.
     older_client: Option<Arc<crate::adapter::ClientSession>>,
+    /// Optional hook inspecting every outbound packet; see [`OutboundAction`].
+    /// `None` (the default) leaves sending unchanged.
+    pub outbound_interceptor: Option<Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>>,
+    /// Separate hook for additional packets emitted by the legacy translator.
+    /// Their body and id are already in the server's wire protocol.
+    adapter_extra_interceptor: Option<Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>>,
 }
 /// `InetAddress.getByName` under Java's default `java.net.preferIPv6Addresses=false`: IPv4
 /// addresses first, whatever order the system resolver gives (macOS lists IPv6 first). Vanilla
@@ -287,6 +327,8 @@ impl Connection {
                 counters,
                 adapter: None,
                 older_client: None,
+                outbound_interceptor: None,
+                adapter_extra_interceptor: None,
             },
         })
     }
@@ -331,6 +373,18 @@ impl Connection {
     }
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
         self.writer.send(body)
+    }
+    /// Install an outbound packet interceptor for calls to [`Self::send`].
+    /// Pre-framed and raw writes bypass it; see [`OutboundAction`].
+    pub fn set_outbound_interceptor(
+        &mut self,
+        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
+    ) {
+        self.writer.set_outbound_interceptor(interceptor);
+    }
+    /// Remove any outbound packet interceptor.
+    pub fn clear_outbound_interceptor(&mut self) {
+        self.writer.clear_outbound_interceptor();
     }
     pub fn recv(&mut self) -> Result<(i32, Vec<u8>)> {
         self.reader.recv()
@@ -588,6 +642,8 @@ impl ConnWriter {
             counters: self.counters.clone(),
             adapter: None,
             older_client: None,
+            outbound_interceptor: None,
+            adapter_extra_interceptor: None,
         };
         std::mem::replace(self, placeholder)
     }
@@ -649,8 +705,40 @@ impl ConnWriter {
             Some(client) => Ok(client.clientbound(body)?.map(std::borrow::Cow::Owned)),
         }
     }
-    /// Send one packet body (VarInt id + payload).
+    /// Send one packet body (VarInt id + payload), consulting the outbound
+    /// interceptor first when one is set (see [`OutboundAction`]).
     pub fn send(&mut self, body: &[u8]) -> Result<()> {
+        // Compute the interceptor's decision up front, owning the result so no
+        // borrow of `self` outlives the (possibly dropped) closure.
+        let action = self
+            .outbound_interceptor
+            .as_mut()
+            .map(|interceptor| interceptor(read_first_varint(body), body));
+        match action {
+            Some(OutboundAction::Drop) => return Ok(()),
+            Some(OutboundAction::Modify(replaced)) => return self.send_inner(&replaced),
+            Some(OutboundAction::Fail(message)) => return Err(Error::new(message)),
+            Some(OutboundAction::Send) | None => {}
+        }
+        self.send_inner(body)
+    }
+
+    /// Send an already approved packet without invoking the interceptor again.
+    /// Only use for an explicit decision on this connection's current protocol
+    /// incarnation. The normal adapter and framing path is still applied.
+    pub fn send_approved(&mut self, body: &[u8]) -> Result<()> {
+        self.send_inner(body)
+    }
+
+    /// Send an already approved packet from the pre-framed payload path.
+    /// Like `send_prepared`, this deliberately does not invoke legacy adapters.
+    pub fn send_prepared_approved(&mut self, body: &[u8]) -> Result<()> {
+        let contents = self.contents(body)?;
+        self.send_contents(&contents)
+    }
+
+    /// The actual send path, run after any interceptor has had its say.
+    fn send_inner(&mut self, body: &[u8]) -> Result<()> {
         if self.older_client.is_some() {
             return match self.for_client(body)? {
                 Some(body) => self.send_contents(&self.contents(&body)?),
@@ -662,11 +750,76 @@ impl ConnWriter {
                 self.send_contents(&self.contents(&body)?)?;
             }
             for body in a.take_outgoing() {
-                self.send_contents(&self.contents(&body)?)?;
+                let action = self
+                    .adapter_extra_interceptor
+                    .as_mut()
+                    .map(|interceptor| interceptor(read_first_varint(&body), &body));
+                match action {
+                    Some(OutboundAction::Drop) => continue,
+                    Some(OutboundAction::Fail(message)) => return Err(Error::new(message)),
+                    Some(OutboundAction::Modify(replaced)) => {
+                        self.send_contents(&self.contents(&replaced)?)?
+                    }
+                    Some(OutboundAction::Send) | None => {
+                        self.send_contents(&self.contents(&body)?)?
+                    }
+                }
             }
             return Ok(());
         }
         self.send_contents(&self.contents(body)?)
+    }
+
+    /// Whether packet bodies must be retained alongside prepared frame contents.
+    pub fn has_outbound_interceptor(&self) -> bool {
+        self.outbound_interceptor.is_some()
+    }
+
+    /// Send previously prepared contents while still consulting the interceptor.
+    /// `contents` must be the result of framing `body` with this writer's framing.
+    /// The prepared path intentionally bypasses protocol adapters, just as
+    /// `send_contents` does; a replacement is framed without translation too.
+    pub fn send_prepared(&mut self, body: &[u8], contents: &[u8]) -> Result<()> {
+        let action = self
+            .outbound_interceptor
+            .as_mut()
+            .map(|interceptor| interceptor(read_first_varint(body), body));
+        match action {
+            Some(OutboundAction::Drop) => Ok(()),
+            Some(OutboundAction::Modify(replaced)) => {
+                let contents = self.contents(&replaced)?;
+                self.send_contents(&contents)
+            }
+            Some(OutboundAction::Fail(message)) => Err(Error::new(message)),
+            Some(OutboundAction::Send) | None => self.send_contents(contents),
+        }
+    }
+
+    /// Install a hook for calls to `send` and `send_prepared`.
+    pub fn set_outbound_interceptor(
+        &mut self,
+        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
+    ) {
+        self.outbound_interceptor = Some(interceptor);
+    }
+
+    /// Remove any outbound interceptor, restoring normal sending.
+    pub fn clear_outbound_interceptor(&mut self) {
+        self.outbound_interceptor = None;
+    }
+
+    /// Inspect packets generated by a legacy adapter after translation. These
+    /// bodies have the old server's wire numbering and must not be translated again.
+    pub fn set_adapter_extra_interceptor(
+        &mut self,
+        interceptor: Box<dyn FnMut(i32, &[u8]) -> OutboundAction + Send>,
+    ) {
+        self.adapter_extra_interceptor = Some(interceptor);
+    }
+
+    /// Remove the adapter-generated packet hook.
+    pub fn clear_adapter_extra_interceptor(&mut self) {
+        self.adapter_extra_interceptor = None;
     }
     /// Send a frame whose contents [`Self::contents`] made for this transport.
     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
@@ -994,6 +1147,113 @@ mod tests {
                 "payload={payload_len} bytes: {median:.2} ns/packet (4 runs, 15 samples/run, 10000 packets/sample)"
             );
         }
+    }
+
+    #[test]
+    fn outbound_interceptor_send_drop_modify_and_take() {
+        let (a, b) = Pipe::pair();
+        let mut sender = Connection::local(a);
+        let mut receiver = Connection::local(b);
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = seen.clone();
+        sender.set_outbound_interceptor(Box::new(move |id, body| {
+            observed.lock().unwrap().push((id, body.to_vec()));
+            match id {
+                1 => OutboundAction::Drop,
+                300 => OutboundAction::Modify(vec![2, 99]),
+                _ => OutboundAction::Send,
+            }
+        }));
+
+        sender.send(&[1, 42]).unwrap();
+        // Taking the writer transfers the hook to the actual writer, not the placeholder.
+        let mut writer = sender.writer.take();
+        writer.send(&[0xac, 0x02, 7]).unwrap();
+        writer.send(&[3, 8]).unwrap();
+        writer.clear_outbound_interceptor();
+        writer.send(&[1, 9]).unwrap();
+
+        assert_eq!(receiver.recv().unwrap(), (2, vec![99]));
+        assert_eq!(receiver.recv().unwrap(), (3, vec![8]));
+        assert_eq!(receiver.recv().unwrap(), (1, vec![9]));
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (1, vec![1, 42]),
+                (300, vec![0xac, 0x02, 7]),
+                (3, vec![3, 8])
+            ]
+        );
+    }
+
+    #[test]
+    fn outbound_interceptor_adapter_extra_is_wire_body_and_can_be_released_without_retranslation() {
+        use crate::{
+            State,
+            adapter::{ServerVersion, Session},
+            buf::Writer,
+            ids,
+            packets::handshake,
+        };
+        let session = Arc::new(Session::new(ServerVersion::V1_21_11));
+        let mut handshake = Writer::new();
+        handshake.varint(ids::handshake::serverbound::INTENTION);
+        handshake.varint(crate::PROTOCOL_VERSION);
+        handshake.string("example.org");
+        handshake.u16(25565);
+        handshake.varint(handshake::LOGIN);
+        session.serverbound(&handshake.data).unwrap();
+        session
+            .serverbound(&[ids::login::serverbound::LOGIN_ACKNOWLEDGED as u8])
+            .unwrap();
+        session
+            .serverbound(&[ids::configuration::serverbound::FINISH_CONFIGURATION as u8])
+            .unwrap();
+        let (a, b) = Pipe::pair();
+        let mut sender = Connection::local(a);
+        sender.writer.adapter = Some(session);
+        let mut peer = Connection::local(b);
+        let saved = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = saved.clone();
+        sender
+            .writer
+            .set_adapter_extra_interceptor(Box::new(move |id, body| {
+                captured.lock().unwrap().push((id, body.to_vec()));
+                OutboundAction::Drop
+            }));
+        let mut interact = Writer::new();
+        interact.varint(ids::play::serverbound::INTERACT);
+        interact.varint(9);
+        interact.varint(1);
+        interact.u8(0); // zero LpVec3
+        interact.bool(true);
+        sender.send(&interact.data).unwrap();
+        let wire_id = ServerVersion::V1_21_11
+            .serverbound_id(State::Play, ids::play::serverbound::INTERACT)
+            .unwrap();
+        assert_eq!(peer.recv().unwrap().0, wire_id);
+        let extra = saved.lock().unwrap()[0].1.clone();
+        assert_eq!(saved.lock().unwrap()[0].0, wire_id);
+        sender.writer.send_prepared_approved(&extra).unwrap();
+        assert_eq!(peer.recv().unwrap(), (wire_id, vec![9, 0, 1, 1]));
+    }
+
+    #[test]
+    fn outbound_interceptor_prepared_packets() {
+        let (a, b) = Pipe::pair();
+        let mut sender = Connection::local(a);
+        let mut receiver = Connection::local(b);
+        sender.set_outbound_interceptor(Box::new(|id, _| match id {
+            1 => OutboundAction::Drop,
+            2 => OutboundAction::Modify(vec![4, 44]),
+            _ => OutboundAction::Send,
+        }));
+        for body in [vec![1, 11], vec![2, 22], vec![3, 33]] {
+            let contents = sender.writer.contents(&body).unwrap();
+            sender.writer.send_prepared(&body, &contents).unwrap();
+        }
+        assert_eq!(receiver.recv().unwrap(), (4, vec![44]));
+        assert_eq!(receiver.recv().unwrap(), (3, vec![33]));
     }
 
     #[test]

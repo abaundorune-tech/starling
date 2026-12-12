@@ -1,0 +1,51 @@
+--- a/crates/sunrise-client/src/accounts.rs
++++ b/crates/sunrise-client/src/accounts.rs
+@@ -130,7 +130,10 @@
+ 
+ /// Hand `account`'s session to the game: online-mode servers join with it, worlds open with its
+ /// name.
+-fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
++fn make_session(
++    account: &Account,
++    secrets: &starling_account::Secrets,
++) -> Result<crate::auth::AuthSession, String> {
+     let uuid = account
+         .uuid_u128()
+         .ok_or("The Minecraft profile has no valid UUID.")?;
+@@ -143,8 +146,20 @@
+         }
+     };
+     session.xuid = secrets.xuid().map(str::to_owned);
+-    crate::auth::set_current(session);
++    Ok(session)
++}
++
++fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
++    crate::auth::set_current(make_session(account, secrets)?);
+     Ok(())
++}
++
++/// Obtain a separate saved account's session without switching the active account. Renewal
++/// can perform network requests, so call this on a worker thread, not the window thread.
++pub fn session_for_account(key: &str) -> Result<Arc<crate::auth::AuthSession>, String> {
++    let (account, secrets) =
++        starling_account::session_for_account(&Endpoints::live(), store().as_ref(), &dir(), key)?;
++    Ok(Arc::new(make_session(&account, &secrets)?))
+ }
+ 
+ /// Where the game's account is: what the account screen shows.
+@@ -233,6 +248,14 @@
+         .profiles
+         .get_or_insert_with(|| starling_account::Accounts::load(&dir()))
+         .clone()
++}
++
++/// Add a helper profile without changing the globally selected player or its session.
++/// Called on the helper preparation worker, never on the rendering thread.
++pub fn save_offline_helper(name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
++    starling_account::save_offline_if(&dir(), name, cancelled)?;
++    shared().profiles = Some(starling_account::Accounts::load(&dir()));
++    Ok(())
+ }
+ 
+ #[cfg(target_os = "android")]

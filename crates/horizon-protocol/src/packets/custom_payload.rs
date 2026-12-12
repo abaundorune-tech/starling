@@ -144,10 +144,19 @@ impl<const CLIENTBOUND: bool, const PLAY: bool> Codec<CustomPayload>
     for PayloadCodec<CLIENTBOUND, PLAY>
 {
     fn read(r: &mut Reader) -> Result<CustomPayload> {
-        let channel = Ident::read(r)?;
+        let channel = r.trace_field("channel", "Ident", |r| Ident::read(r))?;
         let size = r.remaining();
         Self::check(&channel, size, r.payload_codecs())?;
-        let body = r.rest();
+        let body = if channel == "minecraft:brand" && r.field_trace_enabled() {
+            let start = r.position();
+            r.trace_field("brand", "Str", |r| r.string(32_767))?;
+            if r.remaining() != 0 {
+                return Err(Error::new("brand payload has trailing bytes"));
+            }
+            r.since(start)
+        } else {
+            r.trace_field("data", "Rest", |r| Ok(r.rest()))?
+        };
         Self::validate_body(&channel, body)?;
         Ok(CustomPayload {
             channel,

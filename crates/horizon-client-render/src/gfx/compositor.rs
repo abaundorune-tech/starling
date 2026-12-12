@@ -3,7 +3,10 @@
 //! never owns them, so a view can later move to another window (another monitor, detached).
 use super::Renderer;
 use crate::Result;
-use std::sync::Arc;
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use winit::window::Window;
 
 pub struct Compositor {
@@ -13,6 +16,117 @@ pub struct Compositor {
     config: wgpu::SurfaceConfiguration,
     present_modes: Vec<wgpu::PresentMode>,
     suspended: bool,
+}
+
+/// A small, independently owned copy of an offscreen frame, usable as a HUD picture.
+/// A copy is necessary because ordinary offscreen targets are not sampleable. The GPU performs
+/// it: no frame pixels are mapped to the CPU. Keep one only for the selected open dashboard.
+#[derive(Default)]
+pub struct OffscreenPreview {
+    frame: Option<PreviewFrame>,
+    last_capture: Option<Instant>,
+}
+
+struct PreviewFrame {
+    device: wgpu::Device,
+    texture: wgpu::Texture,
+    picture: Arc<crate::hud::pictures::Picture>,
+}
+
+impl OffscreenPreview {
+    /// Drop the old device's resources on closure, account/session change or device loss.
+    pub fn clear(&mut self) {
+        self.frame = None;
+        self.last_capture = None;
+    }
+
+    /// Eight copies per second at most; late frames never trigger a catch-up burst.
+    fn due(&self, now: Instant) -> bool {
+        self.last_capture
+            .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_millis(125))
+    }
+
+    /// Only return a picture to a HUD renderer on the same GPU device.
+    pub fn picture_for(&self, renderer: &Renderer) -> Option<Arc<crate::hud::pictures::Picture>> {
+        if renderer.device_lost() {
+            return None;
+        }
+        self.picture_on(&renderer.device)
+    }
+
+    pub(crate) fn picture_on(
+        &self,
+        device: &wgpu::Device,
+    ) -> Option<Arc<crate::hud::pictures::Picture>> {
+        let frame = self.frame.as_ref()?;
+        (frame.device == *device).then(|| frame.picture.clone())
+    }
+
+    /// Copy only small SDR frames. The caller must resize its offscreen renderer before drawing;
+    /// rejecting larger frames avoids accidentally allocating a full-resolution phone screen.
+    pub(crate) fn copy_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &wgpu::Texture,
+    ) -> bool {
+        let size = source.size();
+        if size.width == 0
+            || size.height == 0
+            || size.width > 384
+            || size.height > 216
+            || size.depth_or_array_layers != 1
+            || source.dimension() != wgpu::TextureDimension::D2
+            || source.sample_count() != 1
+            || !source.usage().contains(wgpu::TextureUsages::COPY_SRC)
+            || !matches!(
+                source.format(),
+                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
+            )
+        {
+            self.clear();
+            return false;
+        }
+        let replace = self.frame.as_ref().is_none_or(|frame| {
+            frame.device != *device
+                || frame.texture.size() != size
+                || frame.texture.format() != source.format()
+        });
+        if replace {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Account camera preview"),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: source.format(),
+                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let Some(picture) = crate::hud::pictures::Picture::from_texture(&texture) else {
+                self.clear();
+                return false;
+            };
+            self.frame = Some(PreviewFrame {
+                device: device.clone(),
+                texture,
+                picture,
+            });
+        }
+        let Some(frame) = self.frame.as_ref() else {
+            return false;
+        };
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("Account camera frame copy"),
+        });
+        encoder.copy_texture_to_texture(
+            source.as_image_copy(),
+            frame.texture.as_image_copy(),
+            size,
+        );
+        queue.submit([encoder.finish()]);
+        true
+    }
 }
 
 impl Renderer {
@@ -38,9 +152,39 @@ impl Renderer {
         )
     }
 
+    /// Whether two renderers can exchange GPU resources without crossing devices.
+    pub fn shares_device_with(&self, other: &Renderer) -> bool {
+        !self.device_lost() && !other.device_lost() && self.device == other.device
+    }
+
     /// The last offscreen frame (`--offscreen`), for the compositor.
     pub fn offscreen_frame(&self) -> Option<&wgpu::Texture> {
         self.offscreen.as_ref()
+    }
+
+    /// Copy the last *rendered* offscreen frame for a dashboard. The caller schedules this only
+    /// after a successful draw. Copies are limited to eight per second. `false` also means a
+    /// frame was skipped because it was not due; the previous picture remains available then.
+    /// Wait for the producer's submit thread, not for the GPU: queue order puts the copy after
+    /// the frame without a CPU readback.
+    pub fn capture_preview(&mut self, preview: &mut OffscreenPreview) -> bool {
+        if self.device_lost() || self.offscreen.is_none() {
+            preview.clear();
+            return false;
+        }
+        let now = Instant::now();
+        if !preview.due(now) {
+            return false;
+        }
+        self.wait_submissions();
+        let Some(frame) = self.offscreen.as_ref() else {
+            return false;
+        };
+        let copied = preview.copy_frame(&self.device, &self.queue, frame);
+        if copied {
+            preview.last_capture = Some(now);
+        }
+        copied
     }
 
     /// Splitscreen turned off: a compositor's surface, set aside for the renderer that draws on
@@ -197,6 +341,19 @@ fn clipped_size(view: [u32; 2], at: [u32; 2], surface: [u32; 2]) -> [u32; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preview_copies_are_limited_and_clear_resets_the_deadline() {
+        let now = Instant::now();
+        let mut preview = OffscreenPreview::default();
+        assert!(preview.due(now));
+        preview.last_capture = Some(now);
+        assert!(!preview.due(now + Duration::from_millis(124)));
+        assert!(preview.due(now + Duration::from_millis(125)));
+        assert!(!preview.due(now - Duration::from_millis(1)));
+        preview.clear();
+        assert!(preview.due(now));
+    }
 
     #[test]
     fn frames_are_clipped_to_the_window_during_resize() {

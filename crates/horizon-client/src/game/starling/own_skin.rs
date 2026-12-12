@@ -24,6 +24,9 @@ use std::sync::{
 };
 use std::time::{Duration, Instant};
 
+#[path = "own_skin/profile_scope.rs"]
+mod profile_scope;
+
 #[cfg(target_os = "android")]
 #[path = "own_skin/wardrobe.rs"]
 mod wardrobe;
@@ -128,6 +131,46 @@ fn title_layout_in(w: f32, h: f32) -> Option<TitleLayout> {
 }
 
 impl Game<'_> {
+    /// The account attached to this game, independent of the selected launcher profile.
+    pub(in crate::game) fn playing_profile_key(&self) -> Option<String> {
+        profile_scope::select(
+            self.split_account_key.as_deref(),
+            horizon_client::accounts::player_key,
+            |key| Some(key.to_owned()),
+        )
+    }
+
+    pub(in crate::game) fn playing_account(&self) -> Option<starling_account::Account> {
+        profile_scope::select(
+            self.split_account_key.as_deref(),
+            || match horizon_client::accounts::profiles().player() {
+                Some(starling_account::Player::Account(account)) => Some(account),
+                _ => None,
+            },
+            horizon_client::accounts::account_by_key,
+        )
+    }
+
+    pub(in crate::game) fn playing_skin_cloud(&self) -> horizon_client::own_skin::Cloud {
+        profile_scope::select(
+            self.split_account_key.as_deref(),
+            horizon_client::accounts::skin_cloud,
+            horizon_client::accounts::account_skin_cloud,
+        )
+    }
+
+    pub(in crate::game) fn playing_profile_name(&self) -> Option<String> {
+        profile_scope::select(
+            self.split_account_key.as_deref(),
+            horizon_client::accounts::player_name,
+            |key| self.auth().map(|auth| auth.name.clone()).or_else(|| {
+                key.strip_prefix("offline:")
+                    .filter(|name| starling_account::valid_offline_name(name))
+                    .map(str::to_owned)
+            }),
+        )
+    }
+
     /// Where horizon-player.txt is: beside options.txt.
     fn player_dir() -> PathBuf {
         Self::options_path()
@@ -230,11 +273,11 @@ impl Game<'_> {
     pub(in crate::game) fn own_elyby_textures(
         &mut self,
     ) -> Option<horizon_client::skins::Textures> {
-        let session = horizon_client::auth::current();
+        let session = self.auth();
         if session.as_ref().is_some_and(|a| !a.is_ely()) {
             return None;
         }
-        if let Some(textures) = Self::ely_account_textures() {
+        if let Some(textures) = self.ely_account_textures() {
             return Some(textures);
         }
         let account = session?;
@@ -246,8 +289,17 @@ impl Game<'_> {
     /// The playing Ely.by account's own skin as Ely.by named it at its sign-in or last renewal
     /// (`accounts::ely_skin`): there at once, with no lookup by name, no session yet and whether
     /// or not Ely.by Skins is on. None for another profile.
-    fn ely_account_textures() -> Option<horizon_client::skins::Textures> {
-        let (url, slim) = horizon_client::accounts::ely_skin()?;
+    fn ely_account_textures(&self) -> Option<horizon_client::skins::Textures> {
+        let (url, slim) = if self.split_account_key.is_some() {
+            let account = self.playing_account()?;
+            if account.provider != starling_account::Provider::Ely {
+                return None;
+            }
+            let (url, model) = account.skin?;
+            (url, model == "slim")
+        } else {
+            horizon_client::accounts::ely_skin()?
+        };
         Some(horizon_client::skins::Textures {
             skin: Some(url),
             slim,
@@ -257,7 +309,7 @@ impl Game<'_> {
 
     /// The name worlds open with (`offline_name::for_worlds`), read at most every few seconds.
     fn worlds_name(&mut self) -> String {
-        if let Some(name) = horizon_client::accounts::player_name() {
+        if let Some(name) = self.playing_profile_name() {
             return name;
         }
         if let Some((name, read)) = &self.own_skin.worlds_name
@@ -289,12 +341,12 @@ impl Game<'_> {
         // A Microsoft account's skin comes from its profile (remote.rs, `own_profile`; here the
         // one the accounts keep). An Ely.by account's is the one Ely.by named at its sign-in or
         // last renewal, else looked up on Ely.by by its name like an offline one's.
-        let ely = match horizon_client::auth::current() {
+        let ely = match self.auth() {
             Some(account) if !account.is_ely() => return self.account_worn(),
             Some(_) => true,
             None => false,
         };
-        let textures = if let Some(textures) = Self::ely_account_textures() {
+        let textures = if let Some(textures) = self.ely_account_textures() {
             textures
         } else {
             if !self.elyby_enabled() && !ely {
@@ -316,7 +368,17 @@ impl Game<'_> {
     /// A Microsoft account's own skin as its profile last had it (`accounts::player_skin`, read
     /// again after an upload), where no file of the skins folder is chosen.
     fn account_worn(&mut self) -> Worn {
-        let Some((url, slim)) = horizon_client::accounts::player_skin() else {
+        let skin = if self.split_account_key.is_some() {
+            self.playing_account().and_then(|account| {
+                (account.provider == starling_account::Provider::Microsoft)
+                    .then_some(account.skin)
+                    .flatten()
+                    .map(|(url, model)| (url, model == "slim"))
+            })
+        } else {
+            horizon_client::accounts::player_skin()
+        };
+        let Some((url, slim)) = skin else {
             return Worn::Default;
         };
         let textures = horizon_client::skins::Textures {
@@ -418,7 +480,7 @@ impl Game<'_> {
 
     /// The playing profile's own choice (`SkinChoice::for_profile`), put on, the profile noted.
     fn put_on_profile_skin(&mut self) -> Result<(), String> {
-        let key = horizon_client::accounts::player_key();
+        let key = self.playing_profile_key();
         let choice = if cfg!(target_os = "android") {
             SkinChoice::for_game(&Self::player_dir(), key.as_deref())
         } else {
@@ -434,14 +496,14 @@ impl Game<'_> {
 
     /// Another profile plays than the one whose choice is on: its own goes on at the next look.
     fn follow_skin_profile(&mut self) {
-        if self.own_skin.loaded && self.own_skin.profile != horizon_client::accounts::player_key() {
+        if self.own_skin.loaded && self.own_skin.profile != self.playing_profile_key() {
             self.own_skin.loaded = false;
         }
     }
 
     /// Keep `choice` as the playing profile's own (beside the name, without profiles).
     fn keep_skin_choice(&mut self, choice: &SkinChoice) -> std::io::Result<()> {
-        let key = horizon_client::accounts::player_key();
+        let key = self.playing_profile_key();
         let kept = if cfg!(target_os = "android") {
             choice.save_for_game(&Self::player_dir(), key.as_deref())
         } else {
@@ -453,7 +515,7 @@ impl Game<'_> {
 
     /// Skin Customization's account rows follow the playing profile and its upload.
     pub(in crate::game) fn show_skin_cloud(&mut self) {
-        self.ui.options.skin_cloud = horizon_client::accounts::skin_cloud();
+        self.ui.options.skin_cloud = self.playing_skin_cloud();
         #[cfg(target_os = "android")]
         self.show_wardrobe();
     }
@@ -461,10 +523,17 @@ impl Game<'_> {
     /// Skin Customization's upload: the chosen skin, written anew, to the playing Microsoft
     /// account's profile (`accounts::upload_skin`), for every server to show.
     pub(in crate::game) fn upload_own_skin(&mut self, choice: SkinChoice) -> Result<(), String> {
-        let key = horizon_client::accounts::player_key().ok_or("starling.skin.error.signed_out")?;
+        let key = self
+            .playing_profile_key()
+            .ok_or("starling.skin.error.signed_out")?;
         let file = choice.file.ok_or("starling.skin.upload_choose")?;
         let png = own_skin::upload_png(&Self::skins_dir(), &file)?;
-        if !horizon_client::accounts::upload_skin(key, png, choice.slim) {
+        if !horizon_client::accounts::upload_skin(
+            key,
+            png,
+            choice.slim,
+            self.split_account_key.is_some(),
+        ) {
             return Err("starling.skin.error.busy".into());
         }
         Ok(())

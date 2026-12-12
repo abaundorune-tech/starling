@@ -120,6 +120,20 @@ fn read_folder(dir: &std::path::Path) -> Vec<Arc<Item>> {
 }
 
 impl Game<'_> {
+    /// An identity change must not retain the previous account's inventory, pose or response.
+    pub(super) fn reset_account_emotes(&mut self) {
+        if let Some(from) = self.cosmetics.emotes.camera_from.take()
+            && self.camera_type == CameraType::ThirdPersonFront
+        {
+            self.camera_type = from;
+            self.check_entity_post_effect(from.is_first_person());
+        }
+        self.cosmetics.emotes = Emotes::default();
+        if let Some(model) = self.player_model.as_mut() {
+            set_playing(model, None);
+        }
+    }
+
     /// The emotes the wheel offers: a local folder's (`HORIZON_COSMETICS_LOCAL`), else those the
     /// account owns.
     pub(in crate::game) fn owned_emotes(&mut self) -> &[Arc<Item>] {

@@ -1,0 +1,36 @@
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -935,0 +936,2 @@
++    public long experimentalBackgroundBeginTurn(long serial) { return GameBackgroundService.beginTurn(serial); }
++    public void experimentalBackgroundEndTurn(long token) { GameBackgroundService.endTurn(token); }
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -508,0 +509,17 @@
++/// A single service-admitted turn. Dropping it tells Java that this turn ended.
++/// This does not cancel work or prove that surface-dependent operations are safe.
++pub struct ExperimentalBackgroundTurn(i64);
++impl Drop for ExperimentalBackgroundTurn {
++    fn drop(&mut self) {
++        with_activity(|env, activity| {
++            env.call_method(activity, "experimentalBackgroundEndTurn", "(J)V", &[jni::objects::JValue::Long(self.0)]).map(drop)
++        });
++    }
++}
++pub fn experimental_background_begin_turn(serial: u64) -> Option<ExperimentalBackgroundTurn> {
++    let serial = i64::try_from(serial).ok()?;
++    let token = with_activity(|env, activity| {
++        env.call_method(activity, "experimentalBackgroundBeginTurn", "(J)J", &[jni::objects::JValue::Long(serial)])?.j()
++    })?;
++    (token > 0).then_some(ExperimentalBackgroundTurn(token))
++}
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -557,0 +558,8 @@
++                        // Admission and service STOP share the Java service lock. Hold
++                        // the lease across polling, preparation and every game tick.
++                        let Some(_turn) = session.and_then(sunrise_client::android::experimental_background_begin_turn) else {
++                            event_loop.set_control_flow(ControlFlow::WaitUntil(
++                                Instant::now() + Duration::from_millis(50),
++                            ));
++                            return;
++                        };

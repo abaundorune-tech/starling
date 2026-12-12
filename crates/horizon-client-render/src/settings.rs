@@ -922,6 +922,8 @@ pub enum Opt {
     ChatColors,
     ChatLinks,
     ChatLinksPrompt,
+    VerificationMode,
+    GateMovement,
     ChatOpacity,
     TextBackgroundOpacity,
     ChatScale,

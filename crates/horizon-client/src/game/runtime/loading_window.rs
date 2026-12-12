@@ -85,6 +85,7 @@ pub(super) fn build_renderer(
 pub(super) struct RendererParts<'a> {
     window: Arc<Window>,
     offscreen: bool,
+    offscreen_size: Option<[u32; 2]>,
     pack: Cow<'a, PackResources>,
     // The GUI atlas's RGBA (`HudAtlas::pixels`), its width and its height.
     atlas: (Cow<'a, [u8]>, u32, u32),
@@ -126,6 +127,7 @@ impl<'a> RendererParts<'a> {
         Self {
             window,
             offscreen,
+            offscreen_size: None,
             pack: Cow::Borrowed(pack),
             atlas: (atlas_pixels, atlas.width, atlas.height),
             glint: borrowed(&atlas.glint),
@@ -140,6 +142,12 @@ impl<'a> RendererParts<'a> {
         }
     }
 
+    /// Choose a small target before any offscreen render resources are allocated.
+    pub(super) fn preview_size(mut self, size: [u32; 2]) -> Self {
+        self.offscreen_size = Some(size);
+        self
+    }
+
     /// The same parts, owning what they borrowed: the pack is shared (`PackResources` clones its
     /// handles), the glint textures and the settings copied, and atlas pixels given owned stay
     /// as they are.
@@ -147,6 +155,7 @@ impl<'a> RendererParts<'a> {
         RendererParts {
             window: self.window,
             offscreen: self.offscreen,
+            offscreen_size: self.offscreen_size,
             pack: Cow::Owned(self.pack.into_owned()),
             atlas: owned(self.atlas),
             glint: owned(self.glint),
@@ -186,6 +195,7 @@ impl<'a> RendererParts<'a> {
         let renderer = pollster::block_on(Renderer::new(
             self.window,
             self.offscreen,
+            self.offscreen_size,
             &assets.pixels.get(),
             assets.sprite_size,
             assets.sprite_minimum_size,
@@ -374,6 +384,7 @@ pub(super) fn loading_renderer(
     let mut renderer = pollster::block_on(Renderer::new(
         window,
         offscreen,
+        None,
         &[255, 255, 255, 255],
         1,
         1,

@@ -1,0 +1,129 @@
+name: Fork APK build
+
+# Build Starling for Android on GitHub's runners (full internet + preinstalled Android SDK),
+# as a personal fork. Produces a "Starling Preview" APK (io.github.juanluci.starling.preview)
+# installed BESIDE the official release, in its own StarlingPreview folder. A persistent private
+# signing key is supplied through repository secrets; never regenerate it on a runner. The APK holds no game files: players
+# prepare those from their own copy of Minecraft: Java Edition on first launch.
+#
+# How to run:
+#   1. Push this file (and your changes) to your fork on GitHub.
+#   2. Repo Settings -> Actions -> "Allow all actions" (forks may have Actions disabled).
+#   3. Actions -> "Fork APK build" -> Run workflow (or just push to the branch below).
+#   4. When it finishes, download starling-preview-arm64-v8a.apk from the run's Artifacts
+#      and open it on the phone (Android 8+, allow install from your browser/file manager).
+
+on:
+  # Build when this workflow is deliberately changed on the working branch,
+  # rather than rebuilding the large APK on every feature commit.
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: [.github/workflows/fork-apk.yml]
+  workflow_dispatch:
+    inputs:
+      keep_symbols:
+        description: Ship the library unstripped, for a profiler (simpleperf) to name its functions
+        type: boolean
+        default: false
+      # Uncomment the matrix block below and set abi_per_job to build more than arm64-v8a.
+      # abi:
+      #   description: Android ABI to build
+      #   type: choice
+      #   options: [arm64-v8a, armeabi-v7a, x86_64, x86]
+      #   default: arm64-v8a
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    # A full Rust game compile; give it room. GitHub allows up to 6h on standard runners.
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The ABI nearly every phone needs. Add entries to build for emulator / 32-bit phones:
+          - { abi: arm64-v8a, target: aarch64-linux-android }
+          # - { abi: armeabi-v7a, target: armv7-linux-androideabi }   # older 32-bit phones
+          # - { abi: x86_64,      target: x86_64-linux-android }      # Android emulator (64-bit)
+          # - { abi: x86,         target: i686-linux-android }         # Android emulator (32-bit)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # JDK 25 compiles/link-checks the original exporter classes; build-tools supply d8/apksigner.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install the build-tools, platform and NDK build_apk.py pins
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Install Rust for Android and cargo-ndk
+        run: |
+          # Rust Horizon pins (tools/ci/rust-version); rust-src: build_apk.py builds the std with the game.
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target ${{ matrix.target }}
+          cargo install cargo-ndk --version 3.5.4 --locked
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fork-android-${{ matrix.abi }}
+
+      - name: Build the native library
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          python packaging/android/build_apk.py --abi "$ABI" --profile quick --preview --library-only \
+            ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+
+      - name: Package and sign Starling Preview
+        env:
+          ABI: ${{ matrix.abi }}
+          STARLING_PREVIEW_KEYSTORE_B64: ${{ secrets.STARLING_PREVIEW_KEYSTORE_B64 }}
+          HORIZON_ANDROID_STORE_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          HORIZON_ANDROID_KEY_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+          HORIZON_ANDROID_KEY_ALIAS: starling-preview
+        run: |
+          set -eu
+          if [ -z "$STARLING_PREVIEW_KEYSTORE_B64" ] || [ -z "$HORIZON_ANDROID_STORE_PASSWORD" ]; then
+            echo 'Missing Starling Preview signing secrets; refusing to create a new incompatible key.' >&2
+            exit 1
+          fi
+          export HORIZON_ANDROID_KEYSTORE="$RUNNER_TEMP/starling-preview.p12"
+          umask 077
+          printf '%s' "$STARLING_PREVIEW_KEYSTORE_B64" | base64 --decode > "$HORIZON_ANDROID_KEYSTORE"
+          unset STARLING_PREVIEW_KEYSTORE_B64
+          trap 'rm -f "$HORIZON_ANDROID_KEYSTORE"' EXIT
+          python packaging/android/build_apk.py --abi "$ABI" --profile quick --preview --no-build \
+            ${{ inputs.keep_symbols && '--keep-symbols' || '' }}
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs target/android/starling-preview-*.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: starling-preview-${{ matrix.abi }}
+          path: target/android/starling-*.apk
+          if-no-files-found: error
+          retention-days: 90
+
+      # The library with its symbols, to read frames of native crashes in diagnostic ZIPs.
+      - name: Upload symbols
+        uses: actions/upload-artifact@v4
+        with:
+          name: starling-symbols-${{ matrix.abi }}
+          path: target/android/lib*-symbols.so
+          if-no-files-found: ignore
+          retention-days: 90

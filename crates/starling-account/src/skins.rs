@@ -39,10 +39,39 @@ pub fn upload_skin(
     png: &[u8],
     slim: bool,
 ) -> Result<Account, String> {
+    upload(ep, store, dir, key, png, slim, true)
+}
+
+/// Upload for an explicitly bound background account without changing the selected profile.
+/// Unlike `upload_skin`, this does not adopt the process's currently selected account.
+pub fn upload_skin_for_account(
+    ep: &Endpoints,
+    store: &dyn SecretStore,
+    dir: &Path,
+    key: &str,
+    png: &[u8],
+    slim: bool,
+) -> Result<Account, String> {
+    upload(ep, store, dir, key, png, slim, false)
+}
+
+fn upload(
+    ep: &Endpoints,
+    store: &dyn SecretStore,
+    dir: &Path,
+    key: &str,
+    png: &[u8],
+    slim: bool,
+    selected_only: bool,
+) -> Result<Account, String> {
     if png.len() > MAX_PNG || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err("starling.skin.error.not_png".into());
     }
-    let (account, secrets) = session(ep, store, dir)?.ok_or("starling.skin.error.signed_out")?;
+    let (account, secrets) = if selected_only {
+        session(ep, store, dir)?.ok_or("starling.skin.error.signed_out")?
+    } else {
+        session_for_account(ep, store, dir, key)?
+    };
     if account.key() != key {
         return Err("starling.account.error.cancelled".into());
     }
@@ -236,6 +265,58 @@ mod tests {
         assert!(body.windows(PNG.len()).any(|w| w == PNG));
         assert!(text.ends_with(&format!("\r\n--{BOUNDARY}--\r\n")));
         assert_eq!(seen[1].0, "GET /mc/minecraft/profile");
+    }
+
+    #[test]
+    #[ignore = "daily"] // Uses a loopback mock profile service.
+    fn helper_upload_uses_its_own_token_without_switching_selected_account() {
+        let scratch = Scratch::new("helper");
+        let (store, leader) = signed_in(&scratch.0, Provider::Microsoft);
+        let helper = Account {
+            provider: Provider::Microsoft,
+            uuid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            name: "Helper".into(),
+            skin: None,
+            cape: None,
+        };
+        let secret = Secrets {
+            provider: Provider::Microsoft,
+            refresh_token: "helper-refresh".into(),
+            minecraft_token: "helper-token".into(),
+            minecraft_expires_at: now() + 86400,
+            xuid: None,
+        };
+        let mut accounts = Accounts::load(&scratch.0);
+        accounts.add(&store, helper.clone(), &secret).unwrap();
+        accounts.selected = Some(leader.key());
+        accounts.save(&scratch.0).unwrap();
+        let profile = json!({
+            "id": helper.uuid, "name": "Helper",
+            "skins": [{"state": "ACTIVE", "url": "http://textures.minecraft.net/texture/helper", "variant": "SLIM"}],
+            "capes": [],
+        });
+        let (ep, seen) = serve(vec![(200, json!({})), (200, profile)]);
+        let result =
+            upload_skin_for_account(&ep, &store, &scratch.0, &helper.key(), PNG, true).unwrap();
+        assert_eq!(result.key(), helper.key());
+        let accounts = Accounts::load(&scratch.0);
+        assert_eq!(accounts.selected().unwrap().key(), leader.key());
+        assert_eq!(accounts.selected().unwrap().skin, leader.skin);
+        assert_eq!(
+            accounts
+                .accounts
+                .iter()
+                .find(|a| a.key() == helper.key())
+                .unwrap()
+                .skin,
+            result.skin
+        );
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert!(
+            seen.iter()
+                .all(|request| request.1 == "Bearer helper-token")
+        );
     }
 
     #[test]

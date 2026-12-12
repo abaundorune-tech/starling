@@ -7,6 +7,7 @@
 //! service once a run, `OwnerCheck`): anyone else sees a vanilla game and the game asks nothing
 //! about other players, until the player chooses otherwise in the settings.
 
+mod access;
 pub(super) mod emote_wheel;
 pub(super) mod emotes;
 mod fx;
@@ -52,11 +53,9 @@ struct EmoteOut {
 /// Tells the service the player plays `emote` (`None`: stopped).
 fn send_emote(
     kept: &std::sync::Mutex<horizon_cosmetics::account::Kept>,
+    session: &horizon_client::auth::AuthSession,
     emote: Option<&str>,
 ) -> Result<(), String> {
-    let Some(session) = horizon_client::auth::current() else {
-        return Ok(());
-    };
     let mut kept = kept
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -64,7 +63,7 @@ fn send_emote(
         &mut kept,
         &http(),
         &session.name,
-        |id| horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}")),
+        |id| horizon_client::auth::join_server(session, id).map_err(|e| format!("{e:?}")),
         emote,
     )
 }
@@ -72,10 +71,8 @@ fn send_emote(
 /// The emotes the signed-in account owns, for the wheel (none signed in: none).
 fn load_owned_emotes(
     kept: &std::sync::Mutex<horizon_cosmetics::account::Kept>,
+    session: &horizon_client::auth::AuthSession,
 ) -> Result<Vec<horizon_cosmetics::account::OwnedEmote>, String> {
-    let Some(session) = horizon_client::auth::current() else {
-        return Ok(Vec::new());
-    };
     let service = http();
     let mut kept = kept
         .lock()
@@ -84,7 +81,7 @@ fn load_owned_emotes(
         &mut kept,
         &service,
         &session.name,
-        |id| horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}")),
+        |id| horizon_client::auth::join_server(session, id).map_err(|e| format!("{e:?}")),
         |path| horizon_cosmetics::Transport::get(&service, path),
     )
 }
@@ -110,25 +107,19 @@ fn backoff(last: Option<(Instant, Duration)>) -> Option<(Instant, Duration)> {
     Some((Instant::now() + wait, wait))
 }
 
-/// The signed-in account's UUID as the service writes it, and the game folder.
-fn account() -> Option<(
-    Arc<horizon_client::auth::AuthSession>,
-    String,
-    std::path::PathBuf,
-)> {
-    let session = horizon_client::auth::current()?;
+/// The bound account's UUID as the service writes it, and the game folder.
+fn account(session: &horizon_client::auth::AuthSession) -> Option<(String, std::path::PathBuf)> {
     let uuid = format!("{:032x}", session.uuid);
-    Some((session, uuid, std::env::current_dir().ok()?))
+    Some((uuid, std::env::current_dir().ok()?))
 }
 
-/// Asks the service whether the signed-in account owns a cosmetic and keeps the answer in the
-/// game folder. An offline account owns none and asks nothing.
-fn check_owner() -> Result<bool, String> {
-    let Some((session, uuid, home)) = account() else {
+/// Asks the service about precisely the account captured by the game's seat.
+fn check_owner(session: &horizon_client::auth::AuthSession) -> Result<bool, String> {
+    let Some((uuid, home)) = account(session) else {
         return Ok(false);
     };
     let owns = horizon_cosmetics::account::owns(&http(), &session.name, |id| {
-        horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}"))
+        horizon_client::auth::join_server(session, id).map_err(|e| format!("{e:?}"))
     })?;
     if let Err(e) = prefs::set_owned(&home, &uuid, owns) {
         log::warn!("Cosmetics: the ownership answer is not saved: {e}");
@@ -180,7 +171,12 @@ impl AccountSync {
     }
 
     /// Sends `wish` on a thread.
-    fn start(&mut self, wish: bool, send: fn(bool) -> Result<(), String>) {
+    fn start(
+        &mut self,
+        wish: bool,
+        lease: access::Lease<horizon_client::auth::AuthSession>,
+        send: fn(&horizon_client::auth::AuthSession, bool) -> Result<(), String>,
+    ) {
         self.wish = Some(wish);
         self.again = None;
         let (tx, rx) = channel();
@@ -188,7 +184,10 @@ impl AccountSync {
         std::thread::Builder::new()
             .name("Cosmetics account".into())
             .spawn(move || {
-                let _ = tx.send(send(wish));
+                let result = lease
+                    .run(|session| send(session, wish))
+                    .unwrap_or_else(|| Err("cancelled".into()));
+                let _ = tx.send(result);
             })
             .ok();
     }
@@ -196,14 +195,11 @@ impl AccountSync {
 
 /// Tells the service whether the signed-in account may be shown as a Horizon player (listed: it
 /// plays now). An offline account has nothing to send.
-fn send_listed(listed: bool) -> Result<(), String> {
-    let Some(session) = horizon_client::auth::current() else {
-        return Ok(());
-    };
+fn send_listed(session: &horizon_client::auth::AuthSession, listed: bool) -> Result<(), String> {
     horizon_cosmetics::account::set_listed(
         &http(),
         &session.name,
-        |id| horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}")),
+        |id| horizon_client::auth::join_server(session, id).map_err(|e| format!("{e:?}")),
         listed,
     )
     .map(|_| ())
@@ -211,8 +207,8 @@ fn send_listed(listed: bool) -> Result<(), String> {
 
 /// Makes the service keep `wish` for the signed-in account, unless it already confirmed it
 /// (`prefs::confirmed`, in the game folder). An offline account has nothing to send.
-fn send_mine(wish: bool) -> Result<(), String> {
-    let Some((session, uuid, home)) = account() else {
+fn send_mine(session: &horizon_client::auth::AuthSession, wish: bool) -> Result<(), String> {
+    let Some((uuid, home)) = account(session) else {
         return Ok(());
     };
     if prefs::confirmed(&home, &uuid).unwrap_or(true) == wish {
@@ -221,7 +217,7 @@ fn send_mine(wish: bool) -> Result<(), String> {
     let kept = horizon_cosmetics::account::set_visible(
         &http(),
         &session.name,
-        |id| horizon_client::auth::join_server(&session, id).map_err(|e| format!("{e:?}")),
+        |id| horizon_client::auth::join_server(session, id).map_err(|e| format!("{e:?}")),
         wish,
     )?;
     prefs::set_confirmed(&home, &uuid, kept).map_err(|e| e.to_string())
@@ -339,6 +335,8 @@ pub(super) fn enabled() -> bool {
 #[derive(Default)]
 struct Seat {
     client: Option<Arc<horizon_cosmetics::Cosmetics>>,
+    /// This seat's identity, captured before dispatch and inherited by its workers.
+    access: access::Access<horizon_client::auth::AuthSession>,
     /// Item files from a folder (`HORIZON_COSMETICS_LOCAL`).
     local: bool,
     /// Show my cosmetics on its way to the service.
@@ -415,6 +413,17 @@ struct Said {
 /// One [`Seat`] per splitscreen player.
 static SERVICES: Mutex<Vec<Seat>> = Mutex::new(Vec::new());
 
+/// A split seat can later be reused by a background account, or vice versa. Drop all of its
+/// account-bound service sessions and cached settings before a different player occupies it.
+pub(in crate::game) fn clear_seat(seat: usize) {
+    let old = {
+        let mut all = SERVICES.lock().unwrap_or_else(PoisonError::into_inner);
+        all.get_mut(seat).map(std::mem::take)
+    };
+    // Feed and client drop signals worker threads; don't hold the service registry lock.
+    drop(old);
+}
+
 /// Runs `f` on this seat's [`Seat`]. Never called inside itself.
 fn service<R>(f: impl FnOnce(&mut Seat) -> R) -> R {
     let seat = horizon_hooks::seat();
@@ -428,6 +437,11 @@ fn service<R>(f: impl FnOnce(&mut Seat) -> R) -> R {
 /// The cosmetics' hooks, registered when [`enabled`].
 struct Hooks;
 static HOOKS: Hooks = Hooks;
+
+/// The built-in provider is seat-aware; other registered hooks need not be.
+pub(super) fn isolated_hooks() -> Option<&'static dyn horizon_hooks::Hooks> {
+    enabled().then_some(&HOOKS)
+}
 
 /// Registers the cosmetics' settings lines, and while they are [`enabled`] their hooks and their
 /// rows on the Extras page. The lines always: a game without cosmetics keeps the Wardrobe's.
@@ -487,6 +501,25 @@ impl horizon_hooks::Hooks for Hooks {
 }
 
 impl Seat {
+    fn bind(&mut self, session: Option<Arc<horizon_client::auth::AuthSession>>) -> bool {
+        let key = session.as_ref().map(|session| session.account_key());
+        if self.access.changed(key.as_deref()) {
+            // Invalidate pending work and discard all identity-dependent caches, preserving
+            // the settings loaded for this seat. In-flight HTTP cannot be interrupted.
+            let settings = self.settings;
+            let last_sprite = self.last_sprite;
+            *self = Self::default();
+            self.settings = settings;
+            // Never reuse sprite ids while this game's atlas can still contain an old item.
+            self.last_sprite = last_sprite;
+            self.access = access::Access::new(key, session);
+            true
+        } else {
+            self.access.set(key, session);
+            false
+        }
+    }
+
     /// How much of other players' cosmetics shows: the player's choice, else all of it for an
     /// account that owns a cosmetic and none for any other (a vanilla game).
     fn others(&self) -> Others {
@@ -520,12 +553,18 @@ impl Seat {
             self.owner.owns = true;
             return;
         }
+        let Some(lease) = self.access.lease() else {
+            return;
+        };
         // Whether the account owns a cosmetic: what the last run learnt, then the service.
         let o = &mut self.owner;
         if !o.started {
             o.started = true;
-            o.owns = account()
-                .is_some_and(|(_, uuid, home)| prefs::owned(&home, &uuid).unwrap_or(false));
+            o.owns = self
+                .access
+                .session()
+                .and_then(account)
+                .is_some_and(|(uuid, home)| prefs::owned(&home, &uuid).unwrap_or(false));
         }
         if let Some(done) = o.asking.as_ref().and_then(|rx| rx.try_recv().ok()) {
             o.asking = None;
@@ -543,10 +582,16 @@ impl Seat {
             std::thread::Builder::new()
                 .name("Cosmetics account".into())
                 .spawn(move || {
-                    let _ = tx.send(check_owner());
+                    let result = lease
+                        .run(check_owner)
+                        .unwrap_or_else(|| Err("cancelled".into()));
+                    let _ = tx.send(result);
                 })
                 .ok();
         }
+        let Some(lease) = self.access.lease() else {
+            return;
+        };
         // Show my cosmetics: sent once per change of the wish, then retried until confirmed.
         // Show me as a Horizon player: also said again every hour while on.
         let every = horizon_cosmetics::account::PRESENCE_EVERY;
@@ -598,13 +643,16 @@ impl Seat {
             std::thread::Builder::new()
                 .name("Cosmetics emote".into())
                 .spawn(move || {
-                    let _ = tx.send(send_emote(&kept, wish.as_deref()));
+                    let result = lease
+                        .run(|session| send_emote(&kept, session, wish.as_deref()))
+                        .unwrap_or_else(|| Err("cancelled".into()));
+                    let _ = tx.send(result);
                 })
                 .ok();
         } else if self.mine.due(self.settings.mine) {
-            self.mine.start(self.settings.mine, send_mine);
+            self.mine.start(self.settings.mine, lease, send_mine);
         } else if self.listed.due(self.settings.listed) {
-            self.listed.start(self.settings.listed, send_listed);
+            self.listed.start(self.settings.listed, lease, send_listed);
         }
     }
 
@@ -641,7 +689,7 @@ impl Seat {
     fn uuid_of(&self, m: &PlayerModel) -> Option<u128> {
         match m.kind {
             Kind::Own => own_uuid(m.uuid, self.solo, self.settings.solo, || {
-                horizon_client::auth::current().map(|s| s.uuid)
+                self.access.session().map(|s| s.uuid)
             }),
             Kind::Mannequin if self.local => Some(u128::from(m.id)),
             Kind::Player => m.uuid,
@@ -865,11 +913,29 @@ impl Seat {
 }
 
 impl Game<'_> {
+    /// Drive account-bound service work without touching a renderer or third-party hooks.
+    pub(super) fn cosmetics_background_tick(&mut self) {
+        if enabled() {
+            self.cosmetics.local = service(|s| {
+                s.frame();
+                s.local
+            });
+        }
+    }
+
+    fn bind_cosmetics_account(&mut self) {
+        let session = self.auth();
+        if service(|s| s.bind(session)) {
+            self.reset_account_emotes();
+        }
+    }
+
     /// Hands the hooks what the player's emote says (allocating only when it changes).
     pub(super) fn cosmetics_say(&mut self) {
         if !enabled() {
             return;
         }
+        self.bind_cosmetics_account();
         let first = if self.cosmetics.local {
             service(|s| s.said.first.is_none())
                 .then(|| self.owned_emotes().first().cloned())
@@ -904,22 +970,30 @@ impl Game<'_> {
     /// every 10 minutes (a folder's emotes need no asking; an offline account has none).
     pub(super) fn refresh_owned_emotes(&mut self) {
         const AGAIN: Duration = Duration::from_secs(600);
+        // Bind before scheduling so both the cached service token and the gate belong
+        // to this game, even if a different account becomes selected later.
+        self.bind_cosmetics_account();
         let e = &mut self.cosmetics.emotes;
         if self.cosmetics.local
             || !enabled()
-            || horizon_client::auth::current().is_none()
             || e.loading.is_some()
             || e.loaded.is_some_and(|at| at.elapsed() < AGAIN)
         {
             return;
         }
+        let Some((lease, kept)) = service(|s| Some((s.access.lease()?, s.emote_out.kept.clone())))
+        else {
+            return;
+        };
         let (tx, rx) = channel();
         e.loading = Some(rx);
-        let kept = service(|s| s.emote_out.kept.clone());
         std::thread::Builder::new()
             .name("Cosmetics emotes owned".into())
             .spawn(move || {
-                let _ = tx.send(load_owned_emotes(&kept));
+                let result = lease
+                    .run(|session| load_owned_emotes(&kept, session))
+                    .unwrap_or_else(|| Err("cancelled".into()));
+                let _ = tx.send(result);
             })
             .ok();
     }
@@ -929,6 +1003,25 @@ impl Game<'_> {
 mod tests {
     use super::*;
     use horizon_client::mobs::anim::BodyPose;
+
+    #[test]
+    fn clearing_a_reused_seat_discards_the_previous_players_cosmetics_state() {
+        let previous = horizon_hooks::seat();
+        let seat = 123;
+        horizon_hooks::engine::set_seat(seat);
+        clear_seat(seat);
+        service(|s| {
+            s.settings.mine = false;
+            s.said.pull = Some(42.0);
+        });
+        clear_seat(seat);
+        service(|s| {
+            assert_eq!(s.settings, settings::Settings::default());
+            assert_eq!(s.said.pull, None);
+        });
+        clear_seat(seat);
+        horizon_hooks::engine::set_seat(previous);
+    }
 
     /// A name tag style with a 1×1 mark.
     const TAG: &str = r##"{"format": 1, "id": "tag", "slot": "name_tag", "parts": [],

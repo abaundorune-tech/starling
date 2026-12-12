@@ -1,0 +1,75 @@
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -339,7 +339,7 @@
+     /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
+     /// save, world entry, the control socket, pads), then the next frame.
+     pub fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
+-        self.fire_dropped_files();
++        if !self.client.multiaccount_identity.is_some() { self.fire_dropped_files(); }
+         let quit_requested = match self.client.client_quit.get() {
+             ClientQuit::Running => sunrise_threads::stop_requests() > 0,
+             ClientQuit::Requested => true,
+@@ -405,10 +405,13 @@
+             return;
+         }
+         sunrise_level::spans::time("server_packs", || self.tick_server_packs());
+-        sunrise_level::spans::time("control", || self.poll_control(event_loop));
++        if !self.client.multiaccount_identity.is_some() {
++            sunrise_level::spans::time("control", || self.poll_control(event_loop));
++        }
+         if self.client.pending_save.0.is_some() {
+             return;
+         }
++        if !self.client.multiaccount_identity.is_some() {
+         // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
+         #[cfg(target_os = "android")]
+         self.android_input_frame(event_loop);
+@@ -428,6 +431,7 @@
+             self.poll_native_builds();
+             self.poll_catalog();
+         }
++        }
+         sunrise_level::spans::time("menu_focus", || self.menu_focus_frame(event_loop));
+         self.settle_after_run(event_loop);
+         self.pause_if_inactive();
+--- a/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
+@@ -38,8 +38,10 @@
+         }
+         for _ in 0..steps {
+             let started = Instant::now();
+-            sunrise_client::social::set_presence_status(self.presence_status());
+-            sunrise_client::social::tick();
++            if !self.client.multiaccount_identity.is_some() {
++                sunrise_client::social::set_presence_status(self.presence_status());
++                sunrise_client::social::tick();
++            }
+             // Minecraft.tick: every client tick, paused or not, in menus too.
+             self.native_client_tick_pre();
+             if self.client.title.0.is_none() && !self.common.pause {
+--- a/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
+@@ -266,7 +266,8 @@
+         state.packs.connect(Prompt::for_server(setting));
+         // GetServerDetailsTask.scheduleResourcePackDownload: the Realm's own pack, which the
+         // player agreed to before connecting (`allowServerPacks`, then `pushPack`).
+-        if let Some(pack) = sunrise_client::realms::take_pending_pack(address) {
++        if !self.client.multiaccount_identity.is_some()
++            && let Some(pack) = sunrise_client::realms::take_pending_pack(address) {
+             state.packs.allow();
+             state.packs.push(pack.id, &pack.url, parse_sha1(&pack.hash));
+         }
+@@ -281,6 +282,13 @@
+ 
+     /// `handleResourcePackPush`.
+     pub fn handle_pack_push(&mut self, p: ResourcePackPush) {
++        // Helpers cannot apply connection-specific packs to a resource store shared
++        // with the window. Decline using the normal protocol; required packs may
++        // cause the server to disconnect the helper.
++        if self.client.multiaccount_identity.is_some() {
++            self.send_pack_status(p.id, action::DECLINED);
++            return;
++        }
+         if !valid_url(&p.url) {
+             self.send_pack_status(p.id, action::INVALID_URL);
+             return;

@@ -980,6 +980,21 @@ struct TickScratch {
     later: Vec<BlockPos>,
 }
 
+/// A background preview never changes the 20 Hz simulation schedule. The next rendered
+/// frame is scheduled from now, so a stall cannot cause a burst of catch-up renders.
+fn preview_should_draw(next: &mut Option<Instant>, now: Instant) -> bool {
+    let Some(deadline) = next else { return true };
+    if now < *deadline { return false; }
+    *deadline = now + Duration::from_millis(125);
+    true
+}
+
+/// The account preview is a world view, not a second interactive game screen.
+/// Keep both the screen/HUD and its menu blur out of that frame only.
+fn preview_frame_overlays(preview: bool) -> (bool, bool) {
+    (!preview, !preview)
+}
+
 struct Game<'a> {
     /// Shared with an integrated server; `collision` and `motion` borrow from it.
     res: Arc<Resources>,
@@ -1014,6 +1029,9 @@ struct Game<'a> {
     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
     integrated_starting: Option<integrated::Starting>,
     world_renderer_ready: bool,
+    /// A background camera keeps ticking at 20 Hz, but renders at most eight frames a second.
+    preview_next: Option<Instant>,
+    preview_frame_ready: bool,
     collision: &'a BlockCollisionRegistry<'a>,
     motion: &'a MotionResources,
     /// This world's frozen damage definitions and reloadable tag snapshot.
@@ -1143,9 +1161,17 @@ struct Game<'a> {
     view_at: [u32; 2],
     /// Splitscreen: what it draws over this player's view (its badge, questions, notices).
     split_hud: split::Hud,
+    /// The visible player's local multi-account menu and its pending request.
+    multiaccount: multiaccount::State,
+    /// Logical connection identity survives only an explicit server transfer chain.
+    multiaccount_transfer_serial: Option<u64>,
     /// Splitscreen: this player's own Microsoft account session (one of the launcher's other
     /// accounts), in place of the process's (P1's) for its connections and skin.
     split_auth: Option<std::sync::Arc<horizon_client::auth::AuthSession>>,
+    /// Saved profile of a background account; never changes the process-wide selection.
+    split_account_key: Option<String>,
+    /// The leader remains connected while another account owns the window.
+    multiaccount_background: bool,
     focused: bool,
     /// The visible window of a game an agent started, until a person focuses it: it opened
     /// without the focus, and its pointer grab stays inside the game as `--offscreen`'s does,
@@ -1820,6 +1846,10 @@ struct Game<'a> {
     flight: Option<control::Flight>,
     /// The running agent action from the control socket (game/runtime/agent/mod.rs).
     agent: agent::Agent,
+    /// Independent automation state belongs to this account, never to the window thread.
+    baritone: baritone::Baritone,
+    /// Ephemeral walking-only input from an explicitly selected visible account.
+    mirror_movement: Option<split::movement_mirror::Movement>,
     /// Widget commands waiting for the frame after a click (game/runtime/ui_control.rs).
     ui_wait: ui_control::UiWait,
     /// What happened, for `events` and `wait-for` (game/runtime/events.rs).
@@ -7529,6 +7559,8 @@ impl Game<'_> {
         if self.options.paced_by_split {
             return Err("the graphics device was lost during split-screen play".into());
         }
+        // Pictures owned by the old device cannot be bound by its replacement.
+        self.multiaccount.camera = None;
         let now = Instant::now();
         if self
             .last_device_recovery
@@ -8208,6 +8240,20 @@ impl Game<'_> {
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
+        let preview = self.preview_next.is_some();
+        // Never show a loading/transition screen in the camera; keep the last world frame
+        // until the account is ready again. Do not close or answer its server prompts.
+        if preview
+            && (self.pending_entry.is_some()
+                || self.integrated_starting.is_some()
+                || self.pack_reload.is_some()
+                || self.title.is_some()
+                || self.player.is_none()
+                || self.remote_loading())
+        {
+            return Ok(false);
+        }
+        let (draw_interface, blur_menus) = preview_frame_overlays(preview);
         self.begin_frame_draws();
         let prepare = spans::guard("prepare");
         let mut pr = spans::laps();
@@ -8412,7 +8458,12 @@ impl Game<'_> {
                 .facts()
                 .get(self.world.block(block[0], block[1], block[2]))
                 .solid_render;
-        let (menu_blur_cache, kept_menu) = self.menu_blur_cache();
+        let (menu_blur_cache, kept_menu) = if blur_menus {
+            self.menu_blur_cache()
+        } else {
+            self.menu_blur_kept = false;
+            (false, false)
+        };
         // The cave culling search runs on its worker while the frame is prepared.
         if cave_culling
             && self.title.is_none()
@@ -8568,7 +8619,7 @@ impl Game<'_> {
         let at = camera.to_array();
         // GameRenderer.render3dHud: the debug crosshair, first person with the HUD shown.
         let mut crosshair = horizon_client::gizmos::Gizmos::default();
-        if debug_crosshair_drawn(
+        if draw_interface && debug_crosshair_drawn(
             self.debug_crosshair(),
             self.camera_type.is_first_person(),
             self.ui.hide_gui,
@@ -8664,7 +8715,7 @@ impl Game<'_> {
             Vec::new()
         };
         pr.lap("pr_outline");
-        let title = self.shows_panorama();
+        let title = !preview && self.shows_panorama();
         let (yaw, pitch) = if title {
             // PanoramaRenderer: the title cube spins at 0.1 degrees per tick, pitched 10 degrees.
             (
@@ -8729,10 +8780,17 @@ impl Game<'_> {
         let _projection_frame = (!title).then(|| self.activate_projection_frame());
         pr.lap("pr_projection");
         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
-        let mut hud = horizon_client::spans::time("hud", || self.hud(size));
-        self.flush_ime(&mut hud);
-        self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
-        self.resolve_inline_profiles(&hud.inline_profiles);
+        let mut hud = if draw_interface {
+            let mut hud = horizon_client::spans::time("hud", || self.hud(size));
+            self.flush_ime(&mut hud);
+            self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
+            self.resolve_inline_profiles(&hud.inline_profiles);
+            hud
+        } else {
+            // No HUD, touch controls, chat, menus, dialogs, or mod GUI in the preview.
+            // World-generated map and glyph patches are still appended below.
+            HudBatch::new(size, self.settings.gui_scale_inputs())
+        };
         pr.lap("pr_hud");
         self.locator_camera =
             (!title).then_some((camera.to_array(), view_yaw, view_pitch, fov_degrees));
@@ -8855,7 +8913,7 @@ impl Game<'_> {
         }
         pr.lap("pr_hand");
         let hud_fov = self.hud_fov_degrees(camera_alpha as f32, camera.to_array());
-        let screen = if title {
+        let screen = if title || preview {
             Vec::new()
         } else {
             let scale = self
@@ -9057,7 +9115,7 @@ impl Game<'_> {
             boss_darken: self
                 .boss_overlay
                 .darken_amount(self.clock.fraction() as f32),
-            menu_blur: self.menu_blur(),
+            menu_blur: if blur_menus { self.menu_blur() } else { None },
             menu_blur_cache,
             post_effects: horizon_client::post_chain::Request {
                 effects: &requested_post_effects,
@@ -9106,6 +9164,8 @@ impl Game<'_> {
                 } else {
                     horizon_client::debug_overlay::GPU_TIMING_GAP
                 });
+                renderer.galaxy_a16_renderer = self.settings.horizon.galaxy_a16_renderer;
+                renderer.render_diagnostics_enabled = self.settings.horizon.render_diagnostics;
                 renderer.stage_prepared_draws(&prepared_draws);
                 consume(renderer, &frame)
             }
@@ -10469,7 +10529,13 @@ impl Game<'_> {
                     let updated = Instant::now();
                     self.track_toggle_screens();
                     self.heal_hold_latches();
-                    horizon_hooks::engine::published(self.is_published());
+                    // A background helper must not change the visible client's process-wide
+                    // published-world status.
+                    if !self.multiaccount_background
+                        && !(self.options.headless && self.options.split_guest)
+                    {
+                        horizon_hooks::engine::published(self.is_published());
+                    }
                     self.report_activity();
                     let target = self.tick_target_millis();
                     let steps = self.clock.advance(elapsed, target);
@@ -10482,7 +10548,9 @@ impl Game<'_> {
                     self.advance_flight();
                     self.tick_world_icon();
                     let ticked = Instant::now();
-                    let rendered = self.render_and_flip(elapsed)?;
+                    let draw = preview_should_draw(&mut self.preview_next, now);
+                    let rendered = if draw { self.render_and_flip(elapsed)? } else { false };
+                    self.preview_frame_ready = self.preview_next.is_some() && rendered;
                     self.native_frame_end()?;
                     // The frame's spans, taken every frame they are recorded so they never
                     // pile up: the slow-frame line's.
@@ -10553,6 +10621,10 @@ impl Game<'_> {
                                 row["gpu_passes"] = r.diagnostic_pass_times();
                             }
                         }
+                        r.record_render_diagnostics(
+                            rendered && self.screen == Screen::Playing && self.focused && !self.pause,
+                            elapsed, cpu, &self.settings,
+                        );
                         r.gpu_times.clear();
                         self.platform_frame_hint(rendered, cpu);
                     }
@@ -10838,6 +10910,8 @@ impl<'a> Game<'a> {
             dialogs: Default::default(),
             integrated_starting: None,
             world_renderer_ready: false,
+            preview_next: None,
+            preview_frame_ready: false,
             collision: res.collision(),
             motion: res.motion(),
             health_resources: res.motion().health.clone(),
@@ -10916,7 +10990,11 @@ impl<'a> Game<'a> {
             split_window: false,
             view_at: [0, 0],
             split_hud: Default::default(),
+            multiaccount: Default::default(),
+            multiaccount_transfer_serial: None,
             split_auth: None,
+            split_account_key: None,
+            multiaccount_background: false,
             focused: true,
             unclaimed_window: false,
             focus_after_run: None,
@@ -11258,6 +11336,8 @@ impl<'a> Game<'a> {
             profile: profile_capture::Profile::new(slow_frame_ms),
             tick_script: tick_script::TickScript::from_env(),
             agent: agent::Agent::default(),
+            baritone: baritone::Baritone::default(),
+            mirror_movement: None,
             view_frustum: None,
             entity_section_visibility_valid: false,
             entity_section_camera: None,
@@ -11583,6 +11663,12 @@ pub(crate) fn run_with(
     let first_start = !options_txt.exists();
     #[allow(unused_mut)]
     let mut early_settings = Settings::load(&options_txt);
+    // Starling Android: apply Russian even to an existing installation.
+    #[cfg(target_os = "android")]
+    if options.execution_role.is_client() && early_settings.language != "ru_ru" {
+        early_settings.language = "ru_ru".to_owned();
+        early_settings.save(&options_txt);
+    }
     // A phone's first start: settings for what it can take, saved before anything reads them.
     #[cfg(target_os = "android")]
     if first_start && let Some(tier) = horizon_client::system_stats::Tier::here() {

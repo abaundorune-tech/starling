@@ -577,7 +577,7 @@ pub(super) struct Remote {
     trail: std::collections::VecDeque<([f64; 3], bool, u8, Instant)>,
     /// Free stick direction (experimental, `stick_steer`): this tick's rotation the server sees
     /// in place of the view's, and when the player last hit, used or dropped something.
-    steer_yaw: Option<f32>,
+    pub(super) steer_yaw: Option<f32>,
     interacted_at: std::cell::Cell<Option<Instant>>,
     /// The look a teleport's acknowledgement told, for `PositionSender::told_rotation`.
     told_rotation: std::cell::Cell<Option<(f32, f32)>>,
@@ -596,7 +596,9 @@ pub(super) struct Remote {
     stick_asked: bool,
     /// key.swapOffhand presses since the last tick, which sends them (`remote_handle_input`).
     swap_presses: u32,
-    last_input: u8,
+    pub(super) last_input: u8,
+    /// Last movement actually processed by this client, including analog stick input.
+    pub(super) processed_movement: super::split::movement_mirror::Movement,
     was_sprinting: bool,
     /// The slot the server last heard (`MultiPlayerGameMode.carriedIndex`): a cell, so `send` can
     /// send a new one first (`ensureHasSentCarriedItem`).
@@ -908,6 +910,7 @@ impl Remote {
         self.trail.clear();
         self.steer_yaw = None;
         self.last_input = 0;
+        self.processed_movement = Default::default();
         self.was_sprinting = false;
         self.carried.set(None);
         self.loaded_sent = false;
@@ -1066,6 +1069,11 @@ impl Game<'_> {
         lan: bool,
         realm: bool,
     ) -> Result<()> {
+        // A normal join is a new session; only a server-directed transfer retains the
+        // old logical identity while its new transport connects.
+        if cookies.is_none() {
+            self.multiaccount_transfer_serial = None;
+        }
         super::world_loading::preload_server_loot(
             &self.options.resources,
             &self.res.core.item_data,
@@ -1166,30 +1174,50 @@ impl Game<'_> {
             ),
             None => {
                 self.extras_connecting(address, name, lan);
-                match cookies {
-                    Some(cookies) => Session::connect_transferred(
+                if self.settings.file.bool("verificationMode") {
+                    let control = Arc::new(
+                        horizon_client::net::verification_queue::VerificationControl::new(
+                            self.settings.file.bool("gateMovement"),
+                            true,
+                        ),
+                    );
+                    Session::connect_with_verification(
                         address,
                         name,
                         auth.clone(),
                         info.clone(),
                         lang.clone(),
-                        cookies,
                         item_data.clone(),
-                    ),
-                    None => {
-                        let connect = if lan {
-                            Session::connect_lan
-                        } else {
-                            Session::connect
-                        };
-                        connect(
+                        cookies,
+                        lan,
+                        control,
+                    )
+                } else {
+                    match cookies {
+                        Some(cookies) => Session::connect_transferred(
                             address,
                             name,
                             auth.clone(),
                             info.clone(),
                             lang.clone(),
+                            cookies,
                             item_data.clone(),
-                        )
+                        ),
+                        None => {
+                            let connect = if lan {
+                                Session::connect_lan
+                            } else {
+                                Session::connect
+                            };
+                            connect(
+                                address,
+                                name,
+                                auth.clone(),
+                                info.clone(),
+                                lang.clone(),
+                                item_data.clone(),
+                            )
+                        }
                     }
                 }
             }
@@ -1344,6 +1372,7 @@ impl Game<'_> {
             stick_asked: false,
             swap_presses: 0,
             last_input: 0,
+            processed_movement: Default::default(),
             was_sprinting: false,
             carried: std::cell::Cell::new(None),
             was_shared_flags: 0,
@@ -1615,6 +1644,7 @@ impl Game<'_> {
             last_teleport_sequence: -1,
             position_sender: Default::default(),
             last_input: 0,
+            processed_movement: Default::default(),
             was_sprinting: false,
             was_shared_flags: 0,
             was_living_flags: 0,
@@ -2096,7 +2126,7 @@ impl Game<'_> {
     /// moves where it points by turning the rotation the server sees toward it and holding
     /// forward, a move the keys make. Not with keys held, nor while mining, using, riding or
     /// gliding, nor right after a hit or a use, which go with the view's rotation.
-    fn stick_steer(&self, stick: Option<[f32; 2]>) -> Option<f32> {
+    pub(super) fn stick_steer(&self, stick: Option<[f32; 2]>) -> Option<f32> {
         let r = self.remote.as_ref()?;
         let [left, forward] = stick?;
         let keys = [Action::Forward, Action::Left, Action::Back, Action::Right];
@@ -2566,6 +2596,17 @@ impl Game<'_> {
     pub(super) fn remote_backlog(&self) -> usize {
         self.remote.as_ref().map_or(0, |r| r.backlog.len())
     }
+    /// Whether the local-player movement tick can consume input in this connection.
+    /// Being spawned is not enough: the server load handshake and the chunk under
+    /// the player must both be ready, even for a renderer-free background client.
+    pub(super) fn remote_movement_ready(&self) -> bool {
+        let Some(remote) = self.remote.as_ref() else { return false };
+        let Some(player) = self.player.as_ref() else { return false };
+        remote.loaded_sent && !remote.level_load.is_active()
+            && self.streaming.is_lit((player.position.x.floor() as i32) >> 4,
+                                     (player.position.z.floor() as i32) >> 4)
+    }
+
     /// A headless command oracle has a real connection but no movement tick.
     /// Acknowledge loaded terrain without predicting or sending movement.
     pub(super) fn poll_stationary_client(&mut self) -> Result<()> {
@@ -2594,6 +2635,9 @@ impl Game<'_> {
     /// decoding holds back what follows it.
     pub(super) fn poll_remote(&mut self) -> Result<()> {
         let polled = self.poll_remote_events();
+        if polled.is_ok() {
+            self.poll_verification_dialog();
+        }
         // The block events and block changes of a piston clock start and end
         // thousands of moves at once: the collision view and the renderer
         // take them all in one sync, before the tick or frame reads them.
@@ -2842,6 +2886,9 @@ impl Game<'_> {
                         })
                     });
                     if let Some((address, name, cookies)) = transfer {
+                        self.multiaccount_transfer_serial = self
+                            .multiaccount_transfer_serial
+                            .or_else(|| self.remote.as_ref().map(|r| r.session.serial()));
                         self.leave_server(None)?;
                         self.connect_server_with_cookies(&address, &name, Some(cookies))?;
                         return Ok(());
@@ -6370,7 +6417,8 @@ impl Game<'_> {
         }
         // An offline name's skin from the launcher, where neither the server
         // nor an account gives the local player one.
-        if !resolved.iter().any(|(u, _)| *u == local)
+        if self.split_account_key.is_none()
+            && !resolved.iter().any(|(u, _)| *u == local)
             && let Some((rgba, is_slim)) = horizon_client::skins::offline_skin()
         {
             const OFFLINE: &str = "horizon/offline_skin";
@@ -6383,7 +6431,8 @@ impl Game<'_> {
             resolved.push((local, OFFLINE.into()));
         }
         // An offline name's cape from the launcher, where the profile has none.
-        if !capes.contains_key(&local)
+        if self.split_account_key.is_none()
+            && !capes.contains_key(&local)
             && let Some(rgba) = horizon_client::skins::offline_cape()
         {
             const OFFLINE: &str = "capes/offline";
@@ -7168,6 +7217,11 @@ impl Game<'_> {
             }
         }
         if !lit {
+            // No movement tick will refresh this sample. Never replay an old input
+            // after the source's chunk disappears and subsequently comes back.
+            if let Some(r) = self.remote.as_mut() {
+                r.processed_movement = Default::default();
+            }
             // LocalPlayer.tick can wait for chunks, but Minecraft.tick still
             // calls sendChanges: rotations and the 20-tick position reminder
             // must continue, as well as moves into the unloaded area.
@@ -7262,7 +7316,7 @@ impl Game<'_> {
         {
             r.stick_used_at = Some(Instant::now());
         }
-        let steer = if mode == ServerStick::Free {
+        let steer = if self.mirror_movement.is_none() && mode == ServerStick::Free {
             self.stick_steer(stick.filter(|_| playing))
         } else {
             None
@@ -7270,6 +7324,18 @@ impl Game<'_> {
         if steer.is_some() {
             (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
             keys.analog = None;
+        }
+        if let Some(mirror) = self.mirror_movement {
+            let mirror = super::split::movement_mirror::gated(mirror, playing && mirror.active);
+            keys.forward = mirror.forward;
+            keys.backward = mirror.backward;
+            keys.left = mirror.left;
+            keys.right = mirror.right;
+            keys.jump = mirror.jump;
+            keys.shift = false;
+            keys.sprint = false;
+            keys.analog = if mode == ServerStick::Analog { mirror.analog } else { None };
+            if mirror.active { self.yaw = mirror.yaw; }
         }
         let keys = self.mod_movement_keys(keys);
         if let Some(r) = self.remote.as_mut() {
@@ -7540,7 +7606,11 @@ impl Game<'_> {
         // jump for this tick: the server's prediction plays the jump from it. Sent as held, the jump
         // was the client's alone, and the server saw a jump its keys didn't allow.
         let auto_jumped = self.player.as_ref().is_some_and(|p| p.was_auto_jump);
-        self.remote_send_state(input | u8::from(auto_jumped) << 4);
+        let sent_input = input | u8::from(auto_jumped) << 4;
+        let movement = super::split::movement_mirror::from_input(
+            sent_input, steer.unwrap_or(self.yaw), keys.analog, self.controls_camera());
+        if let Some(remote) = self.remote.as_mut() { remote.processed_movement = movement; }
+        self.remote_send_state(sent_input);
         Ok(())
     }
 

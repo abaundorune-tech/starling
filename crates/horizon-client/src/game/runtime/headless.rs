@@ -14,15 +14,17 @@ use std::{
 };
 use winit::event_loop::ControlFlow;
 
-/// Time between headless frames. The client ticks at 20 Hz whatever the frame rate (a frame
-/// runs the ticks its elapsed time owes), so one frame per tick does all the work there is
-/// without spending a core on frames nobody sees.
+/// The client ticks at 20 Hz: one headless frame per tick avoids spending a core on frames
+/// nobody sees. `Game`'s clock accounts for elapsed time when a step is late.
 const FRAME: Duration = Duration::from_millis(50);
 
-/// The loop's side of `EventLoopCtl`: what the game asked for during a step.
-struct HeadlessLoop {
+/// A nonblocking headless loop: one caller-owned step at a time, without sleeping or driving
+/// the application's event loop. It can therefore be used alongside a visible game's loop.
+/// It only schedules the existing game idle path; it does not itself create a helper session.
+pub(super) struct HeadlessLoop {
     exit: Cell<bool>,
     flow: Cell<ControlFlow>,
+    next: Instant,
 }
 
 impl EventLoopCtl for HeadlessLoop {
@@ -35,13 +37,37 @@ impl EventLoopCtl for HeadlessLoop {
 }
 
 impl HeadlessLoop {
-    /// When the step that started at `started` wants the next one: at the time the game asked
-    /// for (`WaitUntil`, as the closing save's polls do), else one frame later.
-    fn next_step(&self, started: Instant) -> Instant {
-        match self.flow.get() {
-            ControlFlow::WaitUntil(at) => at,
-            ControlFlow::Poll | ControlFlow::Wait => started + FRAME,
+    pub(super) fn new(now: Instant) -> Self {
+        Self {
+            exit: Cell::new(false),
+            flow: Cell::new(ControlFlow::Poll),
+            next: now,
         }
+    }
+
+    /// Run at most one due step, returning the next deadline or `None` after exit. A late
+    /// frame is not followed by a burst of missed frames; the game's own tick clock catches up.
+    pub(super) fn step(
+        &mut self,
+        now: Instant,
+        idle: impl FnOnce(&dyn EventLoopCtl),
+    ) -> Option<Instant> {
+        if self.exit.get() {
+            return None;
+        }
+        if now < self.next {
+            return Some(self.next);
+        }
+        self.flow.set(ControlFlow::Poll);
+        idle(self);
+        if self.exit.get() {
+            return None;
+        }
+        self.next = match self.flow.get() {
+            ControlFlow::WaitUntil(at) => at,
+            ControlFlow::Poll | ControlFlow::Wait => now + FRAME,
+        };
+        Some(self.next)
     }
 }
 
@@ -49,19 +75,11 @@ impl Game<'_> {
     /// Runs the game until it asks to stop (`horizon-ctl quit`, a signal, an error), then
     /// saves as a window's game does when its loop ends.
     pub(super) fn run_headless(&mut self) {
-        let ctl = HeadlessLoop {
-            exit: Cell::new(false),
-            flow: Cell::new(ControlFlow::Poll),
-        };
-        self.previous = Instant::now();
-        while !ctl.exit.get() {
-            let started = Instant::now();
-            ctl.flow.set(ControlFlow::Poll);
-            self.idle(&ctl);
-            if let Some(wait) = ctl
-                .next_step(started)
-                .checked_duration_since(Instant::now())
-            {
+        let started = Instant::now();
+        let mut ctl = HeadlessLoop::new(started);
+        self.previous = started;
+        while let Some(next) = ctl.step(Instant::now(), |event_loop| self.idle(event_loop)) {
+            if let Some(wait) = next.checked_duration_since(Instant::now()) {
                 std::thread::sleep(wait);
             }
         }
@@ -73,26 +91,38 @@ impl Game<'_> {
 mod tests {
     use super::*;
 
-    fn ctl(flow: ControlFlow) -> HeadlessLoop {
-        HeadlessLoop {
-            exit: Cell::new(false),
-            flow: Cell::new(flow),
-        }
+    #[test]
+    fn steps_are_nonblocking_and_do_not_run_before_the_deadline() {
+        let now = Instant::now();
+        let mut ctl = HeadlessLoop::new(now);
+        let mut steps = 0;
+        assert_eq!(ctl.step(now, |_| steps += 1), Some(now + FRAME));
+        assert_eq!(ctl.step(now + FRAME / 2, |_| steps += 1), Some(now + FRAME));
+        assert_eq!(steps, 1);
+        assert_eq!(ctl.step(now + FRAME, |_| steps += 1), Some(now + FRAME * 2));
+        assert_eq!(steps, 2);
     }
 
     #[test]
-    fn steps_come_a_frame_apart_unless_the_game_asks_for_sooner() {
-        let started = Instant::now();
-        assert_eq!(ctl(ControlFlow::Poll).next_step(started), started + FRAME);
-        let soon = started + Duration::from_millis(4);
-        assert_eq!(ctl(ControlFlow::WaitUntil(soon)).next_step(started), soon);
+    fn a_late_frame_is_not_followed_by_a_burst() {
+        let now = Instant::now();
+        let mut ctl = HeadlessLoop::new(now);
+        let late = now + Duration::from_secs(2);
+        assert_eq!(ctl.step(late, |_| {}), Some(late + FRAME));
+        assert_eq!(ctl.step(late, |_| panic!("not due")), Some(late + FRAME));
     }
 
     #[test]
-    fn exit_is_remembered_for_the_loop() {
-        let c = ctl(ControlFlow::Poll);
-        assert!(!c.exit.get());
-        EventLoopCtl::exit(&c);
-        assert!(c.exit.get());
+    fn an_explicit_wakeup_and_exit_are_respected() {
+        let now = Instant::now();
+        let mut ctl = HeadlessLoop::new(now);
+        let soon = now + Duration::from_millis(4);
+        assert_eq!(
+            ctl.step(now, |loop_ctl| loop_ctl
+                .set_control_flow(ControlFlow::WaitUntil(soon))),
+            Some(soon)
+        );
+        assert_eq!(ctl.step(soon, |loop_ctl| loop_ctl.exit()), None);
+        assert_eq!(ctl.step(soon, |_| panic!("exited")), None);
     }
 }

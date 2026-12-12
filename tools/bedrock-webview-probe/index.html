@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Локальная проверка WebRTC</title>
+</head>
+<body>
+<h1>Локальная проверка WebRTC</h1>
+<p>Два узла в этой странице обмениваются тестовыми байтами. Серверы STUN/TURN,
+учётные данные и Minecraft не используются. Это не проверка подключения к Bedrock.</p>
+<button id="run" type="button">Проверить</button>
+<pre id="status" role="status">Не запущено</pre>
+<h2>Проверка кадров NetherNet</h2>
+<p>Локальный тест двух каналов и сборки разбитого сообщения; это не соединение с сервером.</p>
+<button id="run-framing" type="button">Проверить кадры</button>
+<pre id="framing-status" role="status">Не запущено</pre>
+<h2>Проверка моста Android</h2>
+<p>Тестовые байты проходят через WebRTC, Android и обратно по WebRTC.</p>
+<button id="run-bridge" type="button" disabled>Проверить мост</button>
+<pre id="bridge-status" role="status">Ожидание Android-моста</pre>
+<script src="framing.js"></script>
+<script src="probe.js"></script>
+</body>
+</html>

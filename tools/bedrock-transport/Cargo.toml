@@ -1,0 +1,21 @@
+[package]
+name = "starling-bedrock-transport-prototype"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+
+# Historical lock only. The metadata gate blocks 1.0.0 due to unresolved
+# Unicode data terms; see UNICODE-PROVENANCE.md. Do not compile or distribute.
+unicode-ident = "=1.0.0"
+raknet-tokio = { git = "https://github.com/cinnabar-mc/raknet", rev = "9c54e55d63adb1b951ec1841c7b7776b4cd52009" }
+tokio = { version = "1", features = ["rt", "time"] }
+flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
+snap = "=1.1.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[workspace]

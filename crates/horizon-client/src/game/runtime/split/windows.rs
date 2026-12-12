@@ -85,7 +85,8 @@ pub(super) struct Surface {
     pub(super) key: u8,
     pub(super) placement: Placement,
     pub(super) window: Arc<Window>,
-    pub(super) compositor: Compositor,
+    /// Dropped while Android has destroyed the native window; recreated on resume.
+    pub(super) compositor: Option<Compositor>,
     pub(super) size: PhysicalSize<u32>,
     pub(super) focused: bool,
     /// The title it was last given.
@@ -591,7 +592,7 @@ impl<'a> Split<'a> {
                         placement: placement.clone().unwrap_or(Placement::Free(None)),
                         size: window.inner_size(),
                         window,
-                        compositor,
+                        compositor: Some(compositor),
                         focused: false,
                         title: String::new(),
                     });

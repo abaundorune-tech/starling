@@ -1,0 +1,219 @@
+--- a/crates/sunrise-client-gameplay/src/remote.rs
++++ b/crates/sunrise-client-gameplay/src/remote.rs
+@@ -2,3 +2,4 @@
+ pub mod chunks;
+ pub mod mob_use;
+ pub mod projectiles;
++pub mod bedrock;
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/remote/bedrock.rs
+@@ -0,0 +1,2 @@
++//! Work in progress: Bedrock network transport foundations, not a playable bridge.
++pub mod raknet;
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/remote/bedrock/raknet.rs
+@@ -0,0 +1,200 @@
++//! RakNet's offline opening exchange for IPv4 Bedrock servers.
++//!
++//! This is only the UDP negotiation, not a connected RakNet session or Minecraft
++//! login. Run it on a network worker, never on the UI thread. Modern Bedrock
++//! servers can use NetherNet instead; that transport is not implemented here.
++//! Packet layout: <https://wiki.bedrock.dev/servers/raknet>.
++
++use std::{
++    io,
++    net::{Ipv4Addr, SocketAddrV4, UdpSocket},
++    time::{Duration, Instant},
++};
++
++const MAGIC: [u8; 16] = [
++    0, 255, 255, 0, 254, 254, 254, 254, 253, 253, 253, 253, 18, 52, 86, 120,
++];
++const PROTOCOL: u8 = 11;
++const IPV4_UDP_OVERHEAD: usize = 28;
++const MTUS: [u16; 3] = [1492, 1200, 576];
++const MAX_PACKET: usize = 2048;
++
++#[derive(Debug, PartialEq, Eq)]
++pub enum Error {
++    Io(io::ErrorKind),
++    Timeout,
++    InvalidPacket,
++    UnsupportedSecurity,
++    IncompatibleProtocol,
++    MismatchedServer,
++    InvalidMtu,
++}
++
++/// An offline exchange only. No login has occurred and game packets cannot yet be sent.
++pub struct OfflineOpening {
++    socket: UdpSocket,
++    pub server_guid: u64,
++    pub mtu: u16,
++}
++
++impl OfflineOpening {
++    /// Pass the same socket to the future connected RakNet handshake implementation.
++    pub fn into_socket(self) -> UdpSocket {
++        self.socket
++    }
++}
++
++fn request_one(mtu: u16) -> Vec<u8> {
++    let mut p = vec![0; usize::from(mtu) - IPV4_UDP_OVERHEAD];
++    p[0] = 0x05;
++    p[1..17].copy_from_slice(&MAGIC);
++    p[17] = PROTOCOL;
++    p
++}
++
++fn request_two(server: SocketAddrV4, mtu: u16, client_guid: u64) -> Vec<u8> {
++    let mut p = Vec::with_capacity(34);
++    p.push(0x07);
++    p.extend_from_slice(&MAGIC);
++    p.push(4);
++    p.extend(server.ip().octets().map(|b| !b));
++    p.extend_from_slice(&server.port().to_be_bytes());
++    p.extend_from_slice(&mtu.to_be_bytes());
++    p.extend_from_slice(&client_guid.to_be_bytes());
++    p
++}
++
++fn header(p: &[u8], id: u8) -> Result<(), Error> {
++    if p.first() == Some(&0x19) {
++        if p.len() != 26 || p[2..18] != MAGIC { return Err(Error::InvalidPacket); }
++        return Err(Error::IncompatibleProtocol);
++    }
++    if p.len() < 25 || p[0] != id || p[1..17] != MAGIC { return Err(Error::InvalidPacket); }
++    Ok(())
++}
++
++fn read_guid(p: &[u8]) -> u64 {
++    u64::from_be_bytes(p[17..25].try_into().expect("validated header"))
++}
++
++fn reply_one(p: &[u8], offered: u16) -> Result<(u64, u16), Error> {
++    header(p, 0x06)?;
++    if p.len() < 26 { return Err(Error::InvalidPacket); }
++    if p[25] != 0 { return Err(Error::UnsupportedSecurity); }
++    if p.len() != 28 { return Err(Error::InvalidPacket); }
++    let mtu = u16::from_be_bytes([p[26], p[27]]);
++    if !(576..=offered).contains(&mtu) { return Err(Error::InvalidMtu); }
++    Ok((read_guid(p), mtu))
++}
++
++fn reply_two(p: &[u8], expected_guid: u64, offered: u16) -> Result<u16, Error> {
++    header(p, 0x08)?;
++    if read_guid(p) != expected_guid { return Err(Error::MismatchedServer); }
++    // For this IPv4-only opener, a reply contains the IPv4 client address.
++    if p.len() != 35 || p[25] != 4 { return Err(Error::InvalidPacket); }
++    let mtu = u16::from_be_bytes([p[32], p[33]]);
++    if !(576..=offered).contains(&mtu) { return Err(Error::InvalidMtu); }
++    if p[34] != 0 { return Err(Error::UnsupportedSecurity); }
++    Ok(mtu)
++}
++
++fn exchange(socket: &UdpSocket, request: &[u8], id: u8, timeout: Duration) -> Result<Vec<u8>, Error> {
++    socket.send(request).map_err(|e| Error::Io(e.kind()))?;
++    let deadline = Instant::now().checked_add(timeout).ok_or(Error::Timeout)?;
++    let mut buf = [0u8; MAX_PACKET];
++    loop {
++        let remaining = deadline.saturating_duration_since(Instant::now());
++        if remaining.is_zero() { return Err(Error::Timeout); }
++        socket.set_read_timeout(Some(remaining)).map_err(|e| Error::Io(e.kind()))?;
++        match socket.recv(&mut buf) {
++            Ok(n) if buf[..n].first().copied() == Some(id) || buf[..n].first().copied() == Some(0x19) => {
++                return Ok(buf[..n].to_vec());
++            }
++            Ok(_) => continue,
++            Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => return Err(Error::Timeout),
++            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
++            Err(e) => return Err(Error::Io(e.kind())),
++        }
++    }
++}
++
++/// Start RakNet's offline negotiation using a caller-supplied per-client GUID.
++/// Each MTU attempt and the second exchange is bounded by `timeout`. Only a peer
++/// at `server` can reply (the UDP socket is connected); no credentials are sent.
++/// A success does not mean that RakNet is fully connected or Bedrock login worked.
++pub fn begin(server: SocketAddrV4, client_guid: u64, timeout: Duration) -> Result<OfflineOpening, Error> {
++    if timeout.is_zero() { return Err(Error::Timeout); }
++    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).map_err(|e| Error::Io(e.kind()))?;
++    socket.connect(server).map_err(|e| Error::Io(e.kind()))?;
++    let mut first = None;
++    for offered in MTUS {
++        match exchange(&socket, &request_one(offered), 0x06, timeout) {
++            Ok(reply) => { first = Some(reply_one(&reply, offered)?); break; }
++            Err(Error::Timeout) => continue,
++            Err(e) => return Err(e),
++        }
++    }
++    let (server_guid, mtu) = first.ok_or(Error::Timeout)?;
++    let reply = exchange(&socket, &request_two(server, mtu, client_guid), 0x08, timeout)?;
++    let mtu = reply_two(&reply, server_guid, mtu)?;
++    socket.set_read_timeout(None).map_err(|e| Error::Io(e.kind()))?;
++    Ok(OfflineOpening { socket, server_guid, mtu })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn first(guid: u64, mtu: u16) -> Vec<u8> {
++        let mut p = vec![0x06]; p.extend(MAGIC); p.extend(guid.to_be_bytes());
++        p.push(0); p.extend(mtu.to_be_bytes()); p
++    }
++    fn second(guid: u64, mtu: u16) -> Vec<u8> {
++        let mut p = vec![0x08]; p.extend(MAGIC); p.extend(guid.to_be_bytes());
++        p.extend([4, 128, 255, 255, 254, 0x4a, 0xbc]);
++        p.extend(mtu.to_be_bytes()); p.push(0); p
++    }
++
++    #[test]
++    fn bedrock_raknet_packets_and_validation() {
++        let peer = SocketAddrV4::new(Ipv4Addr::new(1, 2, 3, 4), 19132);
++        let p = request_one(1200);
++        assert_eq!(p.len(), 1172);
++        assert_eq!(&p[..18], &[&[5][..], &MAGIC, &[11]].concat());
++        let p = request_two(peer, 1200, 0x0102030405060708);
++        assert_eq!(&p[17..24], &[4, 254, 253, 252, 251, 0x4a, 0xbc]);
++        assert_eq!(&p[24..], &[4, 176, 1, 2, 3, 4, 5, 6, 7, 8]);
++        assert_eq!(reply_one(&first(42, 1200), 1492), Ok((42, 1200)));
++        assert_eq!(reply_two(&second(42, 1200), 42, 1200), Ok(1200));
++        assert_eq!(reply_two(&second(43, 1200), 42, 1200), Err(Error::MismatchedServer));
++        assert_eq!(reply_one(&first(42, 1500), 1492), Err(Error::InvalidMtu));
++        let mut secure = first(42, 1200); secure[25] = 1;
++        assert_eq!(reply_one(&secure, 1492), Err(Error::UnsupportedSecurity));
++        let mut corrupt = second(42, 1200); corrupt[1] ^= 1;
++        assert_eq!(reply_two(&corrupt, 42, 1200), Err(Error::InvalidPacket));
++        for n in 0..28 { assert_eq!(reply_one(&first(42, 1200)[..n], 1492), Err(Error::InvalidPacket)); }
++        for n in 0..35 { assert_eq!(reply_two(&second(42, 1200)[..n], 42, 1200), Err(Error::InvalidPacket)); }
++    }
++
++    #[test]
++    #[ignore = "loopback UDP"]
++    fn bedrock_raknet_opens_offline_exchange_over_loopback() {
++        let server = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
++        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
++        let address = match server.local_addr().unwrap() { std::net::SocketAddr::V4(a) => a, _ => unreachable!() };
++        let task = std::thread::spawn(move || {
++            let mut buf = [0u8; MAX_PACKET];
++            let (n, client) = server.recv_from(&mut buf).unwrap();
++            assert_eq!(n, usize::from(MTUS[0]) - IPV4_UDP_OVERHEAD);
++            assert_eq!(buf[0], 5);
++            server.send_to(&first(42, 1200), client).unwrap();
++            let (n, next_client) = server.recv_from(&mut buf).unwrap();
++            assert_eq!(client, next_client);
++            assert_eq!(&buf[..n], request_two(address, 1200, 123).as_slice());
++            server.send_to(&second(42, 1200), client).unwrap();
++        });
++        let opened = begin(address, 123, Duration::from_secs(1)).expect("offline exchange");
++        assert_eq!((opened.server_guid, opened.mtu), (42, 1200));
++        task.join().unwrap();
++    }
++}
+--- /dev/null
++++ b/tools/ci/ignored-tests/bedrock-raknet-loopback.txt
+@@ -0,0 +1 @@
++sunrise-client-gameplay remote::bedrock::raknet::tests::bedrock_raknet_opens_offline_exchange_over_loopback lib daily network
