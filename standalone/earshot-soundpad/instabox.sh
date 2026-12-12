@@ -26,7 +26,7 @@ umask 022
 WHAT=${1:-both}
 case "$WHAT" in
   smod|hmod|both) ;;
-  -h|--help|help) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h|--help|help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
   *) echo "аргумент: smod | hmod | both" >&2; exit 2 ;;
 esac
 
