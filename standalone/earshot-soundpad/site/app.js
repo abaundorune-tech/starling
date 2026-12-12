@@ -292,9 +292,11 @@ async function saveLocally(files) {
       body: JSON.stringify({ files: files.map((f) => ({ name: f.name, data: btoa(String.fromCharCode(...f.data)) })) }),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    status(`Сохранено в папку Soundpad: ${files.map((f) => f.name).join(', ')}`, 'ok');
+    status(`В папке Soundpad (браузер мода увидит после Rescan): ${files.map((f) => f.name).join(', ')}`, 'ok');
+    return true;
   } catch (e) {
-    status(`Браузер не дал сохранить в папку (${e.message}); файлы скачаны как обычно`, 'err');
+    status(`Браузер не дал сохранить в папку (${e.message}); файл скачан как обычно`, 'err');
+    return false;
   }
 }
 
@@ -310,6 +312,25 @@ $('zip').addEventListener('click', () => {
   }
   download(zip(files), 'soundpad-clips.zip');
   status('Скачан ZIP с 1.wav, 2.wav, 3.wav', 'ok');
+});
+
+// A file name the game side accepts: letters, digits, spaces, a few punctuation marks; no
+// path parts. Empty or too long falls back to "Track".
+function safeName(raw) {
+  const clean = (raw || '').replace(/[\\/:*?"<>|]/g, '_').replace(/[^\p{L}\p{N} _\-().]/gu, '').trim().slice(0, 60);
+  return clean || 'Track';
+}
+
+// "Send to the Soundpad folder": the browser's list finds these by name. Works when the
+// page is served by serve.py (the same origin); otherwise the files are downloaded.
+$('send').addEventListener('click', async () => {
+  const problem = spanProblem();
+  if (problem) return status(problem, 'err');
+  const name = safeName($('name').value);
+  const data = new Uint8Array(toWav(state.buffer, state.start, state.end, $('stereo').checked));
+  const file = { name: `${name}${name.toLowerCase().endsWith('.wav') ? '' : '.wav'}`, data };
+  const saved = await saveLocally([file]);
+  if (!saved) download(file.data, file.name);
 });
 
 $('save').addEventListener('click', async () => {

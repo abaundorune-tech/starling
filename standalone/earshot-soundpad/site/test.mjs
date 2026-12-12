@@ -23,6 +23,7 @@ const sandbox = { RATE, console, Blob, DataView, Uint8Array, ArrayBuffer, Float3
 sandbox.toWav = vm.runInNewContext(`(${grab('toWav')})`, sandbox);
 sandbox.zip = vm.runInNewContext(`(${grab('zip')})`, sandbox);
 sandbox.crc32 = vm.runInNewContext(`(${grab('crc32')})`, sandbox);
+sandbox.safeName = vm.runInNewContext(`(${grab('safeName')})`, sandbox);
 
 function tone(seconds, rate, channels = 1) {
   const length = Math.round(seconds * rate);
@@ -91,6 +92,13 @@ zipped.arrayBuffer().then((ab) => {
     check(`zip ${file.name}`, name === file.name && size === file.data.length && crc === sandbox.crc32(file.data), `${name} ${size} ${crc.toString(16)}`);
     at += 30 + nameLen + size;
   }
+// The name the helper and the game accept: no paths, nothing exotic, never empty.
+check('safeName strips paths', sandbox.safeName('../../etc/passwd').indexOf('/') < 0, sandbox.safeName('../../etc/passwd'));
+check('safeName strips these', !/[<>:"|?*]/.test(sandbox.safeName('a<b>c:d"e|f?g*h')), sandbox.safeName('a<b>c:d"e|f?g*h'));
+check('safeName keeps Russian', sandbox.safeName('Моя песня (2)') === 'Моя песня (2)', sandbox.safeName('Моя песня (2)'));
+check('safeName falls back', sandbox.safeName('   ') === 'Track' && sandbox.safeName('') === 'Track');
+check('safeName caps the length', sandbox.safeName('x'.repeat(200)).length <= 60);
+
   return import('node:fs').then(({ writeFileSync }) => writeFileSync('/tmp/site-test.zip', Buffer.from(ab)));
 }).then(() => {
   console.log(`\n${failures ? failures + ' failed' : 'all site tests passed'}`);
