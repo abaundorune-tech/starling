@@ -11,7 +11,10 @@ phone test, and does not enable or certify background play.
   invokes `client_tick_steps_guarded`. The driver rechecks session identity and
   the foreground-service gate after polling and before each tick. A concurrent
   stop can occur immediately after any check: an already-started poll or tick
-  is not cancelled or joined by the service gate.
+  is not cancelled or joined by the service gate. The experimental path obtains
+  a Java-service turn token before the initial poll and holds it through the
+  entire turn; this closes the stop-versus-admission race at the service lock,
+  but is not yet joined with renderer/surface teardown.
 * `runtime/client_tick_steps.rs`: when steps are nonzero, the guarded method
   checks the gate before `common.join_world_rest()` and again before each tick.
   A failed tick check returns without the post-loop animation update. The tick
@@ -30,7 +33,8 @@ phone test, and does not enable or certify background play.
   dispatch is therefore not a general solution for maintaining a connection.
 * `GameBackgroundService.java` / `VisibleServiceGate.java`: a visible request,
   notification checks, lifecycle invalidation and serial checks limit when the
-  experiment can start; they do not synchronise with native in-flight work or
+  experiment can start. The token accounts for one native in-flight turn but
+  does not wait for it at lifecycle teardown, track spawned work, cancel it or
   guarantee Android will keep the process alive.
 
 ## Remaining proof before any player-facing build

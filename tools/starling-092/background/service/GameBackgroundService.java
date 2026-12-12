@@ -30,6 +30,10 @@ public final class GameBackgroundService extends Service {
     private static long blocked;
     private static boolean starting;
     private static boolean foreground;
+    // A process-wide admission lease: a stop closes new admissions immediately,
+    // but it cannot cancel the work already holding this lease.
+    private static long nextTurn;
+    private static long activeTurn;
     private static GameBackgroundService service;
 
     /** Called only while the activity is visible. Requests are idempotent. */
@@ -83,6 +87,30 @@ public final class GameBackgroundService extends Service {
                 return false;
             }
         }
+    }
+
+    /** Admit one background turn under the same lock as STOP and release.
+     * Returns an opaque positive token, or zero when admission is denied.
+     * Never wait here for a previous turn: this may be called through JNI.
+     */
+    static long beginTurn(long serial) {
+        synchronized (LOCK) {
+            if (activeTurn != 0 || nextTurn == Long.MAX_VALUE || !ready(serial)) return 0;
+            activeTurn = ++nextTurn;
+            return activeTurn;
+        }
+    }
+
+    /** Complete only the matching turn; a stale completion cannot release a new one. */
+    static void endTurn(long token) {
+        synchronized (LOCK) {
+            if (token > 0 && token == activeTurn) activeTurn = 0;
+        }
+    }
+
+    /** Diagnostic snapshot; it is not a cancellation or permanent teardown barrier. */
+    static boolean drained() {
+        synchronized (LOCK) { return wanted == 0 && activeTurn == 0; }
     }
 
     /** Stop if the game disconnected or is shutting down; pending starts self-stop. */

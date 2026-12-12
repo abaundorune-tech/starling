@@ -14,6 +14,7 @@ import android.widget.TextView;
 public final class ServiceProbeActivity extends Activity {
     private static final String TAG = "StarlingServiceProbe";
     private VisibleServiceGate gate;
+    private static long testTurn;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         gate = new VisibleServiceGate(this);
@@ -34,13 +35,38 @@ public final class ServiceProbeActivity extends Activity {
         String mode = intent.getStringExtra("mode");
         if (mode == null) mode = "check";
         final String op = mode;
-        final long serial = op.startsWith("gate-") ? 201 : "new".equals(op) || "block-channel".equals(op) ? 102 : 101;
+        final long serial = op.startsWith("gate-") ? 201 : "new".equals(op) || "block-channel".equals(op)
+                || "lease-new".equals(op) || "lease-finish".equals(op) ? 102 : 101;
         if ("start".equals(op) || "same".equals(op) || "new".equals(op) || "denied".equals(op)) {
             GameBackgroundService.request(this, serial);
         } else if ("stop".equals(op)) {
             startService(new Intent(this, GameBackgroundService.class).setAction(GameBackgroundService.ACTION_STOP));
         } else if ("release".equals(op)) {
             GameBackgroundService.release();
+        } else if ("lease-begin".equals(op)) {
+            testTurn = GameBackgroundService.beginTurn(serial);
+            Log.i(TAG, "lease-begin acquired=" + (testTurn > 0));
+        } else if ("lease-stop".equals(op)) {
+            startService(new Intent(this, GameBackgroundService.class).setAction(GameBackgroundService.ACTION_STOP));
+            new Handler(Looper.getMainLooper()).postDelayed(() ->
+                    Log.i(TAG, "lease-stop drained=" + GameBackgroundService.drained()), 700);
+        } else if ("lease-new".equals(op)) {
+            GameBackgroundService.request(this, serial);
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                long before = GameBackgroundService.beginTurn(serial);
+                GameBackgroundService.endTurn(testTurn + 1); // stale token cannot release the old turn
+                long after = GameBackgroundService.beginTurn(serial);
+                Log.i(TAG, "lease-new denied=" + (before == 0 && after == 0));
+                // Avoid hiding a regression by leaking any unexpectedly admitted token.
+                GameBackgroundService.endTurn(before);
+                GameBackgroundService.endTurn(after);
+            }, 700);
+        } else if ("lease-finish".equals(op)) {
+            GameBackgroundService.endTurn(testTurn);
+            long next = GameBackgroundService.beginTurn(serial);
+            Log.i(TAG, "lease-finish admitted=" + (next > 0));
+            GameBackgroundService.endTurn(next);
+            testTurn = 0;
         } else if ("gate-cancel".equals(op)) {
             gate.request(serial);
             Log.i(TAG, "gate-cancel pending=" + gate.valid(serial));

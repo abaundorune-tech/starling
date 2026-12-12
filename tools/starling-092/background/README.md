@@ -27,8 +27,14 @@ only while the game is visible, requires notifications, and offers a stop action
 A main-thread lifecycle gate cancels a queued start if the activity pauses or
 the session is released. The tick loop requires confirmation that promotion
 succeeded and that app and channel notifications remain enabled; a stopped/refused
-service disables background ticks. An in-flight poll or tick is not atomic with a
-concurrent Android stop; only the next state check observes it. It has no player-facing opt-in UI or wake lock,
+service disables background ticks. The experimental game path now obtains an
+opaque, single-turn admission from the Java service before polling and releases
+it after the entire poll/prepare/tick turn, including error returns. Admission and
+service STOP/release share a lock; a stopped service cannot admit a new turn, and
+a new session cannot admit one while the previous token remains outstanding.
+STOP does not interrupt the admitted turn, and this is not a surface-teardown
+barrier. JNI cleanup failure leaves the token outstanding and fails future
+admission closed. These mechanics do not establish detached-surface safety. It has no player-facing opt-in UI or wake lock,
 and Android may still suspend or kill the process. Suitability of `specialUse` for
 distribution requires policy review. No account, Bedrock bridge or real multiplayer
 server behavior is covered by the tests. Do not test with player worlds/accounts or
@@ -39,8 +45,10 @@ tree and applies this extra patch. The path is inert unless compiled with
 `STARLING_EXPERIMENTAL_BACKGROUND_TICKS=1`; do not use that variable with a
 player build. CI only compiles the experimental Android code and tests the pure
 pacer and the same poll/guard/tick dispatch through a synthetic localhost socket.
-A separate synthetic APK exercises the service lifecycle on an Android emulator;
-it contains no game, network, account or player data. Neither test establishes
+A separate synthetic APK exercises the service lifecycle and turn-admission
+stop/restart handling on an Android emulator; it contains no game, network,
+account or player data. The actual game JNI/turn path is typechecked but not
+executed by that APK. Neither test establishes
 Minecraft server compatibility or verifies the game on a phone. CI does not
 build or distribute a player APK.
 
