@@ -6,8 +6,10 @@ works on a disposable 0.9.2 tree created by `../prepare.sh`.
 The port currently includes per-account renewal and profile storage, asynchronous
 helper identity preparation, per-game authentication override, a non-blocking
 headless scheduler primitive, resource-generation and leader-lease guards, state
-and translations. An unapplied, uncompiled UI draft is in `drafts/`. The online-only and allowed-provider restrictions remain in
-force. None of these modules starts a second gameplay session yet.
+translations and the local dialog implementation. The dialogs are included in
+the compile-only port but not reachable until session management is ready; clicks must remain
+local-only. The online-only and allowed-provider restrictions remain in force.
+None of these modules starts a second gameplay session yet.
 
 The existing 0.9.0 multiaccount feature used the old `Game` and split-window
 scheduler. In 0.9.2 the state, resources, event loop and network handling live in

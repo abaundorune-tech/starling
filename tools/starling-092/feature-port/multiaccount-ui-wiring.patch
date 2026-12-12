@@ -1,14 +1,48 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1280,6 +1280,14 @@
+ 
+ #[cfg(feature = "client")]
+ pub struct ClientState {
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount: multiaccount_state::State,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) split_account_key: Option<String>,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_transfer_serial: Option<u64>,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_background: bool,
+     /// None inherits the window player's identity. Some(None) is an explicitly
+     /// offline helper; Some(Some(..)) holds that helper's own authentication.
+     /// Never put this field in debug output or persist its token.
+@@ -2182,6 +2190,14 @@
+         };
+         Box::new(Self {
+             multiaccount_identity: None,
++            #[cfg(target_os = "android")]
++            multiaccount: multiaccount_state::State::default(),
++            #[cfg(target_os = "android")]
++            split_account_key: None,
++            #[cfg(target_os = "android")]
++            multiaccount_transfer_serial: None,
++            #[cfg(target_os = "android")]
++            multiaccount_background: false,
+             integrated_starting: None,
+             station_loom: Default::default(),
+             client_inside: Default::default(),
 --- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
 +++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
-@@ -310,6 +310,31 @@
+@@ -310,6 +310,36 @@
          self.open_dialog(dialog, configuration);
      }
  
-+    /// Constructed local dialogs are never treated as server-originated actions.
++    /// Only local dialogs may route an action to the multiaccount manager.
++    #[cfg(target_os = "android")]
 +    pub(in crate::game) fn show_local_parsed_dialog(&mut self, dialog: Dialog) {
 +        self.open_dialog(dialog, None);
 +        if let Some(open) = self.client.dialogs.0.open.as_mut() { open.local = true; }
 +    }
++    #[cfg(target_os = "android")]
 +    pub(in crate::game) fn replace_multiaccount_dialog(&mut self, dialog: Dialog) -> bool {
 +        let Some(open) = self.client.dialogs.0.open.as_mut().filter(|open| open.local) else { return false; };
 +        if open.dialog.inputs.len() != dialog.inputs.len()
@@ -16,12 +50,15 @@
 +        open.dialog = dialog;
 +        true
 +    }
++    #[cfg(target_os = "android")]
 +    pub(in crate::game) fn local_multiaccount_list_open(&self) -> bool {
 +        self.local_multiaccount_action_open("starling:multiaccount_add")
 +    }
++    #[cfg(target_os = "android")]
 +    pub(in crate::game) fn local_multiaccount_card_open(&self) -> bool {
 +        self.local_multiaccount_action_open("starling:multiaccount_select")
 +    }
++    #[cfg(target_os = "android")]
 +    fn local_multiaccount_action_open(&self, expected: &str) -> bool {
 +        use sunrise_sim::dialog::Action;
 +        self.client.dialogs.0.open.as_ref().is_some_and(|open| open.local && open.dialog.buttons().iter().any(|button| matches!(
@@ -32,19 +69,21 @@
      /// The parsed dialog's screen, its inputs at their initial values.
      fn open_dialog(&mut self, dialog: Dialog, configuration: Option<Arc<Dynamic>>) {
          let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
-@@ -445,6 +470,8 @@
+@@ -445,6 +475,9 @@
                  .and_then(|o| o.configuration.clone()),
              _ => None,
          };
-+        // The screen's provenance must be captured before Close takes it.
++        // Remember provenance before a Close action consumes the open dialog.
++        #[cfg(target_os = "android")]
 +        let local = self.client.dialogs.0.open.as_ref().is_some_and(|open| open.local);
          let mut closing = None;
          if after == AfterAction::Close {
              let open = self.client.dialogs.0.open.take();
-@@ -453,6 +480,10 @@
+@@ -453,6 +486,11 @@
              }
          }
          match click {
++            #[cfg(target_os = "android")]
 +            Some(Click::Custom { id, payload }) if id.starts_with("starling:multiaccount_") => {
 +                if local { self.multiaccount_dialog_click(&id, payload.as_ref()); }
 +                else { log::warn!("Ignored server request for a local multiaccount action"); }
