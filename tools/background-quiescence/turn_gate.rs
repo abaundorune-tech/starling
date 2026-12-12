@@ -80,4 +80,69 @@ mod tests {
         drop(turn);
         assert_eq!(gate.quiescent(), Ok(true));
     }
+    #[test]
+    fn rejects_overlap_and_reopen_until_the_turn_has_drained() {
+        let gate = Gate::default();
+        let first = gate.open(9).unwrap();
+        let turn = gate.begin(first).unwrap();
+        assert!(matches!(gate.begin(first), Err(Error::Busy)));
+        assert_eq!(gate.open(10), Err(Error::AlreadyOpen));
+        assert_eq!(gate.revoke(first), Ok(false));
+        assert_eq!(gate.open(10), Err(Error::Busy));
+        drop(turn);
+        let second = gate.open(10).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(gate.revoke(second), Ok(true));
+        assert_eq!(gate.quiescent(), Ok(true));
+    }
+
+    #[test]
+    fn old_tickets_cannot_revoke_or_enter_reopened_session() {
+        let gate = Gate::default();
+        let old = gate.open(7).unwrap();
+        assert_eq!(gate.revoke(old), Ok(true));
+        let new = gate.open(7).unwrap(); // even a reused serial has a new epoch
+        assert_ne!(old, new);
+        assert_eq!(gate.revoke(old), Err(Error::Stale));
+        assert!(matches!(gate.begin(old), Err(Error::Stale)));
+        assert!(gate.begin(new).is_ok());
+        assert_eq!(gate.revoke(new), Ok(true));
+    }
+
+    #[test]
+    fn revocation_waits_for_a_worker_to_drop_its_guard() {
+        use std::sync::mpsc::sync_channel;
+        use std::thread;
+        let gate = Gate::default();
+        let ticket = gate.open(5).unwrap();
+        let (started_tx, started_rx) = sync_channel(0);
+        let (finish_tx, finish_rx) = sync_channel(0);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                let _turn = gate.begin(ticket).unwrap();
+                started_tx.send(()).unwrap();
+                finish_rx.recv().unwrap();
+            });
+            started_rx.recv().unwrap();
+            assert_eq!(gate.revoke(ticket), Ok(false));
+            assert_eq!(gate.quiescent(), Ok(false));
+            assert!(matches!(gate.begin(ticket), Err(Error::Stale)));
+            finish_tx.send(()).unwrap();
+        });
+        assert_eq!(gate.quiescent(), Ok(true));
+    }
+
+    #[test]
+    fn panic_in_work_releases_lease_after_unwinding() {
+        let gate = Gate::default();
+        let ticket = gate.open(3).unwrap();
+        let result = std::panic::catch_unwind(|| {
+            let _turn = gate.begin(ticket).unwrap();
+            panic!("synthetic work failure");
+        });
+        assert!(result.is_err());
+        assert_eq!(gate.revoke(ticket), Ok(true));
+        assert_eq!(gate.quiescent(), Ok(true));
+    }
+
 }
