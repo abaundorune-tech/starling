@@ -78,4 +78,63 @@ mod tests {
         assert_eq!(actor.apply(Command::Open(5)), Reply::Exhausted);
         assert_eq!(actor.apply(Command::Query), Reply::Quiescent(true));
     }
+    #[test]
+    fn bounded_sequences_agree_with_the_mutex_gate() {
+        // Compare 8^5 ordered command traces on a single owner. This checks
+        // state transitions, not arbitrary thread schedules or Android safety.
+        for mut trace in 0..8usize.pow(5) {
+            let gate = turn_gate::Gate::default();
+            let mut actor = ActorModel::default();
+            let mut current: Option<(Ticket, turn_gate::Ticket)> = None;
+            let mut previous: Option<(Ticket, turn_gate::Ticket)> = None;
+            let mut running: Option<(Ticket, turn_gate::Turn<'_>)> = None;
+            for _ in 0..5 {
+                let action = trace % 8;
+                trace /= 8;
+                match action {
+                    0 | 1 => {
+                        let serial = if action == 0 { 1 } else { 2 };
+                        let expected = actor.apply(Command::Open(serial));
+                        match gate.open(serial) {
+                            Ok(t) => {
+                                let Reply::Opened(a) = expected else { panic!("open mismatch: {expected:?}"); };
+                                previous = current.replace((a, t));
+                            }
+                            Err(turn_gate::Error::AlreadyOpen | turn_gate::Error::Busy) => assert_eq!(expected, Reply::Busy),
+                            Err(e) => panic!("unexpected gate error: {e:?}"),
+                        }
+                    }
+                    2 | 3 => {
+                        let selected = if action == 2 { current.as_ref() } else { previous.as_ref() };
+                        if let Some((a, t)) = selected {
+                            let expected = actor.apply(Command::Begin(*a));
+                            match gate.begin(t) {
+                                Ok(g) => { assert_eq!(expected, Reply::Begun); assert!(running.replace((*a, g)).is_none()); }
+                                Err(turn_gate::Error::Stale) => assert_eq!(expected, Reply::Stale),
+                                Err(turn_gate::Error::Busy) => assert_eq!(expected, Reply::Busy),
+                                Err(e) => panic!("unexpected gate error: {e:?}"),
+                            }
+                        }
+                    }
+                    4 | 5 => {
+                        let selected = if action == 4 { current.as_ref() } else { previous.as_ref() };
+                        if let Some((a, t)) = selected {
+                            let expected = actor.apply(Command::Revoke(*a));
+                            match gate.revoke(t) {
+                                Ok(done) => assert_eq!(expected, Reply::Revoked(done)),
+                                Err(turn_gate::Error::Stale) => assert_eq!(expected, Reply::Stale),
+                                Err(e) => panic!("unexpected gate error: {e:?}"),
+                            }
+                        }
+                    }
+                    6 => if let Some((a, guard)) = running.take() {
+                        drop(guard);
+                        assert_eq!(actor.apply(Command::Finish(a)), Reply::Finished);
+                    },
+                    _ => assert_eq!(actor.apply(Command::Query), Reply::Quiescent(gate.quiescent().unwrap())),
+                }
+            }
+        }
+    }
+
 }

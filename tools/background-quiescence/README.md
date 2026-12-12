@@ -51,7 +51,9 @@ rustc --edition 2021 --test tools/background-quiescence/turn_gate.rs -o /tmp/tur
 
 `actor_model.rs` is an executable **state model**, not an Android actor or a
 queue. An owner could serialize Open/Begin/Revoke/Finish messages instead of
-sharing a mutex. Its tests check ordered commands and stale completions.
+sharing a mutex. Its tests check ordered commands, stale completions, and 32,768
+bounded command traces against the mutex gate for one owner. This is not a
+concurrent model checker and does not cover Android or process failure.
 
 | Concern | Mutex + RAII guard (prototype) | Serialized-owner model (alternative) |
 |---|---|---|
