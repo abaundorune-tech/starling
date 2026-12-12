@@ -32,7 +32,7 @@ replace_once('''    private void addRow(MatrixCursor cursor, GameFolder folder, 
         if (!PreparedResourcesZip.available(getContext().getFilesDir())) throw new FileNotFoundException(RESOURCE_EXPORT);
         MatrixCursor.RowBuilder row = cursor.newRow();
         row.add(Document.COLUMN_DOCUMENT_ID, RESOURCE_EXPORT);
-        row.add(Document.COLUMN_DISPLAY_NAME, "prepared-resources.starling");
+        row.add(Document.COLUMN_DISPLAY_NAME, "prepared-resources.zip");
         row.add(Document.COLUMN_MIME_TYPE, "application/zip");
         row.add(Document.COLUMN_FLAGS, 0); // read-only, no rename or delete
         row.add(Document.COLUMN_SIZE, null); // streaming zip size is unknown
