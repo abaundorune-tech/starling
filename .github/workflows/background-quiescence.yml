@@ -1,0 +1,22 @@
+name: Background quiescence standalone experiment
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/background-quiescence/**'
+      - '.github/workflows/background-quiescence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and test standalone Rust experiment
+        run: |
+          set -eu
+          rustc --version
+          rustc --edition 2021 -D warnings --test tools/background-quiescence/turn_gate.rs -o "$RUNNER_TEMP/turn-gate-tests"
+          "$RUNNER_TEMP/turn-gate-tests" --nocapture
