@@ -5,6 +5,8 @@ on:
     paths:
       - 'tools/bedrock-webview-probe/framing.js'
       - 'tools/bedrock-nethernet-core/**'
+      - 'tools/bedrock-nethernet-compression/**'
+      - 'tools/bedrock-transport/check-licenses.py'
       - 'tools/bedrock-transport/src/settings.rs'
       - 'tools/bedrock-webview-probe/cross-process/peer.js'
       - 'tools/bedrock-webview-probe/cross-process/synthetic-identity.mjs'

@@ -2,7 +2,10 @@
 //! Android JNI owns and bounds the input/output memory before calling this.
 #[path = "framing.rs"] mod framing;
 #[path = "../bedrock-transport/src/settings.rs"] mod settings;
+#[cfg(not(feature = "fixture-compression"))]
 #[path = "settings_session.rs"] mod settings_session;
+#[cfg(feature = "fixture-compression")]
+use crate::settings_session;
 #[path = "fixture_session_ffi.rs"] mod fixture_session_ffi;
 use std::{slice, time::Duration};
 
@@ -38,12 +41,12 @@ pub unsafe extern "C" fn starling_fixture_settings(
     let resp = unsafe { slice::from_raw_parts(response, response_len) };
     let expected = settings::request_network_settings_nethernet(2225);
     if req != &*expected { return false; }
-    match settings::parse_settings_response_nethernet(resp) {
-        Ok(settings::SettingsResponse::Settings(s)) if s.compression_threshold == 512
-            && s.compression_algorithm == 65535 && s.client_throttle_enabled
-            && s.client_throttle_threshold == 5 && s.client_throttle_scalar == 1.0 => {},
-        _ => return false,
-    }
+    let Ok(settings::SettingsResponse::Settings(s)) = settings::parse_settings_response_nethernet(resp) else { return false; };
+    #[cfg(not(feature = "fixture-compression"))]
+    if s.compression_threshold != 512 || s.compression_algorithm != 65535 { return false; }
+    #[cfg(feature = "fixture-compression")]
+    if s.compression_threshold != 32 || s.compression_algorithm != 0 { return false; }
+    if !s.client_throttle_enabled || s.client_throttle_threshold != 5 || s.client_throttle_scalar != 1.0 { return false; }
     // Isolated synthetic session only. This call asserts no real trust.
     let run = || -> Option<()> {
         use settings_session::{session::{self, Channel}, Phase};
@@ -60,7 +63,10 @@ pub unsafe extern "C" fn starling_fixture_settings(
         session.frame_admitted().ok()?;
         for frame in framing::encode(resp, limits, true).ok()? { session.receive_frame(Channel::Reliable, &frame, now).ok()?; }
         if session.phase() != Phase::Ready { return None; }
+        #[cfg(not(feature = "fixture-compression"))]
         let mut plain = session.into_plain(settings_session::plain_batch::Limits::new(1024,8).ok()?).ok()?;
+        #[cfg(feature = "fixture-compression")]
+        let mut plain = crate::BatchSession::from_settings(session,1024,1024,8).ok()?;
         plain.send_packets(Channel::Reliable, &[&[0x55,1]]).ok()?;
         let frame = plain.next_frame().ok()??.bytes.clone();
         plain.frame_admitted().ok()?;
@@ -72,7 +78,7 @@ pub unsafe extern "C" fn starling_fixture_settings(
     run().is_some()
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "fixture-compression")))]
 mod tests {
     use super::*;
     #[test]

@@ -230,13 +230,12 @@ the same Rust session. Local-admission ordering, malformed replies, bounded
 handles and teardown are checked. Handles and data are test-only; this still
 is not connected to the game and "verified" means only a synthetic fixture.
 
-The same test-only Rust handle now continues beyond synthetic settings into an
-unencrypted/uncompressed batch: it queues a fixed harmless packet, sends its
-NetherNet frame through both WebViews, and decodes a larger synthetic response
-in the same Rust session. The exact received WebRTC frames pass through JNI;
-Rust reassembles their two fragments and validates the fixed 200-byte packet.
-This is a synthetic exchange, not a game packet or Login, and
-compressed/encrypted sessions remain unsupported by this test path.
+The same test-only Rust handle continues past synthetic settings, which now
+select raw DEFLATE. A fixed small packet is sent uncompressed; the mock Java
+peer sends a larger raw-DEFLATE response in two WebRTC frames. The exact frames
+pass through JNI to the same Rust session, which reassembles, decompresses under
+limits, and verifies the fixed 200-byte packet. This is still a synthetic
+exchange, not a game packet, Login or independent server interoperability test.
 
 
 **Wire-format correction:** earlier test sessions used the RakNet-only `0xFE`

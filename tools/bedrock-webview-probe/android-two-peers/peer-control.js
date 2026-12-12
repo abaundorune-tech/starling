@@ -64,7 +64,7 @@ window.addEventListener('message', event => {
       } else if (data.startsWith('batch-result:') && role === 'B' && stage === 2 && plainChannel) {
         const value = data.substring('batch-result:'.length);
         const batch = fromBase64(value);
-        if (toBase64(batch) !== value || batch.length !== 203 || batch[0] !== 0xff || batch[1] !== 0xc8 || batch[2] !== 1 || batch[3] !== 0x55 || batch.some((b,i) => i >= 4 && b !== i - 3)) throw new Error('batch fixture');
+        if (toBase64(batch) !== value || batch.length <= 127 || batch.length > 256 || batch[0] !== 0) throw new Error('compressed batch fixture');
         const frames = NethernetFrames.encodeReliable(batch,128,1024);
         if (frames.length !== 2 || frames[0][0] !== 1 || frames[1][0] !== 0) throw new Error('batch fragments');
         for (const frame of frames) plainChannel.send(frame);

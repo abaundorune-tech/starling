@@ -37,6 +37,7 @@ jobs:
         working-directory: tools/bedrock-nethernet-compression
         run: |
           cargo test --locked
+          cargo test --locked --features fixture-compression
           cargo build --locked --example interop
           python3 interop.py target/debug/examples/interop
       - name: Typecheck Android arm64

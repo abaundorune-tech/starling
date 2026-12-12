@@ -8,6 +8,10 @@ mod plain_batch;
 
 #[path = "../../bedrock-nethernet-core/settings_session.rs"]
 pub mod settings_session;
+// CI diagnostic only; exposes a narrowly bounded C ABI, never production JNI.
+#[cfg(feature = "fixture-compression")]
+#[path = "../../bedrock-nethernet-core/fixture_ffi.rs"]
+mod fixture_ffi;
 use settings_session::session::{self, Channel, Frame, Session};
 use std::time::Instant;
 
@@ -86,6 +90,9 @@ impl BatchSession {
     pub fn send(&mut self, channel: Channel, packets: &[&[u8]]) -> Result<(), Error> {
         let bytes = self.codec.encode(packets)?;
         self.transport.send(channel, &bytes).map_err(Error::Session)
+    }
+    pub fn send_packets(&mut self, channel: Channel, packets: &[&[u8]]) -> Result<(), Error> {
+        self.send(channel, packets)
     }
     pub fn next_frame(&self) -> Result<Option<&Frame>, Error> { self.transport.next_frame().map_err(Error::Session) }
     pub fn frame_admitted(&mut self) -> Result<(), Error> { self.transport.frame_admitted().map_err(Error::Session) }

@@ -192,10 +192,10 @@ public final class SplitProbeActivity extends Activity {
                 byte[] frame = java.util.Base64.getDecoder().decode(value);
                 if (!java.util.Base64.getEncoder().encodeToString(frame).equals(value) || frame.length == 0 || frame.length > 128) { finishTest(false, "plain-invalid"); return; }
                 int result = NativeSession.plainReceive(nativeSession, frame);
-                if (nativePlainFrames == 1 && result == 0) { Log.i(TAG, "native-plain-fragment"); return; }
+                if (nativePlainFrames == 1 && result == 0) { Log.i(TAG, "native-compressed-fragment"); return; }
                 if (nativePlainFrames != 2 || result != 1) { finishTest(false, "plain-native"); return; }
                 nativePlainDone = true; port.postMessage(new WebMessage("plain-verified"));
-                Log.i(TAG, "native-plain"); return;
+                Log.i(TAG, "native-compressed"); return;
             } catch (RuntimeException e) { finishTest(false, "plain-invalid"); return; }
         }
         if (data != null && data.startsWith("settings:")) {

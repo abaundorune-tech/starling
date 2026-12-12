@@ -15,7 +15,16 @@ final class BatchFixture {
             byte[] reply = new byte[203];
             reply[0] = (byte)0xff; reply[1] = (byte)0xc8; reply[2] = 1; reply[3] = 0x55;
             for (int i = 1; i < 200; i++) reply[i + 3] = (byte)i;
-            used = true; return "batch-result:" + Base64.getEncoder().encodeToString(reply);
+            // Independent Java raw DEFLATE, without a zlib wrapper or RakNet marker.
+            java.util.zip.Deflater deflater = new java.util.zip.Deflater(1, true);
+            try {
+                deflater.setInput(reply, 1, reply.length - 1); deflater.finish();
+                byte[] compressed = new byte[512];
+                int count = deflater.deflate(compressed, 1, compressed.length - 1);
+                if (!deflater.finished() || count <= 0) return null;
+                compressed[0] = 0; // negotiated DEFLATE algorithm
+                used = true; return "batch-result:" + Base64.getEncoder().encodeToString(Arrays.copyOf(compressed, count + 1));
+            } finally { deflater.end(); }
         } catch (IllegalArgumentException e) { return null; }
     }
     boolean complete() { return used; }

@@ -1,11 +1,19 @@
 //! Disposable CI JNI fixture: a bounded registry of synthetic Rust sessions.
 //! This ABI is NOT suitable for production, credentials, or untrusted callers.
+#[cfg(not(feature = "fixture-compression"))]
 #[path = "settings_session.rs"] mod settings_session;
+#[cfg(feature = "fixture-compression")]
+use crate::settings_session;
 use std::{collections::HashMap, slice, sync::{Mutex, OnceLock, atomic::{AtomicU64, Ordering}}, time::{Duration, Instant}};
 use settings_session::{session::{self, framing::Limits, Channel}, Phase, SettingsSession};
 
+#[cfg(not(feature = "fixture-compression"))]
+type FixtureBatch = settings_session::PlainSession;
+#[cfg(feature = "fixture-compression")]
+type FixtureBatch = crate::BatchSession;
+
 struct Entry {
-    session: Option<SettingsSession>, plain: Option<settings_session::PlainSession>,
+    session: Option<SettingsSession>, plain: Option<FixtureBatch>,
     requested: bool, admitted: bool, ready: bool,
     plain_requested: bool, plain_admitted: bool, plain_done: bool,
 }
@@ -66,10 +74,17 @@ pub unsafe extern "C" fn starling_fixture_session_receive(id: u64, input: *const
     if session.receive_frame(Channel::Reliable, frame, Instant::now()).is_err() { return false; }
     if session.phase() != Phase::Ready { return false; }
     let Some(value) = session.negotiated() else { return false; };
+    #[cfg(not(feature = "fixture-compression"))]
     if value.algorithm != settings_session::Algorithm::None || value.threshold != 512 { session.transport_failed(); return false; }
+    #[cfg(feature = "fixture-compression")]
+    if value.algorithm != settings_session::Algorithm::Deflate || value.threshold != 32 { session.transport_failed(); return false; }
     let Some(session) = entry.session.take() else { return false; };
+    #[cfg(not(feature = "fixture-compression"))]
     let Ok(limits) = settings_session::plain_batch::Limits::new(1024, 8) else { return false; };
+    #[cfg(not(feature = "fixture-compression"))]
     let Ok(plain) = session.into_plain(limits) else { return false; };
+    #[cfg(feature = "fixture-compression")]
+    let Ok(plain) = crate::BatchSession::from_settings(session,1024,1024,8) else { return false; };
     entry.plain = Some(plain); entry.ready = true; true
 }
 /// Returns a single fixed test packet, encoded through the same live Rust session.
@@ -129,7 +144,7 @@ pub extern "C" fn starling_fixture_session_close(id: u64) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "fixture-compression")))]
 mod tests {
     use super::*;
     #[test]
