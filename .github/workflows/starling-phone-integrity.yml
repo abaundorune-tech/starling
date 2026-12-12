@@ -1,0 +1,59 @@
+name: Verify isolated background phone APKs
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['.github/workflows/starling-phone-integrity.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Fetch exact APK artifacts and earlier Preview
+        run: |
+          set -eu
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16606692388/zip" > export.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16606439200/zip" > test.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16446402261/zip" > previous.zip
+          printf '%s  previous.zip\n' ca953872df66ee35ba28b71343946649bc377f6755ea32477cb7c1843a0e30bf | sha256sum -c -
+          unzip -t export.zip >/dev/null
+          unzip -t test.zip >/dev/null
+          unzip -q export.zip -d export
+          unzip -q test.zip -d test
+          unzip -q previous.zip -d previous
+          (cd export && sha256sum -c SHA256SUMS.txt)
+          (cd test && sha256sum -c SHA256SUMS.txt)
+      - name: Verify package identities, signatures and hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          aapt="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          test -x "$signer" && test -x "$aapt"
+          export_apk=export/starling-preview-resources-export-0.9.2.apk
+          test_apk=test/starling-background-test-0.9.2.apk
+          old=$(find previous -maxdepth 1 -name '*.apk' -type f -print -quit)
+          test -n "$old"
+          "$signer" verify --verbose --print-certs "$old" > old-cert
+          "$signer" verify --verbose --print-certs "$export_apk" > export-cert
+          "$signer" verify --verbose --print-certs "$test_apk" > test-cert
+          old_sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' old-cert)
+          export_sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' export-cert)
+          test_sha=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' test-cert)
+          test -n "$old_sha" && test "$old_sha" = "$export_sha" && test "$test_sha" != "$old_sha"
+          "$aapt" dump badging "$export_apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='17'"
+          "$aapt" dump badging "$test_apk" | grep -F "name='io.github.juanluci.starling.backgroundtest' versionCode='16'"
+          "$aapt" dump permissions "$test_apk" > test-permissions
+          if grep -Eq 'MANAGE_EXTERNAL_STORAGE|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE' test-permissions; then exit 1; fi
+          for f in "$export_apk" "$test_apk"; do
+            unzip -t "$f" >/dev/null
+            unzip -Z1 "$f" | grep -Fx 'lib/arm64-v8a/libsunrise_android.so'
+            "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$f"
+            echo "::notice::$(sha256sum "$f")"
+          done
+          echo 'Export matches the reference Preview signing certificate; diagnostic has a separate package and key.'
