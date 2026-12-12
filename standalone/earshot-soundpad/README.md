@@ -17,30 +17,47 @@ MP3 конвертировать не нужно: мод читает его с�
 сохраняются. Внутри каждого архива — `README.md`, лицензии MIT / BSD-3-Clause (opus-rs) и
 `site/`.
 
-## Собрать самому (если лаунчер не собирает)
+## Собрать в Instant Box (один скрипт)
 
-Мод — это Rust-исходники; лаунчер компилирует их на вашей машине. Если хочется
-собрать в отдельной Linux-песочнице (Ubuntu, Instant Box, Codespaces, VM):
+Мод — это Rust-исходники; лаунчер компилирует их на вашей машине. Чтобы собрать самому
+в чистой Linux-песочнице (Instant Box, Ubuntu, Codespaces, VM), есть `instabox.sh`:
+
+```bash
+curl -fsSL "https://github.com/abaundorune-tech/starling/raw/arena/e5132275-starling/standalone/earshot-soundpad/instabox.sh" -o build.sh
+bash build.sh          # оба пакета; smod или hmod — только один
+```
+
+Скрипт сам: ставит git/curl/unzip и Rust (rustup), делает sparse-клон этой ветки,
+распаковывает архивы (`.hmod`/`.smod` — это zip с исходниками), ставит официальные
+инструменты и собирает пакеты заново в `out/`. Готовый бинарник `cargo-sunrise-mod` для
+Linux берётся из релиза `mod-tool`; если он не подошёл — инструмент собирается из
+исходников starling v0.9.2. Инструменту нужен Rust ≥ 1.95, SDK он скачивает сам.
+Журналы — `out/logs/`.
+
+## Собрать вручную (если хочется по шагам)
 
 ```bash
 git clone --depth 1 --branch arena/e5132275-starling \
   https://github.com/abaundorune-tech/starling.git /tmp/starling
 cd /tmp/starling/standalone/earshot-soundpad
+unzip -q Earshot-Soundpad.hmod -d hmod && cd hmod
 
-# Horizon (.hmod): официальный инструмент, ставится из исходников горизонта
-cargo install --git https://github.com/ludovic111/horizon \
+# Horizon (.hmod): инструмент из исходников горизонта на пине мода
+cargo install --locked --git https://github.com/horizon-rust/horizon \
   --rev f1bb66f353cf67f2aa4665293fc75c8d91186fc7 cargo-horizon-mod
 cargo horizon-mod build          # соберёт target/horizon-mod/earshot.hmod
 
-# Sunrise (.smod): инструмент живёт в ядре Sunrise (starling 0.9.2), имя crate —
-# cargo-sunrise-mod; собирайте той же командой, что и лаунчер:
+# Sunrise (.smod): cargo-sunrise-mod (релиз mod-tool или starling v0.9.2), затем
+# в распакованном Earshot-Soundpad.smod:
 #   cargo sunrise-mod build
 ```
 
-Инструмент сам скачает SDK для пина из `horizon-mod.toml` (`[native] horizon`) — он
-лежит среди релизов `horizon-rust/horizon` (файл `api-source.tar.xz`). `build` пишет
-`uses.json`, чтобы сборка «влезала» в другие билды. Требуется настоящий Rust (`cargo`),
-а не только `rustc`; при сборке под Android — NDK и `cargo ndk` (как у лаунчера).
+Инструмент сам скачает SDK для пина из манифеста (`[native] horizon` / `[native] sunrise`)
+из релизов `horizon-rust/horizon` или `sunrise-org/sunrise` (файл `api-source.tar.xz`).
+`build` пишет `uses.json`, чтобы сборка «влезала» в другие билды. Требуется настоящий
+Rust (`cargo`), а не только `rustc`; при сборке под Android — NDK и `cargo ndk`
+(как у лаунчера). `.smod` при сборке компилируется по-настоящему; `.hmod` — пакет
+исходников, который лаунчер компилирует при установке.
 
 ## Как скачать
 
