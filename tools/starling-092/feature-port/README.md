@@ -4,7 +4,8 @@ This directory is not yet part of the installable Preview. `apply-foundation.sh`
 works on a disposable 0.9.2 tree created by `../prepare.sh`.
 
 The port currently includes per-account renewal and profile storage, asynchronous
-helper identity preparation, resource-generation and leader-lease guards, state
+helper identity preparation, per-game authentication override, a non-blocking
+headless scheduler primitive, resource-generation and leader-lease guards, state
 and translations. An unapplied, uncompiled UI draft is in `drafts/`. The online-only and allowed-provider restrictions remain in
 force. None of these modules starts a second gameplay session yet.
 

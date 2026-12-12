@@ -4,7 +4,7 @@
 set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
-for change in account-foundation.patch account-client.patch account-skins.patch; do
+for change in account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
