@@ -5,7 +5,7 @@ works on a disposable 0.9.2 tree created by `../prepare.sh`.
 
 The port currently includes per-account renewal and profile storage, asynchronous
 helper identity preparation, resource-generation and leader-lease guards, state
-and translations. The online-only and allowed-provider restrictions remain in
+and translations. An unapplied, uncompiled UI draft is in `drafts/`. The online-only and allowed-provider restrictions remain in
 force. None of these modules starts a second gameplay session yet.
 
 The existing 0.9.0 multiaccount feature used the old `Game` and split-window

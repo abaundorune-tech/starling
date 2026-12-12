@@ -1,0 +1,24 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1268,6 +1268,10 @@
+ 
+ #[cfg(feature = "client")]
+ pub struct ClientState {
++    pub(in crate::game) multiaccount: multiaccount_state::State,
++    pub(in crate::game) split_account_key: Option<String>,
++    pub(in crate::game) multiaccount_transfer_serial: Option<u64>,
++    pub(in crate::game) multiaccount_background: bool,
+     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
+     pub integrated_starting: Option<integrated_client::Starting>,
+     pub(in crate::game::client_side) station_loom: loom::LoomState,
+@@ -2164,6 +2168,10 @@
+             Vec::new()
+         };
+         Box::new(Self {
++            multiaccount: multiaccount_state::State::default(),
++            split_account_key: None,
++            multiaccount_transfer_serial: None,
++            multiaccount_background: false,
+             integrated_starting: None,
+             station_loom: Default::default(),
+             client_inside: Default::default(),

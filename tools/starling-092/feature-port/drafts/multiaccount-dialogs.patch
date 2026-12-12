@@ -1,0 +1,54 @@
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -310,6 +310,31 @@
+         self.open_dialog(dialog, configuration);
+     }
+ 
++    /// Constructed local dialogs are never treated as server-originated actions.
++    pub(in crate::game) fn show_local_parsed_dialog(&mut self, dialog: Dialog) {
++        self.open_dialog(dialog, None);
++        if let Some(open) = self.client.dialogs.0.open.as_mut() { open.local = true; }
++    }
++    pub(in crate::game) fn replace_multiaccount_dialog(&mut self, dialog: Dialog) -> bool {
++        let Some(open) = self.client.dialogs.0.open.as_mut().filter(|open| open.local) else { return false; };
++        if open.dialog.inputs.len() != dialog.inputs.len()
++            || open.dialog.inputs.iter().zip(&dialog.inputs).any(|(a, b)| a.key != b.key) { return false; }
++        open.dialog = dialog;
++        true
++    }
++    pub(in crate::game) fn local_multiaccount_list_open(&self) -> bool {
++        self.local_multiaccount_action_open("starling:multiaccount_add")
++    }
++    pub(in crate::game) fn local_multiaccount_card_open(&self) -> bool {
++        self.local_multiaccount_action_open("starling:multiaccount_select")
++    }
++    fn local_multiaccount_action_open(&self, expected: &str) -> bool {
++        use sunrise_sim::dialog::Action;
++        self.client.dialogs.0.open.as_ref().is_some_and(|open| open.local && open.dialog.buttons().iter().any(|button| matches!(
++            &button.action, Some(Action::Static(Click::Custom { id, .. })) if id == expected
++        )))
++    }
++
+     /// The parsed dialog's screen, its inputs at their initial values.
+     fn open_dialog(&mut self, dialog: Dialog, configuration: Option<Arc<Dynamic>>) {
+         let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
+@@ -445,6 +470,8 @@
+                 .and_then(|o| o.configuration.clone()),
+             _ => None,
+         };
++        // The screen's provenance must be captured before Close takes it.
++        let local = self.client.dialogs.0.open.as_ref().is_some_and(|open| open.local);
+         let mut closing = None;
+         if after == AfterAction::Close {
+             let open = self.client.dialogs.0.open.take();
+@@ -453,6 +480,10 @@
+             }
+         }
+         match click {
++            Some(Click::Custom { id, payload }) if id.starts_with("starling:multiaccount_") => {
++                if local { self.multiaccount_dialog_click(&id, payload.as_ref()); }
++                else { log::warn!("Ignored server request for a local multiaccount action"); }
++            }
+             Some(Click::Custom { id, payload }) if id.starts_with("starling:") => {
+                 self.starling_dialog_click(&id, payload.as_ref());
+             }
