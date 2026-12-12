@@ -160,6 +160,18 @@ impl<S: Session> Manager<S> {
             self.leader = ctx.leader;
         }
         let Some(current) = ctx.leader else { return None; };
+        // A running helper must not consume commands or keep ticking against a
+        // resource generation that the visible game has already replaced.
+        let stale: Vec<_> = self.entries.iter().filter_map(|(key, entry)| match entry {
+            Entry::Running { generation, pack_identity, .. }
+                if ctx.reloading || *generation != ctx.generation || *pack_identity != ctx.pack_identity
+                => Some(key.clone()),
+            _ => None,
+        }).collect();
+        for key in stale {
+            self.stop(&key, state);
+            state.status.insert(key, Status::Failed(Failure::ResourcesChanged));
+        }
         let mut remaining = VecDeque::new();
         while let Some(command) = state.commands.pop_front() {
             if !command.belongs_to(Some(current)) { continue; }
@@ -259,11 +271,6 @@ impl<S: Session> Manager<S> {
                     }
                 }
                 Entry::Running { mut session, name, uuid, generation, pack_identity } => {
-                    if !session.ready() && (ctx.reloading || generation != ctx.generation || pack_identity != ctx.pack_identity) {
-                        session.disconnect();
-                        state.status.insert(key.clone(), Status::Failed(Failure::ResourcesChanged));
-                        continue;
-                    }
                     match session.step(now) {
                         Some(at) => {
                             for report in session.take_reports() {
