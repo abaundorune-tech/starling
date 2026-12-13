@@ -141,24 +141,27 @@
                              let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
                              // The session service's refusal: the wrapped
                              // `disconnect.loginFailedInfo` text is shown, and
-@@ -1763,7 +1811,15 @@
+@@ -1763,7 +1811,18 @@
      {
          writer.attach_droppable(queue.clone());
      }
 -    *shared_writer.lock().unwrap() = Some(writer);
 +    {
 +        // A disconnect must not race with installing a new live writer.
-+        let state = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++        let mut state = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
 +        if state.cancelled {
 +            writer.shutdown();
 +            return Err(Reason::plain("Connection cancelled"));
 +        }
 +        *shared_writer.lock().unwrap() = Some(writer);
++        // The queued writer now owns shutdown. Dropping only the duplicate
++        // login handle preserves close-after-pending and transfer drains.
++        drop(state.closer.take());
 +    }
      let (registries, datapacks, custom_registries_synced) = configure(
          &mut reader,
          shared_writer,
-@@ -4746,6 +4802,7 @@
+@@ -4746,6 +4805,7 @@
                  let _ = finished.send(());
              });
              let mut session = Session {
@@ -166,7 +169,7 @@
                  events,
                  payload_events: event_channel().0,
                  payloads: crate::raw_payloads::Transport::empty(),
-@@ -4880,6 +4937,7 @@
+@@ -4880,6 +4940,7 @@
          let writer = Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap())));
          let (send, events) = ingress::channel(capacity, Event::ingress_charge).unwrap();
          let session = Session {
@@ -174,7 +177,7 @@
              events,
              payload_events: event_channel().0,
              payloads: crate::raw_payloads::Transport::empty(),
-@@ -5442,6 +5500,7 @@
+@@ -5442,6 +5503,7 @@
          let (_, writer) = Connection::local(client).split();
          let (_, events) = event_channel();
          let session = Session {
@@ -182,7 +185,7 @@
              events,
              payload_events: event_channel().0,
              payloads: crate::raw_payloads::Transport::empty(),
-@@ -5504,6 +5563,7 @@
+@@ -5504,6 +5566,7 @@
          );
          let (send, events) = event_channel();
          let session = Session {
@@ -190,7 +193,7 @@
              events,
              payload_events: event_channel().0,
              payloads: crate::raw_payloads::Transport::empty(),
-@@ -5662,6 +5722,7 @@
+@@ -5662,6 +5725,7 @@
  
          let (send, events) = event_channel();
          let session = Session {
@@ -198,7 +201,7 @@
              events,
              payload_events: event_channel().0,
              payloads: crate::raw_payloads::Transport::empty(),
-@@ -6002,6 +6063,7 @@
+@@ -6002,6 +6066,7 @@
          let (mut reader, writer) = Connection::local(client).split();
          let (send, events) = event_channel();
          let session = Session {
