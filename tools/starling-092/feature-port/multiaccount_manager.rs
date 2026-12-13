@@ -83,6 +83,18 @@ fn route(address: Option<&str>) -> Option<String> {
 }
 
 impl<S: Session> Manager<S> {
+    /// Borrow a running session only on the event-loop thread.
+    pub(in crate::game) fn with_session<T>(&mut self, key: &str, f: impl FnOnce(&mut S) -> T) -> Option<T> {
+        match self.entries.get_mut(key)? {
+            Entry::Running { session, .. } => Some(f(session)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::game) fn clear_mirrors(&mut self) {
+        let keys: Vec<_> = self.mirrors.keys().cloned().collect();
+        for key in keys { self.stop_mirror(&key); }
+    }
     fn stop(&mut self, key: &str, state: &mut State) {
         self.mirrors.remove(key);
         if let Some(Entry::Running { mut session, .. }) = self.entries.remove(key) {

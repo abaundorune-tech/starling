@@ -1,30 +1,34 @@
 --- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
 +++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
-@@ -339,7 +339,7 @@
+@@ -339,7 +339,11 @@
      /// winit's `about_to_wait`: what happens between frames (stop requests, the closing
      /// save, world entry, the control socket, pads), then the next frame.
      pub fn idle(&mut self, event_loop: &dyn EventLoopCtl) {
 -        self.fire_dropped_files();
-+        if !self.client.multiaccount_identity.is_some() { self.fire_dropped_files(); }
++        #[cfg(target_os = "android")]
++        let background_account = self.client.multiaccount_background;
++        #[cfg(not(target_os = "android"))]
++        let background_account = false;
++        if !background_account { self.fire_dropped_files(); }
          let quit_requested = match self.client.client_quit.get() {
              ClientQuit::Running => sunrise_threads::stop_requests() > 0,
              ClientQuit::Requested => true,
-@@ -405,10 +405,13 @@
+@@ -405,10 +409,13 @@
              return;
          }
          sunrise_level::spans::time("server_packs", || self.tick_server_packs());
 -        sunrise_level::spans::time("control", || self.poll_control(event_loop));
-+        if !self.client.multiaccount_identity.is_some() {
++        if !background_account {
 +            sunrise_level::spans::time("control", || self.poll_control(event_loop));
 +        }
          if self.client.pending_save.0.is_some() {
              return;
          }
-+        if !self.client.multiaccount_identity.is_some() {
++        if !background_account {
          // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
          #[cfg(target_os = "android")]
          self.android_input_frame(event_loop);
-@@ -428,6 +431,7 @@
+@@ -428,6 +435,7 @@
              self.poll_native_builds();
              self.poll_catalog();
          }
@@ -34,13 +38,19 @@
          self.pause_if_inactive();
 --- a/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
 +++ b/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
-@@ -38,8 +38,10 @@
+@@ -36,10 +36,16 @@
+             // window) must publish those tables before the first tick is dispatched.
+             self.common.join_world_rest()?;
          }
++        #[cfg(target_os = "android")]
++        let background_account = self.client.multiaccount_background;
++        #[cfg(not(target_os = "android"))]
++        let background_account = false;
          for _ in 0..steps {
              let started = Instant::now();
 -            sunrise_client::social::set_presence_status(self.presence_status());
 -            sunrise_client::social::tick();
-+            if !self.client.multiaccount_identity.is_some() {
++            if !background_account {
 +                sunrise_client::social::set_presence_status(self.presence_status());
 +                sunrise_client::social::tick();
 +            }

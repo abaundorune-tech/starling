@@ -85,6 +85,7 @@ pub(in crate::game) struct GameSession<'a> {
     game: Option<Box<ClientGame<'a>>>,
     stepper: Option<BackgroundStepper>,
     had_connection: bool,
+    visible: bool,
 }
 
 /// The directory component is validated before it is joined; existing symlinks
@@ -136,8 +137,27 @@ impl<'a> Factory for GameFactory<'a, '_> {
             identity: Some(identity), key: key.to_owned(), address: address.to_owned(),
             options_file, widgets: widgets::Saved::default(), seat, workers: self.workers.clone(),
             cancelled: Arc::new(AtomicBool::new(false)), phase: Phase::Waiting,
-            game: None, stepper: None, had_connection: false,
+            game: None, stepper: None, had_connection: false, visible: false,
         })
+    }
+}
+
+impl<'a> GameSession<'a> {
+    /// The seat, options and widgets must accompany every borrowed game turn.
+    pub(in crate::game) fn with_game<T>(
+        &mut self, operation: impl FnOnce(&mut ClientGame<'a>) -> T,
+    ) -> Option<T> {
+        let _turn = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number)?;
+        self.game.as_deref_mut().map(operation)
+    }
+
+    pub(in crate::game) fn set_visible(&mut self, visible: bool, now: Instant) {
+        self.visible = visible;
+        if !visible {
+            if let Some(game) = self.game.as_deref_mut() {
+                self.stepper = Some(BackgroundStepper::new(game, now));
+            }
+        }
     }
 }
 
@@ -202,6 +222,13 @@ impl Session for GameSession<'_> {
             self.phase = Phase::Running;
         }
         if !matches!(self.phase, Phase::Running) { return None; }
+        if self.visible {
+            let game = self.game.as_ref()?;
+            if game.common.error.is_some() || game.client.title.0.is_some()
+                || (self.had_connection && game.client.remote.is_none() && game.client.pending_entry.0.is_none())
+            { return None; }
+            return Some(now + Duration::from_millis(50));
+        }
         let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return None; };
         let game = self.game.as_mut()?;
         let next = self.stepper.as_mut()?.step(game, now)?;

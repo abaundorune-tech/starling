@@ -30,7 +30,7 @@ for locale in ('en_us', 'ru_ru'):
     target.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + chr(10))
 PYLANG
 game="$root/crates/sunrise-client-gameplay/src/game"
-for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_session multiaccount_follow multiaccount_runtime multiaccount_bot multiaccount_mirror multiaccount_renderer; do
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_session multiaccount_follow multiaccount_runtime multiaccount_bot multiaccount_mirror multiaccount_renderer multiaccount_shared multiaccount_display; do
     test ! -e "$game/runtime/$module.rs"
     cp "$here/$module.rs" "$game/runtime/$module.rs"
 done
@@ -64,7 +64,11 @@ addition = chr(10).join(['',
     '#[cfg(target_os = "android")]',
     '#[path = "runtime/multiaccount_mirror.rs"]', 'pub(in crate::game) mod multiaccount_mirror;',
     '#[cfg(target_os = "android")]',
-    '#[path = "runtime/multiaccount_renderer.rs"]', 'pub(in crate::game) mod multiaccount_renderer;'])
+    '#[path = "runtime/multiaccount_renderer.rs"]', 'pub(in crate::game) mod multiaccount_renderer;',
+    '#[cfg(target_os = "android")]',
+    '#[path = "runtime/multiaccount_shared.rs"]', 'pub(in crate::game) mod multiaccount_shared;',
+    '#[cfg(target_os = "android")]',
+    '#[path = "runtime/multiaccount_display.rs"]', 'pub(in crate::game) mod multiaccount_display;'])
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
