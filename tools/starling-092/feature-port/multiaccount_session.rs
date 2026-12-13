@@ -38,7 +38,12 @@ impl Seats {
     }
 }
 impl Drop for Seat {
-    fn drop(&mut self) { self.pool.0.borrow_mut().remove(&self.number); }
+    fn drop(&mut self) {
+        // Clear registered per-seat state before making this slot available to
+        // a different account, including when construction failed partway.
+        sunrise_hooks::engine::release_seat(self.number);
+        self.pool.0.borrow_mut().remove(&self.number);
+    }
 }
 
 /// Only one CPU/UI generation is prepared at a time, including after cancel.
