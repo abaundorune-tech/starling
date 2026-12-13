@@ -1,0 +1,41 @@
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -170,8 +170,14 @@
+         if !ours {
+             return;
+         }
++        // Synthetic redraws of a background account must not deliver files as
++        // if they had arrived at the window's currently selected screen.
++        #[cfg(target_os = "android")]
++        let background_account = self.client.multiaccount_background;
++        #[cfg(not(target_os = "android"))]
++        let background_account = false;
+         // Flush drops before another event can change their receiving screen.
+-        if !matches!(event, WindowEvent::DroppedFile(_)) {
++        if !background_account && !matches!(event, WindowEvent::DroppedFile(_)) {
+             self.fire_dropped_files();
+         }
+         // The window's state, not input: kept whoever's turn it is.
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -2044,9 +2044,17 @@
+                     let updated = Instant::now();
+                     self.track_toggle_screens();
+                     self.heal_hold_latches();
+-                    sunrise_hooks::engine::published(self.is_published());
+-                    self.update_window_title();
+-                    self.report_activity();
++                    // Presence and the published state are process-wide. The
++                    // connection currently holding the window alone may set them.
++                    #[cfg(target_os = "android")]
++                    let background_account = self.client.multiaccount_background;
++                    #[cfg(not(target_os = "android"))]
++                    let background_account = false;
++                    if !background_account {
++                        sunrise_hooks::engine::published(self.is_published());
++                        self.update_window_title();
++                        self.report_activity();
++                    }
+                     self.advance_client_frame_ticks(elapsed, event_loop)?;
+                     self.extras_frame(elapsed);
+                     self.follow_retry()?;

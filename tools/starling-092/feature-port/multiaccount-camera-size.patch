@@ -1,0 +1,68 @@
+--- a/crates/sunrise-client-render/src/gfx/device.rs
++++ b/crates/sunrise-client-render/src/gfx/device.rs
+@@ -165,6 +165,8 @@
+     New,
+     Opened(Box<Opened>),
+     Reuse(&'a Renderer),
++    /// Reuse the window device for a bounded offscreen account preview only.
++    ReusePreview(&'a Renderer, [u32; 2]),
+ }
+ 
+ /// Logs the adapter and records it for crash reports.
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -30,8 +30,14 @@
+         request: output::FrameRequest,
+         display: output::DisplayReading,
+     ) -> Result<Self> {
++        let preview_size = match &render_device {
++            RendererDevice::ReusePreview(_, size) if offscreen
++                && size[0] > 0 && size[1] > 0 && size[0] <= 384 && size[1] <= 216 => Some(*size),
++            RendererDevice::ReusePreview(_, _) => return Err("invalid offscreen preview dimensions".into()),
++            _ => None,
++        };
+         let previous = match &render_device {
+-            RendererDevice::Reuse(renderer) => Some(*renderer),
++            RendererDevice::Reuse(renderer) | RendererDevice::ReusePreview(renderer, _) => Some(*renderer),
+             _ => None,
+         };
+         // Starling: the window is in the background (Android) while this replaces a renderer that
+@@ -45,7 +51,7 @@
+         let waits_for_window = !offscreen
+             && match &render_device {
+                 RendererDevice::Opened(opened) => opened.surface.is_none(),
+-                RendererDevice::Reuse(p) => {
++                RendererDevice::Reuse(p) | RendererDevice::ReusePreview(p, _) => {
+                     p.suspended && p.surface.is_none() && p.offscreen.is_none()
+                 }
+                 RendererDevice::New => false,
+@@ -62,7 +68,7 @@
+             // Reload resources on the same device; replacing live Vulkan
+             // devices can invalidate the driver's swapchain state on the same
+             // window.
+-            RendererDevice::Reuse(renderer) => {
++            RendererDevice::Reuse(renderer) | RendererDevice::ReusePreview(renderer, _) => {
+                 describe_adapter(&renderer.adapter);
+                 check_layers(&renderer.adapter, layers)?;
+                 Opened {
+@@ -96,7 +102,8 @@
+         let info = adapter.get_info();
+         surface_setup::log_sprite_split(&info, split, layers);
+         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
+-        let size = window.inner_size();
++        // Never allocate full-window frame targets for a small background preview.
++        let size = preview_size.map_or_else(|| window.inner_size(), |[w, h]| winit::dpi::PhysicalSize::new(w, h));
+         let max_side = device.limits().max_texture_dimension_2d;
+         let configured = match (&surface, configured) {
+             (Some(_), Some(configured)) => Some(configured),
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_window/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_window/starling.rs
+@@ -125,7 +125,7 @@
+         );
+         #[cfg(target_os = "android")]
+         let marker = start_marker(match &device {
+-            RendererDevice::Reuse(previous) => Some(*previous),
++            RendererDevice::Reuse(previous) | RendererDevice::ReusePreview(previous, _) => Some(*previous),
+             _ => None,
+         });
+         let (atlas_pixels, atlas_width, atlas_height) = self.atlas;
