@@ -18,10 +18,14 @@ Suspending the surface closes helper sessions rather than ticking them detached.
 The existing 0.9.0 multiaccount feature used the old `Game` and split-window
 scheduler. In 0.9.2 the state, resources, event loop and network handling live in
 separate crates and cannot be copied wholesale. The remaining work includes
-auditing shared global state and completing resource-pack handling and camera. The per-session
-follow/navigation, mirror movement, leadership transfer, window event routing
-and renderer handoff are compile-only integrations, not verified functional or
-lifecycle safety.
+auditing shared global state and completing resource-pack and lifecycle handling.
+A bounded, world-only dashboard camera is now wired into the experimental build;
+it and per-session follow/navigation, mirror movement, leadership transfer, window
+event routing and renderer handoff remain compile-only, not verified functional or
+lifecycle safety. Resource reload requests drain helper sessions and the resource
+preparation worker before resuming, but that does not establish teardown safety for
+all network, rendering, or spawned tasks. Connection-specific server packs are
+declined by helpers rather than shared across accounts.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.

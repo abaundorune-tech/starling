@@ -61,7 +61,14 @@ pub(in crate::game) struct GameFactory<'a, 'host> {
     pub workers: ResourceWorkers,
 }
 
-struct Prepared { cpu: GameCpuResources, gui: UiResources }
+struct Prepared {
+    cpu: GameCpuResources,
+    gui: UiResources,
+    // These pack objects hold per-world frame, biome, emitter and sound state;
+    // never share them between separate account games.
+    environments: Option<Arc<[sunrise_level::environment::Environment; 3]>>,
+    particles: Option<Arc<sunrise_client::particles::polytone::Registry>>,
+}
 
 enum Phase { Waiting, Preparing(Receiver<Result<Prepared, ()>>), Running, Ended }
 
@@ -173,6 +180,12 @@ impl Session for GameSession<'_> {
             let permit = Permit(self.workers.0.clone());
             let cancelled = self.cancelled.clone();
             let source = self.pack.source.clone();
+            let data = self.pack.data_source.clone();
+            let data_changes = self.pack.data_changes.clone();
+            let mod_layers = self.pack.mod_layers.clone();
+            let registry = self.pack.assets.registry;
+            let load_environments = self.client_pack.environments.is_some();
+            let load_particles = self.client_pack.polytone_particles.is_some();
             let vanilla = self.options.resources.clone();
             let library = self.client_pack.render.model_library.clone().ok();
             let limit = sunrise_client::hud::MAX_ATLAS_SIZE;
@@ -185,10 +198,18 @@ impl Session for GameSession<'_> {
                     if cancelled.load(Ordering::Acquire) { return Err(()); }
                     let root = sunrise_assets::resource_source::ResourceRoot::new(
                         vanilla, sunrise_gameplay_common::game::packs_common::cache_dir(), source,
-                    );
+                    ).with_data(data, data_changes).with_mod_layers(mod_layers);
                     let cpu = GameCpuResources::load(&root, None, library.as_deref(), true).map_err(|_| ())?;
                     if cancelled.load(Ordering::Acquire) { return Err(()); }
-                    Ok(Prepared { cpu, gui })
+                    let environments = if load_environments {
+                        Some(super::resource_tables_client::pack_environments(&root).ok_or(())?)
+                    } else { None };
+                    if cancelled.load(Ordering::Acquire) { return Err(()); }
+                    let particles = if load_particles {
+                        Some(super::resource_tables_client::pack_particles(&root, registry).ok_or(())?)
+                    } else { None };
+                    if cancelled.load(Ordering::Acquire) { return Err(()); }
+                    Ok(Prepared { cpu, gui, environments, particles })
                 })();
                 let _ = sender.send(result);
             });
@@ -207,8 +228,11 @@ impl Session for GameSession<'_> {
                 self.phase = Phase::Ended; return None;
             };
             let audio = sunrise_client::audio::Audio::silent(&self.pack.source);
+            let mut client_pack = self.client_pack.clone();
+            client_pack.environments = prepared.environments;
+            client_pack.polytone_particles = prepared.particles;
             let game = ClientGame::new(
-                self.resources, self.client_res.clone(), self.pack.clone(), self.client_pack.clone(),
+                self.resources, self.client_res.clone(), self.pack.clone(), client_pack,
                 prepared.gui, self.options.clone(), self.settings.clone(), audio, Some(prepared.cpu),
                 self.serve_integrated, self.run_component_harness, self.session_verifier.clone(), self.profile_resolver,
             );
