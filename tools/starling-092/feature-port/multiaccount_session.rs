@@ -13,10 +13,7 @@ use super::{
 };
 use crate::game::ClientGame;
 use std::{
-    cell::RefCell,
-    collections::BTreeSet,
     path::PathBuf,
-    rc::Rc,
     sync::{Arc, OnceLock, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}},
     time::{Duration, Instant},
 };
@@ -25,41 +22,8 @@ use sunrise_gameplay_common::game::{integrated_link, launch_options::Options, Pa
 
 const POLL: Duration = Duration::from_millis(100);
 
-/// Owned by the event-loop integration, shared by all factories on that loop.
-#[derive(Default, Clone)]
-pub(in crate::game) struct Seats(Rc<RefCell<BTreeSet<usize>>>);
-struct Seat { number: usize, pool: Seats }
-impl Seats {
-    fn acquire(&self) -> Option<Seat> {
-        let mut used = self.0.borrow_mut();
-        let number = (1..=16).find(|n| !used.contains(n)
-            && !sunrise_client_lib::net::helper_network_seat_busy(*n))?;
-        // Repeat the reset after a former owner's detached reader has finished,
-        // immediately before handing its seat to the next account.
-        sunrise_hooks::engine::release_seat(number);
-        used.insert(number);
-        Some(Seat { number, pool: self.clone() })
-    }
-}
-impl Drop for Seat {
-    fn drop(&mut self) {
-        // Clear registered per-seat state before making this slot available to
-        // a different account, including when construction failed partway.
-        sunrise_hooks::engine::release_seat(self.number);
-        self.pool.0.borrow_mut().remove(&self.number);
-    }
-}
-
-/// Only one CPU/UI generation is prepared at a time, including after cancel.
-#[derive(Default, Clone)]
-pub(in crate::game) struct ResourceWorkers(Arc<AtomicBool>);
-impl ResourceWorkers {
-    pub(in crate::game) fn busy(&self) -> bool { self.0.load(Ordering::Acquire) }
-}
-struct Permit(Arc<AtomicBool>);
-impl Drop for Permit {
-    fn drop(&mut self) { self.0.store(false, Ordering::Release); }
-}
+pub(in crate::game) use super::multiaccount_seats::{Seat, Seats};
+use sunrise_hooks::helper_workers::{self, Kind};
 
 /// The `Resources` borrow comes from the real loading lifetime; do not leak an
 /// extra Arc per account or extend it past the host application.
@@ -67,7 +31,6 @@ pub(in crate::game) struct GameFactory<'a, 'host> {
     pub resources: &'a Arc<Resources>,
     pub host: &'host ClientGame<'a>,
     pub seats: Seats,
-    pub workers: ResourceWorkers,
 }
 
 struct Prepared {
@@ -98,7 +61,6 @@ pub(in crate::game) struct GameSession<'a> {
     options_file: PathBuf,
     widgets: widgets::Saved,
     seat: Seat,
-    workers: ResourceWorkers,
     cancelled: Arc<AtomicBool>,
     phase: Phase,
     game: Option<Box<ClientGame<'a>>>,
@@ -167,7 +129,7 @@ impl<'a> Factory for GameFactory<'a, '_> {
             session_verifier: self.host.client.session_verifier.clone(),
             profile_resolver: self.host.client.profile_resolver,
             identity: Some(identity), key: key.to_owned(), address: address.to_owned(),
-            options_file, widgets: widgets::Saved::default(), seat, workers: self.workers.clone(),
+            options_file, widgets: widgets::Saved::default(), seat,
             cancelled: Arc::new(AtomicBool::new(false)), phase: Phase::Waiting,
             game: None, stepper: None, had_connection: false, visible: false,
         })
@@ -196,10 +158,8 @@ impl<'a> GameSession<'a> {
 impl Session for GameSession<'_> {
     fn step(&mut self, now: Instant) -> Option<Instant> {
         if matches!(self.phase, Phase::Waiting) {
-            if self.workers.0.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
-                return Some(now + POLL);
-            }
-            let permit = Permit(self.workers.0.clone());
+            // Skip cloning resource stores every poll while another loader is alive.
+            if helper_workers::loading() { return Some(now + POLL); }
             let cancelled = self.cancelled.clone();
             let source = self.pack.source.clone();
             let data = self.pack.data_source.clone();
@@ -212,8 +172,8 @@ impl Session for GameSession<'_> {
             let library = self.client_pack.render.model_library.clone().ok();
             let limit = sunrise_client::hud::MAX_ATLAS_SIZE;
             let (sender, receiver) = mpsc::sync_channel(1);
-            let spawned = std::thread::Builder::new().name("starling-helper-resources".into()).spawn(move || {
-                let _permit = permit;
+            let builder = std::thread::Builder::new().name("starling-helper-resources".into());
+            let spawned = helper_workers::spawn(self.seat.number, Kind::Resources, builder, move || {
                 let result = (|| {
                     if cancelled.load(Ordering::Acquire) { return Err(()); }
                     let gui = UiResources::load_with_limit(&source, &vanilla, limit).map_err(|_| ())?;
@@ -235,7 +195,11 @@ impl Session for GameSession<'_> {
                 })();
                 let _ = sender.send(result);
             });
-            if spawned.is_err() { self.phase = Phase::Ended; return None; }
+            if let Err(error) = spawned {
+                if error.kind() == std::io::ErrorKind::WouldBlock { return Some(now + POLL); }
+                self.phase = Phase::Ended;
+                return None;
+            }
             self.phase = Phase::Preparing(receiver);
             return Some(now + POLL);
         }
@@ -300,7 +264,13 @@ impl Session for GameSession<'_> {
     }
     fn bot(&mut self, command: super::multiaccount_baritone::Command) {
         let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return; };
-        if let Some(game) = self.game.as_mut() { game.baritone_queue(command); }
+        if let Some(game) = self.game.as_mut() {
+            if matches!(command, super::multiaccount_baritone::Command::Stop) {
+                game.baritone_stop_now();
+            } else {
+                game.baritone_queue(command);
+            }
+        }
     }
     fn take_reports(&mut self) -> Vec<sunrise_client::text::Text> {
         let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return Vec::new(); };
@@ -343,6 +313,7 @@ impl Session for GameSession<'_> {
             }
         }
     }
+    fn visible(&self) -> bool { self.visible }
     fn mirror_session(&self, source_uuid: u128) -> Option<u64> {
         let game = self.game.as_ref()?;
         let remote = game.client.remote.as_ref()?;
@@ -352,7 +323,7 @@ impl Session for GameSession<'_> {
     fn mirror(&mut self, target_session: u64, movement: Option<super::multiaccount_mirror::Movement>) -> bool {
         let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return false; };
         let Some(game) = self.game.as_mut() else { return false; };
-        let valid = game.client.remote.as_ref().is_some_and(|r| r.session.serial() == target_session)
+        let valid = !self.visible && game.client.remote.as_ref().is_some_and(|r| r.session.serial() == target_session)
             && game.common.player.is_some() && game.client.title.0.is_none()
             && game.client.screen != super::Screen::Dead && !game.baritone_busy();
         // None stops the mirror, while an unavailable source is explicitly

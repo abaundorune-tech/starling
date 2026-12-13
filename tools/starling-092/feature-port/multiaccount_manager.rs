@@ -16,6 +16,7 @@ pub(in crate::game) trait Session {
     /// False while its resource worker is still preparing the game.
     fn ready(&self) -> bool;
     fn online(&self) -> bool;
+    fn visible(&self) -> bool;
     fn send(&mut self, message: &str);
     fn bot(&mut self, command: super::multiaccount_baritone::Command);
     fn take_reports(&mut self) -> Vec<sunrise_client::text::Text>;
@@ -131,6 +132,8 @@ impl<S: Session> Manager<S> {
         state.failure_details.remove(key);
     }
 
+    pub(in crate::game) fn leader_serial(&self) -> Option<u64> { self.leader }
+
     pub(in crate::game) fn has_entries(&self) -> bool { !self.entries.is_empty() }
 
     pub(in crate::game) fn stop_all(&mut self, state: &mut State) {
@@ -141,14 +144,10 @@ impl<S: Session> Manager<S> {
     /// End all helper sockets before the window or its surface is destroyed.
     pub(in crate::game) fn shutdown(&mut self, state: &mut State) {
         self.stop_all(state);
-        state.commands.clear();
-        state.reports.clear();
-        state.status.clear();
-        state.snapshots.clear();
-        state.movement_modes.clear();
-        state.follow_targets.clear();
-        state.leader = None;
-        state.host_serial = None;
+        // The leader selection, camera, pending picker, errors and queued UI
+        // actions all belong to this connection. Never expose them on resume.
+        *state = State::default();
+        self.mirrors.clear();
         self.leader = None;
         self.snapshot_at = None;
     }
@@ -198,7 +197,7 @@ impl<S: Session> Manager<S> {
         if ctx.source_uuid != Some(uuid) || ctx.leader != Some(serial) { return; }
         let Some(source_serial) = ctx.source_serial else { return; };
         let Some(Entry::Running { session, .. }) = self.entries.get_mut(key) else { return; };
-        if !session.online() { return; }
+        if !session.online() || session.visible() { return; }
         session.follow(None);
         if let Some(target) = session.mirror_session(uuid) {
             self.mirrors.insert(key.to_owned(), (uuid, source_serial, target));
@@ -295,10 +294,13 @@ impl<S: Session> Manager<S> {
         // samples are sent as neutral input; a replaced session ends the lease.
         let bindings: Vec<_> = self.mirrors.iter().map(|(key, value)| (key.clone(), *value)).collect();
         for (key, (source_uuid, source_serial, target_serial)) in bindings {
-            let source_matches = ctx.source_uuid == Some(source_uuid) && ctx.source_serial == Some(source_serial);
             let valid = match self.entries.get_mut(&key) {
-                Some(Entry::Running { session, .. }) if source_matches && session.online() =>
-                    session.mirror(target_serial, Some(ctx.movement.unwrap_or_default())),
+                Some(Entry::Running { session, .. }) if session.online()
+                    && super::multiaccount_mirror::same_sessions(
+                        (source_uuid, source_serial), target_serial,
+                        ctx.source_uuid.zip(ctx.source_serial), session.mirror_session(source_uuid),
+                        session.visible(),
+                    ) => session.mirror(target_serial, Some(ctx.movement.unwrap_or_default())),
                 _ => false,
             };
             if !valid { self.stop_mirror(&key); }

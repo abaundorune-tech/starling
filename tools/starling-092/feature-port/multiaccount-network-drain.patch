@@ -1,77 +1,139 @@
 --- a/crates/sunrise-client/src/net.rs
 +++ b/crates/sunrise-client/src/net.rs
-@@ -474,6 +474,34 @@
-     closer: Option<sunrise_protocol::connection::Closer>,
- }
-
-+// Helper sessions can be dropped while DNS, login, payload handling or a
-+// socket reader is still running. Keep the JoinHandles, not a flag set at
-+// the end of the closure: is_finished also covers dropping captured resources.
-+#[cfg(target_os = "android")]
-+static HELPER_NETWORK_THREADS: Mutex<Vec<(usize, JoinHandle<()>)>> = Mutex::new(Vec::new());
-+
-+/// Number of helper network threads that have not completely exited.
-+/// Never wait for them on the game thread; finished handles are reaped here.
-+#[cfg(target_os = "android")]
-+pub fn helper_network_threads() -> usize {
-+    let mut threads = HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner());
-+    threads.retain(|(_, thread)| !thread.is_finished());
-+    threads.len()
-+}
-+
-+/// A retired seat must not be assigned to another account until its network
-+/// workers finish; this includes old connections during a server transfer.
-+#[cfg(target_os = "android")]
-+pub fn helper_network_seat_busy(seat: usize) -> bool {
-+    if seat == 0 { return false; }
-+    let mut threads = HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner());
-+    threads.retain(|(_, thread)| !thread.is_finished());
-+    threads.iter().any(|(owner, _)| *owner == seat)
-+}
-+
-+#[cfg(target_os = "android")]
-+const MAX_HELPER_NETWORK_THREADS: usize = 64;
-+
- pub struct Session {
-     lifecycle: Arc<Mutex<ConnectLifecycle>>,
-     events: ingress::Consumer<Event>,
-@@ -728,7 +756,21 @@
+@@ -728,10 +728,10 @@
          let thread_pings = Arc::clone(&pings);
          let (address_owned, name_owned) = (address.to_owned(), name.to_owned());
          // Standalone NETWORK payload handlers run on this thread.
 -        let thread = std::thread::Builder::new()
-+        // Bound detached, slow-to-cancel workers as well as live sessions.
-+        #[cfg(target_os = "android")]
-+        let helper_full = sunrise_hooks::seat() != 0
-+            && helper_network_threads() >= MAX_HELPER_NETWORK_THREADS;
-+        #[cfg(not(target_os = "android"))]
-+        let helper_full = false;
-+        let thread = if helper_full {
-+            let _ = payload_events.send_terminal(Event::Disconnected {
-+                reason: "helper network workers have not stopped".into(),
-+                key: None,
-+                from_server: false,
-+                after_login: false,
-+            });
-+            None
-+        } else { std::thread::Builder::new()
++        let builder = std::thread::Builder::new()
              .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
-             .name("sunrise-net".into())
-             .spawn(move || {
-@@ -784,7 +826,15 @@
+-            .name("sunrise-net".into())
+-            .spawn(move || {
++            .name("sunrise-net".into());
++        let read = move || {
+                 sunrise_threads::favour_current();
+                 let mut after_login = false;
+                 let result = captured_payloads.map_err(Reason::plain).and_then(|_| {
+@@ -774,7 +774,14 @@
+                 // already in its member loop still has its handler table.
+                 report_connection_end(result, &thread_writer, &send, after_login);
+                 thread_far.cancel();
+-            })
++            };
++        #[cfg(target_os = "android")]
++        let spawned = sunrise_hooks::helper_workers::spawn(
++            sunrise_hooks::seat(), sunrise_hooks::helper_workers::Kind::Reader, builder, read,
++        );
++        #[cfg(not(target_os = "android"))]
++        let spawned = builder.spawn(read).map(Some);
++        let thread = spawned
+             .inspect_err(|error| {
+                 // No reader runs to report the end: say it here, or the session waits forever.
+                 let _ = payload_events.send_terminal(Event::Disconnected {
+@@ -784,7 +791,7 @@
                      after_login: false,
                  });
              })
 -            .ok();
-+            .ok() };
-+        #[cfg(target_os = "android")]
-+        let thread = if sunrise_hooks::seat() != 0 {
-+            if let Some(thread) = thread {
-+                HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner())
-+                    .push((sunrise_hooks::seat(), thread));
-+            }
-+            None
-+        } else { thread };
++            .ok().flatten();
          let debug = std::env::var_os("SUNRISE_NET_DEBUG").is_some();
          Self {
              lifecycle,
+--- a/crates/sunrise-hooks/src/lib.rs
++++ b/crates/sunrise-hooks/src/lib.rs
+@@ -19,6 +19,8 @@
+ //! the title screen. [`items`] holds reads of vanilla's own item catalogs.
+ #![forbid(unsafe_code)]
+
++#[cfg(any(target_os = "android", test))]
++pub mod helper_workers;
+ pub mod connection;
+ pub mod containers;
+ pub mod hud;
+--- a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
++++ b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+@@ -13,6 +13,7 @@
+     frame::FrameSize,
+ };
+
++#[cfg(not(target_os = "android"))]
+ use std::thread::JoinHandle;
+
+ const CAPACITY: usize = 16 * 1024 * 1024;
+@@ -37,6 +38,9 @@
+     droppable: Arc<std::sync::OnceLock<Arc<super::droppable::Queue>>>,
+     /// A wake-up is already in the channel.
+     droppable_woken: Arc<AtomicBool>,
++    #[cfg(target_os = "android")]
++    worker: sunrise_hooks::helper_workers::Writer<ConnWriter>,
++    #[cfg(not(target_os = "android"))]
+     worker: Mutex<Option<JoinHandle<ConnWriter>>>,
+     framing: Framing,
+     closer: Arc<Closer>,
+@@ -292,9 +296,13 @@
+         let droppable: Arc<std::sync::OnceLock<Arc<super::droppable::Queue>>> = Arc::default();
+         let droppable_woken = Arc::new(AtomicBool::new(false));
+         let (serving, woken) = (droppable.clone(), droppable_woken.clone());
++        #[cfg(target_os = "android")]
++        let seat = sunrise_hooks::seat();
+         let worker = std::thread::Builder::new()
+             .name("sunrise-net-write".into())
+             .spawn(move || {
++                #[cfg(target_os = "android")]
++                sunrise_hooks::engine::set_seat(seat);
+                 while let Ok(job) = receiver.recv() {
+                     let disconnect = matches!(&job, WriteJob::Disconnect(_));
+                     #[cfg(any(test, feature = "test-payload-probe"))]
+@@ -362,6 +370,9 @@
+             sender: Mutex::new(Some(sender)),
+             droppable,
+             droppable_woken,
++            #[cfg(target_os = "android")]
++            worker: sunrise_hooks::helper_workers::Writer::new(seat, worker),
++            #[cfg(not(target_os = "android"))]
+             worker: Mutex::new(Some(worker)),
+             retired: AtomicBool::new(false),
+             terminal,
+@@ -378,12 +389,18 @@
+         self.retired.store(true, Ordering::Release);
+         sender.take();
+         drop(sender);
++        #[cfg(target_os = "android")]
++        let writer = self.worker.join()
++            .ok_or_else(|| Error::new("writer already taken"))?
++            .map_err(|_| Error::new("writer panicked"))?;
++        #[cfg(not(target_os = "android"))]
+         let worker = self
+             .worker
+             .lock()
+             .unwrap()
+             .take()
+             .ok_or_else(|| Error::new("writer already taken"))?;
++        #[cfg(not(target_os = "android"))]
+         let writer = worker.join().map_err(|_| Error::new("writer panicked"))?;
+         if !self.alive.swap(false, Ordering::AcqRel) {
+             return Err(Error::new("writer disconnected"));
+@@ -538,6 +555,9 @@
+             // A stalled peer can block `write_all`; close the transport to unblock the worker.
+             self.closer.close();
+         }
++        #[cfg(target_os = "android")]
++        let _ = self.worker.join();
++        #[cfg(not(target_os = "android"))]
+         if let Some(worker) = self.worker.lock().unwrap().take() {
+             let _ = worker.join();
+         }
+--- a/crates/sunrise-sim/Cargo.toml
++++ b/crates/sunrise-sim/Cargo.toml
+@@ -42,8 +42,11 @@
+ sha2 = "0.10.9"
+ xxhash-rust = { version = "0.8.19", features = ["xxh3"] }
+ zip = { version = "9.1.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
++[target.'cfg(target_os = "android")'.dependencies]
++sunrise-hooks = { path = "../sunrise-hooks" }
++
+ [target.'cfg(unix)'.dependencies]
+ rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
+
+ [features]

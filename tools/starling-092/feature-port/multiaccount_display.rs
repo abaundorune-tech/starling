@@ -6,7 +6,6 @@ use super::{
     multiaccount_renderer,
     multiaccount_session::GameSession,
     multiaccount_shared::with_shared,
-    multiaccount_state::State,
 };
 use crate::game::ClientGame;
 use std::time::Instant;

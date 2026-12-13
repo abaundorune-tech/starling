@@ -123,3 +123,11 @@ impl Snapshot {
         !reloading && !self.reloading && self.pack_generation == generation
     }
 }
+
+/// An explicit leadership transfer updates the manager's binding first. Any
+/// other serial change (including same-address reconnect) retires the group.
+pub(in crate::game) fn retired_group(
+    bound: Option<u64>, observed: Option<u64>, same_resources: bool,
+) -> bool {
+    bound.is_some() && (!same_resources || bound != observed)
+}

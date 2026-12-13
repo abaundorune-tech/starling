@@ -24,17 +24,42 @@ it and per-session follow/navigation, mirror movement, leadership transfer, wind
 event routing and renderer handoff remain compile-only, not verified functional or
 lifecycle safety. Resource reload requests drain helper sessions and the resource
 preparation worker and tracked helper network threads before resuming. DNS or
-external requests can delay this without blocking the event loop. This still does
-not establish teardown safety for writer, rendering, or other spawned tasks. Connection-specific server packs are
+external requests can delay this without blocking the event loop. The reader, queued writer and resource-loader handles are now tracked by seat.
+The registry polls completion; only explicit writer recovery/close paths join.
+This does not establish teardown safety for rendering or other spawned tasks. Connection-specific server packs are
 declined by helpers rather than shared across accounts. Settings remain available
 only on the main account until the options UI's process-wide actions have been
 isolated; this is a temporary safety restriction, not 0.9.0 feature parity.
 Retiring a helper seat resets the built-in reconnect, performance overlay, and
-look state before reuse. A seat is not reassigned until its tracked network
-readers finish; this does not prove that other hooks or late-running asynchronous
+look state before reuse. Neither reset nor reuse is allowed until all tracked workers
+for that seat finish; this does not prove that other hooks or late-running asynchronous
 tasks have stopped accessing that seat.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.
 Do not distribute an incomplete build as a completed feature. Functional tests are
 not run by the dedicated build workflow, at the user's request.
+
+
+## Local regression checks
+
+From the repository root, set `tree` to a new disposable directory outside the
+checkout. The first step downloads and verifies the pinned upstream tarball.
+
+```sh
+tools/starling-092/prepare.sh "$tree"
+python3 tools/starling-092/resource-export/apply.py "$tree"
+tools/starling-092/feature-port/apply-foundation.sh "$tree"
+tools/starling-092/feature-port/test-workers.sh "$tree"
+(cd "$tree" && python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --check)
+```
+
+The local rustc harness uses the installed hooks and selected gameplay modules.
+It does not log in, open a socket, render frames or test an APK. The last command
+requires the Android SDK/NDK and Rust setup used by the feature-port workflow.
+
+Before Preview: on a test device exercise a same-address reconnect while a helper
+owns the surface, pause/resume during resource preparation, switch to a mirrored
+helper, and request pack reload with a slow writer. Verify one responsive window,
+no inherited input, no stale dashboard and no early seat reuse. Measure frame
+times and memory on the Galaxy A16. No signing or release gate is changed here.

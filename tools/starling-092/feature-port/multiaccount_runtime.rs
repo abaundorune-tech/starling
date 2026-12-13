@@ -4,7 +4,7 @@ use super::{
     multiaccount_manager::{Context, Manager},
     multiaccount_display::Display,
     multiaccount_state::Command,
-    multiaccount_session::{GameFactory, GameSession, ResourceWorkers, Seats},
+    multiaccount_session::{GameFactory, GameSession, Seats},
 };
 use crate::game::ClientGame;
 use std::{sync::Arc, time::Instant};
@@ -49,13 +49,12 @@ pub(in crate::game) struct Runtime<'a> {
     resources: &'a Arc<Resources>,
     manager: Manager<GameSession<'a>>,
     seats: Seats,
-    workers: ResourceWorkers,
     display: Display,
     camera: Option<super::multiaccount_camera::Camera>,
 }
 impl<'a> Runtime<'a> {
     pub(in crate::game) fn new(resources: &'a Arc<Resources>) -> Self {
-        Self { resources, manager: Manager::default(), seats: Seats::default(), workers: ResourceWorkers::default(), display: Display::default(), camera: None }
+        Self { resources, manager: Manager::default(), seats: Seats::default(), display: Display::default(), camera: None }
     }
 
     fn selected_leader(&mut self, host: &ClientGame<'a>, key: Option<&str>) -> Option<LeaderInfo> {
@@ -122,9 +121,10 @@ impl<'a> Runtime<'a> {
         } else { host.client.renderer.0 = renderer; }
     }
 
-    /// Includes detached readers even after their Session has been dropped.
+    /// Includes detached readers, writers and resource loaders even after their Session has been dropped.
     fn draining(&self) -> bool {
-        self.workers.busy() || sunrise_client_lib::net::helper_network_threads() != 0
+        self.seats.reap();
+        sunrise_hooks::helper_workers::draining()
     }
 
     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
@@ -138,7 +138,9 @@ impl<'a> Runtime<'a> {
                 event_loop.exit();
                 return None;
             }
-            self.manager.stop_all(&mut host.client.multiaccount);
+            // Cancel queued clicks too; a late start must not recreate the group
+            // between draining the old generation and installing its replacement.
+            self.manager.shutdown(&mut host.client.multiaccount);
             if self.draining() {
                 host.client.multiaccount_block_reload = true;
                 return Some(now + std::time::Duration::from_millis(100));
@@ -147,6 +149,19 @@ impl<'a> Runtime<'a> {
             host.client.multiaccount_deferred_server_packs = false;
             if std::mem::take(&mut host.client.multiaccount_deferred_selection) {
                 host.reload_packs();
+            }
+        }
+        // The manager drops the group on a serial change. A reconnect can
+        // replace Some(old) with Some(new) between two window events, so merely
+        // checking that a leader exists would discard the only native surface.
+        if let Some(bound) = self.manager.leader_serial() {
+            let key = host.client.multiaccount.leader_key.clone();
+            let observed = self.selected_leader(host, key.as_deref()).map(|info| info.serial);
+            if super::multiaccount_leader::retired_group(
+                Some(bound), observed, Arc::ptr_eq(self.resources, &host.common.res),
+            ) {
+                self.shutdown(host, event_loop);
+                return Some(now + std::time::Duration::from_millis(1));
             }
         }
         // A view/stop command may remove the camera game or hand its renderer
@@ -230,7 +245,7 @@ impl<'a> Runtime<'a> {
         state.leader = leader;
         state.host_serial = host.client.remote.as_ref().map(|r| r.session.serial());
         if leader.is_none() { state.leader_key = None; }
-        let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone(), workers: self.workers.clone() };
+        let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone() };
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
         let draining = self.draining();
         host.client.multiaccount_block_reload = self.manager.has_entries() || draining;
