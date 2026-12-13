@@ -222,6 +222,14 @@ verify_package() { # <файл> <манифест внутри>
   listing=$(unzip -l "$f") || die "$(basename "$f"): не читается как zip"
   printf '%s\n' "$listing" | grep -q " $m\$" || die "$(basename "$f"): внутри нет $m"
   printf '%s\n' "$listing" | grep -q ' src/lib.rs$' || die "$(basename "$f"): внутри нет src/lib.rs"
+  # Полнота пакета: без этих файлов мод не соберётся или не найдёт клипы и сайт.
+  local missing=() required
+  for required in Cargo.toml Cargo.lock src/lib.rs src/client.rs src/core/src/soundpad.rs \
+                  src/core/src/mp3.rs src/core/src/browser.rs site/index.html; do
+    printf '%s\n' "$listing" | grep -q "[[:space:]]$required\$" || missing+=("$required")
+  done
+  [ "${#missing[@]}" -eq 0 ] \
+    || die "$(basename "$f"): пакет неполный, нет: ${missing[*]}"
   n=$(printf '%s\n' "$listing" | tail -1 | awk '{print $2}')
   printf '    %-24s %8s байт  %s файлов  sha256 %s\n' "$(basename "$f")" \
     "$(stat -c%s "$f")" "$n" "$(sha256sum "$f" | cut -c1-16)…" >&2
