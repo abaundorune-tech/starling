@@ -1,0 +1,26 @@
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/tables_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/tables_client.rs
+@@ -112,7 +112,9 @@
+             .into_iter()
+             .filter_map(|(id, value)| Some((id, value["asset_id"].as_str()?.to_owned())))
+             .collect();
+-        self.install_pot_patterns(pot_patterns);
++        if self.client.multiaccount_identity.is_none() {
++            self.install_pot_patterns(pot_patterns);
++        }
+         if self.client.integrated.is_some() {
+             return;
+         }
+@@ -147,6 +149,12 @@
+             remote.client_base_transformers = Some(built.clone());
+             remote.client_effective_transformers = Some(effective);
+         }
++        // These two stores are process-global, not owned by a connection. Keep
++        // the host's published state until they have genuine per-game owners.
++        // The helper's remote-specific transformer fields above remain usable.
++        if self.client.multiaccount_identity.is_some() {
++            return;
++        }
+         self.common.res.set_transformers(built);
+         let tags = self
+             .common
