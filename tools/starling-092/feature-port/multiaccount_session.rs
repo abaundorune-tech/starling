@@ -266,6 +266,23 @@ impl Session for GameSession<'_> {
             }
         }
     }
+    fn mirror_session(&self, source_uuid: u128) -> Option<u64> {
+        let game = self.game.as_ref()?;
+        let remote = game.client.remote.as_ref()?;
+        (remote.profile != source_uuid && !game.baritone_busy() && game.common.player.is_some()
+            && game.client.title.0.is_none()).then(|| remote.session.serial())
+    }
+    fn mirror(&mut self, target_session: u64, movement: Option<super::multiaccount_mirror::Movement>) -> bool {
+        let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) else { return false; };
+        let Some(game) = self.game.as_mut() else { return false; };
+        let valid = game.client.remote.as_ref().is_some_and(|r| r.session.serial() == target_session)
+            && game.common.player.is_some() && game.client.title.0.is_none()
+            && game.client.screen != super::Screen::Dead && !game.baritone_busy();
+        // None stops the mirror, while an unavailable source is explicitly
+        // neutralised by the manager using Movement::default().
+        game.client.multiaccount_mirror = if valid { movement } else { None };
+        valid
+    }
     fn disconnect(&mut self) {
         self.cancelled.store(true, Ordering::Release);
         if let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) {

@@ -33,9 +33,17 @@ impl<'a> Runtime<'a> {
         let generation = host.client.client_pack.render.generation;
         let pack_identity = Arc::as_ptr(&host.client.client_pack.render) as usize;
         let reloading = host.client.pack_reload.0.is_some() || host.client.pending_pack_reload;
+        let input_ready = host.client.focused && host.client.title.0.is_none()
+            && host.common.player.is_some() && host.client.screen == super::Screen::Playing
+            && !host.dialog_open() && host.client.book.is_none() && host.client.sign_edit.is_none()
+            && host.remote_movement_ready();
+        let movement = host.client.multiaccount_input
+            .filter(|(serial, at, _)| Some(*serial) == leader && now.saturating_duration_since(*at) <= std::time::Duration::from_millis(250))
+            .map(|(_, _, movement)| super::multiaccount_mirror::gated(movement, input_ready));
+        if !input_ready { host.client.multiaccount_input = None; }
         let ctx = Context {
             leader, route: route.as_deref(), generation, pack_identity, reloading,
-            active_key: active_key.as_deref(), active_uuid, active_name: &active_name,
+            active_key: active_key.as_deref(), active_uuid, active_name: &active_name, movement,
         };
         // Keeping the state outside the host for this turn avoids aliasing the
         // factory's immutable resource snapshot with the mutable UI queue.

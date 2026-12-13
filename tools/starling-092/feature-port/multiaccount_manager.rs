@@ -23,6 +23,8 @@ pub(in crate::game) trait Session {
     fn following(&self) -> bool;
     fn valid_target(&mut self, session: Option<u64>, uuid: u128, name: &str) -> bool;
     fn follow(&mut self, target: Option<(u128, String)>);
+    fn mirror_session(&self, source_uuid: u128) -> Option<u64>;
+    fn mirror(&mut self, target_session: u64, movement: Option<super::multiaccount_mirror::Movement>) -> bool;
     /// Close the socket and release the game without saving the leader's state.
     fn disconnect(&mut self);
 }
@@ -46,6 +48,7 @@ pub(in crate::game) struct Context<'a> {
     pub active_key: Option<&'a str>,
     pub active_uuid: Option<u128>,
     pub active_name: &'a str,
+    pub movement: Option<super::multiaccount_mirror::Movement>,
 }
 
 enum Entry<S: Session> {
@@ -60,10 +63,11 @@ pub(in crate::game) struct Manager<S: Session> {
     authorizer: Authorizer,
     entries: BTreeMap<String, Entry<S>>,
     snapshot_at: Option<Instant>,
+    mirrors: BTreeMap<String, (u128, u64, u64)>,
 }
 impl<S: Session> Default for Manager<S> {
     fn default() -> Self {
-        Self { leader: None, authorizer: Authorizer::default(), entries: BTreeMap::new(), snapshot_at: None }
+        Self { leader: None, authorizer: Authorizer::default(), entries: BTreeMap::new(), snapshot_at: None, mirrors: BTreeMap::new() }
     }
 }
 
@@ -80,6 +84,7 @@ fn route(address: Option<&str>) -> Option<String> {
 
 impl<S: Session> Manager<S> {
     fn stop(&mut self, key: &str, state: &mut State) {
+        self.mirrors.remove(key);
         if let Some(Entry::Running { mut session, .. }) = self.entries.remove(key) {
             session.disconnect();
         }
@@ -145,6 +150,23 @@ impl<S: Session> Manager<S> {
         self.entries.insert(key, Entry::Queued { leader, generation: ctx.generation, pack_identity: ctx.pack_identity, address, create });
     }
 
+    fn stop_mirror(&mut self, key: &str) {
+        if let Some((_, _, target)) = self.mirrors.remove(key)
+            && let Some(Entry::Running { session, .. }) = self.entries.get_mut(key)
+        { session.mirror(target, None); }
+    }
+
+    fn toggle_mirror(&mut self, key: &str, uuid: u128, serial: u64, ctx: &Context<'_>) {
+        if self.mirrors.contains_key(key) { self.stop_mirror(key); return; }
+        if ctx.active_uuid != Some(uuid) || ctx.leader != Some(serial) { return; }
+        let Some(Entry::Running { session, .. }) = self.entries.get_mut(key) else { return; };
+        if !session.online() { return; }
+        session.follow(None);
+        if let Some(target) = session.mirror_session(uuid) {
+            self.mirrors.insert(key.to_owned(), (uuid, serial, target));
+        }
+    }
+
     /// Processes only session commands. The caller retains other commands for
     /// the movement and renderer owners; nothing silently treats them as done.
     pub(in crate::game) fn tick<F: Factory<Session = S>>(
@@ -193,9 +215,16 @@ impl<S: Session> Manager<S> {
                     { session.send(&message); }
                 }
                 Command::Bot { key, command, .. } => {
-                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
-                        && session.online()
-                    { session.bot(command); }
+                    if let super::multiaccount_baritone::Command::MirrorTarget { uuid } = command {
+                        self.toggle_mirror(&key, uuid, current, ctx);
+                    } else {
+                        if matches!(command, super::multiaccount_baritone::Command::Stop) {
+                            self.stop_mirror(&key);
+                        }
+                        if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                            && session.online()
+                        { session.bot(command); }
+                    }
                 }
                 Command::SelectFollowTarget { key, target, .. } => {
                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
@@ -206,7 +235,11 @@ impl<S: Session> Manager<S> {
                         state.follow_targets.insert(key, target);
                     }
                 }
+                Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Mirror, uuid, .. } => {
+                    self.toggle_mirror(&key, uuid, current, ctx);
+                }
                 Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Follow, uuid, name, target_session, .. } => {
+                    self.stop_mirror(&key);
                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
                         && session.online()
                     {
@@ -218,6 +251,18 @@ impl<S: Session> Manager<S> {
             }
         }
         state.commands = remaining;
+        // A mirror lease is tied to both connections. Missing/inactive source
+        // samples are sent as neutral input; a replaced session ends the lease.
+        let bindings: Vec<_> = self.mirrors.iter().map(|(key, value)| (key.clone(), *value)).collect();
+        for (key, (source_uuid, source_serial, target_serial)) in bindings {
+            let source_matches = ctx.active_uuid == Some(source_uuid) && ctx.leader == Some(source_serial);
+            let valid = match self.entries.get_mut(&key) {
+                Some(Entry::Running { session, .. }) if source_matches && session.online() =>
+                    session.mirror(target_serial, Some(ctx.movement.unwrap_or_default())),
+                _ => false,
+            };
+            if !valid { self.stop_mirror(&key); }
+        }
         let mut wake = None::<Instant>;
         let selected = state.dashboard_key.clone();
         state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
@@ -280,7 +325,9 @@ impl<S: Session> Manager<S> {
                                 else if session.ready() { Status::Connecting(name.clone()) }
                                 else { Status::Preparing };
                             if session.online() {
-                                state.movement_modes.insert(key.clone(), if session.following() {
+                                state.movement_modes.insert(key.clone(), if self.mirrors.contains_key(&key) {
+                                    super::multiaccount_movement::Mode::Mirror
+                                } else if session.following() {
                                     super::multiaccount_movement::Mode::Follow
                                 } else { super::multiaccount_movement::Mode::Off });
                                 if selected.as_deref() == Some(key.as_str()) && (update_snapshot || !state.snapshots.contains_key(&key)) {
@@ -296,6 +343,7 @@ impl<S: Session> Manager<S> {
                             (Some(Entry::Running { session, name, uuid, generation, pack_identity }), Some(at))
                         }
                         None => {
+                            self.mirrors.remove(&key);
                             session.disconnect();
                             state.status.insert(key.clone(), Status::Failed(Failure::Connection));
                             state.snapshots.remove(&key);

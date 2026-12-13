@@ -260,7 +260,7 @@ impl ClientGame<'_> {
     }
 
     /// A connection is ready only after the load handshake and lit local chunk.
-    fn remote_movement_ready(&self) -> bool {
+    pub(in crate::game) fn remote_movement_ready(&self) -> bool {
         let Some(remote) = self.client.remote.as_ref() else { return false; };
         let Some(player) = self.common.player.as_ref() else { return false; };
         remote.loaded_sent && !remote.level_load.is_active()
