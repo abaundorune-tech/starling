@@ -76,11 +76,14 @@ impl<'a> Runtime<'a> {
         // Restore the host before any manager operation can remove the account
         // currently owning the window. Never discard a live native surface.
         if let Some(key) = self.display.visible().map(str::to_owned) {
+            let owner_key = host.client.multiaccount.leader_key.clone();
+            let owner_alive = owner_key.as_deref().is_none_or(|owner|
+                self.selected_leader(host, Some(owner)).is_some());
             let helper_alive = self.manager.with_session(&key, |session| session.with_game(|game| {
                 game.common.error.is_none() && game.client.title.0.is_none()
                     && (game.client.remote.is_some() || game.client.pending_entry.0.is_some())
             })).flatten().unwrap_or(false);
-            if !helper_alive || (host.client.remote.is_none() && host.client.multiaccount.leader_key.is_none()) || host.common.error.is_some()
+            if !helper_alive || !owner_alive || (host.client.remote.is_none() && owner_key.is_none()) || host.common.error.is_some()
                 || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
                 || !self.display.host_compatible(host)
             {
