@@ -1,6 +1,6 @@
 //! Construction and nonblocking driving of a real, separate headless game.
 //!
-//! This factory is intentionally not connected to the visible event loop yet:
+//! This factory is driven by the visible event loop, but its UI remains hidden:
 //! global hook isolation, server-pack handling and renderer handoff must be
 //! completed before any entry point enables it.
 use super::{

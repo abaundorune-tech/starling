@@ -319,7 +319,12 @@ impl<S: Session> Manager<S> {
                     match session.step(now) {
                         Some(at) => {
                             for report in session.take_reports() {
-                                if state.reports.len() < 64 { state.reports.push_back(report); }
+                                if state.reports.len() < 64 {
+                                    state.reports.push_back(sunrise_client::text::Text::translate(
+                                        "starling.baritone.report_from",
+                                        &[sunrise_client::text::Text::literal(name.clone()), report],
+                                    ));
+                                }
                             }
                             let status = if session.online() { Status::Online(name.clone()) }
                                 else if session.ready() { Status::Connecting(name.clone()) }
