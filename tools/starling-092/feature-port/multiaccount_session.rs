@@ -120,6 +120,19 @@ fn account_options(key: &str) -> Result<PathBuf, Failure> {
     Ok(options)
 }
 
+/// Stop only this game's camera, connection and client tasks while its seat
+/// and options turn are active. Also used on partial startup failure.
+fn close_game(game: &mut ClientGame<'_>) {
+    super::multiaccount_camera::stop_game(game);
+    game.connection_left(sunrise_hooks::connection::Left::Disconnected);
+    if game.client.remote.is_some() {
+        // Match normal remote-world cleanup before dropping native handles.
+        game.client_logging_out();
+    }
+    if let Some(remote) = game.client.remote.as_mut() { remote.session.disconnect(); }
+    game.close_client_tasks();
+}
+
 impl<'a> Factory for GameFactory<'a, '_> {
     type Session = GameSession<'a>;
     fn start(&mut self, key: &str, identity: Identity, address: &str) -> Result<Self::Session, Failure> {
@@ -241,6 +254,7 @@ impl Session for GameSession<'_> {
             game.client.multiaccount_background = true;
             game.client.split_account_key = Some(self.key.clone());
             if game.connect_server(&self.address, &identity.name).is_err() {
+                close_game(&mut game);
                 self.phase = Phase::Ended; return None;
             }
             self.had_connection = game.client.remote.is_some();
@@ -342,14 +356,8 @@ impl Session for GameSession<'_> {
         if let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) {
             if let Some(game) = self.game.as_mut() {
                 // The manager can remove a failed session without a separate
-                // camera stop turn. Drain a camera renderer before dropping it.
-                super::multiaccount_camera::stop_game(game);
-                // Match the normal client close boundary while this helper's
-                // hook seat is active. This also clears per-seat retry state
-                // before that seat can be reused by another account.
-                game.connection_left(sunrise_hooks::connection::Left::Disconnected);
-                if let Some(remote) = game.client.remote.as_mut() { remote.session.disconnect(); }
-                game.close_client_tasks();
+                // camera stop turn; close while this helper's seat is active.
+                close_game(game);
             }
             self.game = None;
         }
