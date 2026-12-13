@@ -1,0 +1,66 @@
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -474,6 +474,24 @@
+     closer: Option<sunrise_protocol::connection::Closer>,
+ }
+
++// Helper sessions can be dropped while DNS, login, payload handling or a
++// socket reader is still running. Keep the JoinHandles, not a flag set at
++// the end of the closure: is_finished also covers dropping captured resources.
++#[cfg(target_os = "android")]
++static HELPER_NETWORK_THREADS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
++
++/// Number of helper network threads that have not completely exited.
++/// Never wait for them on the game thread; finished handles are reaped here.
++#[cfg(target_os = "android")]
++pub fn helper_network_threads() -> usize {
++    let mut threads = HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner());
++    threads.retain(|thread| !thread.is_finished());
++    threads.len()
++}
++
++#[cfg(target_os = "android")]
++const MAX_HELPER_NETWORK_THREADS: usize = 64;
++
+ pub struct Session {
+     lifecycle: Arc<Mutex<ConnectLifecycle>>,
+     events: ingress::Consumer<Event>,
+@@ -728,7 +746,21 @@
+         let thread_pings = Arc::clone(&pings);
+         let (address_owned, name_owned) = (address.to_owned(), name.to_owned());
+         // Standalone NETWORK payload handlers run on this thread.
+-        let thread = std::thread::Builder::new()
++        // Bound detached, slow-to-cancel workers as well as live sessions.
++        #[cfg(target_os = "android")]
++        let helper_full = sunrise_hooks::seat() != 0
++            && helper_network_threads() >= MAX_HELPER_NETWORK_THREADS;
++        #[cfg(not(target_os = "android"))]
++        let helper_full = false;
++        let thread = if helper_full {
++            let _ = payload_events.send_terminal(Event::Disconnected {
++                reason: "helper network workers have not stopped".into(),
++                key: None,
++                from_server: false,
++                after_login: false,
++            });
++            None
++        } else { std::thread::Builder::new()
+             .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
+             .name("sunrise-net".into())
+             .spawn(move || {
+@@ -784,7 +816,14 @@
+                     after_login: false,
+                 });
+             })
+-            .ok();
++            .ok() };
++        #[cfg(target_os = "android")]
++        let thread = if sunrise_hooks::seat() != 0 {
++            if let Some(thread) = thread {
++                HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner()).push(thread);
++            }
++            None
++        } else { thread };
+         let debug = std::env::var_os("SUNRISE_NET_DEBUG").is_some();
+         Self {
+             lifecycle,

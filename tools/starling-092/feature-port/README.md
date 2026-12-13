@@ -23,8 +23,9 @@ A bounded, world-only dashboard camera is now wired into the experimental build;
 it and per-session follow/navigation, mirror movement, leadership transfer, window
 event routing and renderer handoff remain compile-only, not verified functional or
 lifecycle safety. Resource reload requests drain helper sessions and the resource
-preparation worker before resuming, but that does not establish teardown safety for
-all network, rendering, or spawned tasks. Connection-specific server packs are
+preparation worker and tracked helper network threads before resuming. DNS or
+external requests can delay this without blocking the event loop. This still does
+not establish teardown safety for writer, rendering, or other spawned tasks. Connection-specific server packs are
 declined by helpers rather than shared across accounts. Settings remain available
 only on the main account until the options UI's process-wide actions have been
 isolated; this is a temporary safety restriction, not 0.9.0 feature parity.

@@ -122,9 +122,14 @@ impl<'a> Runtime<'a> {
         } else { host.client.renderer.0 = renderer; }
     }
 
+    /// Includes detached readers even after their Session has been dropped.
+    fn draining(&self) -> bool {
+        self.workers.busy() || sunrise_client_lib::net::helper_network_threads() != 0
+    }
+
     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
-        // Resource reloads must not start while helper games or their cancelled
-        // preparation worker still hold the old generation. Restore the native
+        // Resource reloads must not start while helper games, preparation, or
+        // detached network workers may still hold the old generation. Restore the native
         // window first, then drain the group and wait without blocking the loop.
         if host.client.multiaccount_deferred_selection || host.client.multiaccount_deferred_server_packs {
             super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
@@ -134,7 +139,7 @@ impl<'a> Runtime<'a> {
                 return None;
             }
             self.manager.stop_all(&mut host.client.multiaccount);
-            if self.workers.busy() {
+            if self.draining() {
                 host.client.multiaccount_block_reload = true;
                 return Some(now + std::time::Duration::from_millis(100));
             }
@@ -227,7 +232,8 @@ impl<'a> Runtime<'a> {
         if leader.is_none() { state.leader_key = None; }
         let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone(), workers: self.workers.clone() };
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
-        host.client.multiaccount_block_reload = self.manager.has_entries() || self.workers.busy();
+        let draining = self.draining();
+        host.client.multiaccount_block_reload = self.manager.has_entries() || draining;
         let reports: Vec<_> = state.reports.drain(..).collect();
         host.client.multiaccount = state;
         self.sync_camera(host);
@@ -241,7 +247,9 @@ impl<'a> Runtime<'a> {
                 self.display.with_visible(host, &mut self.manager, |game| game.chat_line(report));
             } else { host.chat_line(report); }
         }
-        wake
+        // Wake again after detached work ends even if no live entries remain.
+        let drain_wake = draining.then_some(now + std::time::Duration::from_millis(100));
+        wake.into_iter().chain(drain_wake).min()
     }
 
     fn process_views(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) {
@@ -327,7 +335,7 @@ impl<'a> Runtime<'a> {
             event_loop.exit();
         }
         self.manager.shutdown(&mut host.client.multiaccount);
-        host.client.multiaccount_block_reload = self.workers.busy();
+        host.client.multiaccount_block_reload = self.draining();
     }
 }
 
