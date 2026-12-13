@@ -4,7 +4,7 @@
 set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
-for change in multiaccount-camera-gpu.patch multiaccount-camera-size.patch account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch multiaccount-ui-wiring.patch multiaccount-options-turn.patch multiaccount-launch-options.patch multiaccount-agent-cancel.patch multiaccount-event-loop.patch multiaccount-bot-wiring.patch multiaccount-global-isolation.patch multiaccount-presence-scope.patch multiaccount-camera-frame.patch multiaccount-camera-dialog.patch multiaccount-reload-barrier.patch multiaccount-mirror-wiring.patch multiaccount-skin-scope.patch multiaccount-window-routing.patch multiaccount-controls.patch multiaccount-appearance-guard.patch; do
+for change in multiaccount-camera-gpu.patch multiaccount-camera-size.patch account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch multiaccount-ui-wiring.patch multiaccount-options-turn.patch multiaccount-launch-options.patch multiaccount-agent-cancel.patch multiaccount-event-loop.patch multiaccount-bot-wiring.patch multiaccount-global-isolation.patch multiaccount-presence-scope.patch multiaccount-camera-frame.patch multiaccount-camera-dialog.patch multiaccount-reload-barrier.patch multiaccount-mirror-wiring.patch multiaccount-skin-scope.patch multiaccount-window-routing.patch multiaccount-controls.patch multiaccount-appearance-guard.patch multiaccount-appearance-safety.patch; do
     patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
 done
 cp "$here/multiaccount_authorize.rs" "$root/crates/sunrise-client/src/multiaccount_authorize.rs"
