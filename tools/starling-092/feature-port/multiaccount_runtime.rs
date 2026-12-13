@@ -85,6 +85,7 @@ impl<'a> Runtime<'a> {
             })).flatten().unwrap_or(false);
             if !helper_alive || !owner_alive || (host.client.remote.is_none() && owner_key.is_none()) || host.common.error.is_some()
                 || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
+                || !host.client.server_packs.0.active.is_empty()
                 || !self.display.host_compatible(host)
             {
                 if let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
@@ -122,7 +123,11 @@ impl<'a> Runtime<'a> {
         let route = current.as_ref().and_then(|r| r.route.as_deref());
         let generation = host.client.client_pack.render.generation;
         let pack_identity = Arc::as_ptr(&host.client.client_pack.render) as usize;
-        let reloading = host.client.pack_reload.0.is_some() || host.client.pending_pack_reload;
+        // Server pack layers are connection-specific. Treat an active host
+        // layer as incompatible even after its reload has finished, so neither
+        // live helpers nor pending authorizations can inherit that layer.
+        let reloading = host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
+            || !host.client.server_packs.0.active.is_empty();
         let source = if self.display.visible().is_some() {
             self.display.with_visible(host, &mut self.manager, |game| movement_source(game, now)).flatten()
         } else { movement_source(host, now) };

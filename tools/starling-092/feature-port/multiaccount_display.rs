@@ -50,7 +50,9 @@ impl Display {
         manager.clear_mirrors();
         self.show_host(host, manager, event_loop)?;
         let Some(key) = key else { return Ok(()); };
-        if host.common.options.headless || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload {
+        if host.common.options.headless || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
+            || !host.client.server_packs.0.active.is_empty()
+        {
             return Err("host window is not available".into());
         }
         let window = host.client.window.0.clone().ok_or("missing host window")?;
@@ -59,7 +61,12 @@ impl Display {
             let ready = target.client.window.0.is_none() && target.client.renderer.0.is_none()
                 && target.client.title.0.is_none() && target.common.player.is_some()
                 && target.client.remote.as_ref().is_some_and(|r| r.logged_in && r.joined)
-                && target.client.pack_reload.0.is_none() && !target.client.pending_pack_reload;
+                && target.client.pack_reload.0.is_none() && !target.client.pending_pack_reload
+                && target.client.server_packs.0.active.is_empty()
+                && super::multiaccount_pack_compat::same(
+                    &host.client.client_pack.render, &host.common.pack.source, &host.common.pack.data_source,
+                    &target.client.client_pack.render, &target.common.pack.source, &target.common.pack.data_source,
+                );
             ready.then(|| multiaccount_renderer::prepare(&mut old, target, window.clone()))
         }).flatten()).flatten();
         let renderer = match prepared {
