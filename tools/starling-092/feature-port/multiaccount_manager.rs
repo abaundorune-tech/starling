@@ -1,7 +1,7 @@
 //! Per-leader management of separately authenticated gameplay sessions.
 //!
-//! The manager has no entry point until a real, isolated client-game factory is
-//! provided. It must not manufacture an online status for a prepared identity.
+//! A prepared identity is not an online session. The disposable Android
+//! integration still needs a global-state audit before it can be released.
 use super::multiaccount_state::{Command, Failure, State, Status};
 use std::{collections::{BTreeMap, VecDeque}, time::{Duration, Instant}};
 use sunrise_client::multiaccount_authorize::{Authorizer, Error as AuthError, Identity, Pending};
