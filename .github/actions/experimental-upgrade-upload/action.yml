@@ -1,0 +1,5 @@
+name: Upload experimental Starling upgrade
+description: Upload the signature-verified experimental APK and its warnings
+runs:
+  using: node20
+  main: upload.js

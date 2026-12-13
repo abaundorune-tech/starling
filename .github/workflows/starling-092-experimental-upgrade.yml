@@ -109,16 +109,4 @@ jobs:
       - name: Install artifact uploader
         run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
       - name: Upload experimental APK and checksum
-        env:
-          NODE_PATH: ${{ github.workspace }}/.github/actions/preview-upload/node_modules
-        run: |
-          node <<'JS'
-          const path = require('node:path');
-          const { DefaultArtifactClient } = require('@actions/artifact');
-          const root = path.join(process.env.RUNNER_TEMP, 'apk-artifact');
-          const files = ['starling-preview-multiaccount-EXPERIMENTAL-0.9.2.apk', 'SHA256SUMS.txt', 'READ-ME-EXPERIMENTAL.txt'].map(f => path.join(root, f));
-          new DefaultArtifactClient().uploadArtifact('starling-preview-multiaccount-EXPERIMENTAL-0.9.2', files, root,
-            {retentionDays: 30, compressionLevel: 0}).then(result => {
-              console.log(`Uploaded artifact ${result.id}`);
-            }).catch(error => { console.error(error); process.exitCode = 1; });
-          JS
+        uses: ./.github/actions/experimental-upgrade-upload
