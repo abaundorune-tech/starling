@@ -96,7 +96,7 @@ jobs:
           old_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/old-cert.txt")
           new_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/new-cert.txt")
           test -n "$old_cert" && test "$old_cert" = "$new_cert"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='18'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='19'"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -t "$apk" >/dev/null
           mkdir "$RUNNER_TEMP/apk-artifact"

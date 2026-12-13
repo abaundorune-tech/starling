@@ -36,7 +36,7 @@ for that seat finish; this does not prove that other hooks or late-running async
 tasks have stopped accessing that seat.
 
 A future Preview must retain the resource-only export, use a versionCode greater
-than 17, match the existing Preview signing key, and retain its application ID.
+than 18, match the existing Preview signing key, and retain its application ID.
 Do not distribute an incomplete build as a completed feature. Functional tests are
 not run by the dedicated build workflow, at the user's request.
 
