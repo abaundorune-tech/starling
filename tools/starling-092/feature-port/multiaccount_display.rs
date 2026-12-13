@@ -16,9 +16,10 @@ pub(in crate::game) struct Display {
     visible: Option<String>,
     host_stepper: Option<BackgroundStepper>,
     host_pack: Option<(u64, usize)>,
+    host_stopped: bool,
 }
 impl Default for Display {
-    fn default() -> Self { Self { visible: None, host_stepper: None, host_pack: None } }
+    fn default() -> Self { Self { visible: None, host_stepper: None, host_pack: None, host_stopped: false } }
 }
 impl Display {
     pub(in crate::game) fn visible(&self) -> Option<&str> { self.visible.as_deref() }
@@ -77,6 +78,7 @@ impl Display {
         host.common.options.headless = true;
         host.common.options.offscreen = true;
         self.host_stepper = Some(BackgroundStepper::new(host, Instant::now()));
+        self.host_stopped = false;
         let attached = manager.with_session(key, |session| {
             let attached = session.with_game(|target| {
                 std::mem::swap(&mut host.client.audio.0, &mut target.client.audio.0);
@@ -160,11 +162,15 @@ impl Display {
         self.visible = None;
         self.host_stepper = None;
         self.host_pack = None;
+        self.host_stopped = false;
         window.request_redraw();
         Ok(())
     }
 
     pub(in crate::game) fn step_host(&mut self, host: &mut ClientGame<'_>, now: Instant) -> Option<Instant> {
-        self.host_stepper.as_mut()?.step(host, now)
+        if self.host_stopped { return None; }
+        let next = self.host_stepper.as_mut()?.step(host, now);
+        if next.is_none() { self.host_stopped = true; }
+        next
     }
 }

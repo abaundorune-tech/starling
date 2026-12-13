@@ -558,9 +558,12 @@ impl crate::game::ClientGame<'_> {
         // from the latest account snapshot while drawing, not the leader's inventory.
         if self.gui_size().0 >= 200.0 {
             body.push(Body::Message { contents: text("starling.multiaccount.inventory_readonly"), width: 240 });
-            for _ in 0..36 {
+            for display in 0..36 {
+                let item = self.client.multiaccount.snapshots.get(key)
+                    .and_then(|snapshot| snapshot.inventory.get(inventory_slot(display)))
+                    .and_then(Option::as_ref).cloned().unwrap_or(Tag::End);
                 body.push(Body::Item {
-                    item: Tag::End, description: None, show_decorations: false,
+                    item, description: None, show_decorations: true,
                     show_tooltip: true, width: 18, height: 18,
                 });
             }

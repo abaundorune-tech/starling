@@ -80,7 +80,7 @@ impl<'a> Runtime<'a> {
                 game.common.error.is_none() && game.client.title.0.is_none()
                     && (game.client.remote.is_some() || game.client.pending_entry.0.is_some())
             })).flatten().unwrap_or(false);
-            if !helper_alive || host.client.remote.is_none() || host.common.error.is_some()
+            if !helper_alive || (host.client.remote.is_none() && host.client.multiaccount.leader_key.is_none()) || host.common.error.is_some()
                 || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
                 || !self.display.host_compatible(host)
             {
@@ -89,6 +89,19 @@ impl<'a> Runtime<'a> {
                     event_loop.exit();
                     return None;
                 }
+            }
+        }
+        // If the process host has disconnected but a helper was explicitly
+        // designated leader, keep its live group and offer that leader the
+        // window once. Do not retry a failed renderer transfer every frame.
+        if self.display.visible().is_none() && host.client.remote.is_none()
+            && host.common.error.is_none() && !host.client.multiaccount.switch_failed
+            && let Some(key) = host.client.multiaccount.leader_key.clone()
+            && self.selected_leader(host, Some(&key)).is_some_and(|leader| leader.ready)
+        {
+            if let Err(error) = self.display.show(host, &mut self.manager, Some(&key), event_loop) {
+                host.client.multiaccount.switch_failed = true;
+                log::warn!("Starling: cannot show designated leader: {error}");
             }
         }
         self.process_views(host, event_loop);
@@ -128,6 +141,11 @@ impl<'a> Runtime<'a> {
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
         let reports: Vec<_> = state.reports.drain(..).collect();
         host.client.multiaccount = state;
+        if self.display.visible().is_some() {
+            self.display.with_visible(host, &mut self.manager, |game| game.refresh_multiaccount_dashboard());
+        } else {
+            host.refresh_multiaccount_dashboard();
+        }
         for report in reports {
             if self.display.visible().is_some() {
                 self.display.with_visible(host, &mut self.manager, |game| game.chat_line(report));
@@ -263,7 +281,7 @@ impl ClientGame<'static> {
                 event_loop.exit();
             }
             host_wake = runtime.display.step_host(self, now);
-            if host_wake.is_none() { event_loop.exit(); }
+            if host_wake.is_none() && self.common.error.is_some() { event_loop.exit(); }
         } else {
             self.guard_baritone_session();
             self.about_to_wait(event_loop);
