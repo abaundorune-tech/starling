@@ -11,6 +11,40 @@ use std::{sync::Arc, time::Instant};
 use sunrise_gameplay_common::game::Resources;
 use winit::{application::ApplicationHandler, event::{DeviceEvent, DeviceId, WindowEvent}, event_loop::{ActiveEventLoop, ControlFlow}, window::WindowId};
 
+#[derive(Clone)]
+struct LeaderInfo {
+    serial: u64,
+    uuid: u128,
+    name: String,
+    route: Option<String>,
+    ready: bool,
+}
+fn connection(game: &ClientGame<'_>) -> Option<LeaderInfo> {
+    let remote = game.client.remote.as_ref()?;
+    if game.client.integrated.is_some() || game.common.error.is_some() { return None; }
+    Some(LeaderInfo {
+        serial: remote.session.serial(), uuid: remote.profile,
+        name: remote.profile_name.clone(), route: game.server_address().map(str::to_owned),
+        ready: remote.logged_in && remote.joined && game.common.player.is_some()
+            && game.client.title.0.is_none() && game.client.pack_reload.0.is_none()
+            && !game.client.pending_pack_reload && game.client.server_packs.0.active.is_empty(),
+    })
+}
+
+fn movement_source(game: &mut ClientGame<'_>, now: Instant) -> Option<(u128, u64, super::multiaccount_mirror::Movement)> {
+    let remote = game.client.remote.as_ref()?;
+    let (uuid, serial) = (remote.profile, remote.session.serial());
+    let ready = !game.client.multiaccount_background && game.client.focused && game.client.title.0.is_none()
+        && game.common.player.is_some() && game.client.screen == super::Screen::Playing
+        && !game.dialog_open() && game.client.book.is_none() && game.client.sign_edit.is_none()
+        && game.remote_movement_ready();
+    let movement = game.client.multiaccount_input
+        .filter(|(source, at, _)| *source == serial && now.saturating_duration_since(*at) <= std::time::Duration::from_millis(250))
+        .map_or_else(Default::default, |(_, _, movement)| super::multiaccount_mirror::gated(movement, ready));
+    if !ready { game.client.multiaccount_input = None; }
+    Some((uuid, serial, movement))
+}
+
 pub(in crate::game) struct Runtime<'a> {
     resources: &'a Arc<Resources>,
     manager: Manager<GameSession<'a>>,
@@ -21,6 +55,21 @@ pub(in crate::game) struct Runtime<'a> {
 impl<'a> Runtime<'a> {
     pub(in crate::game) fn new(resources: &'a Arc<Resources>) -> Self {
         Self { resources, manager: Manager::default(), seats: Seats::default(), workers: ResourceWorkers::default(), display: Display::default() }
+    }
+
+    fn selected_leader(&mut self, host: &ClientGame<'a>, key: Option<&str>) -> Option<LeaderInfo> {
+        match key {
+            None => connection(host),
+            Some(key) => self.manager.with_session(key, |session| session.with_game(|game| {
+                let same_pack = super::multiaccount_pack_compat::same(
+                    &host.client.client_pack.render, &host.common.pack.source, &host.common.pack.data_source,
+                    &game.client.client_pack.render, &game.common.pack.source, &game.common.pack.data_source,
+                );
+                let mut current = connection(game)?;
+                current.ready &= same_pack;
+                Some(current)
+            })).flatten().flatten(),
+        }
     }
 
     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
@@ -43,35 +92,38 @@ impl<'a> Runtime<'a> {
             }
         }
         self.process_views(host, event_loop);
-        let current = host.client.remote.as_ref().filter(|_| {
-            host.client.integrated.is_none() && host.common.error.is_none()
-                && Arc::ptr_eq(self.resources, &host.common.res)
-        });
-        let leader = current.map(|r| r.session.serial());
-        let active_uuid = current.map(|r| r.profile);
-        let active_name = host.common.options.player_name();
-        let active_key = sunrise_client::accounts::player_key();
-        let route = host.server_address().map(str::to_owned);
+        let leader_key = host.client.multiaccount.leader_key.clone();
+        let current = if Arc::ptr_eq(self.resources, &host.common.res) {
+            self.selected_leader(host, leader_key.as_deref())
+        } else { None };
+        let leader = current.as_ref().map(|r| r.serial);
+        let active_uuid = current.as_ref().map(|r| r.uuid);
+        let host_name = host.common.options.player_name();
+        let host_key = sunrise_client::accounts::player_key();
+        let host_uuid = host.client.remote.as_ref().map(|r| r.profile);
+        let active_name = current.as_ref().map_or(host_name.as_str(), |r| r.name.as_str());
+        let active_key = if leader_key.is_some() { leader_key.as_deref() } else { host_key.as_deref() };
+        let route = current.as_ref().and_then(|r| r.route.as_deref());
         let generation = host.client.client_pack.render.generation;
         let pack_identity = Arc::as_ptr(&host.client.client_pack.render) as usize;
         let reloading = host.client.pack_reload.0.is_some() || host.client.pending_pack_reload;
-        let input_ready = !host.client.multiaccount_background && host.client.focused && host.client.title.0.is_none()
-            && host.common.player.is_some() && host.client.screen == super::Screen::Playing
-            && !host.dialog_open() && host.client.book.is_none() && host.client.sign_edit.is_none()
-            && host.remote_movement_ready();
-        let movement = host.client.multiaccount_input
-            .filter(|(serial, at, _)| Some(*serial) == leader && now.saturating_duration_since(*at) <= std::time::Duration::from_millis(250))
-            .map(|(_, _, movement)| super::multiaccount_mirror::gated(movement, input_ready));
-        if !input_ready { host.client.multiaccount_input = None; }
+        let source = if self.display.visible().is_some() {
+            self.display.with_visible(host, &mut self.manager, |game| movement_source(game, now)).flatten()
+        } else { movement_source(host, now) };
+        let source_uuid = source.map(|s| s.0);
+        let source_serial = source.map(|s| s.1);
+        let movement = source.map(|s| s.2);
         let ctx = Context {
-            leader, route: route.as_deref(), generation, pack_identity, reloading,
-            active_key: active_key.as_deref(), active_uuid, active_name: &active_name, movement,
+            leader, route, generation, pack_identity, reloading,
+            active_key, active_uuid, active_name, host_key: host_key.as_deref(), host_uuid,
+            host_name: &host_name, source_uuid, source_serial, movement,
         };
         // Keeping the state outside the host for this turn avoids aliasing the
         // factory's immutable resource snapshot with the mutable UI queue.
         let mut state = std::mem::take(&mut host.client.multiaccount);
         state.leader = leader;
-        state.host_serial = leader;
+        state.host_serial = host.client.remote.as_ref().map(|r| r.session.serial());
+        if leader.is_none() { state.leader_key = None; }
         let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone(), workers: self.workers.clone() };
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
         let reports: Vec<_> = state.reports.drain(..).collect();
@@ -85,7 +137,8 @@ impl<'a> Runtime<'a> {
     }
 
     fn process_views(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) {
-        let leader = host.client.remote.as_ref().map(|r| r.session.serial());
+        let current_key = host.client.multiaccount.leader_key.clone();
+        let mut leader = self.selected_leader(host, current_key.as_deref()).map(|r| r.serial);
         let mut commands = std::mem::take(&mut host.client.multiaccount.commands);
         let mut remaining = std::collections::VecDeque::new();
         while let Some(command) = commands.pop_front() {
@@ -101,6 +154,38 @@ impl<'a> Runtime<'a> {
                     host.client.multiaccount.switch_failed = result.is_err();
                     if let Err(error) = result { log::warn!("Starling: account inventory: {error}"); }
                     else { self.display.with_visible(host, &mut self.manager, |game| game.open_inventory_key_action()); }
+                }
+                Command::Promote { key, leader: expected } => {
+                    let current_key = host.client.multiaccount.leader_key.clone();
+                    let current = self.selected_leader(host, current_key.as_deref());
+                    let target = self.selected_leader(host, key.as_deref());
+                    let compatible = current.as_ref().zip(target.as_ref()).is_some_and(|(a, b)|
+                        a.serial == expected && a.ready && b.ready && a.serial != b.serial
+                            && a.route.is_some() && a.route == b.route);
+                    let transferred = compatible && target.as_ref().is_some_and(|next|
+                        self.manager.transfer_leader(expected, next.serial, &mut host.client.multiaccount));
+                    host.client.multiaccount.promote_failed = !transferred;
+                    if transferred {
+                        leader = target.as_ref().map(|next| next.serial);
+                        host.client.multiaccount.leader_key = key;
+                        host.client.multiaccount.leader = leader;
+                    }
+                }
+                Command::StopAll { leader: expected } if host.client.multiaccount.leader_key.is_some() => {
+                    let original = connection(host);
+                    let transferred = original.as_ref().is_some_and(|next| next.ready
+                        && self.manager.transfer_leader(expected, next.serial, &mut host.client.multiaccount));
+                    if !transferred {
+                        host.client.multiaccount.promote_failed = true;
+                        continue;
+                    }
+                    let next = original.unwrap().serial;
+                    host.client.multiaccount.leader_key = None;
+                    host.client.multiaccount.leader = Some(next);
+                    leader = Some(next);
+                    remaining.push_back(Command::StopAll { leader: next });
+                    remaining.append(&mut commands);
+                    break;
                 }
                 other => {
                     // Preserve command order across the display and manager:

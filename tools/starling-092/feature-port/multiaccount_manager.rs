@@ -48,6 +48,12 @@ pub(in crate::game) struct Context<'a> {
     pub active_key: Option<&'a str>,
     pub active_uuid: Option<u128>,
     pub active_name: &'a str,
+    /// The original process host remains a member after leadership changes.
+    pub host_key: Option<&'a str>,
+    pub host_uuid: Option<u128>,
+    pub host_name: &'a str,
+    pub source_uuid: Option<u128>,
+    pub source_serial: Option<u64>,
     pub movement: Option<super::multiaccount_mirror::Movement>,
 }
 
@@ -95,6 +101,23 @@ impl<S: Session> Manager<S> {
         let keys: Vec<_> = self.mirrors.keys().cloned().collect();
         for key in keys { self.stop_mirror(&key); }
     }
+
+    /// Transfer the binding without reconnecting live sessions. Authorizations
+    /// created for the former leader are cancelled rather than re-parented.
+    pub(in crate::game) fn transfer_leader(&mut self, expected: u64, next: u64, state: &mut State) -> bool {
+        if self.leader != Some(expected) { return false; }
+        if expected == next { return true; }
+        self.clear_mirrors();
+        let pending: Vec<_> = self.entries.iter().filter_map(|(key, entry)|
+            (!matches!(entry, Entry::Running { .. })).then(|| key.clone())
+        ).collect();
+        for key in pending {
+            self.stop(&key, state);
+            state.status.insert(key, Status::Failed(Failure::LeaderChanged));
+        }
+        self.leader = Some(next);
+        true
+    }
     fn stop(&mut self, key: &str, state: &mut State) {
         self.mirrors.remove(key);
         if let Some(Entry::Running { mut session, .. }) = self.entries.remove(key) {
@@ -132,7 +155,7 @@ impl<S: Session> Manager<S> {
              address: Option<String>, create: bool) {
         if ctx.leader != Some(leader) || key.is_empty() || key.len() > 256
             || self.entries.contains_key(&key) { return; }
-        if ctx.active_key == Some(key.as_str()) {
+        if ctx.active_key == Some(key.as_str()) || ctx.host_key == Some(key.as_str()) {
             state.status.insert(key, Status::Failed(Failure::Duplicate));
             return;
         }
@@ -142,7 +165,7 @@ impl<S: Session> Manager<S> {
                 state.status.insert(key, Status::Failed(Failure::Authorization));
                 return;
             }
-            if ctx.active_name.eq_ignore_ascii_case(name)
+            if ctx.active_name.eq_ignore_ascii_case(name) || ctx.host_name.eq_ignore_ascii_case(name)
                 || sunrise_client::accounts::profiles().players().iter()
                     .any(|player| player.name().eq_ignore_ascii_case(name))
             {
@@ -170,12 +193,13 @@ impl<S: Session> Manager<S> {
 
     fn toggle_mirror(&mut self, key: &str, uuid: u128, serial: u64, ctx: &Context<'_>) {
         if self.mirrors.contains_key(key) { self.stop_mirror(key); return; }
-        if ctx.active_uuid != Some(uuid) || ctx.leader != Some(serial) { return; }
+        if ctx.source_uuid != Some(uuid) || ctx.leader != Some(serial) { return; }
+        let Some(source_serial) = ctx.source_serial else { return; };
         let Some(Entry::Running { session, .. }) = self.entries.get_mut(key) else { return; };
         if !session.online() { return; }
         session.follow(None);
         if let Some(target) = session.mirror_session(uuid) {
-            self.mirrors.insert(key.to_owned(), (uuid, serial, target));
+            self.mirrors.insert(key.to_owned(), (uuid, source_serial, target));
         }
     }
 
@@ -216,7 +240,9 @@ impl<S: Session> Manager<S> {
                         self.queue(state, ctx, format!("offline:{name}"), leader, address, true);
                     }
                 }
-                Command::Stop { key, .. } => self.stop(&key, state),
+                Command::Stop { key, .. } => {
+                    if state.leader_key.as_deref() != Some(key.as_str()) { self.stop(&key, state); }
+                }
                 Command::StopAll { .. } => self.stop_all(state),
                 Command::Send { key, message, .. } => {
                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
@@ -267,7 +293,7 @@ impl<S: Session> Manager<S> {
         // samples are sent as neutral input; a replaced session ends the lease.
         let bindings: Vec<_> = self.mirrors.iter().map(|(key, value)| (key.clone(), *value)).collect();
         for (key, (source_uuid, source_serial, target_serial)) in bindings {
-            let source_matches = ctx.active_uuid == Some(source_uuid) && ctx.leader == Some(source_serial);
+            let source_matches = ctx.source_uuid == Some(source_uuid) && ctx.source_serial == Some(source_serial);
             let valid = match self.entries.get_mut(&key) {
                 Some(Entry::Running { session, .. }) if source_matches && session.online() =>
                     session.mirror(target_serial, Some(ctx.movement.unwrap_or_default())),
@@ -306,6 +332,8 @@ impl<S: Session> Manager<S> {
                             Err(_) => { state.status.insert(key.clone(), Status::Failed(Failure::Authorization)); (None, None) }
                             Ok(Some(identity)) => {
                                 let duplicate = ctx.active_uuid == Some(identity.uuid)
+                                    || ctx.host_uuid == Some(identity.uuid)
+                                    || ctx.host_name.eq_ignore_ascii_case(&identity.name)
                                     || ctx.active_name.eq_ignore_ascii_case(&identity.name)
                                     || self.entries.values().any(|e| matches!(e,
                                         Entry::Running { uuid, name, .. } if *uuid == identity.uuid || name.eq_ignore_ascii_case(&identity.name)));

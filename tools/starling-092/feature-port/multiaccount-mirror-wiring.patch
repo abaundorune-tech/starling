@@ -66,7 +66,7 @@
 +        // sample expires quickly if ticks stop; UI/focus gating is checked again
 +        // by the scheduler before a helper receives it.
 +        #[cfg(target_os = "android")]
-+        if self.client.multiaccount_identity.is_none() {
++        if !self.client.multiaccount_background {
 +            let bits = u8::from(packet_keys.forward)
 +                | u8::from(packet_keys.backward) << 1
 +                | u8::from(packet_keys.left) << 2

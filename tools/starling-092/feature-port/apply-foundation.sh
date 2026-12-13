@@ -72,4 +72,4 @@ addition = chr(10).join(['',
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
-echo 'Applied incomplete foundations only; these do not activate the features.'
+echo 'Applied unfinished feature integration to a disposable tree; do not distribute it.'
