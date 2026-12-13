@@ -131,7 +131,9 @@ impl<S: Session> Manager<S> {
         state.failure_details.remove(key);
     }
 
-    fn stop_all(&mut self, state: &mut State) {
+    pub(in crate::game) fn has_entries(&self) -> bool { !self.entries.is_empty() }
+
+    pub(in crate::game) fn stop_all(&mut self, state: &mut State) {
         let keys: Vec<_> = self.entries.keys().cloned().collect();
         for key in keys { self.stop(&key, state); }
     }

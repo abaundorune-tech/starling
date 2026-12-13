@@ -44,6 +44,9 @@ impl Drop for Seat {
 /// Only one CPU/UI generation is prepared at a time, including after cancel.
 #[derive(Default, Clone)]
 pub(in crate::game) struct ResourceWorkers(Arc<AtomicBool>);
+impl ResourceWorkers {
+    pub(in crate::game) fn busy(&self) -> bool { self.0.load(Ordering::Acquire) }
+}
 struct Permit(Arc<AtomicBool>);
 impl Drop for Permit {
     fn drop(&mut self) { self.0.store(false, Ordering::Release); }

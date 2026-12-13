@@ -123,6 +123,27 @@ impl<'a> Runtime<'a> {
     }
 
     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
+        // Resource reloads must not start while helper games or their cancelled
+        // preparation worker still hold the old generation. Restore the native
+        // window first, then drain the group and wait without blocking the loop.
+        if host.client.multiaccount_deferred_selection || host.client.multiaccount_deferred_server_packs {
+            super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
+            if let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
+                log::error!("Starling: cannot restore window for resource reload: {error}");
+                event_loop.exit();
+                return None;
+            }
+            self.manager.stop_all(&mut host.client.multiaccount);
+            if self.workers.busy() {
+                host.client.multiaccount_block_reload = true;
+                return Some(now + std::time::Duration::from_millis(100));
+            }
+            host.client.multiaccount_block_reload = false;
+            host.client.multiaccount_deferred_server_packs = false;
+            if std::mem::take(&mut host.client.multiaccount_deferred_selection) {
+                host.reload_packs();
+            }
+        }
         // A view/stop command may remove the camera game or hand its renderer
         // to the window. Relinquish our offscreen renderer first.
         if !host.client.multiaccount.commands.is_empty()
@@ -206,6 +227,7 @@ impl<'a> Runtime<'a> {
         if leader.is_none() { state.leader_key = None; }
         let mut factory = GameFactory { resources: self.resources, host, seats: self.seats.clone(), workers: self.workers.clone() };
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
+        host.client.multiaccount_block_reload = self.manager.has_entries() || self.workers.busy();
         let reports: Vec<_> = state.reports.drain(..).collect();
         host.client.multiaccount = state;
         self.sync_camera(host);
@@ -305,6 +327,7 @@ impl<'a> Runtime<'a> {
             event_loop.exit();
         }
         self.manager.shutdown(&mut host.client.multiaccount);
+        host.client.multiaccount_block_reload = self.workers.busy();
     }
 }
 

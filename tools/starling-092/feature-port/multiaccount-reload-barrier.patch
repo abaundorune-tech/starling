@@ -1,0 +1,80 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1417,6 +1417,13 @@
+     pub(in crate::game) multiaccount_preview_next: Option<Instant>,
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_preview_frame_ready: bool,
++    /// An active helper group or a still-draining preparation worker owns the old pack generation.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_block_reload: bool,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_deferred_selection: bool,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_deferred_server_packs: bool,
+     pub(in crate::game::client_side) instance_groups:
+         std::cell::RefCell<native_instance_groups::InstanceGroupStorage>,
+     pub(in crate::game) prepared_items:
+@@ -2302,6 +2309,12 @@
+             multiaccount_preview_next: None,
+             #[cfg(target_os = "android")]
+             multiaccount_preview_frame_ready: false,
++            #[cfg(target_os = "android")]
++            multiaccount_block_reload: false,
++            #[cfg(target_os = "android")]
++            multiaccount_deferred_selection: false,
++            #[cfg(target_os = "android")]
++            multiaccount_deferred_server_packs: false,
+             instance_groups: Default::default(),
+             prepared_items: Default::default(),
+             text_meshes: Default::default(),
+--- a/crates/sunrise-client-gameplay/src/game/world/packs/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/packs/mod.rs
+@@ -352,6 +352,12 @@
+     /// `ReloadableResourceManager.createReload`'s background executor), so
+     /// the window keeps drawing; `drive_pack_reload` applies it.
+     pub(in crate::game) fn reload_packs(&mut self) {
++        #[cfg(target_os = "android")]
++        if self.client.multiaccount_identity.is_some() {
++            // Resource stores are shared; helpers cannot reload them independently.
++            log::warn!("Starling: resource reload is unavailable for a helper account");
++            return;
++        }
+         if let Err(e) = self.spawn_pack_reload(ReloadKind::Selection) {
+             self.selection_reload_failed(&format!("could not start the pack reload: {e}"));
+         }
+@@ -391,6 +397,18 @@
+     /// progress meanwhile, and the overlay takes no input (`LoadingOverlay`),
+     /// so what is held is released (`KeyMapping.releaseAll`).
+     pub fn spawn_pack_reload(&mut self, kind: ReloadKind) -> std::io::Result<()> {
++        #[cfg(target_os = "android")]
++        if self.client.multiaccount_identity.is_some() {
++            return Err(std::io::Error::other("resource reload is unavailable for a helper account"));
++        }
++        #[cfg(target_os = "android")]
++        if self.client.multiaccount_block_reload {
++            if kind == ReloadKind::Selection {
++                self.client.multiaccount_deferred_selection = true;
++                return Ok(());
++            }
++            return Err(std::io::Error::other("server pack reload is waiting for helper teardown"));
++        }
+         // A selection reload, including startup rollback, needs tail-owned mob metadata.
+         // An in-flight reload finishes first (vanilla's `pendingReload`).
+         if kind == ReloadKind::Selection
+--- a/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
+@@ -436,6 +436,14 @@
+         for batch in finished {
+             self.client.server_packs.0.packs.downloaded(batch);
+         }
++        #[cfg(target_os = "android")]
++        if self.client.multiaccount_block_reload && self.client.server_packs.0.packs.wants_tick() {
++            // Do not consume a server-pack transition until the account manager
++            // has closed the helpers and their resource preparation has drained.
++            self.client.multiaccount_deferred_server_packs = true;
++            self.send_pack_replies();
++            return;
++        }
+         while !selection_reloading && self.client.server_packs.0.packs.wants_tick() {
+             let tick = self.client.server_packs.0.packs.tick();
+             if !tick.download.is_empty() {
