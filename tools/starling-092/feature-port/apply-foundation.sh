@@ -72,4 +72,14 @@ addition = chr(10).join(['',
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
+# The resource-only export Preview was already installed as code 17. This
+# tree, when eventually released and signed with the same key, must upgrade it
+# rather than asking the user to uninstall and lose private app data.
+python3 - "$root/packaging/android/build_apk.py" <<'PYVERSION'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+s = path.read_text()
+assert s.count('VERSION_CODE = 17') == 1, 'resource export must be applied first'
+path.write_text(s.replace('VERSION_CODE = 17', 'VERSION_CODE = 18', 1))
+PYVERSION
 echo 'Applied unfinished feature integration to a disposable tree; do not distribute it.'
