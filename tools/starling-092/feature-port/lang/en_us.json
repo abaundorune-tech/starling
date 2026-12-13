@@ -1,4 +1,5 @@
 {
+  "starling.multiaccount.options_host_only": "Starling: return to the main account to change settings.",
   "starling.multiaccount.page_number": "Page %s of %s",
   "starling.multiaccount.previous": "← Previous",
   "starling.multiaccount.next_page": "Next →",

@@ -1,4 +1,5 @@
 {
+  "starling.multiaccount.options_host_only": "Starling: вернитесь к основному аккаунту, чтобы изменить настройки.",
   "starling.multiaccount.page_number": "Страница %s из %s",
   "starling.multiaccount.previous": "← Назад",
   "starling.multiaccount.next_page": "Далее →",

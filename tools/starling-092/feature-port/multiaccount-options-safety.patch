@@ -1,0 +1,33 @@
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -252,6 +252,16 @@
+         self.open_options_at(from_title, Page::Main);
+     }
+     pub fn open_options_at(&mut self, from_title: bool, page: Page) {
++        if self.client.multiaccount_identity.is_some() {
++            // The options UI can change process-wide mods, language, native hooks,
++            // pack configuration and Android controls, not just this game's file.
++            // Until those actions have proper per-game owners, keep them on host.
++            self.chat_line(Text::literal(lang::get_or(
++                "starling.multiaccount.options_host_only",
++                "Starling: return to the main account to change settings.",
++            )));
++            return;
++        }
+         #[cfg(target_os = "android")]
+         self.mobile_options_open();
+         // Gameplay keys must not stay held behind the options screen, where
+@@ -600,6 +610,13 @@
+         self.handle_option_events(events)
+     }
+     pub fn handle_option_events(&mut self, events: Vec<Event>) -> Result<()> {
++        // Defence in depth for a stale or mod-opened options screen: its event
++        // handlers touch shared files and global services even in a helper turn.
++        if self.client.multiaccount_identity.is_some() {
++            self.client.chat_ui.options.take_skin_actions();
++            if self.client.screen == Screen::Options { self.leave_options(); }
++            return Ok(());
++        }
+         for e in events {
+             match e {
+                 Event::DiagnosticsExport => self.export_diagnostics(),
