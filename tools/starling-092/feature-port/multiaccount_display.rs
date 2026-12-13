@@ -11,6 +11,14 @@ use crate::game::ClientGame;
 use std::time::Instant;
 use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop};
 
+/// A background turn may have disabled meshing. Re-enable it *before* the
+/// new renderer invalidates and marks all loaded world sections for rebuilding.
+fn adopt_window_renderer(game: &mut ClientGame<'_>, renderer: Box<sunrise_client::gfx::Renderer>) {
+    game.client.streaming.mesh = true;
+    game.adopt_renderer(renderer);
+    game.client.world_renderer_ready = true;
+}
+
 pub(in crate::game) struct Display {
     visible: Option<String>,
     host_stepper: Option<BackgroundStepper>,
@@ -93,8 +101,7 @@ impl Display {
                 target.client.multiaccount_background = false;
                 target.common.options.headless = false;
                 target.common.options.offscreen = false;
-                target.adopt_renderer(renderer);
-                target.client.world_renderer_ready = true;
+                adopt_window_renderer(target, renderer);
                 target.apply_settings();
                 if target.client.screen == super::Screen::Playing && !target.dialog_open() {
                     target.capture_loaded_world();
@@ -158,8 +165,7 @@ impl Display {
         host.client.multiaccount_background = false;
         host.common.options.headless = false;
         host.common.options.offscreen = false;
-        host.adopt_renderer(renderer);
-        host.client.world_renderer_ready = true;
+        adopt_window_renderer(host, renderer);
         host.apply_settings();
         if host.client.screen == super::Screen::Playing && !host.dialog_open() {
             host.capture_loaded_world();
