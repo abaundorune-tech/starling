@@ -344,6 +344,10 @@ impl Session for GameSession<'_> {
                 // The manager can remove a failed session without a separate
                 // camera stop turn. Drain a camera renderer before dropping it.
                 super::multiaccount_camera::stop_game(game);
+                // Match the normal client close boundary while this helper's
+                // hook seat is active. This also clears per-seat retry state
+                // before that seat can be reused by another account.
+                game.connection_left(sunrise_hooks::connection::Left::Disconnected);
                 if let Some(remote) = game.client.remote.as_mut() { remote.session.disconnect(); }
                 game.close_client_tasks();
             }
