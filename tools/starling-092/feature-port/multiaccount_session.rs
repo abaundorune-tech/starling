@@ -341,6 +341,9 @@ impl Session for GameSession<'_> {
         self.cancelled.store(true, Ordering::Release);
         if let Some(_turn) = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number) {
             if let Some(game) = self.game.as_mut() {
+                // The manager can remove a failed session without a separate
+                // camera stop turn. Drain a camera renderer before dropping it.
+                super::multiaccount_camera::stop_game(game);
                 if let Some(remote) = game.client.remote.as_mut() { remote.session.disconnect(); }
                 game.close_client_tasks();
             }

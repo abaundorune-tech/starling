@@ -17,18 +17,22 @@ pub(in crate::game) struct Camera {
     failed: bool,
 }
 
+/// Drain only an explicitly camera-owned renderer, never a window renderer.
+/// Also called by session teardown when a camera game disconnects on its own.
+pub(in crate::game) fn stop_game(game: &mut crate::game::ClientGame<'_>) {
+    if game.client.multiaccount_preview_next.take().is_some() {
+        if let Some(mut renderer) = game.client.renderer.0.take() { renderer.wait_submissions(); }
+        game.client.multiaccount_preview_frame_ready = false;
+        game.client.streaming.mesh = false;
+        game.client.pending_uploads.0.clear();
+        game.clear_lod();
+    }
+}
+
 /// Tear down only a renderer explicitly owned by this camera, never a window renderer.
 pub(in crate::game) fn stop<'a>(camera: &mut Option<Camera>, manager: &mut Manager<GameSession<'a>>, state: &mut State) {
     if let Some(camera) = camera.take() {
-        manager.with_session(&camera.key, |session| session.with_game(|game| {
-            if game.client.multiaccount_preview_next.take().is_some() {
-                if let Some(mut renderer) = game.client.renderer.0.take() { renderer.wait_submissions(); }
-                game.client.multiaccount_preview_frame_ready = false;
-                game.client.streaming.mesh = false;
-                game.client.pending_uploads.0.clear();
-                game.clear_lod();
-            }
-        }));
+        manager.with_session(&camera.key, |session| session.with_game(|game| stop_game(game)));
     }
     state.camera = None;
     state.camera_failed = None;

@@ -1,0 +1,15 @@
+--- a/crates/sunrise-client-gameplay/src/game/world/tick_script.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/tick_script.rs
+@@ -13,6 +13,12 @@
+ impl ClientGame<'_> {
+     /// Before a client tick: start the scenario the harness handed over, or play this tick's lines.
+     pub(in crate::game::client_side) fn tick_script_step(&mut self, event_loop: &dyn EventLoopCtl) {
++        // An environment-provided script belongs to the process host. A helper
++        // must never consume its shared trigger file or replay its commands,
++        // even while that helper temporarily owns the window.
++        if self.client.multiaccount_identity.is_some() {
++            return;
++        }
+         let Some(path) = self
+             .client
+             .tick_script
