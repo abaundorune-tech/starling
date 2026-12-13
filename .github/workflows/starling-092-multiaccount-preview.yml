@@ -1,5 +1,11 @@
 name: Build restored 0.9.2 Preview APK
 on:
+  # A workflow_dispatch definition that exists only on this branch is not yet
+  # registered on GitHub's default branch. Creating the audited readiness gate
+  # also triggers this build without changing the default branch.
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths: ['tools/starling-092/feature-port/RELEASE_READY']
   workflow_dispatch:
 permissions:
   contents: read
