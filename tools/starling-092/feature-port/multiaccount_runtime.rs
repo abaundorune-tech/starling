@@ -51,10 +51,11 @@ pub(in crate::game) struct Runtime<'a> {
     seats: Seats,
     workers: ResourceWorkers,
     display: Display,
+    camera: Option<super::multiaccount_camera::Camera>,
 }
 impl<'a> Runtime<'a> {
     pub(in crate::game) fn new(resources: &'a Arc<Resources>) -> Self {
-        Self { resources, manager: Manager::default(), seats: Seats::default(), workers: ResourceWorkers::default(), display: Display::default() }
+        Self { resources, manager: Manager::default(), seats: Seats::default(), workers: ResourceWorkers::default(), display: Display::default(), camera: None }
     }
 
     fn selected_leader(&mut self, host: &ClientGame<'a>, key: Option<&str>) -> Option<LeaderInfo> {
@@ -72,7 +73,65 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// Clear images tied to a lost device before a redraw can rebuild its renderer.
+    fn invalidate_lost_camera(&mut self, host: &mut ClientGame<'a>) {
+        if self.camera.is_none() { return; }
+        let lost = if self.display.visible().is_some() {
+            self.display.with_visible(host, &mut self.manager, |game|
+                game.client.renderer.0.as_ref().is_none_or(|renderer| renderer.device_lost()))
+                .unwrap_or(true)
+        } else {
+            host.client.renderer.0.as_ref().is_none_or(|renderer| renderer.device_lost())
+        };
+        if lost { super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount); }
+    }
+
+    /// Lend the current window renderer only while updating the separate offscreen camera.
+    fn sync_camera(&mut self, host: &mut ClientGame<'a>) {
+        let visible = self.display.visible().map(str::to_owned);
+        let borrowed = if visible.is_some() {
+            self.display.with_visible(host, &mut self.manager, |game| {
+                let enabled = game.local_multiaccount_card_open() && !game.common.options.headless
+                    && game.client.pack_reload.0.is_none() && !game.client.pending_pack_reload;
+                (game.client.window.0.clone(), game.client.renderer.0.take(), enabled)
+            })
+        } else {
+            let enabled = host.local_multiaccount_card_open() && !host.common.options.headless
+                && host.client.pack_reload.0.is_none() && !host.client.pending_pack_reload;
+            Some((host.client.window.0.clone(), host.client.renderer.0.take(), enabled))
+        };
+        let Some((window, renderer, enabled)) = borrowed else {
+            super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
+            return;
+        };
+        let compatible = host.client.multiaccount.dashboard_key.as_deref().is_some_and(|key|
+            self.manager.with_session(key, |session| session.with_game(|game|
+                super::multiaccount_pack_compat::same(
+                    &host.client.client_pack.render, &host.common.pack.source, &host.common.pack.data_source,
+                    &game.client.client_pack.render, &game.common.pack.source, &game.common.pack.data_source,
+                )
+            )).flatten().unwrap_or(false)
+        );
+        super::multiaccount_camera::sync(&mut self.camera, &mut self.manager, &mut host.client.multiaccount,
+            window, renderer.as_deref(), enabled && compatible, visible.as_deref());
+        if let Some(key) = visible {
+            let restored = self.manager.with_session(&key, |session| session.with_game(|game| {
+                game.client.renderer.0 = renderer;
+            })).flatten().is_some();
+            if !restored { log::error!("Starling: visible account disappeared while restoring its renderer"); }
+        } else { host.client.renderer.0 = renderer; }
+    }
+
     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
+        // A view/stop command may remove the camera game or hand its renderer
+        // to the window. Relinquish our offscreen renderer first.
+        if !host.client.multiaccount.commands.is_empty()
+            || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
+            || !host.client.server_packs.0.active.is_empty()
+            || (self.display.visible().is_none() && host.client.remote.is_none())
+        {
+            super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
+        }
         // Restore the host before any manager operation can remove the account
         // currently owning the window. Never discard a live native surface.
         if let Some(key) = self.display.visible().map(str::to_owned) {
@@ -149,6 +208,7 @@ impl<'a> Runtime<'a> {
         let wake = self.manager.tick(&mut state, &ctx, &mut factory, now);
         let reports: Vec<_> = state.reports.drain(..).collect();
         host.client.multiaccount = state;
+        self.sync_camera(host);
         if self.display.visible().is_some() {
             self.display.with_visible(host, &mut self.manager, |game| game.refresh_multiaccount_dashboard());
         } else {
@@ -239,6 +299,7 @@ impl<'a> Runtime<'a> {
     }
 
     fn shutdown(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) {
+        super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
         if let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
             log::error!("Starling: cannot restore host during shutdown: {error}");
             event_loop.exit();
@@ -253,6 +314,7 @@ impl ClientGame<'static> {
             self.window_event(event_loop, id, event);
             return;
         };
+        runtime.invalidate_lost_camera(self);
         if runtime.display.visible().is_some() {
             if runtime.display.with_visible(self, &mut runtime.manager, |game| game.window_event(event_loop, id, event)).is_none() {
                 log::error!("Starling: visible account disappeared during a window event");
@@ -278,6 +340,7 @@ impl ClientGame<'static> {
             self.about_to_wait(event_loop);
             return;
         };
+        runtime.invalidate_lost_camera(self);
         let now = Instant::now();
         let mut host_wake = None;
         if runtime.display.visible().is_some() {
