@@ -1,6 +1,5 @@
 //! Bind the account manager to the window game's lifetime and event-loop turns.
-//! The UI entry remains hidden until movement, global-state isolation and
-//! renderer handoff have been ported as well.
+//! This is an unfinished integration, not a releasable Preview build.
 use super::{
     multiaccount_manager::{Context, Manager},
     multiaccount_display::Display,
@@ -171,12 +170,20 @@ impl ClientGame<'static> {
         let now = Instant::now();
         let mut host_wake = None;
         if runtime.display.visible().is_some() {
-            if runtime.display.with_visible(self, &mut runtime.manager, |game| game.about_to_wait(event_loop)).is_none() {
+            if runtime.display.with_visible(self, &mut runtime.manager, |game| {
+                game.guard_baritone_session();
+                game.about_to_wait(event_loop);
+                game.advance_baritone(event_loop);
+            }).is_none() {
                 event_loop.exit();
             }
             host_wake = runtime.display.step_host(self, now);
             if host_wake.is_none() { event_loop.exit(); }
-        } else { self.about_to_wait(event_loop); }
+        } else {
+            self.guard_baritone_session();
+            self.about_to_wait(event_loop);
+            self.advance_baritone(event_loop);
+        }
         let wake = if self.client.multiaccount_suspended { None } else { runtime.tick(self, now, event_loop) };
         self.client.multiaccount_runtime = Some(runtime);
         if let Some(at) = wake.into_iter().chain(host_wake).min() {

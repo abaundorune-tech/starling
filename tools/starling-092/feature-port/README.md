@@ -8,20 +8,21 @@ helper identity preparation, per-game authentication override, a non-blocking
 headless scheduler primitive, a fail-closed manager for queued authorizations and
 real session factories, scoped options/widget/hook-seat isolation,
 resource-generation and leader-lease guards, state
-translations and the local dialog implementation. The dialogs are included in
-the compile-only port but not reachable until session management is ready; clicks must remain
-local-only. The online-only and allowed-provider restrictions remain in force.
-The headless factory and manager are connected to the Android event loop, but
-their UI is intentionally unreachable until the remaining work is complete.
+translations and the local dialog implementation. The experimental port now
+wires its local dialogs and commands into the disposable build; it must not be
+released or used with real account data while the work remains incomplete.
+The online-only and allowed-provider restrictions remain in force. The headless
+factory and manager are connected to the Android event loop.
 Suspending the surface closes helper sessions rather than ticking them detached.
 
 The existing 0.9.0 multiaccount feature used the old `Game` and split-window
 scheduler. In 0.9.2 the state, resources, event loop and network handling live in
 separate crates and cannot be copied wholesale. The remaining work includes
 connecting the controls, auditing shared global state, and completing
-resource-pack handling and renderer handoff. The per-session follow/navigation
-and mirror-movement ports are still under compile-only integration; the renderer
-preparation and rollback primitive is not yet connected to event routing.
+resource-pack handling, leadership transfer, camera and global-state isolation.
+The per-session follow/navigation and mirror movement ports and the window
+event-routing and renderer handoff are compile-only integrations, not verified
+functional or lifecycle safety.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.

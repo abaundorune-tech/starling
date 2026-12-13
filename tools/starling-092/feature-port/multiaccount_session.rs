@@ -1,8 +1,8 @@
 //! Construction and nonblocking driving of a real, separate headless game.
 //!
-//! This factory is driven by the visible event loop, but its UI remains hidden:
-//! global hook isolation, server-pack handling and renderer handoff must be
-//! completed before any entry point enables it.
+//! This experimental factory is driven by the visible event loop. The disposable
+//! build must not be distributed: global hook isolation, server-pack handling,
+//! leadership transfer and lifecycle safety remain incomplete.
 use super::{
     headless::BackgroundStepper,
     multiaccount_manager::{Factory, Session},
