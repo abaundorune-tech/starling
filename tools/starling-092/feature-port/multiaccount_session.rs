@@ -32,7 +32,11 @@ struct Seat { number: usize, pool: Seats }
 impl Seats {
     fn acquire(&self) -> Option<Seat> {
         let mut used = self.0.borrow_mut();
-        let number = (1..=16).find(|n| !used.contains(n))?;
+        let number = (1..=16).find(|n| !used.contains(n)
+            && !sunrise_client_lib::net::helper_network_seat_busy(*n))?;
+        // Repeat the reset after a former owner's detached reader has finished,
+        // immediately before handing its seat to the next account.
+        sunrise_hooks::engine::release_seat(number);
         used.insert(number);
         Some(Seat { number, pool: self.clone() })
     }

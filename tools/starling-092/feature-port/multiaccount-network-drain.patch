@@ -1,6 +1,6 @@
 --- a/crates/sunrise-client/src/net.rs
 +++ b/crates/sunrise-client/src/net.rs
-@@ -474,6 +474,24 @@
+@@ -474,6 +474,34 @@
      closer: Option<sunrise_protocol::connection::Closer>,
  }
 
@@ -8,15 +8,25 @@
 +// socket reader is still running. Keep the JoinHandles, not a flag set at
 +// the end of the closure: is_finished also covers dropping captured resources.
 +#[cfg(target_os = "android")]
-+static HELPER_NETWORK_THREADS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
++static HELPER_NETWORK_THREADS: Mutex<Vec<(usize, JoinHandle<()>)>> = Mutex::new(Vec::new());
 +
 +/// Number of helper network threads that have not completely exited.
 +/// Never wait for them on the game thread; finished handles are reaped here.
 +#[cfg(target_os = "android")]
 +pub fn helper_network_threads() -> usize {
 +    let mut threads = HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner());
-+    threads.retain(|thread| !thread.is_finished());
++    threads.retain(|(_, thread)| !thread.is_finished());
 +    threads.len()
++}
++
++/// A retired seat must not be assigned to another account until its network
++/// workers finish; this includes old connections during a server transfer.
++#[cfg(target_os = "android")]
++pub fn helper_network_seat_busy(seat: usize) -> bool {
++    if seat == 0 { return false; }
++    let mut threads = HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner());
++    threads.retain(|(_, thread)| !thread.is_finished());
++    threads.iter().any(|(owner, _)| *owner == seat)
 +}
 +
 +#[cfg(target_os = "android")]
@@ -25,7 +35,7 @@
  pub struct Session {
      lifecycle: Arc<Mutex<ConnectLifecycle>>,
      events: ingress::Consumer<Event>,
-@@ -728,7 +746,21 @@
+@@ -728,7 +756,21 @@
          let thread_pings = Arc::clone(&pings);
          let (address_owned, name_owned) = (address.to_owned(), name.to_owned());
          // Standalone NETWORK payload handlers run on this thread.
@@ -48,7 +58,7 @@
              .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
              .name("sunrise-net".into())
              .spawn(move || {
-@@ -784,7 +816,14 @@
+@@ -784,7 +826,15 @@
                      after_login: false,
                  });
              })
@@ -57,7 +67,8 @@
 +        #[cfg(target_os = "android")]
 +        let thread = if sunrise_hooks::seat() != 0 {
 +            if let Some(thread) = thread {
-+                HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner()).push(thread);
++                HELPER_NETWORK_THREADS.lock().unwrap_or_else(|e| e.into_inner())
++                    .push((sunrise_hooks::seat(), thread));
 +            }
 +            None
 +        } else { thread };

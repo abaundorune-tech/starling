@@ -30,8 +30,9 @@ declined by helpers rather than shared across accounts. Settings remain availabl
 only on the main account until the options UI's process-wide actions have been
 isolated; this is a temporary safety restriction, not 0.9.0 feature parity.
 Retiring a helper seat resets the built-in reconnect, performance overlay, and
-look state before reuse; this does not prove that other hooks or late-running
-asynchronous tasks have stopped accessing that seat.
+look state before reuse. A seat is not reassigned until its tracked network
+readers finish; this does not prove that other hooks or late-running asynchronous
+tasks have stopped accessing that seat.
 
 A future Preview must retain the resource-only export, use a versionCode greater
 than 17, match the existing Preview signing key, and retain its application ID.
