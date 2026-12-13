@@ -15,12 +15,18 @@ use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::Act
 pub(in crate::game) struct Display {
     visible: Option<String>,
     host_stepper: Option<BackgroundStepper>,
+    host_pack: Option<(u64, usize)>,
 }
 impl Default for Display {
-    fn default() -> Self { Self { visible: None, host_stepper: None } }
+    fn default() -> Self { Self { visible: None, host_stepper: None, host_pack: None } }
 }
 impl Display {
     pub(in crate::game) fn visible(&self) -> Option<&str> { self.visible.as_deref() }
+
+    pub(in crate::game) fn host_compatible(&self, host: &ClientGame<'_>) -> bool {
+        self.host_pack == Some((host.client.client_pack.render.generation,
+            std::sync::Arc::as_ptr(&host.client.client_pack.render) as usize))
+    }
 
     /// Temporarily lend the group state to the selected account while delivering a local event.
     pub(in crate::game) fn with_visible<'a, T>(
@@ -98,6 +104,8 @@ impl Display {
             return Err("helper disappeared during window transfer".into());
         }
         self.visible = Some(key.to_owned());
+        self.host_pack = Some((host.client.client_pack.render.generation,
+            std::sync::Arc::as_ptr(&host.client.client_pack.render) as usize));
         Ok(())
     }
 
@@ -151,6 +159,7 @@ impl Display {
         host.window_event(event_loop, window.id(), WindowEvent::Resized(window.inner_size()));
         self.visible = None;
         self.host_stepper = None;
+        self.host_pack = None;
         window.request_redraw();
         Ok(())
     }
