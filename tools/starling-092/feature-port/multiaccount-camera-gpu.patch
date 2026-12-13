@@ -1,0 +1,296 @@
+--- a/crates/sunrise-client-render/src/hud/pictures.rs
++++ b/crates/sunrise-client-render/src/hud/pictures.rs
+@@ -15,6 +15,26 @@
+     pub(super) height: u32,
+     pub(super) pixels: Vec<u8>,
+     pub(super) flags: TextureFlags,
++    // A live picture is retained by the producer and sampled without a CPU upload.
++    pub(super) texture: Option<wgpu::Texture>,
++}
++
++impl Picture {
++    /// Wrap a sampleable single-layer SDR texture from the same device as the HUD.
++    /// The producer must submit writes before the HUD draw and replace this handle
++    /// when the texture or device changes.
++    pub fn from_texture(texture: &wgpu::Texture) -> Option<Arc<Self>> {
++        if !texture.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
++            || texture.dimension() != wgpu::TextureDimension::D2
++            || texture.depth_or_array_layers() != 1 || texture.sample_count() != 1
++            || !matches!(texture.format(), wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm)
++        { return None; }
++        Some(Arc::new(Self {
++            id: next_id(), width: texture.width(), height: texture.height(),
++            pixels: Vec::new(), flags: TextureFlags { blur: true, clamp: true },
++            texture: Some(texture.clone()),
++        }))
++    }
+ }
+ 
+ #[derive(Default)]
+@@ -94,6 +114,7 @@
+                     height,
+                     pixels,
+                     flags,
++                    texture: None,
+                 }))
+             });
+         let texture = found.unwrap_or_else(|| {
+@@ -106,6 +127,7 @@
+                         height,
+                         pixels,
+                         flags: TextureFlags::default(),
++                        texture: None,
+                     })
+                 })
+                 .clone()
+@@ -144,6 +166,7 @@
+                     height,
+                     pixels,
+                     flags,
++                    texture: None,
+                 })
+             });
+         self.entries
+@@ -225,6 +248,11 @@
+         self.blend_since(start, Blend::Dynamic(handle));
+     }
+ 
++    /// Draw a producer-owned picture at its position in the ordered HUD batch.
++    pub fn picture_handle(&mut self, picture: Arc<Picture>, x: f32, y: f32, w: f32, h: f32, tint: u32) {
++        self.picture_quad(picture, [x, y, w, h], [0.0, 0.0, 1.0, 1.0], tint);
++    }
++
+     fn picture_quad(
+         &mut self,
+         picture: Arc<Picture>,
+@@ -447,27 +475,22 @@
+                 continue;
+             }
+             let entry = {
+-                let texture = device.create_texture(&wgpu::TextureDescriptor {
+-                    label: Some("GUI picture"),
+-                    size: wgpu::Extent3d {
+-                        width: picture.width,
+-                        height: picture.height,
+-                        depth_or_array_layers: 1,
+-                    },
+-                    mip_level_count: 1,
+-                    sample_count: 1,
+-                    dimension: wgpu::TextureDimension::D2,
+-                    format: wgpu::TextureFormat::Rgba8Unorm,
+-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+-                    view_formats: &[],
+-                });
+-                uploads.texture(
+-                    encoder,
+-                    texture.as_image_copy(),
+-                    picture.width,
+-                    picture.height,
+-                    &picture.pixels,
+-                );
++                let texture = if let Some(texture) = &picture.texture {
++                    texture.clone()
++                } else {
++                    let texture = device.create_texture(&wgpu::TextureDescriptor {
++                        label: Some("GUI picture"),
++                        size: wgpu::Extent3d {
++                            width: picture.width, height: picture.height, depth_or_array_layers: 1,
++                        },
++                        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
++                        format: wgpu::TextureFormat::Rgba8Unorm,
++                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
++                        view_formats: &[],
++                    });
++                    uploads.texture(encoder, texture.as_image_copy(), picture.width, picture.height, &picture.pixels);
++                    texture
++                };
+                 let view = texture.create_view(&Default::default());
+                 let sampler = device.create_sampler(&sampler(picture.flags));
+                 let group = self.picture_group(device, &view, &sampler);
+--- a/crates/sunrise-client-render/src/gfx/compositor.rs
++++ b/crates/sunrise-client-render/src/gfx/compositor.rs
+@@ -1,6 +1,7 @@
+ //! Composes offscreen textures into rectangular regions of a window surface.
+ use super::Renderer;
+ use crate::Result;
++use std::{sync::Arc, time::{Duration, Instant}};
+ 
+ pub struct Compositor {
+     surface: wgpu::Surface<'static>,
+@@ -11,7 +12,148 @@
+     suspended: bool,
+ }
+ 
++/// A small, independently owned copy of an offscreen frame, usable as a HUD picture.
++/// A copy is necessary because ordinary offscreen targets are not sampleable. The GPU performs
++/// it: no frame pixels are mapped to the CPU. Keep one only for the selected open dashboard.
++#[derive(Default)]
++pub struct OffscreenPreview {
++    frame: Option<PreviewFrame>,
++    last_capture: Option<Instant>,
++}
++
++struct PreviewFrame {
++    device: wgpu::Device,
++    texture: wgpu::Texture,
++    picture: Arc<crate::hud::pictures::Picture>,
++}
++
++impl OffscreenPreview {
++    /// Drop the old device's resources on closure, account/session change or device loss.
++    pub fn clear(&mut self) {
++        self.frame = None;
++        self.last_capture = None;
++    }
++
++    /// Eight copies per second at most; late frames never trigger a catch-up burst.
++    fn due(&self, now: Instant) -> bool {
++        self.last_capture
++            .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_millis(125))
++    }
++
++    /// Only return a picture to a HUD renderer on the same GPU device.
++    pub fn picture_for(&self, renderer: &Renderer) -> Option<Arc<crate::hud::pictures::Picture>> {
++        if renderer.device_lost() {
++            return None;
++        }
++        self.picture_on(&renderer.device)
++    }
++
++    pub(crate) fn picture_on(
++        &self,
++        device: &wgpu::Device,
++    ) -> Option<Arc<crate::hud::pictures::Picture>> {
++        let frame = self.frame.as_ref()?;
++        (frame.device == *device).then(|| frame.picture.clone())
++    }
++
++    /// Copy only small SDR frames. The caller must resize its offscreen renderer before drawing;
++    /// rejecting larger frames avoids accidentally allocating a full-resolution phone screen.
++    pub(crate) fn copy_frame(
++        &mut self,
++        device: &wgpu::Device,
++        queue: &wgpu::Queue,
++        source: &wgpu::Texture,
++    ) -> bool {
++        let size = source.size();
++        if size.width == 0
++            || size.height == 0
++            || size.width > 384
++            || size.height > 216
++            || size.depth_or_array_layers != 1
++            || source.dimension() != wgpu::TextureDimension::D2
++            || source.sample_count() != 1
++            || !source.usage().contains(wgpu::TextureUsages::COPY_SRC)
++            || !matches!(
++                source.format(),
++                wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm
++            )
++        {
++            self.clear();
++            return false;
++        }
++        let replace = self.frame.as_ref().is_none_or(|frame| {
++            frame.device != *device
++                || frame.texture.size() != size
++                || frame.texture.format() != source.format()
++        });
++        if replace {
++            let texture = device.create_texture(&wgpu::TextureDescriptor {
++                label: Some("Account camera preview"),
++                size,
++                mip_level_count: 1,
++                sample_count: 1,
++                dimension: wgpu::TextureDimension::D2,
++                format: source.format(),
++                usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
++                view_formats: &[],
++            });
++            let Some(picture) = crate::hud::pictures::Picture::from_texture(&texture) else {
++                self.clear();
++                return false;
++            };
++            self.frame = Some(PreviewFrame {
++                device: device.clone(),
++                texture,
++                picture,
++            });
++        }
++        let Some(frame) = self.frame.as_ref() else {
++            return false;
++        };
++        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
++            label: Some("Account camera frame copy"),
++        });
++        encoder.copy_texture_to_texture(
++            source.as_image_copy(),
++            frame.texture.as_image_copy(),
++            size,
++        );
++        queue.submit([encoder.finish()]);
++        true
++    }
++}
++
+ impl Renderer {
++    /// Whether two renderers can exchange GPU resources without crossing devices.
++    pub fn shares_device_with(&self, other: &Renderer) -> bool {
++        !self.device_lost() && !other.device_lost() && self.device == other.device
++    }
++
++    /// Copy the last *rendered* offscreen frame for a dashboard. The caller schedules this only
++    /// after a successful draw. Copies are limited to eight per second. `false` also means a
++    /// frame was skipped because it was not due; the previous picture remains available then.
++    /// Wait for the producer's submit thread, not for the GPU: queue order puts the copy after
++    /// the frame without a CPU readback.
++    pub fn capture_preview(&mut self, preview: &mut OffscreenPreview) -> bool {
++        if self.device_lost() || self.offscreen.is_none() {
++            preview.clear();
++            return false;
++        }
++        let now = Instant::now();
++        if !preview.due(now) {
++            return false;
++        }
++        self.wait_submissions();
++        let Some(frame) = self.offscreen.as_ref() else {
++            return false;
++        };
++        let copied = preview.copy_frame(&self.device, &self.queue, frame);
++        if copied {
++            preview.last_capture = Some(now);
++        }
++        copied
++    }
++
+     /// The last offscreen frame (`--offscreen`), for the compositor.
+     pub fn offscreen_frame(&self) -> Option<&wgpu::Texture> {
+         self.offscreen.as_ref()
+--- a/crates/sunrise-client-render/src/hud/tests/batch.rs
++++ b/crates/sunrise-client-render/src/hud/tests/batch.rs
+@@ -192,6 +192,7 @@
+                 height: 1,
+                 pixels: vec![255; 4],
+                 flags: TextureFlags::default(),
++                texture: None,
+             }));
+             batch.patches.push(crate::font::Patch {
+                 x: 4,
+--- a/crates/sunrise-client-render/src/hud/coverage_tests.rs
++++ b/crates/sunrise-client-render/src/hud/coverage_tests.rs
+@@ -77,6 +77,7 @@
+         height: 1,
+         pixels: vec![255, 0, 0, 255],
+         flags: TextureFlags::default(),
++        texture: None,
+     });
+     let weak = Arc::downgrade(&image);
+     let mut batch = HudBatch::scratch([4, 2]);
+@@ -551,6 +552,7 @@
+         height: 1,
+         pixels: vec![255, 0, 0, 255, 0, 255, 0, 255],
+         flags: TextureFlags::default(),
++        texture: None,
+     })
+ }
+ 
