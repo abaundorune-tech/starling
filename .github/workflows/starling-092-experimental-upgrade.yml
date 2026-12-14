@@ -153,6 +153,7 @@ jobs:
           if [ "$EARSHOT" = 1 ]; then version=20; fi
           if [ "$MATERIAL_UI" = 1 ]; then version=21; fi
           if [ "$ONLINE_SOUND" = 1 ]; then version=22; fi
+          if [ "$CLONE_CHORUS" = 1 ]; then version=23; fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='$version'"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -t "$apk" >/dev/null
