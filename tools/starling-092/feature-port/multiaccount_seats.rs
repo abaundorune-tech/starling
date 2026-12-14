@@ -8,8 +8,18 @@ struct Pool {
     used: BTreeSet<usize>,
     retired: BTreeSet<usize>,
 }
-#[derive(Default, Clone)]
+thread_local! {
+    // All runtimes on the window thread share the same hook seat numbers.
+    // Keep retired slots even when their originating runtime is dropped.
+    static WINDOW_POOL: Rc<RefCell<Pool>> = Rc::default();
+}
+#[derive(Clone)]
 pub(in crate::game) struct Seats(Rc<RefCell<Pool>>);
+impl Default for Seats {
+    fn default() -> Self {
+        Self(WINDOW_POOL.with(Rc::clone))
+    }
+}
 pub(in crate::game) struct Seat {
     pub(in crate::game) number: usize,
     pool: Seats,
@@ -31,7 +41,7 @@ impl Seats {
         self.reap();
         let number = (1..=16).find(|n| !self.0.borrow().used.contains(n) && !busy(*n))?;
         self.0.borrow_mut().used.insert(number);
-        // A new runtime can outlive an earlier pool's pending retirements.
+        // Clear any idle hook state before assigning the slot.
         release_seat(number);
         Some(Seat {
             number,

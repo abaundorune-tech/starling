@@ -57,6 +57,36 @@ fn reader_cannot_reset_or_reuse_a_live_seat() {
     assert_eq!(crate::seat(), 0);
 }
 #[test]
+fn separate_runtimes_cannot_share_a_live_slot() {
+    let first = Seats::default();
+    let seat = first.acquire().unwrap();
+    let second = Seats::default();
+    assert_ne!(second.acquire().unwrap().number, seat.number);
+}
+
+#[test]
+fn an_old_runtime_cannot_clear_a_slot_reused_by_its_replacement() {
+    let old = Seats::default();
+    let seat = old.acquire().unwrap();
+    let n = seat.number;
+    let worker = block(n, Kind::Reader);
+    drop(seat);
+
+    let replacement = Seats::default();
+    let other = replacement.acquire().unwrap();
+    assert_ne!(other.number, n);
+    worker.send(()).unwrap();
+    wait_until(|| !workers::draining());
+
+    let reused = replacement.acquire().unwrap();
+    assert_eq!(reused.number, n);
+    crate::engine::set_seat(n);
+    crate::look::update(|look| look.camera_name_tag = true);
+    crate::engine::set_seat(0);
+    old.reap();
+    assert!(crate::look::engine::get(n).camera_name_tag);
+}
+#[test]
 fn writer_outlives_reader_and_dropped_queue_owner() {
     let (tx, rx) = channel();
     let (started, ready) = channel();

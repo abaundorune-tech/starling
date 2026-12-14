@@ -191,6 +191,16 @@ class PublicationTests(unittest.TestCase):
                      "packaging/android/java/io/github/juanluci/starling/Client.java"]:
             self.assertTrue(check_public_tree.prohibited(path), path)
 
+    def test_preview_android_sources_allowed_by_exact_path_only(self):
+        self.assertFalse(check_public_tree.prohibited("tools/bedrock-webview-probe/android/ProbeActivity.java"))
+        self.assertTrue(check_public_tree.prohibited("tools/bedrock-webview-probe/android/Unknown.java"))
+        self.assertFalse(check_public_tree.prohibited("tools/bedrock-webview-probe/android-two-peers/BatchFixture.java"))
+        self.assertTrue(check_public_tree.prohibited("tools/bedrock-webview-probe/android-two-peers/Unknown.java"))
+        self.assertFalse(check_public_tree.prohibited("tools/starling-092/background/service/GameBackgroundService.java"))
+        self.assertTrue(check_public_tree.prohibited("tools/starling-092/background/service/Unknown.java"))
+        self.assertFalse(check_public_tree.prohibited("tools/starling-092/resource-export/PreparedResourcesZip.java"))
+        self.assertTrue(check_public_tree.prohibited("tools/starling-092/resource-export/Unknown.java"))
+
     def test_copied_data_fixer_tables_are_rejected_in_the_tree_only(self):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
