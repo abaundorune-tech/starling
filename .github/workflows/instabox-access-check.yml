@@ -1,0 +1,36 @@
+name: Read-only instance access check
+on:
+  push:
+    branches: [dot/instabox-access-check]
+    paths: ['.github/workflows/instabox-access-check.yml']
+permissions: {}
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read instance status without starting it
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import http.client, json, os
+          key = os.environ.get('INSTABOX_API_KEY')
+          if not key:
+              raise SystemExit('Access check: repository secret unavailable')
+          conn = http.client.HTTPSConnection('api.instabox.sh', timeout=15)
+          try:
+              conn.request('GET', '/v1/machines/67', headers={'X-API-Key': key, 'Accept': 'application/json'})
+              response = conn.getresponse()
+              if response.status != 200:
+                  raise SystemExit(f'Access check: HTTP {response.status}')
+              data = json.loads(response.read(1048576))
+              state = data.get('state')
+              if state not in ('running', 'paused', 'stopped', 'starting', 'stopping', 'pausing', 'resuming', 'pending', 'failed', 'creating', 'error', 'suspended', 'deleting', 'deleted', 'provisioning'):
+                  state = 'unrecognized'
+              print(f'Access check passed. State: {state}')
+          except (OSError, ValueError, http.client.HTTPException):
+              raise SystemExit('Access check: network or response error') from None
+          finally:
+              conn.close()
+          PY
