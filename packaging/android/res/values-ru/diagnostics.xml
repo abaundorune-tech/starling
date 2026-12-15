@@ -1,0 +1,23 @@
+<resources>
+    <string name="diagnostics_title">Диагностика</string>
+    <string name="diagnostics_intro">Здесь можно сменить рендерер, посмотреть журнал и сохранить отчёт, даже если игра не запускается.</string>
+    <string name="diagnostics_recovery_intro">В прошлый раз запуск прервался. Если проблема в Vulkan, выбери OpenGL ES Lite и попробуй снова.</string>
+    <string name="diagnostics_view_log">Открыть журнал</string>
+    <string name="diagnostics_export">Сохранить ZIP с отчётом</string>
+    <string name="diagnostics_share">Поделиться отчётом</string>
+    <string name="diagnostics_reset_gpu_driver">Сбросить драйвер GPU</string>
+    <string name="diagnostics_gpu_driver_reset">При следующем запуске включится системный драйвер.</string>
+    <string name="diagnostics_gpu_driver_system">Системный драйвер уже включён.</string>
+    <string name="diagnostics_start">Запустить игру</string>
+    <string name="diagnostics_working">Подготовка отчёта…</string>
+    <string name="diagnostics_exported">Отчёт сохранён. Проверь его перед отправкой.</string>
+    <string name="diagnostics_failed">Ошибка диагностики. %1$s</string>
+    <string name="diagnostics_no_report">Сначала сохрани отчёт.</string>
+    <string name="diagnostics_close">Закрыть</string>
+    <string name="diagnostics_api">Рендерер при следующем запуске</string>
+    <string name="diagnostics_api_auto">Авто</string>
+    <string name="diagnostics_api_vulkan">Vulkan</string>
+    <string name="diagnostics_api_opengl">OpenGL ES</string>
+    <string name="diagnostics_api_gles_lite">OpenGL ES Lite</string>
+    <string name="diagnostics_api_set">При следующем запуске Starling включит %1$s. Если запуск прервётся, выбери другой режим.</string>
+</resources>

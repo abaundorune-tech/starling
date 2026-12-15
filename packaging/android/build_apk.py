@@ -370,10 +370,6 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
     application_id = APPLICATION_ID + suffix
     label = LABEL + label_suffix
     manifest = manifest.replace("@APPLICATION_ID@", application_id).replace("@LABEL@", label)
-    if abi != ABI:
-        # Additional architectures may expose GLES only. Validate actual GPU limits.
-        manifest = manifest.replace('android:version="0x400003" android:required="true"',
-                                    'android:version="0x400003" android:required="false"')
     (out / "AndroidManifest.xml").write_text(manifest, encoding="utf-8")
     res = out / "res"
     shutil.rmtree(res, ignore_errors=True)

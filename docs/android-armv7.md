@@ -43,15 +43,19 @@ prebuilt-library service retains its existing scope.
 The renderer still selects available backends and checks their capabilities.
 Legacy GLES driver workarounds are adapted from the Android fork: conditional
 sprite selection, unrolled RGSS/overlay/emissive lookups, packed terrain varyings
-and conditional HDR texture selection. Starling's tiled-face RGSS behavior, HDR
+and conditional HDR texture selection. In the full OpenGL ES mode, tiled-face RGSS behavior, HDR
 scene varying and all 128 emissive entries are preserved. These transformations
 apply only to GLES; the Vulkan WGSL remains byte-for-byte unchanged.
 The Android fork's fallback for adapters without `BASE_VERTEX` rebases the
 vertex-buffer binding and draws with a zero base vertex. It applies to both
 opaque and translucent terrain, retaining Starling's bounded arena bindings.
-Vulkan is optional in the additional-ABI manifests so a GLES-only device can attempt to
-start; this does not guarantee support for every GLES driver. Actual API,
-texture-array and shader limits remain authoritative.
+The manifest requires OpenGL ES 3.0 and declares Vulkan optional on all
+ABIs, including arm64-v8a. The device still needs sufficient texture-array,
+shader and framebuffer limits. On a device that reports no Vulkan support,
+automatic selection starts OpenGL ES Lite without consulting a Vulkan driver.
+Lite compiles a single gradient lookup for the ordinary terrain path and uses
+an isotropic sampler. It preserves the saved filtering preference for the
+next switch to the full renderer. See [renderer diagnostics](galaxy-render-diagnostics.md).
 
 Existing terrain texture-array splitting follows the adapter's layer limit,
 with at most eight arrays. A pack that needs more layers than those arrays hold

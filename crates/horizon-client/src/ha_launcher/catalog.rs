@@ -58,20 +58,32 @@ pub fn truncate_player_name(name: &str) -> String {
     out
 }
 
-/// Real Vulkan rendering paths; these do not select a different driver or API.
+/// Rendering mode for the launcher and the active game profile.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum RendererMode {
     Vulkan,
     OpenGl,
+    GlesLite,
     #[default]
     VulkanCompatibility,
 }
 impl RendererMode {
+    pub fn api(self) -> crate::ha_launcher::client::graphics::GraphicsApi {
+        use crate::ha_launcher::client::graphics::GraphicsApi;
+        match self {
+            Self::OpenGl => GraphicsApi::OpenGl,
+            Self::GlesLite => GraphicsApi::GlesLite,
+            Self::Vulkan | Self::VulkanCompatibility => GraphicsApi::Auto,
+        }
+        .for_device()
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Self::Vulkan => "Vulkan / GPU batching",
             Self::OpenGl => "OpenGL ES / experimental",
+            Self::GlesLite => "OpenGL ES Lite",
             Self::VulkanCompatibility => "Vulkan / compatibility",
         }
     }
@@ -251,6 +263,7 @@ impl Config {
             .ok()
             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
             .unwrap_or_default();
+        config.sync_renderer(home);
         config.device.migrate_missing(&value, &legacy);
         config.name = truncate_player_name(&config.name);
         config.theme.sanitize();
@@ -327,18 +340,36 @@ impl Config {
     /// The rendering mode chosen in the launcher, as the instance's graphics API: OpenGL ES, or
     /// Starling's own choice (Vulkan, and OpenGL ES after a driver that died starting).
     pub fn apply_renderer_to_game(&self, home: &Path) {
-        use crate::ha_launcher::client::graphics::GraphicsApi;
-        let game = self.game_home(home);
-        let _ = std::fs::create_dir_all(&game);
-        let options_path = game.join("options.txt");
-        let mut settings = crate::ha_launcher::client::settings::Settings::load(&options_path);
-        settings.horizon.api = if self.renderer == RendererMode::OpenGl {
-            GraphicsApi::OpenGl
-        } else {
-            GraphicsApi::Auto
-        };
-        settings.save(&options_path);
+        self.update_game_settings(home, |settings| {
+            settings.horizon.select_api(self.renderer.api());
+        });
     }
+
+    /// Sync an existing profile without rewriting it or consuming its crash marker.
+    /// On a deliberate switch, a fresh profile inherits an explicit GL choice
+    /// before the launcher's display migration can save default settings.
+    pub fn select_profile(&mut self, home: &Path, profile: u32) {
+        self.profile = profile;
+        if !self.sync_renderer(home) && self.renderer.api().is_gles() {
+            self.apply_renderer_to_game(home);
+        }
+    }
+
+    /// The recovery activity and Video Settings can change a profile separately
+    /// from the launcher. Return whether this profile has its own preference.
+    fn sync_renderer(&mut self, home: &Path) -> bool {
+        use crate::ha_launcher::client::graphics::GraphicsApi;
+        let saved = GraphicsApi::saved(&self.game_home(home));
+        let api = saved.unwrap_or_else(|| self.renderer.api());
+        self.renderer = match api.for_device() {
+            GraphicsApi::GlesLite => RendererMode::GlesLite,
+            GraphicsApi::OpenGl => RendererMode::OpenGl,
+            _ if self.renderer.api().is_gles() => RendererMode::VulkanCompatibility,
+            _ => self.renderer,
+        };
+        saved.is_some()
+    }
+
     pub fn apply_experimental_to_game(&self, home: &Path) {
         crate::ha_launcher::client::android_runtime::set_experimental_leaf_culling(
             self.experimental_leaf_culling,
@@ -2414,6 +2445,41 @@ fn clean_markdown_body(raw: &str) -> String {
         }
     }
     out.join("\n")
+}
+
+#[cfg(test)]
+mod profile_renderer_tests {
+    use super::{Config, RendererMode};
+    use crate::ha_launcher::client::graphics::GraphicsApi;
+
+    #[test]
+    fn new_profiles_inherit_lite_and_switching_back_preserves_each_choice() {
+        let home = std::env::temp_dir().join(format!(
+            "starling-profile-renderer-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let mut config = Config {
+            renderer: RendererMode::GlesLite,
+            ..Config::default()
+        };
+        config.apply_renderer_to_game(&home);
+        config.select_profile(&home, 1);
+        let other = config.game_home(&home);
+        assert_eq!(GraphicsApi::saved(&other), Some(GraphicsApi::GlesLite));
+        config.renderer = RendererMode::OpenGl;
+        config.apply_renderer_to_game(&home);
+        config.select_profile(&home, 0);
+        assert!(config.renderer == RendererMode::GlesLite);
+        assert_eq!(GraphicsApi::saved(&home), Some(GraphicsApi::GlesLite));
+        config.select_profile(&home, 1);
+        assert!(config.renderer == RendererMode::OpenGl);
+        assert_eq!(GraphicsApi::saved(&other), Some(GraphicsApi::OpenGl));
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }
 
 #[cfg(test)]

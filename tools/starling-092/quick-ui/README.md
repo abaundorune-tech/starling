@@ -1,4 +1,4 @@
-# Starling Preview 24 (experimental)
+# Starling Preview with Quick UI and OpenGL ES Lite (experimental, code 29)
 
 - Earshot Settings expands quick switches in the same menu. Android Mods show
   boolean mod settings inline, with a separate full page for detailed controls.

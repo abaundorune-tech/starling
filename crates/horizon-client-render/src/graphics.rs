@@ -4,6 +4,10 @@
 //! player makes here depart from it.
 use std::{fs, path::Path};
 
+mod gles_lite;
+pub use gles_lite::ANDROID_VULKAN;
+pub(crate) use gles_lite::TerrainRenderer;
+
 pub const FILE: &str = "horizon-graphics.txt";
 /// Written beside it before a window's HDR output is switched on, naming the graphics driver it
 /// starts on ([`hdr_marker_text`]), and removed once the first HDR frame is presented. Found at
@@ -298,13 +302,16 @@ pub enum GraphicsApi {
     Dx12,
     /// OpenGL, for GPUs with no Vulkan or DirectX 12 driver (Windows and Linux).
     OpenGl,
+    /// Android OpenGL ES only, with the single-sample terrain shader.
+    GlesLite,
 }
 impl GraphicsApi {
-    pub const ALL: [GraphicsApi; 4] = [
+    pub const ALL: [GraphicsApi; 5] = [
         GraphicsApi::Auto,
         GraphicsApi::Vulkan,
         GraphicsApi::Dx12,
         GraphicsApi::OpenGl,
+        GraphicsApi::GlesLite,
     ];
     /// The APIs this system offers, in the order the setting cycles through
     /// them: DirectX 12 is Windows' third backend, and macOS has no choice.
@@ -318,7 +325,13 @@ impl GraphicsApi {
         const LINUX: [GraphicsApi; 3] =
             [GraphicsApi::Auto, GraphicsApi::Vulkan, GraphicsApi::OpenGl];
         const MACOS: [GraphicsApi; 1] = [GraphicsApi::Auto];
-        if cfg!(windows) {
+        if cfg!(target_os = "android") {
+            if ANDROID_VULKAN.get() == Some(&false) {
+                &[Self::Auto, Self::OpenGl, Self::GlesLite]
+            } else {
+                &[Self::Auto, Self::Vulkan, Self::OpenGl, Self::GlesLite]
+            }
+        } else if cfg!(windows) {
             &WINDOWS
         } else if cfg!(target_os = "macos") {
             &MACOS
@@ -332,6 +345,7 @@ impl GraphicsApi {
             GraphicsApi::Vulkan => "vulkan",
             GraphicsApi::Dx12 => "dx12",
             GraphicsApi::OpenGl => "opengl",
+            GraphicsApi::GlesLite => "gles-lite",
         }
     }
     pub fn label(self) -> &'static str {
@@ -340,6 +354,7 @@ impl GraphicsApi {
             GraphicsApi::Vulkan => "Vulkan",
             GraphicsApi::Dx12 => "DirectX 12",
             GraphicsApi::OpenGl => "OpenGL",
+            GraphicsApi::GlesLite => "OpenGL ES Lite",
         }
     }
     /// The API a name stands for, ignoring case; `None` for anything else.
@@ -348,12 +363,17 @@ impl GraphicsApi {
             .into_iter()
             .find(|api| api.name().eq_ignore_ascii_case(s.trim()))
     }
-    /// `HORIZON_GRAPHICS_API` (auto, vulkan, dx12 or opengl) if set, else the setting.
+    /// `HORIZON_GRAPHICS_API` (auto, vulkan, dx12, opengl or gles-lite).
+    /// A saved Lite selection is also the recovery path for broken Vulkan drivers.
     pub fn with_env(self) -> Self {
+        if self == Self::GlesLite {
+            return self;
+        }
         std::env::var("HORIZON_GRAPHICS_API")
             .ok()
             .and_then(|v| Self::from_name(&v))
             .unwrap_or(self)
+            .for_device()
     }
 }
 
@@ -1146,11 +1166,11 @@ impl Default for Graphics {
     }
 }
 /// The graphics API a start uses after the last one died in the driver before its first frame
-/// (`RENDERER_MARKER`): Vulkan's, chosen or by Auto, gives way to OpenGL ES; a player who chose
+/// (`RENDERER_MARKER`): Vulkan's, chosen or by Auto, gives way to OpenGL ES Lite. A player who chose
 /// OpenGL keeps it, so the setting never swings back.
 fn after_driver_crash(api: GraphicsApi) -> GraphicsApi {
     match api {
-        GraphicsApi::Auto | GraphicsApi::Vulkan => GraphicsApi::OpenGl,
+        GraphicsApi::Auto | GraphicsApi::Vulkan => GraphicsApi::GlesLite,
         other => other,
     }
 }
@@ -1197,11 +1217,11 @@ impl Graphics {
             && crate::gpu_drivers::active().is_none()
             && after_driver_crash(g.api) != g.api
         {
-            g.api = after_driver_crash(g.api);
+            g.select_api(after_driver_crash(g.api));
             g.save(dir);
             log::warn!(
                 "the last start ended inside the graphics driver before its first frame; the \
-                 graphics API is OpenGL ES now (Video Settings, or graphicsApi in {FILE})"
+                 graphics API is OpenGL ES Lite now (Video Settings, or graphicsApi in {FILE})"
             );
         }
         // Ray Tracing (experimental, #470): the renderers this start makes read it.
@@ -1732,9 +1752,10 @@ mod tests {
 
     #[test]
     fn a_driver_crash_at_start_leaves_vulkan_for_opengl() {
-        assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::OpenGl);
-        assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::OpenGl);
+        assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::GlesLite);
+        assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::GlesLite);
         assert_eq!(after_driver_crash(GraphicsApi::OpenGl), GraphicsApi::OpenGl);
+        assert_eq!(after_driver_crash(GraphicsApi::GlesLite), GraphicsApi::GlesLite);
         assert_eq!(after_driver_crash(GraphicsApi::Dx12), GraphicsApi::Dx12);
     }
     #[test]
@@ -1773,10 +1794,28 @@ mod tests {
     }
 
     #[test]
+    fn gles_lite_profile_probe_leaves_crash_markers_and_other_settings_intact() {
+        let dir = scratch("graphics-lite-probe");
+        let marker = dir.join(RENDERER_MARKER);
+        fs::write(&marker, "pending").unwrap();
+        assert_eq!(GraphicsApi::saved(&dir), None);
+        let options = "graphicsApi:vulkan\r\ntextureBudgetMiB:64\r\ngraphicsApi:gles-lite\r\n";
+        fs::write(dir.join(FILE), options).unwrap();
+        assert_eq!(GraphicsApi::saved(&dir), Some(GraphicsApi::GlesLite));
+        assert_eq!(GraphicsApi::saved(&dir), Some(Graphics::parse(options).api));
+        assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), options);
+        assert!(marker.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_api_choice_matches_the_system() {
         let choices = GraphicsApi::choices();
         if cfg!(windows) {
-            assert_eq!(choices, GraphicsApi::ALL);
+            assert_eq!(choices, &GraphicsApi::ALL[..4]);
+        } else if cfg!(target_os = "android") {
+            assert!(choices.contains(&GraphicsApi::GlesLite));
+            assert!(!choices.contains(&GraphicsApi::Dx12));
         } else if cfg!(target_os = "macos") {
             assert_eq!(choices, [GraphicsApi::Auto]);
         } else {

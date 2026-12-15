@@ -1,4 +1,4 @@
-# Starling Preview 23: Clone Chorus (experimental)
+# Starling Preview 28: Clone Chorus (experimental)
 
 Enable Earshot, restart, and join a Simple Voice Chat server that allows recording.
 Start your clones on that same server. On the original account, open Earshot →

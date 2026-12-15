@@ -4,7 +4,7 @@ set -euo pipefail
 tree=${1:?pass a prepared Preview 0.9.2 tree}
 here=$(cd "$(dirname "$0")" && pwd)
 build="$tree/packaging/android/build_apk.py"
-grep -Eq '^VERSION_CODE = (19|20)$' "$build"
+grep -Eq '^VERSION_CODE = (24|25)$' "$build"
 patch --directory "$tree" --strip 1 --fuzz 0 --dry-run --batch < "$here/game.patch"
 if [ -f "$tree/extras/mods/earshot/sunrise-mod.toml" ]; then
     patch --directory "$tree" --strip 1 --fuzz 0 --dry-run --batch < "$here/earshot.patch"
@@ -13,4 +13,4 @@ patch --directory "$tree" --strip 1 --fuzz 0 --batch < "$here/game.patch"
 if [ -f "$tree/extras/mods/earshot/sunrise-mod.toml" ]; then
     patch --directory "$tree" --strip 1 --fuzz 0 --batch < "$here/earshot.patch"
 fi
-sed -i -E 's/^VERSION_CODE = (19|20)$/VERSION_CODE = 21/' "$build"
+sed -i -E 's/^VERSION_CODE = (24|25)$/VERSION_CODE = 26/' "$build"

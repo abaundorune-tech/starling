@@ -167,6 +167,15 @@ impl Launcher {
                 "Uses the system GPU driver. Applies on the next game launch.",
                 vec![
                     (
+                        crate::ha_launcher::client::lang::get_or("starling.graphics.gles_lite", RendererMode::GlesLite.label()),
+                        crate::ha_launcher::client::lang::get_or(
+                            "starling.graphics.gles_lite.description",
+                            "For devices without Vulkan. Simpler terrain filtering. Requires OpenGL ES 3.0 or newer.",
+                        ),
+                        Action::ChooseRenderer(RendererMode::GlesLite),
+                        c.renderer == RendererMode::GlesLite,
+                    ),
+                    (
                         "OpenGL ES / experimental".into(),
                         "For older GPUs. Requires ES 3.0+ and sufficient driver limits.".into(),
                         Action::ChooseRenderer(RendererMode::OpenGl),
@@ -185,7 +194,13 @@ impl Launcher {
                         Action::ChooseRenderer(RendererMode::VulkanCompatibility),
                         c.renderer == RendererMode::VulkanCompatibility,
                     ),
-                ],
+                ]
+                .into_iter()
+                .filter(|(_, _, action, _)| {
+                    crate::ha_launcher::client::graphics::ANDROID_VULKAN.get() != Some(&false)
+                        || matches!(action, Action::ChooseRenderer(RendererMode::GlesLite | RendererMode::OpenGl))
+                })
+                .collect(),
             ),
             Kind::Profile => {
                 let mut ids = vec![0, c.profile];

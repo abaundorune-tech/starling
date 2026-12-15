@@ -205,12 +205,10 @@ diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
 diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
 --- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
 +++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
-@@ -17,6 +17,18 @@
-     game.client.streaming.mesh = true;
-     game.adopt_renderer(renderer);
-     game.client.world_renderer_ready = true;
-+}
-+
+@@ -12,6 +12,18 @@
+ use std::time::Instant;
+ use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop};
+
 +/// The user no longer controls a parked session's menus. Resume gameplay
 +/// from the local pause/dashboard without dismissing any server dialog.
 +fn park_for_background(game: &mut ClientGame<'_>) {
@@ -221,9 +219,11 @@ diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_displa
 +    game.client.focus_lost = None;
 +    game.clear_device_keys();
 +    game.capture(false);
- }
-
++}
++
  pub(in crate::game) struct Display {
+     visible: Option<String>,
+     host_stepper: Option<BackgroundStepper>,
 @@ -85,8 +97,7 @@
              }
              None => { host.client.renderer.0 = Some(old); return Err("helper not ready".into()); }

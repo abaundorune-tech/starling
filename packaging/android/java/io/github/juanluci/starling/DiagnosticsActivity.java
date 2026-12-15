@@ -44,11 +44,13 @@ public final class DiagnosticsActivity extends Activity {
     private static final String GRAPHICS_FILE = "horizon-graphics.txt";
     private static final String GRAPHICS_KEY = "graphicsApi:";
     private static final String RENDERER_MARKER = "horizon-renderer-pending";
-    private static final String[] APIS = {"auto", "vulkan", "opengl"};
+    private static final String[] APIS = {"auto", "vulkan", "opengl", "gles-lite"};
     private static final int[] API_LABELS = {
-        R.string.diagnostics_api_auto, R.string.diagnostics_api_vulkan, R.string.diagnostics_api_opengl,
+        R.string.diagnostics_api_auto, R.string.diagnostics_api_vulkan,
+        R.string.diagnostics_api_opengl, R.string.diagnostics_api_gles_lite,
     };
     private final Button[] apiButtons = new Button[APIS.length];
+    private boolean vulkanAvailable = true;
     private TextView status;
     private final ArrayList<Button> actions = new ArrayList<Button>();
     private String latest;
@@ -138,12 +140,21 @@ public final class DiagnosticsActivity extends Activity {
         apiTitle.setTypeface(regular);
         apiTitle.setPadding(0, dp(12), 0, 0);
         root.addView(apiTitle);
+        // Match the native renderer choice without loading a graphics driver.
+        try {
+            vulkanAvailable = getPackageManager().hasSystemFeature(
+                android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x00400000);
+        } catch (RuntimeException unavailable) {
+            // An unavailable feature query should leave all recovery options accessible.
+        }
         LinearLayout apis = row(root);
         for (int i = 0; i < APIS.length; i++) {
+            if (i == 2) apis = row(root);
             final String api = APIS[i];
             apiButtons[i] = add(apis, API_LABELS[i], new View.OnClickListener() {
                 @Override public void onClick(View view) { chooseApi(api); }
             });
+            if (!vulkanAvailable && "vulkan".equals(api)) apiButtons[i].setVisibility(View.GONE);
         }
         showApi(graphicsApi());
         LinearLayout drivers = row(root);
@@ -196,24 +207,40 @@ public final class DiagnosticsActivity extends Activity {
     private File gameFolder() {
         return GameFolder.choose(getFilesDir(), StarlingActivity.sharedFolder(this)).root();
     }
-    /** `graphicsApi` in the game folder's settings file; Auto without one, as the game reads it. */
+    /** The launcher stores its choice per profile. Recovery must edit the active one. */
+    private File instanceFolder() {
+        File root = gameFolder();
+        File config = new File(root, "android-launcher.json");
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(config.toPath()), StandardCharsets.UTF_8);
+            int profile = new org.json.JSONObject(text).optInt("profile", 0);
+            if (profile > 0) return new File(new File(root, "profiles"), "profile-" + profile);
+        } catch (IOException | org.json.JSONException ignored) {
+            // No saved launcher profile yet.
+        }
+        return root;
+    }
     private String graphicsApi() {
-        File file = new File(gameFolder(), GRAPHICS_FILE);
+        File file = new File(instanceFolder(), GRAPHICS_FILE);
+        String selected = "auto";
         try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             for (String line = in.readLine(); line != null; line = in.readLine()) {
-                if (line.startsWith(GRAPHICS_KEY)) return line.substring(GRAPHICS_KEY.length()).trim();
+                if (line.startsWith(GRAPHICS_KEY)) {
+                    selected = line.substring(GRAPHICS_KEY.length()).trim().toLowerCase(java.util.Locale.ROOT);
+                }
             }
         } catch (IOException ignored) {
             // No settings file yet, or unreadable: the game's default.
         }
-        return "auto";
+        return selected;
     }
     private void showApi(String api) {
+        if (!vulkanAvailable && "vulkan".equals(api)) api = "gles-lite";
         for (int i = 0; i < APIS.length; i++) style(apiButtons[i], APIS[i].equals(api));
     }
     /** Writes `api` as the settings file's `graphicsApi` (every other line kept) and drops the marker. */
     private void chooseApi(String api) {
-        File folder = gameFolder();
+        File folder = instanceFolder();
         File file = new File(folder, GRAPHICS_FILE);
         StringBuilder text = new StringBuilder();
         boolean found = false;
@@ -232,8 +259,14 @@ public final class DiagnosticsActivity extends Activity {
             }
             if (!found) text.append(GRAPHICS_KEY).append(api).append('\n');
             folder.mkdirs();
-            try (OutputStream out = new FileOutputStream(file)) {
-                out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+            File temp = File.createTempFile("graphics-", ".partial", folder);
+            try {
+                try (OutputStream out = new FileOutputStream(temp)) {
+                    out.write(text.toString().getBytes(StandardCharsets.UTF_8));
+                }
+                if (!temp.renameTo(file)) throw new IOException("could not write " + file.getName());
+            } finally {
+                temp.delete();
             }
             new File(folder, RENDERER_MARKER).delete();
         } catch (IOException error) {

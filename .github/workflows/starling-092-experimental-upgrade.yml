@@ -14,23 +14,23 @@ on:
   workflow_dispatch:
     inputs:
       earshot:
-        description: Include the supplied Earshot + Soundpad bundle (experimental code 20)
+        description: Include the supplied Earshot + Soundpad bundle (experimental code 25)
         type: boolean
         default: false
       material_ui:
-        description: Use the Material 3 interface (experimental code 21)
+        description: Use the Material 3 interface (experimental code 26)
         type: boolean
         default: false
       online_sound:
-        description: Enable Openverse Soundpad, Earshot and Material 3 (experimental code 22)
+        description: Enable Openverse Soundpad, Earshot and Material 3 (experimental code 27)
         type: boolean
         default: false
       clone_chorus:
-        description: Include Clone Chorus and all previous overlays (experimental code 23)
+        description: Include Clone Chorus and all previous overlays (experimental code 28)
         type: boolean
         default: false
       quick_ui:
-        description: Include quick Material 3 settings, Soundpad browser and Baritone fixes (experimental code 24)
+        description: Include quick Material 3 settings, Soundpad browser and Baritone fixes (experimental code 29)
         type: boolean
         default: false
 permissions:
@@ -162,13 +162,14 @@ jobs:
           old_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/old-cert.txt")
           new_cert=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$RUNNER_TEMP/new-cert.txt")
           test -n "$old_cert" && test "$old_cert" = "$new_cert"
-          version=19
-          if [ "$EARSHOT" = 1 ]; then version=20; fi
-          if [ "$MATERIAL_UI" = 1 ]; then version=21; fi
-          if [ "$ONLINE_SOUND" = 1 ]; then version=22; fi
-          if [ "$CLONE_CHORUS" = 1 ]; then version=23; fi
-          if [ "$QUICK_UI" = 1 ]; then version=24; fi
+          version=24
+          if [ "$EARSHOT" = 1 ]; then version=25; fi
+          if [ "$MATERIAL_UI" = 1 ]; then version=26; fi
+          if [ "$ONLINE_SOUND" = 1 ]; then version=27; fi
+          if [ "$CLONE_CHORUS" = 1 ]; then version=28; fi
+          if [ "$QUICK_UI" = 1 ]; then version=29; fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='$version'"
+          python3 "$GITHUB_WORKSPACE/tools/starling-092/check-renderer-apk.py" "$apk"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -t "$apk" >/dev/null
           mkdir "$RUNNER_TEMP/apk-artifact"
@@ -176,7 +177,7 @@ jobs:
           (cd "$RUNNER_TEMP/apk-artifact" && sha256sum starling-preview-multiaccount-EXPERIMENTAL-0.9.2.apk > SHA256SUMS.txt)
           cat > "$RUNNER_TEMP/apk-artifact/READ-ME-EXPERIMENTAL.txt" <<'WARNING'
           EXPERIMENTAL: not verified on a phone, not a release build.
-          This APK upgrades Preview 17 or the experimental code 18 build and may damage or lose app data.
+          This APK upgrades earlier Preview builds with the same signing certificate and may damage or lose app data.
           Back up your data before installing; use test accounts only.
           Android normally cannot downgrade to Preview 17 without uninstalling,
           and uninstalling removes the app's private data.

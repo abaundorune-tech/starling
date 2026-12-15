@@ -33,12 +33,12 @@ jobs:
         run: tools/starling-092/prepare.sh "$RUNNER_TEMP/sunrise-092"
       - name: Check foreground frame refactor preserves ordering
         run: python3 tools/starling-092/test-foreground-tick-refactor.py "$RUNNER_TEMP/sunrise-092"
-      - name: Install Rust and software Vulkan
+      - name: Install Rust and software Vulkan and OpenGL ES
         run: |
           set -eu
           source tools/ci/apt_retry.sh
           retry sudo apt-get update
-          retry sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+          retry sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers libegl-mesa0 libgl1-mesa-dri
           bash "$RUNNER_TEMP/sunrise-092/tools/ci/rustup_install.sh" --profile minimal
       - name: Test the experimental Bedrock offline exchange
         working-directory: ${{ runner.temp }}/sunrise-092
@@ -65,6 +65,20 @@ jobs:
           cargo test -p sunrise-client-render --lib incompatible_frames_fall_back -- --nocapture
           cargo test -p sunrise-client-render --lib galaxy_a16_pipeline_preserves_terrain_pixels -- --nocapture 2>&1 | tee "$RUNNER_TEMP/galaxy-gpu.log"
           grep -q 'Galaxy A16 terrain GPU test exercised' "$RUNNER_TEMP/galaxy-gpu.log"
+
+      - name: Require actual OpenGL ES 3.0 terrain rendering and readback
+        working-directory: ${{ runner.temp }}/sunrise-092
+        env:
+          WGPU_BACKEND: gl
+          EGL_PLATFORM: surfaceless
+          MESA_GL_VERSION_OVERRIDE: '3.0'
+          MESA_GLES_VERSION_OVERRIDE: '3.0'
+          STARLING_REQUIRE_GLES: '1'
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+          cargo test -p sunrise-client-render --lib -- gles_lite android_gles_recovery terrain_source:: --nocapture 2>&1 | tee "$RUNNER_TEMP/gles-lite.log"
+          grep -q 'OpenGL ES Lite terrain draw and readback passed' "$RUNNER_TEMP/gles-lite.log"
 
   android-check:
     needs: integration

@@ -18,5 +18,6 @@
     <string name="diagnostics_api_auto">Auto</string>
     <string name="diagnostics_api_vulkan">Vulkan</string>
     <string name="diagnostics_api_opengl">OpenGL ES</string>
+    <string name="diagnostics_api_gles_lite">OpenGL ES Lite</string>
     <string name="diagnostics_api_set">Starling starts with %1$s next time. If it still fails, try another one.</string>
 </resources>

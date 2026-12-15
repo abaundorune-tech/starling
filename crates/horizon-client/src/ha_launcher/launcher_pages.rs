@@ -5256,7 +5256,7 @@ impl Launcher {
                     ),
                     (
                         "Super Performance Mode",
-                        "Aggressive chunk culling, fast clouds, minimal particles & Vulkan batching",
+                        "Aggressive chunk culling, fast clouds and minimal particles",
                         SettingControl::Toggle(c.super_perf_mode, Action::ToggleSuperPerf),
                     ),
                     (
@@ -5633,8 +5633,10 @@ impl Launcher {
                 self.catalog.config.super_perf_mode = !self.catalog.config.super_perf_mode;
                 if self.catalog.config.super_perf_mode {
                     self.catalog.config.battery_perf_mode = false;
-                    self.catalog.config.renderer =
-                        crate::ha_launcher::catalog::RendererMode::Vulkan;
+                    if !self.catalog.config.renderer.api().is_gles() {
+                        self.catalog.config.renderer =
+                            crate::ha_launcher::catalog::RendererMode::Vulkan;
+                    }
                 }
                 crate::ha_launcher::client::ui_theme::motion::set_reduced_motion(
                     self.catalog.config.super_perf_mode || self.catalog.config.battery_perf_mode,
@@ -5642,7 +5644,7 @@ impl Launcher {
                 self.catalog.config.save(&self.home)?;
                 self.catalog.config.apply_experimental_to_game(&self.home);
                 self.catalog.status = if self.catalog.config.super_perf_mode {
-                    "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching."
+                    "Super Performance Mode enabled: fast chunk culling and minimal particles."
                 } else {
                     "Super Performance Mode disabled."
                 }
@@ -6331,7 +6333,7 @@ impl Launcher {
                         .join("profiles")
                         .join(format!("profile-{profile}"))
                 })?;
-                self.catalog.config.profile = profile;
+                self.catalog.config.select_profile(&self.home, profile);
                 self.catalog.config.save(&self.home)?;
                 self.catalog.refresh(&self.home);
                 crate::ha_launcher::display::migrate_preferences(&self.catalog.config, &self.home);
@@ -6355,7 +6357,7 @@ impl Launcher {
                             format!("Profile {} was not deleted: {e}", profile + 1);
                     }
                     if self.catalog.config.profile == profile {
-                        self.catalog.config.profile = 0;
+                        self.catalog.config.select_profile(&self.home, 0);
                         self.catalog.config.save(&self.home)?;
                         self.catalog.refresh(&self.home);
                         self.configure_screen();

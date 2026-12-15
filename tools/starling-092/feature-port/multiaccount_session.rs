@@ -94,7 +94,7 @@ fn account_options(key: &str) -> Result<PathBuf, Failure> {
 /// Stop only this game's camera, connection and client tasks while its seat
 /// and options turn are active. Also used on partial startup failure.
 fn close_game(game: &mut ClientGame<'_>) {
-    super::multiaccount_camera::stop_game(game);
+    super::multiaccount_render_lifecycle::stop_preview(game);
     game.connection_left(sunrise_hooks::connection::Left::Disconnected);
     if game.client.remote.is_some() {
         // Match normal remote-world cleanup before dropping native handles.

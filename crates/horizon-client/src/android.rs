@@ -1551,6 +1551,30 @@ pub fn main(
     let mut notes = Vec::new();
     let folder = game_folder(&private, &mut notes);
     // Horizon Android's launcher, or the game in the instance it chose: one of them a process.
+    let _ = APP.set(app);
+    // Query the platform, not the Vulkan loader. Even a name probe can crash
+    // inside a broken driver. A failed Java query leaves normal Auto detection.
+    if let Some(advertised) = with_activity(|env, activity| {
+        use jni::objects::JValue;
+        let manager = env
+            .call_method(
+                activity,
+                "getPackageManager",
+                "()Landroid/content/pm/PackageManager;",
+                &[],
+            )?
+            .l()?;
+        let name = env.new_string("android.hardware.vulkan.version")?;
+        env.call_method(
+            manager,
+            "hasSystemFeature",
+            "(Ljava/lang/String;I)Z",
+            &[JValue::Object(&name), JValue::Int(0x0040_0000)],
+        )?
+        .z()
+    }) {
+        let _ = crate::graphics::ANDROID_VULKAN.set(advertised);
+    }
     let chosen = crate::ha_launcher::start(&private, &folder);
     let home = match &chosen {
         crate::ha_launcher::Start::Game(instance) => instance.clone(),
@@ -1612,7 +1636,6 @@ pub fn main(
     });
     horizon_protocol::set_name_servers(dns_servers);
     let _ = ARGS.set(args.clone());
-    let _ = APP.set(app);
     if !in_game {
         // The launcher's log is its own, so the game's last one stays for the diagnostics.
         logging::init(&private.join("launcher"), "Launcher");
@@ -1637,7 +1660,14 @@ pub fn main(
     crate::diagnostics::collect_exits(&private);
     // A chosen custom GPU driver replaces the system's libvulkan before anything loads Vulkan
     // (#470). Its report waits for the log: none runs yet.
-    let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
+    // Loading an optional driver already opens libvulkan. Respect the
+    // selected profile and the platform check before touching adrenotools.
+    let api = crate::graphics::GraphicsApi::saved(&home)
+        .unwrap_or_default()
+        .with_env();
+    if !api.is_gles() {
+        let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
+    }
     crate::entry::set_after_log(move || {
         if let Some(driver_notes) = GPU_DRIVER_NOTES.get() {
             for (level, message) in driver_notes {

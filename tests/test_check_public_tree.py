@@ -28,6 +28,22 @@ class HistoryScopeTests(unittest.TestCase):
         git(directory, "commit", "-qm", "artifact")
         git(directory, "checkout", "-q", "main")
 
+    def test_android_export_allows_only_the_reviewed_filenames(self):
+        with TemporaryDirectory() as directory:
+            git(directory, "init", "-q", "-b", "main")
+            tools = Path(directory) / "tools/starling-092/resource-export"
+            tools.mkdir(parents=True)
+            (tools / "PreparedResourcesZip.java").write_text("class PreparedResourcesZip {}\n")
+            git(directory, "add", "-A")
+            self.assertEqual(check(directory).returncode, 0)
+            for name in ("Other.java", "PreparedResourcesZip.class", "resources.jar"):
+                with self.subTest(name=name):
+                    (tools / name).write_bytes(b"fixture")
+                    git(directory, "add", "-A")
+                    result = check(directory)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(name, result.stdout + result.stderr)
+
     def test_an_artifact_only_on_another_branch_does_not_fail_head_history(self):
         with TemporaryDirectory() as directory:
             self.repo_with_artifact_on_a_branch(directory)

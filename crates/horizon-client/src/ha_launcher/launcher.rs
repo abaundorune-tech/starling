@@ -270,11 +270,7 @@ impl Launcher {
             None,
             None,
             None,
-            if self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl {
-                crate::ha_launcher::client::graphics::GraphicsApi::OpenGl
-            } else {
-                crate::ha_launcher::client::graphics::GraphicsApi::Auto
-            },
+            self.catalog.config.renderer.api(),
         )?;
         let panorama = Arc::new(crate::ha_launcher::client::gfx::panorama::Faces::colour([
             0, 0, 0, 255,

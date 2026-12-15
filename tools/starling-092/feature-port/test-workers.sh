@@ -23,3 +23,9 @@ rustc --edition=2024 --test "$tmp/src/lib.rs" -o "$tmp/check"
 "$tmp/check" --test-threads=1 --skip 'game::'
 "$tmp/check" --test-threads=1 --ignored --skip 'game::'
 "$tmp/check" --test-threads=1 'game::'
+
+# Exercise the exact render handoff code installed by the feature port.
+cp "$root/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_render_lifecycle.rs" "$tmp/"
+cp "$here/render_lifecycle_tests.rs" "$tmp/"
+rustc --edition=2024 --test "$tmp/render_lifecycle_tests.rs" -o "$tmp/render-lifecycle"
+"$tmp/render-lifecycle"

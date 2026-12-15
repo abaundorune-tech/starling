@@ -24,6 +24,10 @@
 
 > Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft. Starling contains no Minecraft code, assets or data: you need your own legally obtained copy of Minecraft: Java Edition 26.3.
 
+## Android graphics in this fork
+
+**OpenGL ES Lite** works without Vulkan on compatible OpenGL ES 3.0+ drivers. Choose **Settings → Video → Rendering backend → OpenGL ES Lite**, then restart Starling. If the launcher fails to open, long-press the app icon and select **Diagnostics → OpenGL ES Lite**. Android devices that report no Vulkan support automatically take this path. See the [Russian setup guide](docs/gles-lite-ru.md) and [renderer diagnostics](docs/galaxy-render-diagnostics.md). Build this branch to get the new mode. The upstream downloads below have their own feature set.
+
 ## Download
 
 **Join us on [Discord](https://discord.gg/7xcp8Y5nkv)** for help, bug reports and news.

@@ -102,7 +102,7 @@ def apply(tree, archive):
             '        hooks: mod_earshot::hooks,\n'
             '    },\n    // On by default, as on the desktop:',
         ),
-        "packaging/android/build_apk.py": ("VERSION_CODE = 19", "VERSION_CODE = 20"),
+        "packaging/android/build_apk.py": ("VERSION_CODE = 24", "VERSION_CODE = 25"),
     }
     lock = (tree / "Cargo.lock").read_text()
     lock = replace(lock, '[[package]]\nname = "either"\n',

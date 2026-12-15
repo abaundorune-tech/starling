@@ -25,7 +25,11 @@ fi
 printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
 mkdir -p "$dest"
 tar -xzf "$archive" -C "$dest" --strip-components=1
-patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/galaxy-renderer.patch"
-patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/bedrock-raknet.patch"
-patch --directory "$dest" --strip 1 --fuzz 0 --batch < "$here/foreground-tick-refactor.patch"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch --no-backup-if-mismatch < "$here/galaxy-renderer.patch"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch --no-backup-if-mismatch < "$here/gles-lite.patch"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch --no-backup-if-mismatch < "$here/bedrock-raknet.patch"
+patch --directory "$dest" --strip 1 --fuzz 0 --batch --no-backup-if-mismatch < "$here/foreground-tick-refactor.patch"
+for guide in gles-lite-ru.md galaxy-render-diagnostics.md; do
+    cp "$here/../../docs/$guide" "$dest/docs/$guide"
+done
 echo "Prepared experimental 0.9.2 integration in $dest"

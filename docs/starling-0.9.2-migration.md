@@ -6,20 +6,33 @@ an **isolated** copy of upstream Starling v0.9.2, commit
 It does not merge upstream into this checkout.
 
 `tools/starling-092/prepare.sh NEW_DIRECTORY [ARCHIVE]` applies the Galaxy A16
-renderer/diagnostics changes, the unfinished offline RakNet opener and the
+renderer, OpenGL ES Lite, diagnostics, the offline RakNet opener and the
 foreground tick refactor. The 0.9.1 patch files are copied into this directory
 so changes to the older integration cannot silently alter a 0.9.2 build. The
-renderer patch applies to the 0.9.2 source with no fuzz; compilation and tests
-are still required. New upstream fixes include refresh-rate behavior and small
-GPU limits, but their interaction with Galaxy A16 must be checked on the phone.
+renderer patches apply with zero fuzz. `sunrise-092-check.yml` requires a
+software Vulkan terrain readback and a separate Mesa OpenGL ES 3.0 readback.
+Neither measures FPS or thermal behavior on a phone.
 
-The `sunrise-092-check.yml` workflow checks the integration, including software
-GPU tests and Android arm64 compilation. The separately triggered
-`sunrise-092-preview.yml` produces a Preview upgrade only if the old 0.9.1
-Preview APK's certificate matches and its version code increases from 15 to 16;
-the normal release app has a different package/signature. Back up user data and
-verify before installing. Build/test results are not evidence of improved FPS
-or reduced heat on a real Galaxy A16.
+## ARM64 test build with resource export and the experimental account port
+
+Use a fresh destination outside this checkout with the Rust toolchain, JDK 25,
+Android SDK and NDK from the 0.9.2 build workflow.
+
+```sh
+tree="$(mktemp -d)/starling"
+bash tools/starling-092/prepare.sh "$tree"
+python3 tools/starling-092/resource-export/apply.py "$tree"
+bash tools/starling-092/feature-port/apply-foundation.sh "$tree"
+bash tools/starling-092/feature-port/test-workers.sh "$tree"
+(cd "$tree" && python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --dev)
+```
+
+The local Dev package uses separate app storage and a development key. The
+experimental integration uses versionCode 24 through 29 depending on the optional modules. A Preview upgrade also requires
+the original Preview signing key and package ID. The release gate stays in
+place. Use disposable worlds and avoid real accounts during testing. The
+[Russian device guide](gles-lite-ru.md) covers the launcher, recovery shortcut
+and on-device renderer check.
 
 Bedrock login/translation and background play are **not implemented in this
 Preview**. The offline RakNet opener is not a working Bedrock session. An

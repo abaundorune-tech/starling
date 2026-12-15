@@ -35,8 +35,8 @@ look state before reuse. Neither reset nor reuse is allowed until all tracked wo
 for that seat finish; this does not prove that other hooks or late-running asynchronous
 tasks have stopped accessing that seat.
 
-A future Preview must retain the resource-only export, use a versionCode greater
-than 18, match the existing Preview signing key, and retain its application ID.
+Preview upgrades retain resource-only export and use versionCodes 24–29 for
+the different variants. They require the original Preview signing key and application ID.
 Do not distribute an incomplete build as a completed feature. Functional tests are
 not run by the dedicated build workflow, at the user's request.
 
@@ -55,6 +55,8 @@ tools/starling-092/feature-port/test-workers.sh "$tree"
 ```
 
 The local rustc harness uses the installed hooks and selected gameplay modules.
+It tests the actual render lifecycle functions with an instrumented game and
+renderer, including repeated handoffs, camera shutdown and late callbacks.
 It does not log in, open a socket, render frames or test an APK. The last command
 requires the Android SDK/NDK and Rust setup used by the feature-port workflow.
 

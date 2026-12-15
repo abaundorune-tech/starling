@@ -29,11 +29,42 @@ pub(super) fn gles_uniforms(source: &str) -> String {
 }
 
 fn gles_source(source: &str) -> String {
+    lower_gles(source, false)
+}
+
+/// The Lite shader shares the GLES uniform and texture layout, emissive
+/// lookup, lighting, fog, cutouts, section fades and distant tile UVs. Only
+/// the terrain sampler changes. Keep the unused grid out of the driver, even
+/// on drivers that do not fold specialization constants before linking.
+pub(super) fn gles_lite_source(source: &str) -> String {
+    lower_gles(source, true)
+}
+
+fn lower_gles(source: &str, lite: bool) -> String {
     let source = gles_uniforms(source).replace("\r\n", "\n");
     let source = lower_emissive_lookup(source);
     let start = source
         .find("fn sprite_grad(")
         .expect("terrain sprite function");
+    let sampling = include_str!("terrain_gles.wgsl.inc");
+    if lite {
+        let (grad, _) = sampling
+            .split_once("fn sprite_level(")
+            .expect("GLES gradient lookup");
+        let tile = source
+            .find("fn tile_uv(")
+            .expect("terrain tile coordinates");
+        let sample = source.find("fn sprite_at(").expect("terrain sampler");
+        let end = sample + source[sample..].find("\n}\n").expect("terrain sampler end") + 3;
+        return [
+            &source[..start],
+            grad,
+            &source[tile..sample],
+            include_str!("terrain_gles_lite.wgsl.inc"),
+            &source[end..],
+        ]
+        .concat();
+    }
     let level = source
         .find("fn sprite_level(")
         .expect("terrain level function");
@@ -49,7 +80,7 @@ fn gles_source(source: &str) -> String {
         + 3;
     let mut output = String::with_capacity(source.len());
     output.push_str(&source[..start]);
-    output.push_str(include_str!("terrain_gles.wgsl.inc"));
+    output.push_str(sampling);
     output.push_str(&source[end..rgss]);
     output.push_str(&source[rgss_end..]);
     // Adreno 304 rendered broken terrain with the separated scalar varyings: terrain.wgsl
@@ -92,6 +123,19 @@ fn lower_emissive_lookup(mut source: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lite_terrain_validates_with_downlevel_capabilities() {
+        let wgsl = include_str!("../hdr_light.wgsl").to_owned()
+            + &gles_lite_source(include_str!("../terrain.wgsl"));
+        let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::default(),
+        )
+        .validate(&module)
+        .unwrap();
+    }
 
     #[test]
     fn vulkan_source_is_unchanged_and_gles_validates_every_entrypoint() {

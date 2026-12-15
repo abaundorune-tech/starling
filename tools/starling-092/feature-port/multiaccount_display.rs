@@ -3,6 +3,7 @@
 use super::{
     headless::BackgroundStepper,
     multiaccount_manager::Manager,
+    multiaccount_render_lifecycle as rendering,
     multiaccount_renderer,
     multiaccount_session::GameSession,
     multiaccount_shared::with_shared,
@@ -10,14 +11,6 @@ use super::{
 use crate::game::ClientGame;
 use std::time::Instant;
 use winit::{application::ApplicationHandler, event::WindowEvent, event_loop::ActiveEventLoop};
-
-/// A background turn may have disabled meshing. Re-enable it *before* the
-/// new renderer invalidates and marks all loaded world sections for rebuilding.
-fn adopt_window_renderer(game: &mut ClientGame<'_>, renderer: Box<sunrise_client::gfx::Renderer>) {
-    game.client.streaming.mesh = true;
-    game.adopt_renderer(renderer);
-    game.client.world_renderer_ready = true;
-}
 
 pub(in crate::game) struct Display {
     visible: Option<String>,
@@ -91,6 +84,7 @@ impl Display {
         host.client.multiaccount_background = true;
         host.common.options.headless = true;
         host.common.options.offscreen = true;
+        rendering::detached(host);
         self.host_stepper = Some(BackgroundStepper::new(host, Instant::now()));
         self.host_stopped = false;
         let attached = manager.with_session(key, |session| {
@@ -101,7 +95,7 @@ impl Display {
                 target.client.multiaccount_background = false;
                 target.common.options.headless = false;
                 target.common.options.offscreen = false;
-                adopt_window_renderer(target, renderer);
+                rendering::adopt(target, renderer);
                 target.apply_settings();
                 if target.client.screen == super::Screen::Playing && !target.dialog_open() {
                     target.capture_loaded_world();
@@ -155,6 +149,7 @@ impl Display {
                 game.client.multiaccount_background = true;
                 game.common.options.headless = true;
                 game.common.options.offscreen = true;
+                rendering::detached(game);
                 std::mem::swap(&mut host.client.audio.0, &mut game.client.audio.0);
             }).is_some();
             if detached { session.set_visible(false, Instant::now()); }
@@ -165,7 +160,7 @@ impl Display {
         host.client.multiaccount_background = false;
         host.common.options.headless = false;
         host.common.options.offscreen = false;
-        adopt_window_renderer(host, renderer);
+        rendering::adopt(host, renderer);
         host.apply_settings();
         if host.client.screen == super::Screen::Playing && !host.dialog_open() {
             host.capture_loaded_world();

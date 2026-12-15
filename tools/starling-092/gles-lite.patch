@@ -1,0 +1,1731 @@
+diff --git a/crates/sunrise-client-render/src/gfx.rs b/crates/sunrise-client-render/src/gfx.rs
+index 58e60a3..fa50165 100644
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -787,7 +787,13 @@ impl Renderer {
+     /// (linear, clamped, `bit` anisotropy when anisotropic) and terrain.wgsl's sampleNearest,
+     /// or sampleRGSS for RGSS.
+     pub fn set_texture_filtering(&mut self, filtering: i32, bit: i32) {
+-        let filtering = filtering.clamp(0, 2) as u32;
++        // The Lite shader uses one isotropic tap. Keep the user's full
++        // filtering preferences on disk for a later renderer switch.
++        let filtering = if self.gles_lite {
++            0
++        } else {
++            filtering.clamp(0, 2) as u32
++        };
+         let anisotropy = if filtering == 2 {
+             sampler_anisotropy(bit)
+         } else {
+diff --git a/crates/sunrise-client-render/src/gfx/device.rs b/crates/sunrise-client-render/src/gfx/device.rs
+index a6d3e05..63ca963 100644
+--- a/crates/sunrise-client-render/src/gfx/device.rs
++++ b/crates/sunrise-client-render/src/gfx/device.rs
+@@ -35,7 +35,14 @@ pub(crate) fn instance_descriptor(
+     if let Some(window) = window {
+         descriptor = descriptor.with_display_handle(Box::new(WindowDisplay(window.clone())));
+     }
+-    descriptor.backends = backends.with_env();
++    // A recovery start must not load Vulkan even if test arguments still
++    // contain WGPU_BACKEND=vulkan. with_env() below also reads the backend.
++    let android_gl = cfg!(target_os = "android") && backends == wgpu::Backends::GL;
++    descriptor.backends = if android_gl {
++        backends
++    } else {
++        backends.with_env()
++    };
+     let dx12 = cfg!(windows) && descriptor.backends.contains(wgpu::Backends::DX12);
+     // FXC spends about 2.6 s on every start compiling the pipelines (DXC about
+     // 1 s); what it compiled once is kept in the game folder and read back
+@@ -60,6 +67,9 @@ pub(crate) fn instance_descriptor(
+     }
+     descriptor.backend_options.dx12.shader_compiler = dx12_compiler;
+     let mut descriptor = descriptor.with_env();
++    if android_gl {
++        descriptor.backends = backends;
++    }
+     if allow_nonconformant {
+         descriptor
+             .flags
+@@ -105,6 +115,9 @@ pub(crate) fn backend_order(
+     wgpu_backend: bool,
+ ) -> Vec<wgpu::Backends> {
+     use wgpu::Backends;
++    if os == "android" && api.is_gles() {
++        return vec![Backends::GL];
++    }
+     if os == "macos" || wgpu_backend {
+         return vec![Backends::default()];
+     }
+@@ -117,7 +130,7 @@ pub(crate) fn backend_order(
+         GraphicsApi::Auto => vec![Backends::VULKAN, Backends::GL],
+         GraphicsApi::Dx12 if windows => vec![Backends::DX12],
+         GraphicsApi::Vulkan | GraphicsApi::Dx12 => vec![Backends::VULKAN],
+-        GraphicsApi::OpenGl => vec![Backends::GL],
++        GraphicsApi::OpenGl | GraphicsApi::GlesLite => vec![Backends::GL],
+     }
+ }
+ fn backends_name(backends: wgpu::Backends) -> &'static str {
+@@ -310,7 +323,7 @@ pub(super) async fn open_device(
+     // crashes (that is what the custom driver is for). Off Android nothing sets one.
+     let custom_driver = crate::gpu_drivers::active().map(|(id, _)| id);
+     if let Some(id) = custom_driver {
+-        if api == GraphicsApi::OpenGl {
++        if api.is_gles() {
+             // An explicit OpenGL ES choice wins over a chosen driver: the way back when a
+             // custom Vulkan driver misbehaves past startup.
+             log::info!("Sunrise renderer: OpenGL ES chosen: the custom GPU driver {id} stays off");
+@@ -383,6 +396,12 @@ pub(crate) fn device_search(
+     arch: &str,
+     wgpu_backend: bool,
+ ) -> Vec<(Vec<wgpu::Backends>, bool)> {
++    // GLES is also Android's recovery path after a native driver crash.
++    // Retry a software GLES adapter last, but never probe Vulkan on that path.
++    if os == "android" && api.is_gles() {
++        let gl = vec![wgpu::Backends::GL];
++        return vec![(gl.clone(), false), (gl, true)];
++    }
+     let chosen = backend_order(api, os, arch, wgpu_backend);
+     let others: Vec<_> = backend_order(GraphicsApi::Auto, os, arch, wgpu_backend)
+         .into_iter()
+@@ -438,6 +457,7 @@ async fn open_with_retry(
+     allow_cpu: bool,
+ ) -> std::result::Result<Opened, String> {
+     match open_backend(backends, window, offscreen, false, layers, allow_cpu).await {
++        Err(NoDevice::NoAdapter(reason)) if backends == wgpu::Backends::GL => Err(reason),
+         Err(NoDevice::NoAdapter(hidden)) => {
+             log::warn!(
+                 "Sunrise renderer: {} has no conformant adapter ({hidden}); asking again for the \
+diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+index 2b8f19e..f71e973 100644
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -2829,6 +2829,12 @@ impl Renderer {
+                 device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
+                 pipeline_available: self.galaxy_a16_solid.is_some(),
+                 galaxy_active: galaxy_a16.is_some(),
++                requested_lite: false, // filled from the current settings when observed
++                lite_active: self.gles_lite
++                    && material.is_none()
++                    && !pack_terrain
++                    && !flat_frame
++                    && !gpu_frame,
+                 settled_active: self.settled_single_active,
+                 solid_draws: solid_draws.saturating_add(gpu_solid as u32),
+                 world_size: [world_depth.texture().width(), world_depth.texture().height()],
+diff --git a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+index e631287..d4f7395 100644
+--- a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
++++ b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+@@ -14,6 +14,8 @@ pub(super) struct Frame {
+     pub device_supported: bool,
+     pub pipeline_available: bool,
+     pub galaxy_active: bool,
++    pub requested_lite: bool,
++    pub lite_active: bool,
+     pub settled_active: bool,
+     pub solid_draws: u32,
+     pub world_size: [u32; 2],
+@@ -23,6 +25,8 @@ pub(super) struct Frame {
+ pub(super) struct Recorder {
+     start: Option<Instant>,
+     selected: bool,
++    requested_lite: bool,
++    lite: u64,
+     frames: Vec<f32>,
+     cpu_sum: f64,
+     encode_sum: f64,
+@@ -46,6 +50,7 @@ impl Recorder {
+         self.gpu_sum = 0.0;
+         self.gpu_count = 0;
+         self.active = 0;
++        self.lite = 0;
+         self.settled = 0;
+         self.empty = 0;
+         self.reasons = [0; 10];
+@@ -54,12 +59,15 @@ impl Recorder {
+     /// Counts a successfully displayed world frame. GPU queries are asynchronous and may
+     /// describe older frames; they are only window averages, never attributed to a single path.
+     fn add(&mut self, now: Instant, f: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32]) -> bool {
+-        if self.start.is_some() && self.selected != f.conditions.selected {
++        if self.start.is_some()
++            && (self.selected != f.conditions.selected || self.requested_lite != f.requested_lite)
++        {
+             self.reset_window();
+         }
+         if self.start.is_none() {
+             self.start = Some(now);
+             self.selected = f.conditions.selected;
++            self.requested_lite = f.requested_lite;
+         }
+         // Bound memory even on an uncapped device; stop the window at the cap.
+         self.frames.push(elapsed.as_secs_f32() * 1000.0);
+@@ -73,6 +81,7 @@ impl Recorder {
+             }
+         }
+         self.active += u64::from(f.galaxy_active && f.solid_draws > 0);
++        self.lite += u64::from(f.lite_active && f.solid_draws > 0);
+         self.settled += u64::from(f.settled_active && f.solid_draws > 0);
+         self.empty += u64::from(f.solid_draws == 0);
+         if f.conditions.selected && f.solid_draws > 0 && !f.galaxy_active {
+@@ -102,7 +111,8 @@ impl Recorder {
+             "wait_ms_avg":self.wait_sum / count as f64,
+             "gpu_frame_ms_avg":(self.gpu_count > 0).then(|| self.gpu_sum / self.gpu_count as f64),
+             "gpu_samples":self.gpu_count,
+-            "selected":if self.selected { "galaxy_a16" } else { "standard" },
++            "selected": if self.requested_lite { "gles_lite" } else if self.selected { "galaxy_a16" } else { "standard" },
++            "gles_lite_active_frames": self.lite,
+             "galaxy_active_frames":self.active, "standard_settled_frames":self.settled,
+             "no_solid_draw_frames":self.empty, "fallback_reasons":reasons
+         })
+@@ -147,6 +157,38 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn diagnostics_distinguish_automatic_lite_from_an_explicit_switch() {
++        let now = Instant::now();
++        let mut r = Recorder::default();
++        let mut frame = Frame {
++            lite_active: true,
++            solid_draws: 1,
++            ..Frame::default()
++        };
++        let mut sample = |f| {
++            r.add(
++                now,
++                f,
++                Duration::from_millis(20),
++                Duration::ZERO,
++                Duration::ZERO,
++                Duration::ZERO,
++                &[],
++            );
++            r.summary()
++        };
++        let automatic = sample(frame);
++        assert_eq!(automatic["selected"], "standard");
++        assert_eq!(automatic["gles_lite_active_frames"], 1);
++        frame.requested_lite = true;
++        frame.solid_draws = 0;
++        let switched = sample(frame);
++        assert_eq!(switched["selected"], "gles_lite");
++        assert_eq!(switched["frames"], 1);
++        assert_eq!(switched["gles_lite_active_frames"], 0);
++    }
++
+     #[test]
+     fn galaxy_diagnostics_counts_paths_and_reasons_without_inventing_gpu_times() {
+         let mut r = Recorder::default();
+@@ -179,23 +221,39 @@ impl super::Renderer {
+         cpu: std::time::Duration, settings: &crate::settings::Settings) {
+         let info = &self.info;
+         let config = &self.config;
+-        let frame = self.galaxy_diagnostic_frame;
++        let mut frame = self.galaxy_diagnostic_frame;
++        frame.requested_lite = settings.sunrise.api == crate::graphics::GraphicsApi::GlesLite;
++        if frame.requested_lite {
++            frame.conditions.selected = false;
++        }
+         let filtering = self.texture_filtering;
+         let supported = self.gpu_timer.is_some();
+-        self.galaxy_diagnostics.observe(self.render_diagnostics_enabled, playing, frame, elapsed,
+-            cpu, self.last_encode, self.last_wait, &self.gpu_times, || serde_json::json!({
+-                "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
+-                "driver":info.driver, "driver_info":info.driver_info,
+-                "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
+-                "surface_size":[config.width, config.height], "world_size":frame.world_size,
+-                "present_mode":format!("{:?}", config.present_mode),
+-                "vsync":settings.vsync, "max_fps":settings.max_fps,
+-                "render_distance":settings.render_distance,
+-                "resolution_scale":settings.sunrise.resolution_scale,
+-                "dynamic_resolution":settings.sunrise.dynamic_resolution,
+-                "target_fps":settings.sunrise.target_fps,
+-                "battery_mode":settings.sunrise.battery,
+-                "texture_filtering":filtering
+-            }));
++        self.galaxy_diagnostics.observe(
++            self.render_diagnostics_enabled,
++            playing,
++            frame,
++            elapsed,
++            cpu,
++            self.last_encode,
++            self.last_wait,
++            &self.gpu_times,
++            || {
++                serde_json::json!({
++                    "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
++                    "requested_api":settings.sunrise.api.name(), "gles_lite":self.gles_lite,
++                    "driver":info.driver, "driver_info":info.driver_info,
++                    "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
++                    "surface_size":[config.width, config.height], "world_size":frame.world_size,
++                    "present_mode":format!("{:?}", config.present_mode),
++                    "vsync":settings.vsync, "max_fps":settings.max_fps,
++                    "render_distance":settings.render_distance,
++                    "resolution_scale":settings.sunrise.resolution_scale,
++                    "dynamic_resolution":settings.sunrise.dynamic_resolution,
++                    "target_fps":settings.sunrise.target_fps,
++                    "battery_mode":settings.sunrise.battery,
++                    "texture_filtering":filtering
++                })
++            },
++        );
+     }
+ }
+diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
+index 39ad6a9..1aa4f99 100644
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -61,6 +61,9 @@ pub struct Renderer {
+     pub(crate) solid_settled_single: Option<wgpu::RenderPipeline>,
+     pub(crate) galaxy_a16_solid: Option<wgpu::RenderPipeline>,
+     pub galaxy_a16_renderer: bool,
++    /// The shader and sampler chosen on this device. A menu change takes
++    /// effect at restart, including during an intervening resource reload.
++    pub(crate) gles_lite: bool,
+     pub render_diagnostics_enabled: bool,
+     pub(super) galaxy_diagnostics: galaxy_diagnostics::Recorder,
+     pub(super) galaxy_diagnostic_frame: galaxy_diagnostics::Frame,
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+index ccb6f61..5333760 100644
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -208,13 +208,25 @@ impl Renderer {
+         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
+         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
+         let gl = adapter.get_info().backend == wgpu::Backend::Gl;
++        let gles_lite = previous.map_or_else(
++            || api.with_env().lite_shader(cfg!(target_os = "android"), gl),
++            |renderer| renderer.gles_lite,
++        );
++        if gles_lite {
++            log::info!("Starling: OpenGL ES Lite terrain on {}", info.name);
++        }
+         let gpu_timer = timing::GpuTimer::new(&device, &queue);
+         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
+             label: Some("Sunrise terrain"),
+             // Sunrise's terrain source (`terrain_shader`), lowered for OpenGL ES where that is the
+             // backend (`terrain_source`).
+             source: wgpu::ShaderSource::Wgsl(
+-                terrain_source::for_backend(terrain_shader(), gl).into(),
++                if gles_lite {
++                    terrain_source::gles_lite_source(&terrain_shader())
++                } else {
++                    terrain_source::for_backend(terrain_shader(), gl)
++                }
++                .into(),
+             ),
+         });
+         let entry = |binding, visibility, ty| wgpu::BindGroupLayoutEntry {
+@@ -2563,6 +2575,7 @@ impl Renderer {
+             solid_settled_single,
+             galaxy_a16_solid,
+             galaxy_a16_renderer: false,
++            gles_lite,
+             render_diagnostics_enabled: false,
+             galaxy_diagnostics: Default::default(),
+             galaxy_diagnostic_frame: Default::default(),
+diff --git a/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs b/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs
+index 0896be7..1c8876d 100644
+--- a/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs
++++ b/crates/sunrise-client-render/src/gfx/solid_paths/tests.rs
+@@ -120,6 +120,7 @@ enum Source {
+ }
+
+ struct Gpu {
++    lookup: Option<crate::gfx::emissive_lookup::Lookup>,
+     device: wgpu::Device,
+     queue: wgpu::Queue,
+     bindings: wgpu::BindGroupLayout,
+@@ -134,7 +135,17 @@ struct Gpu {
+
+ impl Gpu {
+     fn new() -> Option<Self> {
+-        let instance = crate::gfx::test_gpu::instance();
++        Self::with_gles(false)
++    }
++
++    fn with_gles(gl: bool) -> Option<Self> {
++        let instance = if gl {
++            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
++            desc.backends = wgpu::Backends::GL;
++            wgpu::Instance::new(desc)
++        } else {
++            crate::gfx::test_gpu::instance()
++        };
+         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
+         eprintln!("Solid paths test adapter: {:?}", adapter.get_info());
+         let flat = adapter
+@@ -146,7 +157,7 @@ impl Gpu {
+             ..Default::default()
+         }))
+         .ok()?;
+-        let entries: Vec<_> = (0..13)
++        let mut entries: Vec<_> = (0..13)
+             .map(|binding| wgpu::BindGroupLayoutEntry {
+                 binding,
+                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+@@ -170,6 +181,21 @@ impl Gpu {
+                 },
+             })
+             .collect();
++        let lookup = gl.then(|| {
++            entries.push(wgpu::BindGroupLayoutEntry {
++                binding: 13,
++                visibility: wgpu::ShaderStages::VERTEX,
++                ty: wgpu::BindingType::Texture {
++                    sample_type: wgpu::TextureSampleType::Uint,
++                    view_dimension: wgpu::TextureViewDimension::D2,
++                    multisampled: false,
++                },
++                count: None,
++            });
++            let mut lookup = crate::gfx::emissive_lookup::Lookup::new(&device);
++            lookup.update(&queue, &[[0; 4]]);
++            lookup
++        });
+         let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+             label: None,
+             entries: &entries,
+@@ -206,14 +232,15 @@ impl Gpu {
+             })
+         });
+         // As the renderer builds it: the HDR prelude (`HDR_WRITE_LIGHT`) in front.
+-        let source = include_str!("../../hdr_light.wgsl").to_owned()
+-            + &terrain_source::terrain_shader(false);
++        let source =
++            include_str!("../../hdr_light.wgsl").to_owned() + &terrain_source::terrain_shader(gl);
+         let globals = naga::front::wgsl::parse_str(&source).unwrap();
+         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+             label: Some("Solid paths"),
+             source: wgpu::ShaderSource::Wgsl(source.into()),
+         });
+         Some(Self {
++            lookup,
+             device,
+             queue,
+             bindings,
+@@ -298,7 +325,9 @@ impl Gpu {
+         source: Source,
+     ) -> Vec<u8> {
+         let (device, queue) = (&self.device, &self.queue);
+-        let texture = |edge: u32, texels: &[u8]| {
++        let gl = self.lookup.is_some();
++        let texture = |edge: u32, texels: &[u8], array: bool| {
++            let layers = if gl && array { 2 } else { 1 };
+             device.create_texture_with_data(
+                 queue,
+                 &wgpu::TextureDescriptor {
+@@ -306,7 +335,7 @@ impl Gpu {
+                     size: wgpu::Extent3d {
+                         width: edge,
+                         height: edge,
+-                        depth_or_array_layers: 1,
++                        depth_or_array_layers: layers,
+                     },
+                     mip_level_count: 1,
+                     sample_count: 1,
+@@ -316,7 +345,7 @@ impl Gpu {
+                     view_formats: &[],
+                 },
+                 wgpu::util::TextureDataOrder::LayerMajor,
+-                texels,
++                &texels.repeat(layers as usize),
+             )
+         };
+         let sprite = if scene.textured {
+@@ -330,22 +359,22 @@ impl Gpu {
+                     ]
+                 })
+                 .collect();
+-            texture(16, &texels)
++            texture(16, &texels, true)
+         } else {
+-            texture(1, &[255, 255, 255, scene.alpha])
++            texture(1, &[255, 255, 255, scene.alpha], true)
+         };
+         let array = sprite.create_view(&wgpu::TextureViewDescriptor {
+             dimension: Some(wgpu::TextureViewDimension::D2Array),
+             ..Default::default()
+         });
+-        let white = texture(1, &[255; 4]).create_view(&Default::default());
++        let white = texture(1, &[255; 4], false).create_view(&Default::default());
+         let sampler = device.create_sampler(&Default::default());
+         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+             label: None,
+             contents: &self.globals(scene),
+             usage: wgpu::BufferUsages::UNIFORM,
+         });
+-        let entries: Vec<_> = (0..13)
++        let mut entries: Vec<_> = (0..13)
+             .map(|binding| wgpu::BindGroupEntry {
+                 binding,
+                 resource: match binding {
+@@ -356,28 +385,44 @@ impl Gpu {
+                 },
+             })
+             .collect();
++        if let Some(lookup) = &self.lookup {
++            entries.push(wgpu::BindGroupEntry {
++                binding: 13,
++                resource: wgpu::BindingResource::TextureView(&lookup.view),
++            });
++        }
+         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+             label: None,
+             layout: &self.bindings,
+             entries: &entries,
+         });
+         let origin = [0.0f32, 0.0, 0.0, scene.w];
++        // The GLES 3.0 test uses ordinary vertex buffers and no storage reads.
++        let storage = if gl {
++            wgpu::BufferUsages::empty()
++        } else {
++            wgpu::BufferUsages::STORAGE
++        };
+         // A page holds a section's vertices as the vertex buffer does (`arena_vertex`).
+         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+             label: None,
+             contents: &quads(scene),
+-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
++            usage: wgpu::BufferUsages::VERTEX | storage,
+         });
+         let instance = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+             label: None,
+             contents: bytemuck::cast_slice(&origin),
+-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
++            usage: wgpu::BufferUsages::VERTEX | storage,
+         });
+         // Every vertex lies in block 0, whose section is slot 0 (`vs_terrain_flat`).
+         let slots = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+             label: None,
+             contents: bytemuck::cast_slice(&[0u32; 4]),
+-            usage: wgpu::BufferUsages::STORAGE,
++            usage: if gl {
++                wgpu::BufferUsages::VERTEX
++            } else {
++                storage
++            },
+         });
+         let slot_entries = [
+             wgpu::BindGroupEntry {
+@@ -657,8 +702,110 @@ fn assert_drawn(pixels: &[u8], scene: &Scene) {
+     }
+ }
+
++#[test]
++fn gles_lite_draws_cutouts_fog_and_fades_without_vulkan() {
++    let _guard = crate::gfx::test_gpu::lock();
++    let Some(gpu) = Gpu::with_gles(true) else {
++        assert_ne!(
++            std::env::var("STARLING_REQUIRE_GLES").as_deref(),
++            Ok("1"),
++            "OpenGL ES adapter or device unavailable"
++        );
++        eprintln!("no GL adapter: skipped");
++        return;
++    };
++    let source = include_str!("../../hdr_light.wgsl").to_owned()
++        + &terrain_source::gles_lite_source(include_str!("../../terrain.wgsl"));
++    let lite = gpu
++        .device
++        .create_shader_module(wgpu::ShaderModuleDescriptor {
++            label: Some("GL Lite"),
++            source: wgpu::ShaderSource::Wgsl(source.into()),
++        });
++    gpu.reuse.begin();
++    let kept = gpu.reuse.on(&gpu.device);
++    let attributes = crate::gfx::TERRAIN_ATTRIBUTES;
++    let instance = wgpu::vertex_attr_array![5=>Float32x4];
++    let buffers = [
++        Some(wgpu::VertexBufferLayout {
++            array_stride: 24,
++            step_mode: wgpu::VertexStepMode::Vertex,
++            attributes: &attributes,
++        }),
++        Some(wgpu::VertexBufferLayout {
++            array_stride: 16,
++            step_mode: wgpu::VertexStepMode::Instance,
++            attributes: &instance,
++        }),
++    ];
++    let pipeline = |shader| {
++        TerrainModule {
++            kept: &kept,
++            shader,
++            format: FORMAT,
++            constants: &[
++                ("SPRITE_ARRAYS", 1.0),
++                ("SPRITE_SPLIT", 2048.0),
++                ("HDR_LIGHTING", 0.0),
++            ],
++        }
++        .pipeline(
++            &gpu.layout,
++            "GL terrain",
++            "vs_terrain",
++            "fs_solid",
++            &buffers,
++            Some(wgpu::Face::Back),
++            true,
++            None,
++        )
++        .expect("GLES terrain pipeline")
++    };
++    let usual = pipeline(&gpu.shader);
++    let lite = pipeline(&lite);
++    for scene in [
++        PLAIN,
++        Scene {
++            textured: true,
++            ..PLAIN
++        },
++        Scene {
++            far: true,
++            colored_light: true,
++            ..PLAIN
++        },
++        Scene {
++            emissive_overlay: true,
++            ..PLAIN
++        },
++        Scene {
++            far: true,
++            w: FADING_IN,
++            ..PLAIN
++        },
++        Scene { alpha: 0, ..PLAIN },
++    ] {
++        let expected = gpu.render(&[&usual], &scene, false);
++        assert_drawn(&expected, &scene);
++        let actual = gpu.render(
++            &[&lite],
++            &Scene {
++                filtering: 1.0,
++                ..scene
++            },
++            false,
++        );
++        assert!(
++            actual == expected,
++            "GLES Lite changed single-sample terrain: {scene:?}"
++        );
++    }
++    eprintln!("OpenGL ES Lite terrain draw and readback passed");
++}
++
+ #[test]
+ fn galaxy_a16_pipeline_preserves_terrain_pixels() {
++    let _guard = crate::gfx::test_gpu::lock();
+     let Some(gpu) = Gpu::new() else {
+         eprintln!("no GPU adapter: skipped");
+         return;
+diff --git a/crates/sunrise-client-render/src/gfx/terrain_gles_lite.wgsl.inc b/crates/sunrise-client-render/src/gfx/terrain_gles_lite.wgsl.inc
+new file mode 100644
+index 0000000..483b265
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/terrain_gles_lite.wgsl.inc
+@@ -0,0 +1,12 @@
++// OpenGL ES Lite. Keep the pixel-art transition at texel boundaries, but
++// compile a single gradient lookup instead of the RGSS grid and LOD branches.
++// Gradients are from the unwrapped UV, so the mip stays stable across tile
++// seams. The Lite sampler is isotropic even with anisotropy in options.txt.
++fn sprite_at(tiled: vec2<f32>, layer: u32, du: vec2<f32>, dv: vec2<f32>) -> vec4<f32> {
++    let edge = globals.filtering.y;
++    let texel = tile_uv(tiled) * edge;
++    let boundary = round(texel);
++    let inverse_width = inverseSqrt(max(du * du + dv * dv, vec2(1e-24))) / edge;
++    let delta = clamp((texel - boundary) * inverse_width, vec2(-0.5), vec2(0.5));
++    return sprite_grad((boundary + delta) / edge, layer, du, dv);
++}
+diff --git a/crates/sunrise-client-render/src/gfx/terrain_source.rs b/crates/sunrise-client-render/src/gfx/terrain_source.rs
+index 04dabdc..c3a9499 100644
+--- a/crates/sunrise-client-render/src/gfx/terrain_source.rs
++++ b/crates/sunrise-client-render/src/gfx/terrain_source.rs
+@@ -38,11 +38,42 @@ pub(super) fn gles_uniforms(source: &str) -> String {
+ }
+
+ fn gles_source(source: &str) -> String {
++    lower_gles(source, false)
++}
++
++/// The Lite shader shares the GLES uniform and texture layout, emissive
++/// lookup, lighting, fog, cutouts, section fades and distant tile UVs. Only
++/// the terrain sampler changes. Keep the unused grid out of the driver, even
++/// on drivers that do not fold specialization constants before linking.
++pub(super) fn gles_lite_source(source: &str) -> String {
++    lower_gles(source, true)
++}
++
++fn lower_gles(source: &str, lite: bool) -> String {
+     let source = gles_uniforms(source).replace("\r\n", "\n");
+     let source = lower_emissive_lookup(source);
+     let start = source
+         .find("fn sprite_grad(")
+         .expect("terrain sprite function");
++    let sampling = include_str!("terrain_gles.wgsl.inc");
++    if lite {
++        let (grad, _) = sampling
++            .split_once("fn sprite_level(")
++            .expect("GLES gradient lookup");
++        let tile = source
++            .find("fn tile_uv(")
++            .expect("terrain tile coordinates");
++        let sample = source.find("fn sprite_at(").expect("terrain sampler");
++        let end = sample + source[sample..].find("\n}\n").expect("terrain sampler end") + 3;
++        return [
++            &source[..start],
++            grad,
++            &source[tile..sample],
++            include_str!("terrain_gles_lite.wgsl.inc"),
++            &source[end..],
++        ]
++        .concat();
++    }
+     let level = source
+         .find("fn sprite_level(")
+         .expect("terrain level function");
+@@ -58,7 +89,7 @@ fn gles_source(source: &str) -> String {
+         + 3;
+     let mut output = String::with_capacity(source.len());
+     output.push_str(&source[..start]);
+-    output.push_str(include_str!("terrain_gles.wgsl.inc"));
++    output.push_str(sampling);
+     output.push_str(&source[end..rgss]);
+     output.push_str(&source[rgss_end..]);
+     // Adreno 304 rendered broken terrain with the separated scalar varyings: terrain.wgsl
+@@ -102,6 +133,19 @@ fn lower_emissive_lookup(mut source: String) -> String {
+ mod tests {
+     use super::*;
+
++    #[test]
++    fn lite_terrain_validates_with_downlevel_capabilities() {
++        let wgsl = include_str!("../hdr_light.wgsl").to_owned()
++            + &gles_lite_source(include_str!("../terrain.wgsl"));
++        let module = naga::front::wgsl::parse_str(&wgsl).unwrap();
++        naga::valid::Validator::new(
++            naga::valid::ValidationFlags::all(),
++            naga::valid::Capabilities::default(),
++        )
++        .validate(&module)
++        .unwrap();
++    }
++
+     #[test]
+     fn vulkan_source_is_unchanged_and_gles_validates_every_entrypoint() {
+         assert!(matches!(terrain_shader(false), Cow::Borrowed(_)));
+diff --git a/crates/sunrise-client-render/src/gfx/tests.rs b/crates/sunrise-client-render/src/gfx/tests.rs
+index fd91b79..38a11cb 100644
+--- a/crates/sunrise-client-render/src/gfx/tests.rs
++++ b/crates/sunrise-client-render/src/gfx/tests.rs
+@@ -758,6 +758,24 @@ fn auto_uses_directx_12_first_on_windows_arm64() {
+         assert_eq!(order(api, "macos", "aarch64"), [Backends::default()]);
+     }
+ }
++#[test]
++fn android_gles_recovery_never_reenters_vulkan() {
++    use super::{GraphicsApi, device_search};
++    use wgpu::Backends;
++    for api in [GraphicsApi::GlesLite, GraphicsApi::OpenGl] {
++        for env in [false, true] {
++            assert_eq!(
++                device_search(api, "android", "aarch64", env),
++                [(vec![Backends::GL], false), (vec![Backends::GL], true)]
++            );
++        }
++    }
++    assert_eq!(
++        device_search(GraphicsApi::Auto, "android", "aarch64", false)[0].0,
++        [Backends::VULKAN, Backends::GL]
++    );
++}
++
+ #[test]
+ fn a_chosen_api_without_a_gpu_tries_the_others_before_software() {
+     use super::{GraphicsApi, device_search};
+diff --git a/crates/sunrise-client-render/src/graphics.rs b/crates/sunrise-client-render/src/graphics.rs
+index 89ef6a7..ae5d95f 100644
+--- a/crates/sunrise-client-render/src/graphics.rs
++++ b/crates/sunrise-client-render/src/graphics.rs
+@@ -4,6 +4,10 @@
+ //! player makes here depart from it.
+ use std::{fs, path::Path};
+
++mod gles_lite;
++pub use gles_lite::ANDROID_VULKAN;
++pub(crate) use gles_lite::TerrainRenderer;
++
+ pub const FILE: &str = "sunrise-graphics.txt";
+ /// Written beside it before a window's HDR output is switched on, naming the graphics driver it
+ /// starts on ([`hdr_marker_text`]), and removed once the first HDR frame is presented. Found at
+@@ -270,13 +274,16 @@ pub enum GraphicsApi {
+     Dx12,
+     /// OpenGL, for GPUs with no Vulkan or DirectX 12 driver (Windows and Linux).
+     OpenGl,
++    /// Android OpenGL ES only, with the single-sample terrain shader.
++    GlesLite,
+ }
+ impl GraphicsApi {
+-    pub const ALL: [GraphicsApi; 4] = [
++    pub const ALL: [GraphicsApi; 5] = [
+         GraphicsApi::Auto,
+         GraphicsApi::Vulkan,
+         GraphicsApi::Dx12,
+         GraphicsApi::OpenGl,
++        GraphicsApi::GlesLite,
+     ];
+     /// The APIs this system offers, in the order the setting cycles through
+     /// them: DirectX 12 is Windows' third backend, and macOS has no choice.
+@@ -290,7 +297,13 @@ impl GraphicsApi {
+         const LINUX: [GraphicsApi; 3] =
+             [GraphicsApi::Auto, GraphicsApi::Vulkan, GraphicsApi::OpenGl];
+         const MACOS: [GraphicsApi; 1] = [GraphicsApi::Auto];
+-        if cfg!(windows) {
++        if cfg!(target_os = "android") {
++            if ANDROID_VULKAN.get() == Some(&false) {
++                &[Self::Auto, Self::OpenGl, Self::GlesLite]
++            } else {
++                &[Self::Auto, Self::Vulkan, Self::OpenGl, Self::GlesLite]
++            }
++        } else if cfg!(windows) {
+             &WINDOWS
+         } else if cfg!(target_os = "macos") {
+             &MACOS
+@@ -304,6 +317,7 @@ impl GraphicsApi {
+             GraphicsApi::Vulkan => "vulkan",
+             GraphicsApi::Dx12 => "dx12",
+             GraphicsApi::OpenGl => "opengl",
++            GraphicsApi::GlesLite => "gles-lite",
+         }
+     }
+     pub fn label(self) -> &'static str {
+@@ -312,6 +326,7 @@ impl GraphicsApi {
+             GraphicsApi::Vulkan => "Vulkan",
+             GraphicsApi::Dx12 => "DirectX 12",
+             GraphicsApi::OpenGl => "OpenGL",
++            GraphicsApi::GlesLite => "OpenGL ES Lite",
+         }
+     }
+     /// The API a name stands for, ignoring case; `None` for anything else.
+@@ -320,12 +335,17 @@ impl GraphicsApi {
+             .into_iter()
+             .find(|api| api.name().eq_ignore_ascii_case(s.trim()))
+     }
+-    /// `SUNRISE_GRAPHICS_API` (auto, vulkan, dx12 or opengl) if set, else the setting.
++    /// `SUNRISE_GRAPHICS_API` (auto, vulkan, dx12, opengl or gles-lite).
++    /// A saved Lite selection is also the recovery path for broken Vulkan drivers.
+     pub fn with_env(self) -> Self {
++        if self == Self::GlesLite {
++            return self;
++        }
+         std::env::var("SUNRISE_GRAPHICS_API")
+             .ok()
+             .and_then(|v| Self::from_name(&v))
+             .unwrap_or(self)
++            .for_device()
+     }
+ }
+
+@@ -1124,11 +1144,11 @@ impl Graphics {
+             && crate::gpu_drivers::active().is_none()
+             && after_driver_crash(g.api) != g.api
+         {
+-            g.api = after_driver_crash(g.api);
++            g.select_api(after_driver_crash(g.api));
+             g.save(dir);
+             log::warn!(
+                 "the last start ended inside the graphics driver before its first frame; the \
+-                 graphics API is OpenGL ES now (Video Settings, or graphicsApi in {FILE})"
++                 graphics API is OpenGL ES Lite now (Video Settings, or graphicsApi in {FILE})"
+             );
+         }
+         // Ray Tracing (experimental, #470): the renderers this start makes read it.
+@@ -1643,11 +1663,31 @@ mod tests {
+         assert_eq!(Graphics::parse("hdr:true\nhdr:unknown\n").hdr, HdrMode::On);
+     }
+
++    #[test]
++    fn gles_lite_profile_probe_leaves_crash_markers_and_other_settings_intact() {
++        let dir = scratch("graphics-lite-probe");
++        let marker = dir.join(RENDERER_MARKER);
++        fs::write(&marker, "pending").unwrap();
++        assert_eq!(GraphicsApi::saved(&dir), None);
++        fs::write(dir.join("horizon-graphics.txt"), "graphicsApi:opengl\n").unwrap();
++        assert_eq!(GraphicsApi::saved(&dir), Some(GraphicsApi::OpenGl));
++        let options = "graphicsApi:vulkan\r\ntextureBudgetMiB:64\r\ngraphicsApi:gles-lite\r\n";
++        fs::write(dir.join(FILE), options).unwrap();
++        assert_eq!(GraphicsApi::saved(&dir), Some(GraphicsApi::GlesLite));
++        assert_eq!(GraphicsApi::saved(&dir), Some(Graphics::parse(options).api));
++        assert_eq!(fs::read_to_string(dir.join(FILE)).unwrap(), options);
++        assert!(marker.exists());
++        fs::remove_dir_all(dir).unwrap();
++    }
++
+     #[test]
+     fn the_api_choice_matches_the_system() {
+         let choices = GraphicsApi::choices();
+         if cfg!(windows) {
+-            assert_eq!(choices, GraphicsApi::ALL);
++            assert_eq!(choices, &GraphicsApi::ALL[..4]);
++        } else if cfg!(target_os = "android") {
++            assert!(choices.contains(&GraphicsApi::GlesLite));
++            assert!(!choices.contains(&GraphicsApi::Dx12));
+         } else if cfg!(target_os = "macos") {
+             assert_eq!(choices, [GraphicsApi::Auto]);
+         } else {
+diff --git a/crates/sunrise-client-render/src/graphics/gles_lite.rs b/crates/sunrise-client-render/src/graphics/gles_lite.rs
+new file mode 100644
+index 0000000..0171521
+--- /dev/null
++++ b/crates/sunrise-client-render/src/graphics/gles_lite.rs
+@@ -0,0 +1,150 @@
++//! Android's renderer choice. The launcher, recovery screen and game all use
++//! graphicsApi:gles-lite. Keep the existing Galaxy flag readable by older builds.
++use super::{Graphics, GraphicsApi};
++use std::sync::OnceLock;
++
++/// Published by Android before either the launcher or the game opens a device.
++/// An unavailable PackageManager query must not disable working Vulkan devices.
++pub static ANDROID_VULKAN: OnceLock<bool> = OnceLock::new();
++
++impl GraphicsApi {
++    /// Read only the preference, without consuming the game's startup
++    /// marker or mutating process-wide settings while the launcher is open.
++    pub fn saved(dir: &std::path::Path) -> Option<Self> {
++        let text = super::starling::read_graphics_text(dir)?;
++        text.lines().rev().find_map(|line| {
++            let (key, value) = line.split_once(':')?;
++            (key.trim() == "graphicsApi").then(|| Self::from_name(value).unwrap_or_default())
++        })
++    }
++
++    pub fn is_gles(self) -> bool {
++        matches!(self, Self::OpenGl | Self::GlesLite)
++    }
++
++    fn on_device(self, vulkan: Option<bool>) -> Self {
++        if vulkan == Some(false) && !self.is_gles() {
++            Self::GlesLite
++        } else {
++            self
++        }
++    }
++
++    pub fn for_device(self) -> Self {
++        self.on_device(ANDROID_VULKAN.get().copied())
++    }
++
++    /// The shader follows the actual adapter, including Auto's fallback when
++    /// a phone advertises Vulkan but cannot supply a usable surface or device.
++    pub(crate) fn lite_shader(self, android: bool, gl: bool) -> bool {
++        gl && (self == Self::GlesLite || (android && !self.is_gles()))
++    }
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum TerrainRenderer {
++    Standard,
++    GalaxyA16,
++    GlesLite,
++}
++
++impl TerrainRenderer {
++    pub(crate) fn choices(android: bool, vulkan: Option<bool>) -> &'static [Self] {
++        use TerrainRenderer::*;
++        if !android {
++            &[Standard, GalaxyA16]
++        } else if vulkan == Some(false) {
++            &[Standard, GlesLite]
++        } else {
++            &[Standard, GalaxyA16, GlesLite]
++        }
++    }
++
++    pub(crate) fn label(self) -> &'static str {
++        match self {
++            Self::Standard => "Standard",
++            Self::GalaxyA16 => "Galaxy A16 (Mali Vulkan)",
++            Self::GlesLite => GraphicsApi::GlesLite.label(),
++        }
++    }
++}
++
++impl Graphics {
++    pub(crate) fn terrain_renderer(&self) -> TerrainRenderer {
++        match self.api.for_device() {
++            GraphicsApi::GlesLite => TerrainRenderer::GlesLite,
++            GraphicsApi::OpenGl => TerrainRenderer::Standard,
++            _ if self.galaxy_a16_renderer => TerrainRenderer::GalaxyA16,
++            _ => TerrainRenderer::Standard,
++        }
++    }
++
++    pub(crate) fn select_renderer(&mut self, choice: TerrainRenderer) {
++        self.galaxy_a16_renderer = choice == TerrainRenderer::GalaxyA16;
++        self.api = match choice {
++            TerrainRenderer::GlesLite => GraphicsApi::GlesLite,
++            TerrainRenderer::GalaxyA16 if self.api.is_gles() => GraphicsApi::Auto,
++            // Standard on a phone without Vulkan is the full OpenGL ES renderer.
++            TerrainRenderer::Standard if ANDROID_VULKAN.get() == Some(&false) => {
++                GraphicsApi::OpenGl
++            }
++            TerrainRenderer::Standard if self.api == GraphicsApi::GlesLite => GraphicsApi::Auto,
++            _ => self.api,
++        };
++    }
++
++    pub fn select_api(&mut self, api: GraphicsApi) {
++        self.api = api;
++        if api.is_gles() {
++            self.galaxy_a16_renderer = false;
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use GraphicsApi::{Auto, GlesLite, OpenGl, Vulkan};
++
++    #[test]
++    fn missing_vulkan_routes_even_stale_preferences_to_gl_without_guessing_by_model() {
++        for api in [Auto, Vulkan, GlesLite] {
++            assert_eq!(api.on_device(Some(false)), GlesLite);
++            assert_eq!(api.on_device(None), api);
++            assert_eq!(api.on_device(Some(true)), api);
++        }
++        assert_eq!(OpenGl.on_device(Some(false)), OpenGl);
++        assert!(Auto.lite_shader(true, true));
++        assert!(Vulkan.lite_shader(true, true));
++        assert!(!Auto.lite_shader(false, true));
++        assert!(!OpenGl.lite_shader(true, true));
++        assert!(!GlesLite.lite_shader(true, false));
++        assert_eq!(
++            TerrainRenderer::choices(true, Some(false)),
++            [TerrainRenderer::Standard, TerrainRenderer::GlesLite]
++        );
++    }
++
++    #[test]
++    fn legacy_galaxy_and_lite_round_trip_without_changing_the_players_preset() {
++        let mut g = Graphics::parse("galaxyA16Renderer:true\nrenderDiagnostics:true\n");
++        assert_eq!(g.terrain_renderer(), TerrainRenderer::GalaxyA16);
++        let before = g.clone();
++        g.select_renderer(TerrainRenderer::GlesLite);
++        let mut restored = Graphics::parse(&g.serialize());
++        assert_eq!(restored.api, GlesLite);
++        assert_eq!(restored.terrain_renderer(), TerrainRenderer::GlesLite);
++        assert!(!restored.galaxy_a16_renderer);
++        assert!(restored.render_diagnostics);
++        assert_eq!(restored.preset, before.preset);
++        restored.select_renderer(TerrainRenderer::GalaxyA16);
++        assert_eq!(restored.api, Auto);
++        assert!(restored.galaxy_a16_renderer);
++        restored.select_api(OpenGl);
++        assert!(!restored.galaxy_a16_renderer);
++        restored.select_renderer(TerrainRenderer::GlesLite);
++        restored.select_renderer(TerrainRenderer::Standard);
++        assert_eq!(restored.api, Auto);
++        assert_eq!(restored.terrain_renderer(), TerrainRenderer::Standard);
++    }
++}
+diff --git a/crates/sunrise-client-render/src/graphics/starling.rs b/crates/sunrise-client-render/src/graphics/starling.rs
+index e5163cb..f4e7a90 100644
+--- a/crates/sunrise-client-render/src/graphics/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/starling.rs
+@@ -193,11 +193,11 @@ pub fn note_light_shader_pack(name: &str, value: Option<&str>) {
+ }
+
+ /// The graphics API a start uses after the last one died in the driver before its first frame
+-/// (`RENDERER_MARKER`): Vulkan's, chosen or by Auto, gives way to OpenGL ES; a player who chose
++/// (`RENDERER_MARKER`): Vulkan's, chosen or by Auto, gives way to OpenGL ES Lite. A player who chose
+ /// OpenGL keeps it, so the setting never swings back.
+ pub(super) fn after_driver_crash(api: GraphicsApi) -> GraphicsApi {
+     match api {
+-        GraphicsApi::Auto | GraphicsApi::Vulkan => GraphicsApi::OpenGl,
++        GraphicsApi::Auto | GraphicsApi::Vulkan => GraphicsApi::GlesLite,
+         other => other,
+     }
+ }
+diff --git a/crates/sunrise-client-render/src/graphics/tests/starling.rs b/crates/sunrise-client-render/src/graphics/tests/starling.rs
+index 4a425be..6585698 100644
+--- a/crates/sunrise-client-render/src/graphics/tests/starling.rs
++++ b/crates/sunrise-client-render/src/graphics/tests/starling.rs
+@@ -38,9 +38,10 @@ fn a_pack_that_says_it_is_light_is_one_until_it_says_otherwise() {
+
+ #[test]
+ fn a_driver_crash_at_start_leaves_vulkan_for_opengl() {
+-    assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::OpenGl);
+-    assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::OpenGl);
++    assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::GlesLite);
++    assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::GlesLite);
+     assert_eq!(after_driver_crash(GraphicsApi::OpenGl), GraphicsApi::OpenGl);
++    assert_eq!(after_driver_crash(GraphicsApi::GlesLite), GraphicsApi::GlesLite);
+     assert_eq!(after_driver_crash(GraphicsApi::Dx12), GraphicsApi::Dx12);
+ }
+
+diff --git a/crates/sunrise-client-render/src/graphics_ui.rs b/crates/sunrise-client-render/src/graphics_ui.rs
+index 1025337..d78ab69 100644
+--- a/crates/sunrise-client-render/src/graphics_ui.rs
++++ b/crates/sunrise-client-render/src/graphics_ui.rs
+@@ -123,7 +123,7 @@ pub enum H {
+     BatteryMode,
+     ShadowCache,
+     GraphicsApi,
+-    GalaxyA16Renderer,
++    RendererType,
+     RenderDiagnostics,
+     TranslucentBatching,
+     /// Ray Tracing (experimental, #470): a ray-query device for `[ray_tracing]` shader packs.
+@@ -585,9 +585,9 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
+                             "Efficient sleeps until the next frame; Precise spins, like vanilla.",
+                         ),
+                         h(
+-                            H::GalaxyA16Renderer,
++                            H::RendererType,
+                             None,
+-                            "Experimental Mali terrain path; unsupported frames use the standard renderer.",
++                            "OpenGL ES Lite runs without Vulkan. Restart the app after switching.",
+                         ),
+                         h(
+                             H::RenderDiagnostics,
+@@ -1070,10 +1070,7 @@ impl H {
+             H::HdrLighting => labelled("HDR Lighting", on_off(g.hdr_lighting)),
+             H::BatteryMode => labelled("Battery Mode", on_off(g.battery)),
+             H::ShadowCache => labelled("Shadow Cache", on_off(g.shadow_cache)),
+-            H::GalaxyA16Renderer => labelled(
+-                "Renderer Type",
+-                if g.galaxy_a16_renderer { "Galaxy A16 (experimental)" } else { "Standard" },
+-            ),
++            H::RendererType => labelled("Renderer Type", g.terrain_renderer().label()),
+             H::RenderDiagnostics => labelled("Renderer Diagnostics", on_off(g.render_diagnostics)),
+             H::GraphicsApi => labelled("Graphics API", g.api.label()),
+             // These two are greyed out where the device can't (`Item::blocked`): Off, as
+@@ -1218,9 +1215,15 @@ impl H {
+             H::HdrLighting => g.hdr_lighting = !g.hdr_lighting,
+             H::BatteryMode => g.battery = !g.battery,
+             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
+-            H::GalaxyA16Renderer => g.galaxy_a16_renderer = !g.galaxy_a16_renderer,
++            H::RendererType => {
++                let choices = crate::graphics::TerrainRenderer::choices(
++                    cfg!(target_os = "android"),
++                    crate::graphics::ANDROID_VULKAN.get().copied(),
++                );
++                g.select_renderer(step(choices, g.terrain_renderer(), back));
++            }
+             H::RenderDiagnostics => g.render_diagnostics = !g.render_diagnostics,
+-            H::GraphicsApi => g.api = step(GraphicsApi::choices(), g.api, back),
++            H::GraphicsApi => g.select_api(step(GraphicsApi::choices(), g.api, back)),
+             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
+             H::RayTracing => g.ray_tracing = !g.ray_tracing,
+             H::MaliFastTerrain => g.mali_fast_terrain = !g.mali_fast_terrain,
+@@ -1466,7 +1469,7 @@ impl Item {
+                         | H::BatteryMode
+                         | H::ShadowCache
+                         | H::GraphicsApi
+-                        | H::GalaxyA16Renderer
++                        | H::RendererType
+                         | H::RenderDiagnostics
+                         | H::TranslucentBatching
+                         | H::RayTracing
+@@ -2737,7 +2740,7 @@ mod tests {
+     #[test]
+     fn galaxy_diagnostics_is_a_clickable_advanced_switch_on_a_small_screen() {
+         let item = Item::Sunrise(H::RenderDiagnostics);
+-        let renderer = Item::Sunrise(H::GalaxyA16Renderer);
++        let renderer = Item::Sunrise(H::RendererType);
+         let mut s = Settings::default();
+         s.sunrise.preset = Preset::Balanced;
+         let advanced: Vec<_> = items().into_iter()
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 6e8b262..0294f6e 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -957,6 +957,7 @@ impl Opt {
+             ][s.file.int("textureFiltering").clamp(0, 2) as usize]),
+             Opt::GraphicsBackend => tr(match s.sunrise.api {
+                 crate::graphics::GraphicsApi::OpenGl => "options.graphicsApi.opengl",
++                crate::graphics::GraphicsApi::GlesLite => "starling.graphics.gles_lite",
+                 crate::graphics::GraphicsApi::Vulkan => "options.graphicsApi.vulkan",
+                 _ => "options.graphicsApi.default",
+             }),
+@@ -1305,8 +1306,8 @@ impl Opt {
+             }
+             Opt::GraphicsBackend => {
+                 // PreferredGraphicsApi: Default, OpenGL, Vulkan; a platform lacking one skips it.
+-                use crate::graphics::GraphicsApi::{Auto, OpenGl, Vulkan};
+-                let offered: Vec<_> = [Auto, OpenGl, Vulkan]
++                use crate::graphics::GraphicsApi::{Auto, GlesLite, OpenGl, Vulkan};
++                let offered: Vec<_> = [Auto, OpenGl, Vulkan, GlesLite]
+                     .into_iter()
+                     .filter(|a| crate::graphics::GraphicsApi::choices().contains(a))
+                     .collect();
+@@ -1320,11 +1321,11 @@ impl Opt {
+                 } else {
+                     (at + 1) % count
+                 }];
+-                s.sunrise.api = api;
++                s.sunrise.select_api(api);
+                 s.file.set_name(
+                     "preferredGraphicsBackend",
+                     match api {
+-                        OpenGl => "opengl",
++                        OpenGl | GlesLite => "opengl",
+                         Vulkan => "vulkan",
+                         _ => "default",
+                     },
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 6fa4c01..70ee312 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1,4 +1,13 @@
+ {
++  "Renderer Type": "Renderer Type",
++  "Renderer Diagnostics": "Renderer Diagnostics",
++  "Standard": "Standard",
++  "Galaxy A16 (Mali Vulkan)": "Galaxy A16 (Mali Vulkan)",
++  "OpenGL ES Lite runs without Vulkan. Restart the app after switching.": "OpenGL ES Lite runs without Vulkan. Restart the app after switching.",
++  "OpenGL ES Lite": "OpenGL ES Lite",
++  "Writes local renderer performance summaries while playing; off by default.": "Writes local renderer performance summaries while playing; off by default.",
++  "starling.graphics.gles_lite": "OpenGL ES Lite",
++  "starling.graphics.gles_lite.description": "For devices without Vulkan. Simpler terrain filtering. Requires OpenGL ES 3.0 or newer.",
+   "%s KiB/frame": "%s KiB/frame",
+   "%s MiB/frame": "%s MiB/frame",
+   "%s chunks": "%s chunks",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 56ab621..ec4c7ed 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -1,11 +1,14 @@
+ {
++  "OpenGL ES Lite": "OpenGL ES Lite",
++  "starling.graphics.gles_lite": "OpenGL ES Lite",
++  "starling.graphics.gles_lite.description": "Для устройств без Vulkan. Упрощённая фильтрация текстур. Требуется OpenGL ES 3.0 или новее.",
++  "OpenGL ES Lite runs without Vulkan. Restart the app after switching.": "OpenGL ES Lite работает без Vulkan. После смены режима перезапусти приложение.",
+   "Writes local renderer performance summaries while playing; off by default.": "Записывает данные рендера локально во время игры; по умолчанию выключено.",
+-  "Experimental Mali terrain path; unsupported frames use the standard renderer.": "Экспериментальный рендер Mali; при несовместимости используется обычный.",
+   "Writes local renderer performance summaries every 10 seconds while playing. Off by default; no automatic upload. File: logs/render-diagnostics.jsonl.": "Записывает сводку производительности рендера каждые 10 секунд игры. По умолчанию выключено, автоматически никуда не отправляется. Файл: logs/render-diagnostics.jsonl.",
+   "Experimental Mali terrain path on Android Vulkan. Other devices, shader packs, HDR and unsupported frames use the standard renderer. Does not change graphics settings.": "Экспериментальный рендер поверхности для Mali на Android Vulkan. На других устройствах, с шейдерпаками, HDR и в неподдерживаемых кадрах используется стандартный рендер. Настройки графики не изменяются.",
+   "Renderer Diagnostics": "Логирование рендера",
+   "Standard": "Стандартный",
+-  "Galaxy A16 (experimental)": "Galaxy A16 (экспериментальный)",
++  "Galaxy A16 (Mali Vulkan)": "Galaxy A16 (Mali, Vulkan)",
+   "Renderer Type": "Тип рендера",
+   "%s KiB/frame": "%s КиБ/кадр",
+   "%s MiB/frame": "%s МиБ/кадр",
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+index 3826d7d..c081507 100644
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -1698,6 +1698,30 @@ pub fn main(app: AndroidApp, hooks: Start) {
+     let mut notes = Vec::new();
+     let folder = game_folder(&private, &mut notes);
+     // Horizon Android's launcher, or the game in the instance it chose: one of them a process.
++    let _ = APP.set(app);
++    // Query the platform, not the Vulkan loader. Even a name probe can crash
++    // inside a broken driver. A failed Java query leaves normal Auto detection.
++    if let Some(advertised) = with_activity(|env, activity| {
++        use jni::objects::JValue;
++        let manager = env
++            .call_method(
++                activity,
++                "getPackageManager",
++                "()Landroid/content/pm/PackageManager;",
++                &[],
++            )?
++            .l()?;
++        let name = env.new_string("android.hardware.vulkan.version")?;
++        env.call_method(
++            manager,
++            "hasSystemFeature",
++            "(Ljava/lang/String;I)Z",
++            &[JValue::Object(&name), JValue::Int(0x0040_0000)],
++        )?
++        .z()
++    }) {
++        let _ = crate::graphics::ANDROID_VULKAN.set(advertised);
++    }
+     let chosen = crate::ha_launcher::start(&private, &folder);
+     let home = match &chosen {
+         crate::ha_launcher::Start::Game(instance) => instance.clone(),
+@@ -1764,7 +1788,6 @@ pub fn main(app: AndroidApp, hooks: Start) {
+     });
+     sunrise_protocol::set_name_servers(dns_servers);
+     let _ = ARGS.set(args.clone());
+-    let _ = APP.set(app);
+     // Starling: before the settings or the launcher read their start markers.
+     let _ = sunrise_client::graphics::EXIT_AFTER.set(exit_after);
+     if !in_game {
+@@ -1791,7 +1814,14 @@ pub fn main(app: AndroidApp, hooks: Start) {
+     crate::diagnostics::collect_exits(&private);
+     // A chosen custom GPU driver replaces the system's libvulkan before anything loads Vulkan
+     // (#470). Its report waits for the log: none runs yet.
+-    let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
++    // Loading an optional driver already opens libvulkan. Respect the
++    // selected profile and the platform check before touching adrenotools.
++    let api = crate::graphics::GraphicsApi::saved(&home)
++        .unwrap_or_default()
++        .with_env();
++    if !api.is_gles() {
++        let _ = GPU_DRIVER_NOTES.set(load_custom_driver());
++    }
+     (hooks.set_after_log)(Box::new(move || {
+         for line in &adopted {
+             log::info!("{line}");
+diff --git a/crates/sunrise-client/src/ha_launcher/catalog.rs b/crates/sunrise-client/src/ha_launcher/catalog.rs
+index 7dbaf7e..84b1ed6 100644
+--- a/crates/sunrise-client/src/ha_launcher/catalog.rs
++++ b/crates/sunrise-client/src/ha_launcher/catalog.rs
+@@ -58,20 +58,32 @@ pub fn truncate_player_name(name: &str) -> String {
+     out
+ }
+
+-/// Real Vulkan rendering paths; these do not select a different driver or API.
++/// Rendering mode for the launcher and the active game profile.
+ #[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(rename_all = "kebab-case")]
+ pub enum RendererMode {
+     Vulkan,
+     OpenGl,
++    GlesLite,
+     #[default]
+     VulkanCompatibility,
+ }
+ impl RendererMode {
++    pub fn api(self) -> crate::ha_launcher::client::graphics::GraphicsApi {
++        use crate::ha_launcher::client::graphics::GraphicsApi;
++        match self {
++            Self::OpenGl => GraphicsApi::OpenGl,
++            Self::GlesLite => GraphicsApi::GlesLite,
++            Self::Vulkan | Self::VulkanCompatibility => GraphicsApi::Auto,
++        }
++        .for_device()
++    }
++
+     pub fn label(self) -> &'static str {
+         match self {
+             Self::Vulkan => "Vulkan / GPU batching",
+             Self::OpenGl => "OpenGL ES / experimental",
++            Self::GlesLite => "OpenGL ES Lite",
+             Self::VulkanCompatibility => "Vulkan / compatibility",
+         }
+     }
+@@ -247,6 +259,7 @@ impl Config {
+             .ok()
+             .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+             .unwrap_or_default();
++        config.sync_renderer(home);
+         config.device.migrate_missing(&value, &legacy);
+         config.name = truncate_player_name(&config.name);
+         config.theme.sanitize();
+@@ -316,18 +329,36 @@ impl Config {
+     /// The rendering mode chosen in the launcher, as the instance's graphics API: OpenGL ES, or
+     /// Starling's own choice (Vulkan, and OpenGL ES after a driver that died starting).
+     pub fn apply_renderer_to_game(&self, home: &Path) {
++        self.update_game_settings(home, |settings| {
++            settings.sunrise.select_api(self.renderer.api());
++        });
++    }
++
++    /// Sync an existing profile without rewriting it or consuming its crash marker.
++    /// On a deliberate switch, a fresh profile inherits an explicit GL choice
++    /// before the launcher's display migration can save default settings.
++    pub fn select_profile(&mut self, home: &Path, profile: u32) {
++        self.profile = profile;
++        if !self.sync_renderer(home) && self.renderer.api().is_gles() {
++            self.apply_renderer_to_game(home);
++        }
++    }
++
++    /// The recovery activity and Video Settings can change a profile separately
++    /// from the launcher. Return whether this profile has its own preference.
++    fn sync_renderer(&mut self, home: &Path) -> bool {
+         use crate::ha_launcher::client::graphics::GraphicsApi;
+-        let game = self.game_home(home);
+-        let _ = std::fs::create_dir_all(&game);
+-        let options_path = game.join("options.txt");
+-        let mut settings = crate::ha_launcher::client::settings::Settings::load(&options_path);
+-        settings.sunrise.api = if self.renderer == RendererMode::OpenGl {
+-            GraphicsApi::OpenGl
+-        } else {
+-            GraphicsApi::Auto
++        let saved = GraphicsApi::saved(&self.game_home(home));
++        let api = saved.unwrap_or_else(|| self.renderer.api());
++        self.renderer = match api.for_device() {
++            GraphicsApi::GlesLite => RendererMode::GlesLite,
++            GraphicsApi::OpenGl => RendererMode::OpenGl,
++            _ if self.renderer.api().is_gles() => RendererMode::VulkanCompatibility,
++            _ => self.renderer,
+         };
+-        settings.save(&options_path);
++        saved.is_some()
+     }
++
+     pub fn apply_experimental_to_game(&self, home: &Path) {
+         crate::ha_launcher::client::android_runtime::set_experimental_leaf_culling(
+             self.experimental_leaf_culling,
+@@ -2408,6 +2439,41 @@ fn clean_markdown_body(raw: &str) -> String {
+     out.join("\n")
+ }
+
++#[cfg(test)]
++mod profile_renderer_tests {
++    use super::{Config, RendererMode};
++    use crate::ha_launcher::client::graphics::GraphicsApi;
++
++    #[test]
++    fn new_profiles_inherit_lite_and_switching_back_preserves_each_choice() {
++        let home = std::env::temp_dir().join(format!(
++            "starling-profile-renderer-{}-{}",
++            std::process::id(),
++            std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH)
++                .unwrap()
++                .as_nanos()
++        ));
++        let mut config = Config {
++            renderer: RendererMode::GlesLite,
++            ..Config::default()
++        };
++        config.apply_renderer_to_game(&home);
++        config.select_profile(&home, 1);
++        let other = config.game_home(&home);
++        assert_eq!(GraphicsApi::saved(&other), Some(GraphicsApi::GlesLite));
++        config.renderer = RendererMode::OpenGl;
++        config.apply_renderer_to_game(&home);
++        config.select_profile(&home, 0);
++        assert!(config.renderer == RendererMode::GlesLite);
++        assert_eq!(GraphicsApi::saved(&home), Some(GraphicsApi::GlesLite));
++        config.select_profile(&home, 1);
++        assert!(config.renderer == RendererMode::OpenGl);
++        assert_eq!(GraphicsApi::saved(&other), Some(GraphicsApi::OpenGl));
++        std::fs::remove_dir_all(home).unwrap();
++    }
++}
++
+ #[cfg(test)]
+ mod package_id_tests {
+     use super::package_mod_id;
+diff --git a/crates/sunrise-client/src/ha_launcher/chooser.rs b/crates/sunrise-client/src/ha_launcher/chooser.rs
+index cc3ff9d..9672e3c 100644
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -126,6 +126,15 @@ impl Launcher {
+                 "Rendering mode",
+                 "Uses the system GPU driver. Applies on the next game launch.",
+                 vec![
++                    (
++                        crate::ha_launcher::client::lang::get_or("starling.graphics.gles_lite", RendererMode::GlesLite.label()),
++                        crate::ha_launcher::client::lang::get_or(
++                            "starling.graphics.gles_lite.description",
++                            "For devices without Vulkan. Simpler terrain filtering. Requires OpenGL ES 3.0 or newer.",
++                        ),
++                        Action::ChooseRenderer(RendererMode::GlesLite),
++                        c.renderer == RendererMode::GlesLite,
++                    ),
+                     (
+                         "OpenGL ES / experimental".into(),
+                         "For older GPUs. Requires ES 3.0+ and sufficient driver limits.".into(),
+@@ -145,7 +154,13 @@ impl Launcher {
+                         Action::ChooseRenderer(RendererMode::VulkanCompatibility),
+                         c.renderer == RendererMode::VulkanCompatibility,
+                     ),
+-                ],
++                ]
++                .into_iter()
++                .filter(|(_, _, action, _)| {
++                    crate::ha_launcher::client::graphics::ANDROID_VULKAN.get() != Some(&false)
++                        || matches!(action, Action::ChooseRenderer(RendererMode::GlesLite | RendererMode::OpenGl))
++                })
++                .collect(),
+             ),
+             Kind::Profile => {
+                 let mut ids = vec![0, c.profile];
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+index a63e821..6d2dfbb 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -138,9 +138,10 @@ impl Launcher {
+         // Vulkan compatibility is Vulkan too (only OpenGL ES opens another API), so a driver that
+         // died opening it goes to OpenGL ES.
+         if crate::ha_launcher::client::android_runtime::graphics_startup::recover(&home)
+-            && catalog.config.renderer != crate::ha_launcher::catalog::RendererMode::OpenGl
++            && !catalog.config.renderer.api().is_gles()
+         {
+-            catalog.config.renderer = crate::ha_launcher::catalog::RendererMode::OpenGl;
++            catalog.config.renderer = crate::ha_launcher::catalog::RendererMode::GlesLite;
++            catalog.config.apply_renderer_to_game(&home);
+             if let Err(error) = catalog.config.save(&home) {
+                 log::warn!("Could not save graphics recovery choice: {error}");
+             }
+@@ -262,8 +263,7 @@ impl Launcher {
+             .then(|| {
+                 crate::ha_launcher::client::resource_source::ResourceSource::directory(resources)
+             });
+-        let opengl =
+-            self.catalog.config.renderer == crate::ha_launcher::catalog::RendererMode::OpenGl;
++        let opengl = self.catalog.config.renderer.api().is_gles();
+         // Vulkan's start leaves a marker until its first frame is on screen (`graphics_startup`).
+         let marker = (!opengl).then(|| {
+             let marker = self
+@@ -278,11 +278,7 @@ impl Launcher {
+             None,
+             None,
+             None,
+-            if opengl {
+-                crate::ha_launcher::client::graphics::GraphicsApi::OpenGl
+-            } else {
+-                crate::ha_launcher::client::graphics::GraphicsApi::Auto
+-            },
++            self.catalog.config.renderer.api(),
+         )?;
+         if let Some(marker) = marker {
+             renderer.forget_start_marker(marker);
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index 7416cf4..0b60262 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -5212,7 +5212,7 @@ impl Launcher {
+                     ),
+                     (
+                         "Super Performance Mode",
+-                        "Aggressive chunk culling, fast clouds, minimal particles & Vulkan batching",
++                        "Aggressive chunk culling, fast clouds and minimal particles",
+                         SettingControl::Toggle(c.super_perf_mode, Action::ToggleSuperPerf),
+                     ),
+                     (
+@@ -5573,8 +5573,10 @@ impl Launcher {
+                 self.catalog.config.super_perf_mode = !self.catalog.config.super_perf_mode;
+                 if self.catalog.config.super_perf_mode {
+                     self.catalog.config.battery_perf_mode = false;
+-                    self.catalog.config.renderer =
+-                        crate::ha_launcher::catalog::RendererMode::Vulkan;
++                    if !self.catalog.config.renderer.api().is_gles() {
++                        self.catalog.config.renderer =
++                            crate::ha_launcher::catalog::RendererMode::Vulkan;
++                    }
+                 }
+                 crate::ha_launcher::client::ui_theme::motion::set_reduced_motion(
+                     self.catalog.config.super_perf_mode || self.catalog.config.battery_perf_mode,
+@@ -5582,7 +5584,7 @@ impl Launcher {
+                 self.catalog.config.save(&self.home)?;
+                 self.catalog.config.apply_experimental_to_game(&self.home);
+                 self.catalog.status = if self.catalog.config.super_perf_mode {
+-                    "Super Performance Mode enabled: fast chunk culling, minimal particles & Vulkan batching."
++                    "Super Performance Mode enabled: fast chunk culling and minimal particles."
+                 } else {
+                     "Super Performance Mode disabled."
+                 }
+@@ -6241,7 +6243,7 @@ impl Launcher {
+                         .join("profiles")
+                         .join(format!("profile-{profile}"))
+                 })?;
+-                self.catalog.config.profile = profile;
++                self.catalog.config.select_profile(&self.home, profile);
+                 self.catalog.config.save(&self.home)?;
+                 self.catalog.refresh(&self.home);
+                 crate::ha_launcher::display::migrate_preferences(&self.catalog.config, &self.home);
+@@ -6265,7 +6267,7 @@ impl Launcher {
+                             format!("Profile {} was not deleted: {e}", profile + 1);
+                     }
+                     if self.catalog.config.profile == profile {
+-                        self.catalog.config.profile = 0;
++                        self.catalog.config.select_profile(&self.home, 0);
+                         self.catalog.config.save(&self.home)?;
+                         self.catalog.refresh(&self.home);
+                         self.configure_screen();
+diff --git a/packaging/android/AndroidManifest.xml b/packaging/android/AndroidManifest.xml
+index e9c901b..7765c84 100644
+--- a/packaging/android/AndroidManifest.xml
++++ b/packaging/android/AndroidManifest.xml
+@@ -28,7 +28,9 @@
+     <!-- For native mods that capture sound (a voice chat): asked only when the running build has
+          one, which native_build.sh finds in the mod's source (StarlingActivity.askModPermissions). -->
+     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+-    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="true" />
++    <!-- GLES 3 is the baseline. Vulkan is optional, including on first launch. -->
++    <uses-feature android:glEsVersion="0x00030000" android:required="true" />
++    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400003" android:required="false" />
+     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+     <!-- Horizon Android, now part of Starling: the setup offers to bring its worlds and packs
+          over when it is installed (SunriseImport), which Android 11 and up only tell an app that
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+index 14e7d57..0e79830 100644
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -382,10 +382,6 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
+     application_id = APPLICATION_ID + suffix
+     label = LABEL + label_suffix
+     manifest = manifest.replace("@APPLICATION_ID@", application_id).replace("@LABEL@", label)
+-    if abi != ABI:
+-        # Additional architectures may expose GLES only. Validate actual GPU limits.
+-        manifest = manifest.replace('android:version="0x400003" android:required="true"',
+-                                    'android:version="0x400003" android:required="false"')
+     (out / "AndroidManifest.xml").write_text(manifest, encoding="utf-8")
+     res = out / "res"
+     shutil.rmtree(res, ignore_errors=True)
+diff --git a/packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java b/packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java
+index 888cbf1..2a639a1 100644
+--- a/packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/DiagnosticsActivity.java
+@@ -46,11 +46,13 @@ public final class DiagnosticsActivity extends Activity {
+     private static final String RENDERER_MARKER = "sunrise-renderer-pending";
+     /** The launcher's own (ha_launcher/mod.rs `graphics_startup::MARKER`), beside android-launcher.json. */
+     private static final String LAUNCHER_MARKER = "sunrise-launcher-renderer-pending";
+-    private static final String[] APIS = {"auto", "vulkan", "opengl"};
++    private static final String[] APIS = {"auto", "vulkan", "opengl", "gles-lite"};
+     private static final int[] API_LABELS = {
+-        R.string.diagnostics_api_auto, R.string.diagnostics_api_vulkan, R.string.diagnostics_api_opengl,
++        R.string.diagnostics_api_auto, R.string.diagnostics_api_vulkan,
++        R.string.diagnostics_api_opengl, R.string.diagnostics_api_gles_lite,
+     };
+     private final Button[] apiButtons = new Button[APIS.length];
++    private boolean vulkanAvailable = true;
+     private TextView status;
+     private final ArrayList<Button> actions = new ArrayList<Button>();
+     private String latest;
+@@ -140,12 +142,21 @@ public final class DiagnosticsActivity extends Activity {
+         apiTitle.setTypeface(regular);
+         apiTitle.setPadding(0, dp(12), 0, 0);
+         root.addView(apiTitle);
++        // Match the native renderer choice without loading a graphics driver.
++        try {
++            vulkanAvailable = getPackageManager().hasSystemFeature(
++                android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, 0x00400000);
++        } catch (RuntimeException unavailable) {
++            // An unavailable feature query should leave all recovery options accessible.
++        }
+         LinearLayout apis = row(root);
+         for (int i = 0; i < APIS.length; i++) {
++            if (i == 2) apis = row(root);
+             final String api = APIS[i];
+             apiButtons[i] = add(apis, API_LABELS[i], new View.OnClickListener() {
+                 @Override public void onClick(View view) { chooseApi(api); }
+             });
++            if (!vulkanAvailable && "vulkan".equals(api)) apiButtons[i].setVisibility(View.GONE);
+         }
+         showApi(graphicsApi());
+         LinearLayout drivers = row(root);
+@@ -219,19 +230,27 @@ public final class DiagnosticsActivity extends Activity {
+         }
+         return profile <= 0 ? root : new File(new File(root, "profiles"), "profile-" + profile);
+     }
++    /** Preserve old Horizon settings on the first recovery start after migration. */
++    private static File readableGraphics(File file) {
++        return file.exists() ? file : new File(file.getParentFile(), "horizon-graphics.txt");
++    }
+     /** `graphicsApi` in the instance's settings file; Auto without one, as the game reads it. */
+     private String graphicsApi() {
+         File file = new File(instanceFolder(), GRAPHICS_FILE);
+-        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
++        String selected = "auto";
++        try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(readableGraphics(file)), StandardCharsets.UTF_8))) {
+             for (String line = in.readLine(); line != null; line = in.readLine()) {
+-                if (line.startsWith(GRAPHICS_KEY)) return line.substring(GRAPHICS_KEY.length()).trim();
++                if (line.startsWith(GRAPHICS_KEY)) {
++                    selected = line.substring(GRAPHICS_KEY.length()).trim().toLowerCase(java.util.Locale.ROOT);
++                }
+             }
+         } catch (IOException ignored) {
+             // No settings file yet, or unreadable: the game's default.
+         }
+-        return "auto";
++        return selected;
+     }
+     private void showApi(String api) {
++        if (!vulkanAvailable && "vulkan".equals(api)) api = "gles-lite";
+         for (int i = 0; i < APIS.length; i++) style(apiButtons[i], APIS[i].equals(api));
+     }
+     /** Writes `api` as the settings file's `graphicsApi` (every other line kept) and drops the marker. */
+@@ -241,7 +260,7 @@ public final class DiagnosticsActivity extends Activity {
+         StringBuilder text = new StringBuilder();
+         boolean found = false;
+         try {
+-            try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
++            try (BufferedReader in = new BufferedReader(new InputStreamReader(new FileInputStream(readableGraphics(file)), StandardCharsets.UTF_8))) {
+                 for (String line = in.readLine(); line != null; line = in.readLine()) {
+                     if (line.startsWith(GRAPHICS_KEY)) {
+                         if (found) continue;
+@@ -255,8 +274,14 @@ public final class DiagnosticsActivity extends Activity {
+             }
+             if (!found) text.append(GRAPHICS_KEY).append(api).append('\n');
+             folder.mkdirs();
+-            try (OutputStream out = new FileOutputStream(file)) {
+-                out.write(text.toString().getBytes(StandardCharsets.UTF_8));
++            File temp = File.createTempFile("graphics-", ".partial", folder);
++            try {
++                try (OutputStream out = new FileOutputStream(temp)) {
++                    out.write(text.toString().getBytes(StandardCharsets.UTF_8));
++                }
++                if (!temp.renameTo(file)) throw new IOException("could not write " + file.getName());
++            } finally {
++                temp.delete();
+             }
+             new File(folder, RENDERER_MARKER).delete();
+             new File(gameFolder(), LAUNCHER_MARKER).delete();
+@@ -285,7 +310,7 @@ public final class DiagnosticsActivity extends Activity {
+         } catch (FileNotFoundException missing) {
+             // No launcher settings yet: the launcher starts on its default, Vulkan, unless OpenGL ES is chosen
+             // here (a launcher whose driver dies before it saves anything, a PowerVR BXM on 29/11).
+-            if (!"opengl".equals(api)) return;
++            if (!"opengl".equals(api) && !"gles-lite".equals(api)) return;
+             text.append("{}");
+         }
+         org.json.JSONObject config;
+@@ -295,9 +320,13 @@ public final class DiagnosticsActivity extends Activity {
+             return;
+         }
+         // No renderer saved: the launcher is not on OpenGL ES, and its own default (from gpu_batching, the ABI) stays.
+-        if (!config.has("renderer") && !"opengl".equals(api)) return;
++        if (!config.has("renderer") && !"opengl".equals(api) && !"gles-lite".equals(api)) return;
+         String now = config.optString("renderer", "vulkan-compatibility");
+-        String next = "opengl".equals(api) ? "open-gl" : "open-gl".equals(now) ? "vulkan-compatibility" : now;
++        String next;
++        if ("gles-lite".equals(api)) next = "gles-lite";
++        else if ("opengl".equals(api)) next = "open-gl";
++        else if ("open-gl".equals(now) || "gles-lite".equals(now)) next = "vulkan-compatibility";
++        else next = now;
+         if (next.equals(now) && config.has("renderer")) return;
+         String written;
+         try {
+diff --git a/packaging/android/res/values-ru/diagnostics.xml b/packaging/android/res/values-ru/diagnostics.xml
+new file mode 100644
+index 0000000..acdfa4b
+--- /dev/null
++++ b/packaging/android/res/values-ru/diagnostics.xml
+@@ -0,0 +1,23 @@
++<resources>
++    <string name="diagnostics_title">Диагностика</string>
++    <string name="diagnostics_intro">Здесь можно сменить рендерер, посмотреть журнал и сохранить отчёт, даже если игра не запускается.</string>
++    <string name="diagnostics_recovery_intro">В прошлый раз запуск прервался. Если проблема в Vulkan, выбери OpenGL ES Lite и попробуй снова.</string>
++    <string name="diagnostics_view_log">Открыть журнал</string>
++    <string name="diagnostics_export">Сохранить ZIP с отчётом</string>
++    <string name="diagnostics_share">Поделиться отчётом</string>
++    <string name="diagnostics_reset_gpu_driver">Сбросить драйвер GPU</string>
++    <string name="diagnostics_gpu_driver_reset">При следующем запуске включится системный драйвер.</string>
++    <string name="diagnostics_gpu_driver_system">Системный драйвер уже включён.</string>
++    <string name="diagnostics_start">Запустить игру</string>
++    <string name="diagnostics_working">Подготовка отчёта…</string>
++    <string name="diagnostics_exported">Отчёт сохранён. Проверь его перед отправкой.</string>
++    <string name="diagnostics_failed">Ошибка диагностики. %1$s</string>
++    <string name="diagnostics_no_report">Сначала сохрани отчёт.</string>
++    <string name="diagnostics_close">Закрыть</string>
++    <string name="diagnostics_api">Рендерер при следующем запуске</string>
++    <string name="diagnostics_api_auto">Авто</string>
++    <string name="diagnostics_api_vulkan">Vulkan</string>
++    <string name="diagnostics_api_opengl">OpenGL ES</string>
++    <string name="diagnostics_api_gles_lite">OpenGL ES Lite</string>
++    <string name="diagnostics_api_set">При следующем запуске Starling включит %1$s. Если запуск прервётся, выбери другой режим.</string>
++</resources>
+diff --git a/packaging/android/res/values/diagnostics.xml b/packaging/android/res/values/diagnostics.xml
+index 8772605..3b7b7fb 100644
+--- a/packaging/android/res/values/diagnostics.xml
++++ b/packaging/android/res/values/diagnostics.xml
+@@ -18,5 +18,6 @@
+     <string name="diagnostics_api_auto">Auto</string>
+     <string name="diagnostics_api_vulkan">Vulkan</string>
+     <string name="diagnostics_api_opengl">OpenGL ES</string>
++    <string name="diagnostics_api_gles_lite">OpenGL ES Lite</string>
+     <string name="diagnostics_api_set">Starling starts with %1$s next time. If it still fails, try another one.</string>
+ </resources>

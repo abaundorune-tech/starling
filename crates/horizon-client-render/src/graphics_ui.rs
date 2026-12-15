@@ -127,7 +127,7 @@ pub enum H {
     /// Opens the shader pack list (`options_ui::Page::ShaderPacks`).
     ShaderPacks,
     GraphicsApi,
-    GalaxyA16Renderer,
+    RendererType,
     RenderDiagnostics,
     TranslucentBatching,
     /// Ray Tracing (experimental, #470): a ray-query device for `[ray_tracing]` shader packs.
@@ -584,9 +584,9 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
                             "Efficient sleeps until the next frame; Precise spins, like vanilla.",
                         ),
                         h(
-                            H::GalaxyA16Renderer,
+                            H::RendererType,
                             None,
-                            "Experimental Mali terrain path; unsupported frames use the standard renderer.",
+                            "OpenGL ES Lite runs without Vulkan. Restart the app after switching.",
                         ),
                         h(
                             H::RenderDiagnostics,
@@ -1075,14 +1075,7 @@ impl H {
             H::ShadowCache => labelled("Shadow Cache", on_off(g.shadow_cache)),
             // A press across the row, as Calibrate...: the list it opens shows the pick.
             H::ShaderPacks => Text::literal(lang::get("Shader Packs...")),
-            H::GalaxyA16Renderer => labelled(
-                "Renderer Type",
-                if g.galaxy_a16_renderer {
-                    "Galaxy A16 (experimental)"
-                } else {
-                    "Standard"
-                },
-            ),
+            H::RendererType => labelled("Renderer Type", g.terrain_renderer().label()),
             H::RenderDiagnostics => labelled("Renderer Diagnostics", on_off(g.render_diagnostics)),
             H::GraphicsApi => labelled("Graphics API", g.api.label()),
             // These two are greyed out where the device can't (`Item::blocked`): Off, as
@@ -1231,9 +1224,15 @@ impl H {
             H::HdrLighting => g.hdr_lighting = !g.hdr_lighting,
             H::BatteryMode => g.battery = !g.battery,
             H::ShadowCache => g.shadow_cache = !g.shadow_cache,
-            H::GalaxyA16Renderer => g.galaxy_a16_renderer = !g.galaxy_a16_renderer,
+            H::RendererType => {
+                let choices = crate::graphics::TerrainRenderer::choices(
+                    cfg!(target_os = "android"),
+                    crate::graphics::ANDROID_VULKAN.get().copied(),
+                );
+                g.select_renderer(step(choices, g.terrain_renderer(), back));
+            }
             H::RenderDiagnostics => g.render_diagnostics = !g.render_diagnostics,
-            H::GraphicsApi => g.api = step(GraphicsApi::choices(), g.api, back),
+            H::GraphicsApi => g.select_api(step(GraphicsApi::choices(), g.api, back)),
             H::TranslucentBatching => g.translucent_batching = !g.translucent_batching,
             H::RayTracing => g.ray_tracing = !g.ray_tracing,
             H::HdrSmoothGradients => g.hdr_smooth_gradients = !g.hdr_smooth_gradients,
@@ -1470,7 +1469,7 @@ impl Item {
                         | H::BatteryMode
                         | H::ShadowCache
                         | H::GraphicsApi
-                        | H::GalaxyA16Renderer
+                        | H::RendererType
                         | H::RenderDiagnostics
                         | H::TranslucentBatching
                         | H::RayTracing
@@ -2698,7 +2697,7 @@ mod tests {
     #[test]
     fn galaxy_diagnostics_is_a_clickable_advanced_switch_on_a_small_screen() {
         let item = Item::Horizon(H::RenderDiagnostics);
-        let renderer = Item::Horizon(H::GalaxyA16Renderer);
+        let renderer = Item::Horizon(H::RendererType);
         let mut s = Settings::default();
         s.horizon.preset = Preset::Balanced;
         let advanced: Vec<_> = items().into_iter()

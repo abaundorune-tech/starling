@@ -14,6 +14,8 @@ pub(super) struct Frame {
     pub device_supported: bool,
     pub pipeline_available: bool,
     pub galaxy_active: bool,
+    pub requested_lite: bool,
+    pub lite_active: bool,
     pub settled_active: bool,
     pub solid_draws: u32,
     pub world_size: [u32; 2],
@@ -23,6 +25,8 @@ pub(super) struct Frame {
 pub(super) struct Recorder {
     start: Option<Instant>,
     selected: bool,
+    requested_lite: bool,
+    lite: u64,
     frames: Vec<f32>,
     cpu_sum: f64,
     encode_sum: f64,
@@ -46,6 +50,7 @@ impl Recorder {
         self.gpu_sum = 0.0;
         self.gpu_count = 0;
         self.active = 0;
+        self.lite = 0;
         self.settled = 0;
         self.empty = 0;
         self.reasons = [0; 9];
@@ -54,12 +59,15 @@ impl Recorder {
     /// Counts a successfully displayed world frame. GPU queries are asynchronous and may
     /// describe older frames; they are only window averages, never attributed to a single path.
     fn add(&mut self, now: Instant, f: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32]) -> bool {
-        if self.start.is_some() && self.selected != f.conditions.selected {
+        if self.start.is_some()
+            && (self.selected != f.conditions.selected || self.requested_lite != f.requested_lite)
+        {
             self.reset_window();
         }
         if self.start.is_none() {
             self.start = Some(now);
             self.selected = f.conditions.selected;
+            self.requested_lite = f.requested_lite;
         }
         // Bound memory even on an uncapped device; stop the window at the cap.
         self.frames.push(elapsed.as_secs_f32() * 1000.0);
@@ -73,6 +81,7 @@ impl Recorder {
             }
         }
         self.active += u64::from(f.galaxy_active && f.solid_draws > 0);
+        self.lite += u64::from(f.lite_active && f.solid_draws > 0);
         self.settled += u64::from(f.settled_active && f.solid_draws > 0);
         self.empty += u64::from(f.solid_draws == 0);
         if f.conditions.selected && f.solid_draws > 0 && !f.galaxy_active {
@@ -102,7 +111,8 @@ impl Recorder {
             "wait_ms_avg":self.wait_sum / count as f64,
             "gpu_frame_ms_avg":(self.gpu_count > 0).then(|| self.gpu_sum / self.gpu_count as f64),
             "gpu_samples":self.gpu_count,
-            "selected":if self.selected { "galaxy_a16" } else { "standard" },
+            "selected": if self.requested_lite { "gles_lite" } else if self.selected { "galaxy_a16" } else { "standard" },
+            "gles_lite_active_frames": self.lite,
             "galaxy_active_frames":self.active, "standard_settled_frames":self.settled,
             "no_solid_draw_frames":self.empty, "fallback_reasons":reasons
         })
@@ -145,6 +155,38 @@ mod tests {
                 Duration::ZERO, Duration::ZERO, Duration::ZERO, &[], || panic!("must not log"));
             assert!(r.frames.is_empty());
         }
+    }
+
+    #[test]
+    fn diagnostics_distinguish_automatic_lite_from_an_explicit_switch() {
+        let now = Instant::now();
+        let mut r = Recorder::default();
+        let mut frame = Frame {
+            lite_active: true,
+            solid_draws: 1,
+            ..Frame::default()
+        };
+        let mut sample = |f| {
+            r.add(
+                now,
+                f,
+                Duration::from_millis(20),
+                Duration::ZERO,
+                Duration::ZERO,
+                Duration::ZERO,
+                &[],
+            );
+            r.summary()
+        };
+        let automatic = sample(frame);
+        assert_eq!(automatic["selected"], "standard");
+        assert_eq!(automatic["gles_lite_active_frames"], 1);
+        frame.requested_lite = true;
+        frame.solid_draws = 0;
+        let switched = sample(frame);
+        assert_eq!(switched["selected"], "gles_lite");
+        assert_eq!(switched["frames"], 1);
+        assert_eq!(switched["gles_lite_active_frames"], 0);
     }
 
     #[test]

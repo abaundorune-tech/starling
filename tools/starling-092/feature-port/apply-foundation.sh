@@ -5,7 +5,7 @@ set -euo pipefail
 root=${1:?prepared 0.9.2 source directory}
 here=$(cd "$(dirname "$0")" && pwd)
 for change in multiaccount-camera-gpu.patch multiaccount-camera-size.patch account-foundation.patch account-client.patch account-skins.patch multiaccount-runtime-primitives.patch multiaccount-ui-wiring.patch multiaccount-options-turn.patch multiaccount-launch-options.patch multiaccount-agent-cancel.patch multiaccount-event-loop.patch multiaccount-bot-wiring.patch multiaccount-global-isolation.patch multiaccount-presence-scope.patch multiaccount-camera-frame.patch multiaccount-camera-dialog.patch multiaccount-reload-barrier.patch multiaccount-mirror-wiring.patch multiaccount-skin-scope.patch multiaccount-window-routing.patch multiaccount-controls.patch multiaccount-appearance-guard.patch multiaccount-appearance-safety.patch multiaccount-registry-scope.patch multiaccount-options-safety.patch multiaccount-seat-reset.patch multiaccount-script-scope.patch multiaccount-connection-cancel.patch multiaccount-network-drain.patch; do
-    patch --directory "$root" --strip 1 --fuzz 0 --batch < "$here/$change"
+    patch --directory "$root" --strip 1 --fuzz 0 --batch --no-backup-if-mismatch < "$here/$change"
 done
 test ! -e "$root/crates/sunrise-hooks/src/helper_workers.rs"
 cp "$here/helper_workers.rs" "$root/crates/sunrise-hooks/src/helper_workers.rs"
@@ -32,7 +32,7 @@ for locale in ('en_us', 'ru_ru'):
     target.write_text(json.dumps(existing, ensure_ascii=False, indent=2) + chr(10))
 PYLANG
 game="$root/crates/sunrise-client-gameplay/src/game"
-for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_seats multiaccount_session multiaccount_follow multiaccount_runtime multiaccount_bot multiaccount_mirror multiaccount_renderer multiaccount_shared multiaccount_display multiaccount_camera; do
+for module in multiaccount_leader multiaccount_pack_compat multiaccount_preparation multiaccount_state multiaccount_baritone multiaccount_movement multiaccount_chat_commands multiaccount_manager multiaccount_turn multiaccount_seats multiaccount_session multiaccount_follow multiaccount_runtime multiaccount_bot multiaccount_mirror multiaccount_renderer multiaccount_render_lifecycle multiaccount_shared multiaccount_display multiaccount_camera; do
     test ! -e "$game/runtime/$module.rs"
     cp "$here/$module.rs" "$game/runtime/$module.rs"
 done
@@ -70,6 +70,8 @@ addition = chr(10).join(['',
     '#[cfg(target_os = "android")]',
     '#[path = "runtime/multiaccount_renderer.rs"]', 'pub(in crate::game) mod multiaccount_renderer;',
     '#[cfg(target_os = "android")]',
+    '#[path = "runtime/multiaccount_render_lifecycle.rs"]', 'pub(in crate::game) mod multiaccount_render_lifecycle;',
+    '#[cfg(target_os = "android")]',
     '#[path = "runtime/multiaccount_shared.rs"]', 'pub(in crate::game) mod multiaccount_shared;',
     '#[cfg(target_os = "android")]',
     '#[path = "runtime/multiaccount_display.rs"]', 'pub(in crate::game) mod multiaccount_display;',
@@ -78,13 +80,13 @@ addition = chr(10).join(['',
 assert s.count(anchor) == 1
 path.write_text(s.replace(anchor, anchor + addition, 1))
 PYGAME
-# The resource-only Preview was code 17 and the experimental multiaccount
-# build was code 18. Keep upgrade paths above both without uninstalling.
+# The previous experimental builds used codes 19–23. Keep the Lite upgrade
+# installable over that build with the same Preview certificate.
 python3 - "$root/packaging/android/build_apk.py" <<'PYVERSION'
 import pathlib, sys
 path = pathlib.Path(sys.argv[1])
 s = path.read_text()
 assert s.count('VERSION_CODE = 17') == 1, 'resource export must be applied first'
-path.write_text(s.replace('VERSION_CODE = 17', 'VERSION_CODE = 19', 1))
+path.write_text(s.replace('VERSION_CODE = 17', 'VERSION_CODE = 24', 1))
 PYVERSION
 echo 'Applied unfinished feature integration to a disposable tree; do not distribute it.'

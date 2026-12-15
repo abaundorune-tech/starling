@@ -120,6 +120,7 @@ enum Source {
 }
 
 struct Gpu {
+    lookup: Option<crate::gfx::emissive_lookup::Lookup>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     bindings: wgpu::BindGroupLayout,
@@ -134,7 +135,17 @@ struct Gpu {
 
 impl Gpu {
     fn new() -> Option<Self> {
-        let instance = crate::gfx::test_gpu::instance();
+        Self::with_gles(false)
+    }
+
+    fn with_gles(gl: bool) -> Option<Self> {
+        let instance = if gl {
+            let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+            desc.backends = wgpu::Backends::GL;
+            wgpu::Instance::new(desc)
+        } else {
+            crate::gfx::test_gpu::instance()
+        };
         let adapter = pollster::block_on(instance.request_adapter(&Default::default())).ok()?;
         eprintln!("Solid paths test adapter: {:?}", adapter.get_info());
         let flat = adapter
@@ -146,7 +157,7 @@ impl Gpu {
             ..Default::default()
         }))
         .ok()?;
-        let entries: Vec<_> = (0..13)
+        let mut entries: Vec<_> = (0..13)
             .map(|binding| wgpu::BindGroupLayoutEntry {
                 binding,
                 visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -170,6 +181,21 @@ impl Gpu {
                 },
             })
             .collect();
+        let lookup = gl.then(|| {
+            entries.push(wgpu::BindGroupLayoutEntry {
+                binding: 13,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Uint,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            });
+            let mut lookup = crate::gfx::emissive_lookup::Lookup::new(&device);
+            lookup.update(&queue, &[[0; 4]]);
+            lookup
+        });
         let bindings = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: None,
             entries: &entries,
@@ -206,14 +232,15 @@ impl Gpu {
             })
         });
         // As the renderer builds it: the HDR prelude (`HDR_WRITE_LIGHT`) in front.
-        let source = include_str!("../../hdr_light.wgsl").to_owned()
-            + &terrain_source::terrain_shader(false);
+        let source =
+            include_str!("../../hdr_light.wgsl").to_owned() + &terrain_source::terrain_shader(gl);
         let globals = naga::front::wgsl::parse_str(&source).unwrap();
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Solid paths"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
         });
         Some(Self {
+            lookup,
             device,
             queue,
             bindings,
@@ -298,7 +325,9 @@ impl Gpu {
         source: Source,
     ) -> Vec<u8> {
         let (device, queue) = (&self.device, &self.queue);
-        let texture = |edge: u32, texels: &[u8]| {
+        let gl = self.lookup.is_some();
+        let texture = |edge: u32, texels: &[u8], array: bool| {
+            let layers = if gl && array { 2 } else { 1 };
             device.create_texture_with_data(
                 queue,
                 &wgpu::TextureDescriptor {
@@ -306,7 +335,7 @@ impl Gpu {
                     size: wgpu::Extent3d {
                         width: edge,
                         height: edge,
-                        depth_or_array_layers: 1,
+                        depth_or_array_layers: layers,
                     },
                     mip_level_count: 1,
                     sample_count: 1,
@@ -316,7 +345,7 @@ impl Gpu {
                     view_formats: &[],
                 },
                 wgpu::util::TextureDataOrder::LayerMajor,
-                texels,
+                &texels.repeat(layers as usize),
             )
         };
         let sprite = if scene.textured {
@@ -330,22 +359,22 @@ impl Gpu {
                     ]
                 })
                 .collect();
-            texture(16, &texels)
+            texture(16, &texels, true)
         } else {
-            texture(1, &[255, 255, 255, scene.alpha])
+            texture(1, &[255, 255, 255, scene.alpha], true)
         };
         let array = sprite.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        let white = texture(1, &[255; 4]).create_view(&Default::default());
+        let white = texture(1, &[255; 4], false).create_view(&Default::default());
         let sampler = device.create_sampler(&Default::default());
         let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: &self.globals(scene),
             usage: wgpu::BufferUsages::UNIFORM,
         });
-        let entries: Vec<_> = (0..13)
+        let mut entries: Vec<_> = (0..13)
             .map(|binding| wgpu::BindGroupEntry {
                 binding,
                 resource: match binding {
@@ -356,28 +385,44 @@ impl Gpu {
                 },
             })
             .collect();
+        if let Some(lookup) = &self.lookup {
+            entries.push(wgpu::BindGroupEntry {
+                binding: 13,
+                resource: wgpu::BindingResource::TextureView(&lookup.view),
+            });
+        }
         let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &self.bindings,
             entries: &entries,
         });
         let origin = [0.0f32, 0.0, 0.0, scene.w];
+        // The GLES 3.0 test uses ordinary vertex buffers and no storage reads.
+        let storage = if gl {
+            wgpu::BufferUsages::empty()
+        } else {
+            wgpu::BufferUsages::STORAGE
+        };
         // A page holds a section's vertices as the vertex buffer does (`arena_vertex`).
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: &quads(scene),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::VERTEX | storage,
         });
         let instance = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&origin),
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
+            usage: wgpu::BufferUsages::VERTEX | storage,
         });
         // Every vertex lies in block 0, whose section is slot 0 (`vs_terrain_flat`).
         let slots = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: bytemuck::cast_slice(&[0u32; 4]),
-            usage: wgpu::BufferUsages::STORAGE,
+            usage: if gl {
+                wgpu::BufferUsages::VERTEX
+            } else {
+                storage
+            },
         });
         let slot_entries = [
             wgpu::BindGroupEntry {
@@ -658,7 +703,109 @@ fn assert_drawn(pixels: &[u8], scene: &Scene) {
 }
 
 #[test]
+fn gles_lite_draws_cutouts_fog_and_fades_without_vulkan() {
+    let _guard = crate::gfx::test_gpu::lock();
+    let Some(gpu) = Gpu::with_gles(true) else {
+        assert_ne!(
+            std::env::var("STARLING_REQUIRE_GLES").as_deref(),
+            Ok("1"),
+            "OpenGL ES adapter or device unavailable"
+        );
+        eprintln!("no GL adapter: skipped");
+        return;
+    };
+    let source = include_str!("../../hdr_light.wgsl").to_owned()
+        + &terrain_source::gles_lite_source(include_str!("../../terrain.wgsl"));
+    let lite = gpu
+        .device
+        .create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("GL Lite"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+    gpu.reuse.begin();
+    let kept = gpu.reuse.on(&gpu.device);
+    let attributes = crate::gfx::TERRAIN_ATTRIBUTES;
+    let instance = wgpu::vertex_attr_array![5=>Float32x4];
+    let buffers = [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: 24,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &attributes,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: 16,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance,
+        }),
+    ];
+    let pipeline = |shader| {
+        TerrainModule {
+            kept: &kept,
+            shader,
+            format: FORMAT,
+            constants: &[
+                ("SPRITE_ARRAYS", 1.0),
+                ("SPRITE_SPLIT", 2048.0),
+                ("HDR_LIGHTING", 0.0),
+            ],
+        }
+        .pipeline(
+            &gpu.layout,
+            "GL terrain",
+            "vs_terrain",
+            "fs_solid",
+            &buffers,
+            Some(wgpu::Face::Back),
+            true,
+            None,
+        )
+        .expect("GLES terrain pipeline")
+    };
+    let usual = pipeline(&gpu.shader);
+    let lite = pipeline(&lite);
+    for scene in [
+        PLAIN,
+        Scene {
+            textured: true,
+            ..PLAIN
+        },
+        Scene {
+            far: true,
+            colored_light: true,
+            ..PLAIN
+        },
+        Scene {
+            emissive_overlay: true,
+            ..PLAIN
+        },
+        Scene {
+            far: true,
+            w: FADING_IN,
+            ..PLAIN
+        },
+        Scene { alpha: 0, ..PLAIN },
+    ] {
+        let expected = gpu.render(&[&usual], &scene, false);
+        assert_drawn(&expected, &scene);
+        let actual = gpu.render(
+            &[&lite],
+            &Scene {
+                filtering: 1.0,
+                ..scene
+            },
+            false,
+        );
+        assert!(
+            actual == expected,
+            "GLES Lite changed single-sample terrain: {scene:?}"
+        );
+    }
+    eprintln!("OpenGL ES Lite terrain draw and readback passed");
+}
+
+#[test]
 fn galaxy_a16_pipeline_preserves_terrain_pixels() {
+    let _guard = crate::gfx::test_gpu::lock();
     let Some(gpu) = Gpu::new() else {
         eprintln!("no GPU adapter: skipped");
         return;

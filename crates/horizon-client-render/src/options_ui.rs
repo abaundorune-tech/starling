@@ -1031,6 +1031,7 @@ impl Opt {
             ][s.file.int("textureFiltering").clamp(0, 2) as usize]),
             Opt::GraphicsBackend => tr(match s.horizon.api {
                 crate::graphics::GraphicsApi::OpenGl => "options.graphicsApi.opengl",
+                crate::graphics::GraphicsApi::GlesLite => "starling.graphics.gles_lite",
                 crate::graphics::GraphicsApi::Vulkan => "options.graphicsApi.vulkan",
                 _ => "options.graphicsApi.default",
             }),
@@ -1403,8 +1404,8 @@ impl Opt {
             }
             Opt::GraphicsBackend => {
                 // PreferredGraphicsApi: Default, OpenGL, Vulkan; a platform lacking one skips it.
-                use crate::graphics::GraphicsApi::{Auto, OpenGl, Vulkan};
-                let offered: Vec<_> = [Auto, OpenGl, Vulkan]
+                use crate::graphics::GraphicsApi::{Auto, GlesLite, OpenGl, Vulkan};
+                let offered: Vec<_> = [Auto, OpenGl, Vulkan, GlesLite]
                     .into_iter()
                     .filter(|a| crate::graphics::GraphicsApi::choices().contains(a))
                     .collect();
@@ -1418,11 +1419,11 @@ impl Opt {
                 } else {
                     (at + 1) % count
                 }];
-                s.horizon.api = api;
+                s.horizon.select_api(api);
                 s.file.set_name(
                     "preferredGraphicsBackend",
                     match api {
-                        OpenGl => "opengl",
+                        OpenGl | GlesLite => "opengl",
                         Vulkan => "vulkan",
                         _ => "default",
                     },

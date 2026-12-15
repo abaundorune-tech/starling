@@ -1,4 +1,13 @@
 {
+  "Renderer Type": "Renderer Type",
+  "Renderer Diagnostics": "Renderer Diagnostics",
+  "Standard": "Standard",
+  "Galaxy A16 (Mali Vulkan)": "Galaxy A16 (Mali Vulkan)",
+  "OpenGL ES Lite runs without Vulkan. Restart the app after switching.": "OpenGL ES Lite runs without Vulkan. Restart the app after switching.",
+  "OpenGL ES Lite": "OpenGL ES Lite",
+  "Writes local renderer performance summaries while playing; off by default.": "Writes local renderer performance summaries while playing; off by default.",
+  "starling.graphics.gles_lite": "OpenGL ES Lite",
+  "starling.graphics.gles_lite.description": "For devices without Vulkan. Simpler terrain filtering. Requires OpenGL ES 3.0 or newer.",
   "starling.baritone.waiting_chunks": "Baritone: waiting for the clone’s world and current chunk to load.",
   "starling.baritone.choose_target": "Follow target: %s",
   "starling.baritone.target_title": "Choose who to follow",

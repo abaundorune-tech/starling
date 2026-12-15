@@ -1304,6 +1304,9 @@ pub struct Renderer {
     galaxy_a16_solid: Option<wgpu::RenderPipeline>,
     /// The selected renderer type; unsupported frames keep the normal pipeline.
     pub galaxy_a16_renderer: bool,
+    /// The shader and sampler chosen on this device. A menu change takes
+    /// effect at restart, including during an intervening resource reload.
+    pub(crate) gles_lite: bool,
     pub render_diagnostics_enabled: bool,
     galaxy_diagnostics: galaxy_diagnostics::Recorder,
     galaxy_diagnostic_frame: galaxy_diagnostics::Frame,
@@ -2210,7 +2213,14 @@ fn instance_descriptor(
     if let Some(window) = window {
         descriptor = descriptor.with_display_handle(Box::new(WindowDisplay(window.clone())));
     }
-    descriptor.backends = backends.with_env();
+    // A recovery start must not load Vulkan even if test arguments still
+    // contain WGPU_BACKEND=vulkan. with_env() below also reads the backend.
+    let android_gl = cfg!(target_os = "android") && backends == wgpu::Backends::GL;
+    descriptor.backends = if android_gl {
+        backends
+    } else {
+        backends.with_env()
+    };
     let dx12 = cfg!(windows) && descriptor.backends.contains(wgpu::Backends::DX12);
     // FXC spends about 2.6 s on every start compiling the pipelines (DXC about
     // 1 s); what it compiled once is kept in the game folder and read back
@@ -2235,6 +2245,9 @@ fn instance_descriptor(
     }
     descriptor.backend_options.dx12.shader_compiler = dx12_compiler;
     let mut descriptor = descriptor.with_env();
+    if android_gl {
+        descriptor.backends = backends;
+    }
     if allow_nonconformant {
         descriptor
             .flags
@@ -2285,6 +2298,9 @@ fn backend_order(
     wgpu_backend: bool,
 ) -> Vec<wgpu::Backends> {
     use wgpu::Backends;
+    if os == "android" && api.is_gles() {
+        return vec![Backends::GL];
+    }
     if os == "macos" || wgpu_backend {
         return vec![Backends::default()];
     }
@@ -2297,7 +2313,7 @@ fn backend_order(
         GraphicsApi::Auto => vec![Backends::VULKAN, Backends::GL],
         GraphicsApi::Dx12 if windows => vec![Backends::DX12],
         GraphicsApi::Vulkan | GraphicsApi::Dx12 => vec![Backends::VULKAN],
-        GraphicsApi::OpenGl => vec![Backends::GL],
+        GraphicsApi::OpenGl | GraphicsApi::GlesLite => vec![Backends::GL],
     }
 }
 fn backends_name(backends: wgpu::Backends) -> &'static str {
@@ -2472,7 +2488,7 @@ async fn open_device(
     // crashes (that is what the custom driver is for). Off Android nothing sets one.
     let custom_driver = crate::gpu_drivers::active().map(|(id, _)| id);
     if let Some(id) = custom_driver {
-        if api == GraphicsApi::OpenGl {
+        if api.is_gles() {
             // An explicit OpenGL ES choice wins over a chosen driver: the way back when a
             // custom Vulkan driver misbehaves past startup.
             log::info!("Horizon renderer: OpenGL ES chosen: the custom GPU driver {id} stays off");
@@ -2572,6 +2588,12 @@ fn device_search(
     arch: &str,
     wgpu_backend: bool,
 ) -> Vec<(Vec<wgpu::Backends>, bool)> {
+    // GLES is also Android's recovery path after a native driver crash.
+    // Retry a software GLES adapter last, but never probe Vulkan on that path.
+    if os == "android" && api.is_gles() {
+        let gl = vec![wgpu::Backends::GL];
+        return vec![(gl.clone(), false), (gl, true)];
+    }
     let chosen = backend_order(api, os, arch, wgpu_backend);
     let others: Vec<_> = backend_order(GraphicsApi::Auto, os, arch, wgpu_backend)
         .into_iter()
@@ -2627,6 +2649,7 @@ async fn open_with_retry(
     allow_cpu: bool,
 ) -> std::result::Result<Opened, String> {
     match open_backend(backends, window, offscreen, false, layers, allow_cpu).await {
+        Err(NoDevice::NoAdapter(reason)) if backends == wgpu::Backends::GL => Err(reason),
         Err(NoDevice::NoAdapter(hidden)) => {
             log::warn!(
                 "Horizon renderer: {} has no conformant adapter ({hidden}); asking again for the \
@@ -3168,11 +3191,25 @@ impl Renderer {
         let pipelines_step = crate::spans::startup::step("renderer.pipelines_textures");
         let terrain_step = crate::spans::startup::step("renderer.terrain_pipelines");
         let gl = adapter.get_info().backend == wgpu::Backend::Gl;
+        let gles_lite = previous.map_or_else(
+            || api.with_env().lite_shader(cfg!(target_os = "android"), gl),
+            |renderer| renderer.gles_lite,
+        );
+        if gles_lite {
+            log::info!("Starling: OpenGL ES Lite terrain on {}", info.name);
+        }
         let gpu_timer = timing::GpuTimer::new(&device, &queue);
         let shader = kept.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Horizon terrain"),
             source: wgpu::ShaderSource::Wgsl(
-                (include_str!("hdr_light.wgsl").to_owned() + &terrain_source::terrain_shader(gl))
+                (include_str!("hdr_light.wgsl").to_owned()
+                    + &if gles_lite {
+                        std::borrow::Cow::Owned(terrain_source::gles_lite_source(include_str!(
+                            "terrain.wgsl"
+                        )))
+                    } else {
+                        terrain_source::terrain_shader(gl)
+                    })
                     .into(),
             ),
         });
@@ -5441,6 +5478,7 @@ impl Renderer {
             solid_settled_single,
             galaxy_a16_solid,
             galaxy_a16_renderer: false,
+            gles_lite,
             render_diagnostics_enabled: false,
             galaxy_diagnostics: Default::default(),
             galaxy_diagnostic_frame: Default::default(),
@@ -8064,24 +8102,40 @@ impl Renderer {
         cpu: std::time::Duration, settings: &crate::settings::Settings) {
         let info = &self.info;
         let config = &self.config;
-        let frame = self.galaxy_diagnostic_frame;
+        let mut frame = self.galaxy_diagnostic_frame;
+        frame.requested_lite = settings.horizon.api == crate::graphics::GraphicsApi::GlesLite;
+        if frame.requested_lite {
+            frame.conditions.selected = false;
+        }
         let filtering = self.texture_filtering;
         let supported = self.gpu_timer.is_some();
-        self.galaxy_diagnostics.observe(self.render_diagnostics_enabled, playing, frame, elapsed,
-            cpu, self.last_encode, self.last_wait, &self.gpu_times, || serde_json::json!({
-                "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
-                "driver":info.driver, "driver_info":info.driver_info,
-                "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
-                "surface_size":[config.width, config.height], "world_size":frame.world_size,
-                "present_mode":format!("{:?}", config.present_mode),
-                "vsync":settings.vsync, "max_fps":settings.max_fps,
-                "render_distance":settings.render_distance,
-                "resolution_scale":settings.horizon.resolution_scale,
-                "dynamic_resolution":settings.horizon.dynamic_resolution,
-                "target_fps":settings.horizon.target_fps,
-                "battery_mode":settings.horizon.battery,
-                "texture_filtering":filtering
-            }));
+        self.galaxy_diagnostics.observe(
+            self.render_diagnostics_enabled,
+            playing,
+            frame,
+            elapsed,
+            cpu,
+            self.last_encode,
+            self.last_wait,
+            &self.gpu_times,
+            || {
+                serde_json::json!({
+                    "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
+                    "requested_api":settings.horizon.api.name(), "gles_lite":self.gles_lite,
+                    "driver":info.driver, "driver_info":info.driver_info,
+                    "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
+                    "surface_size":[config.width, config.height], "world_size":frame.world_size,
+                    "present_mode":format!("{:?}", config.present_mode),
+                    "vsync":settings.vsync, "max_fps":settings.max_fps,
+                    "render_distance":settings.render_distance,
+                    "resolution_scale":settings.horizon.resolution_scale,
+                    "dynamic_resolution":settings.horizon.dynamic_resolution,
+                    "target_fps":settings.horizon.target_fps,
+                    "battery_mode":settings.horizon.battery,
+                    "texture_filtering":filtering
+                })
+            },
+        );
     }
     pub fn diagnostic_pass_times(&self) -> serde_json::Value {
         let shader = match (&self.pack_post, &self.native) {
@@ -8121,7 +8175,13 @@ impl Renderer {
     /// (linear, clamped, `bit` anisotropy when anisotropic) and terrain.wgsl's sampleNearest,
     /// or sampleRGSS for RGSS.
     pub fn set_texture_filtering(&mut self, filtering: i32, bit: i32) {
-        let filtering = filtering.clamp(0, 2) as u32;
+        // The Lite shader uses one isotropic tap. Keep the user's full
+        // filtering preferences on disk for a later renderer switch.
+        let filtering = if self.gles_lite {
+            0
+        } else {
+            filtering.clamp(0, 2) as u32
+        };
         let anisotropy = if filtering == 2 {
             sampler_anisotropy(bit)
         } else {
@@ -11038,6 +11098,12 @@ impl Renderer {
                 device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
                 pipeline_available: self.galaxy_a16_solid.is_some(),
                 galaxy_active: galaxy_a16.is_some(),
+                requested_lite: false, // filled from the current settings when observed
+                lite_active: self.gles_lite
+                    && material.is_none()
+                    && !pack_terrain
+                    && !flat_frame
+                    && !gpu_frame,
                 settled_active: self.settled_single_active,
                 solid_draws: solid_draws.saturating_add(gpu_solid as u32),
                 world_size: [world_depth.texture().width(), world_depth.texture().height()],
@@ -14218,6 +14284,24 @@ mod tests {
             assert_eq!(order(api, "macos", "aarch64"), [Backends::default()]);
         }
     }
+    #[test]
+    fn android_gles_recovery_never_reenters_vulkan() {
+        use super::{GraphicsApi, device_search};
+        use wgpu::Backends;
+        for api in [GraphicsApi::GlesLite, GraphicsApi::OpenGl] {
+            for env in [false, true] {
+                assert_eq!(
+                    device_search(api, "android", "aarch64", env),
+                    [(vec![Backends::GL], false), (vec![Backends::GL], true)]
+                );
+            }
+        }
+        assert_eq!(
+            device_search(GraphicsApi::Auto, "android", "aarch64", false)[0].0,
+            [Backends::VULKAN, Backends::GL]
+        );
+    }
+
     #[test]
     fn a_chosen_api_without_a_gpu_tries_the_others_before_software() {
         use super::{GraphicsApi, device_search};
