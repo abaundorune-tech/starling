@@ -1,0 +1,3814 @@
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/assets/sunrise/lang/en_us.json p30-integration/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- p30-effective/crates/sunrise-client/assets/sunrise/lang/en_us.json	2026-12-15 14:17:14.768379182 +0100
++++ p30-integration/crates/sunrise-client/assets/sunrise/lang/en_us.json	2026-12-15 14:22:11.306788499 +0100
+@@ -1,4 +1,24 @@
+ {
++  "starling.launcher.prefs.video": "Video",
++  "starling.launcher.prefs.launcher": "Launcher",
++  "starling.launcher.prefs.theme": "Theme",
++  "starling.launcher.prefs.controls": "Controls",
++  "starling.launcher.prefs.experiment": "Experimental",
++  "starling.launcher.prefs.diagnostics": "Diagnostics",
++  "starling.launcher.prefs.account": "Account",
++  "starling.launcher.prefs.video_hint": "GPU, resolution, FPS",
++  "starling.launcher.prefs.launcher_hint": "Theme, profiles, scaling",
++  "starling.launcher.prefs.controls_hint": "Buttons and sensitivity",
++  "starling.launcher.prefs.experiment_hint": "Features in testing",
++  "starling.launcher.prefs.diagnostics_hint": "Logs and reports",
++  "starling.launcher.prefs.account_hint": "Microsoft and Xbox",
++  "starling.launcher.prefs.session": "Background",
++  "starling.launcher.prefs.session_hint": "Uses a notification",
++  "starling.launcher.prefs.motion": "Reduce motion",
++  "starling.launcher.prefs.motion_hint": "Launcher transitions only",
++  "starling.launcher.prefs.reduced": "Reduced motion is on",
++  "starling.launcher.prefs.system": "Motion follows system and power settings",
++  "starling.launcher.prefs.failed": "Not saved. Previous setting kept.",
+   "%s KiB/frame": "%s KiB/frame",
+   "%s MiB/frame": "%s MiB/frame",
+   "%s chunks": "%s chunks",
+@@ -696,6 +716,56 @@
+   "starling.ai.complete": "The model marked the goal complete. Check the result in the world.",
+   "starling.ai.blocked": "The model could not finish this goal with the available actions.",
+   "starling.ai.pause_mirror": "Stop Mirror before starting an AI task.",
++  "starling.launcher.login.current": "Current",
++  "starling.launcher.login.accounts": "Accounts",
++  "starling.launcher.login.choose": "Choose how you want to play",
++  "starling.launcher.login.your": "Your accounts",
++  "starling.launcher.login.select": "Choose an account or play offline",
++  "starling.launcher.login.elyby": "Ely.by account",
++  "starling.launcher.login.elyhint": "Credentials go only to authserver.ely.by",
++  "starling.launcher.login.offline": "Offline profile",
++  "starling.launcher.login.offhint": "A local name for single-player and LAN",
++  "starling.launcher.login.ms": "Microsoft account",
++  "starling.launcher.login.msprofile": "Xbox and Minecraft profile",
++  "starling.launcher.login.msdetail": "Xbox and Minecraft",
++  "starling.launcher.login.alt": "Alternative auth",
++  "starling.launcher.login.offlineoption": "Offline",
++  "starling.launcher.login.guest": "Play without signing in",
++  "starling.launcher.login.saved": "Saved accounts",
++  "starling.launcher.login.switch": "Switch account",
++  "starling.launcher.login.close": "Close",
++  "starling.launcher.login.guestname": "Offline player",
++  "starling.launcher.login.add": "Add account",
++  "starling.launcher.login.done": "Done",
++  "starling.launcher.login.username": "Username or email",
++  "starling.launcher.login.password": "Password",
++  "starling.launcher.login.otp": "Two-factor code",
++  "starling.launcher.login.optional": "Optional",
++  "starling.launcher.login.finish": "Done editing",
++  "starling.launcher.login.signing": "Signing in...",
++  "starling.launcher.login.elygo": "Sign in to Ely.by",
++  "starling.launcher.login.back": "Back to accounts",
++  "starling.launcher.login.name": "Player name",
++  "starling.launcher.login.entername": "Enter a name",
++  "starling.launcher.login.local": "This name is local; it is not an online identity.",
++  "starling.launcher.login.use": "Use offline account",
++  "starling.launcher.login.connected": "Microsoft · Connected",
++  "starling.launcher.login.notconnected": "Microsoft · Not connected",
++  "starling.launcher.login.code": "SIGN-IN CODE",
++  "starling.launcher.login.copy": "Copy code",
++  "starling.launcher.login.open": "Open browser",
++  "starling.launcher.login.device": "Device code",
++  "starling.launcher.login.cancel": "Cancel",
++  "starling.launcher.login.out": "Sign out",
++  "starling.launcher.login.return": "Back",
++  "starling.launcher.login.copyopen": "Copy code and open browser",
++  "starling.launcher.login.restart": "Restart browser sign-in",
++  "starling.launcher.login.switchms": "Switch Microsoft account",
++  "starling.launcher.login.gosign": "Sign in with browser",
++  "starling.launcher.login.pending": "Requesting a sign-in code...",
++  "starling.launcher.login.savedhint": "Your account is saved on this device. Sessions renew automatically.",
++  "starling.launcher.login.mshint": "You sign in inside Microsoft's browser; this app never sees your password.",
++  "starling.launcher.login.review": "Request Minecraft API approval",
+   "starling.launcher.retry": "Try again",
+   "starling.launcher.setup": "Set up Starling",
+   "starling.launcher.launch_failed": "Launch failed",
+@@ -708,6 +778,20 @@
+   "starling.restart.setup": "Opening setup…",
+   "starling.launcher.progress.paused": "Paused",
+   "starling.launcher.progress.pause": "Pause",
++  "starling.profiles.remove_addon": "Remove add-on?",
++  "starling.profiles.addon_loss": "Only this file will be deleted from the current profile.",
++  "starling.profiles.name": "Profile",
++  "starling.profiles.title": "Profiles",
++  "starling.profiles.help": "Each profile has its own worlds, mods and settings.",
++  "starling.profiles.active": "In use",
++  "starling.profiles.primary": "Main folder",
++  "starling.profiles.separate": "Separate worlds and mods",
++  "starling.profiles.create": "New profile",
++  "starling.profiles.confirm": "Delete profile?",
++  "starling.profiles.loss": "Worlds, mods, packs and settings will be lost.",
++  "starling.profiles.keep": "Back to profiles",
++  "starling.profiles.delete": "Delete",
++  "starling.profiles.permanent": "Cannot be undone",
+   "starling.launcher.progress.resume": "Resume",
+   "starling.launcher.progress.cancel": "Cancel",
+   "starling.launcher.progress.step": "Step {current} of {total}",
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/assets/sunrise/lang/ru_ru.json p30-integration/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- p30-effective/crates/sunrise-client/assets/sunrise/lang/ru_ru.json	2026-12-15 14:17:14.768495545 +0100
++++ p30-integration/crates/sunrise-client/assets/sunrise/lang/ru_ru.json	2026-12-15 14:22:11.306849822 +0100
+@@ -1,4 +1,24 @@
+ {
++  "starling.launcher.prefs.video": "Графика",
++  "starling.launcher.prefs.launcher": "Лаунчер",
++  "starling.launcher.prefs.theme": "Тема",
++  "starling.launcher.prefs.controls": "Управление",
++  "starling.launcher.prefs.experiment": "Эксперименты",
++  "starling.launcher.prefs.diagnostics": "Диагностика",
++  "starling.launcher.prefs.account": "Аккаунт",
++  "starling.launcher.prefs.video_hint": "GPU, разрешение, FPS",
++  "starling.launcher.prefs.launcher_hint": "Тема, профили, масштаб",
++  "starling.launcher.prefs.controls_hint": "Кнопки и чувствительность",
++  "starling.launcher.prefs.experiment_hint": "Функции на пробу",
++  "starling.launcher.prefs.diagnostics_hint": "Журналы и отчёты",
++  "starling.launcher.prefs.account_hint": "Microsoft и Xbox",
++  "starling.launcher.prefs.session": "Фоновый режим",
++  "starling.launcher.prefs.session_hint": "С уведомлением",
++  "starling.launcher.prefs.motion": "Без анимаций",
++  "starling.launcher.prefs.motion_hint": "Только в лаунчере",
++  "starling.launcher.prefs.reduced": "Анимации лаунчера выключены",
++  "starling.launcher.prefs.system": "Анимации зависят от системы и режима питания",
++  "starling.launcher.prefs.failed": "Ошибка записи. Настройка не изменена.",
+   "Writes local renderer performance summaries while playing; off by default.": "Записывает данные рендера локально во время игры; по умолчанию выключено.",
+   "Experimental Mali terrain path; unsupported frames use the standard renderer.": "Экспериментальный рендер Mali; при несовместимости используется обычный.",
+   "Writes local renderer performance summaries every 10 seconds while playing. Off by default; no automatic upload. File: logs/render-diagnostics.jsonl.": "Записывает сводку производительности рендера каждые 10 секунд игры. По умолчанию выключено, автоматически никуда не отправляется. Файл: logs/render-diagnostics.jsonl.",
+@@ -530,6 +550,56 @@
+   "starling.ai.complete": "Модель отметила цель завершённой. Проверь результат в мире.",
+   "starling.ai.blocked": "Модель не смогла выполнить цель доступными действиями.",
+   "starling.ai.pause_mirror": "Останови зеркальное повторение перед запуском ИИ.",
++  "starling.launcher.login.current": "Выбран",
++  "starling.launcher.login.accounts": "Аккаунты",
++  "starling.launcher.login.choose": "Выбери способ входа",
++  "starling.launcher.login.your": "Мои аккаунты",
++  "starling.launcher.login.select": "Выбери аккаунт или играй офлайн",
++  "starling.launcher.login.elyby": "Аккаунт Ely.by",
++  "starling.launcher.login.elyhint": "Данные отправляются только на authserver.ely.by",
++  "starling.launcher.login.offline": "Локальный профиль",
++  "starling.launcher.login.offhint": "Для одиночной игры и локальной сети",
++  "starling.launcher.login.ms": "Аккаунт Microsoft",
++  "starling.launcher.login.msprofile": "Профиль Xbox и Minecraft",
++  "starling.launcher.login.msdetail": "Xbox и Minecraft",
++  "starling.launcher.login.alt": "Другой способ входа",
++  "starling.launcher.login.offlineoption": "Офлайн",
++  "starling.launcher.login.guest": "Играть без входа",
++  "starling.launcher.login.saved": "Сохранённые",
++  "starling.launcher.login.switch": "Сменить аккаунт",
++  "starling.launcher.login.close": "Закрыть",
++  "starling.launcher.login.guestname": "Игрок офлайн",
++  "starling.launcher.login.add": "Добавить",
++  "starling.launcher.login.done": "Готово",
++  "starling.launcher.login.username": "Ник или почта",
++  "starling.launcher.login.password": "Пароль",
++  "starling.launcher.login.otp": "Код 2FA",
++  "starling.launcher.login.optional": "Необязательно",
++  "starling.launcher.login.finish": "Готово",
++  "starling.launcher.login.signing": "Вход…",
++  "starling.launcher.login.elygo": "Войти в Ely.by",
++  "starling.launcher.login.back": "К аккаунтам",
++  "starling.launcher.login.name": "Имя игрока",
++  "starling.launcher.login.entername": "Введи имя",
++  "starling.launcher.login.local": "Локальное имя не заменяет сетевой аккаунт.",
++  "starling.launcher.login.use": "Играть офлайн",
++  "starling.launcher.login.connected": "Microsoft · Подключено",
++  "starling.launcher.login.notconnected": "Microsoft · Не подключено",
++  "starling.launcher.login.code": "КОД ВХОДА",
++  "starling.launcher.login.copy": "Скопировать",
++  "starling.launcher.login.open": "В браузер",
++  "starling.launcher.login.device": "Код устройства",
++  "starling.launcher.login.cancel": "Отмена",
++  "starling.launcher.login.out": "Выйти",
++  "starling.launcher.login.return": "Назад",
++  "starling.launcher.login.copyopen": "Скопировать код и открыть браузер",
++  "starling.launcher.login.restart": "Повторить вход",
++  "starling.launcher.login.switchms": "Сменить аккаунт Microsoft",
++  "starling.launcher.login.gosign": "Войти через браузер",
++  "starling.launcher.login.pending": "Запрашиваем код входа…",
++  "starling.launcher.login.savedhint": "Аккаунт сохранён на устройстве. Вход продлевается автоматически.",
++  "starling.launcher.login.mshint": "Вход на сайте Microsoft. Приложение не получает пароль.",
++  "starling.launcher.login.review": "Запросить доступ к API Minecraft",
+   "starling.launcher.retry": "Повторить",
+   "starling.launcher.setup": "Настроить Starling",
+   "starling.launcher.launch_failed": "Не удалось запустить",
+@@ -542,6 +612,20 @@
+   "starling.restart.setup": "Открытие настройки…",
+   "starling.launcher.progress.paused": "Пауза",
+   "starling.launcher.progress.pause": "Пауза",
++  "starling.profiles.remove_addon": "Удалить дополнение?",
++  "starling.profiles.addon_loss": "Удалится только этот файл из текущего профиля.",
++  "starling.profiles.name": "Профиль",
++  "starling.profiles.title": "Профили",
++  "starling.profiles.help": "У каждого свои миры, моды и настройки.",
++  "starling.profiles.active": "Выбран",
++  "starling.profiles.primary": "Основная папка",
++  "starling.profiles.separate": "Свои миры и моды",
++  "starling.profiles.create": "Новый профиль",
++  "starling.profiles.confirm": "Удалить профиль?",
++  "starling.profiles.loss": "Миры, моды, паки и настройки будут удалены.",
++  "starling.profiles.keep": "Вернуться к профилям",
++  "starling.profiles.delete": "Удалить",
++  "starling.profiles.permanent": "Вернуть данные не получится",
+   "starling.launcher.progress.resume": "Продолжить",
+   "starling.launcher.progress.cancel": "Отмена",
+   "starling.launcher.progress.step": "Шаг {current} из {total}",
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/android.rs p30-integration/crates/sunrise-client/src/android.rs
+--- p30-effective/crates/sunrise-client/src/android.rs	2026-12-15 14:17:14.746033182 +0100
++++ p30-integration/crates/sunrise-client/src/android.rs	2026-12-15 14:21:36.181183821 +0100
+@@ -607,6 +607,22 @@
+     });
+ }
+ 
++/// Open the checked temporary audio file in a local-only, initially paused player.
++pub fn open_soundpad_preview(path: &str, title: &str, russian: bool) -> bool {
++    with_activity(|env, activity| {
++        let path = env.auto_local(env.new_string(path)?);
++        let title = env.auto_local(env.new_string(title)?);
++        env.call_method(
++            activity, "openSoundpadPreview", "(Ljava/lang/String;Ljava/lang/String;Z)V",
++            &[
++                jni::objects::JValue::Object(&path),
++                jni::objects::JValue::Object(&title),
++                jni::objects::JValue::Bool(u8::from(russian)),
++            ],
++        ).map(drop)
++    }).is_some()
++}
++
+ pub fn ask_earshot_query(token: i64, current: &str, music: bool, russian: bool) {
+     with_activity(|env, activity| {
+         let current = env.new_string(current)?;
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/chooser.rs p30-integration/crates/sunrise-client/src/ha_launcher/chooser.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/chooser.rs	2026-12-15 14:17:14.768595203 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/chooser.rs	2026-12-15 14:19:58.881333829 +0100
+@@ -5,7 +5,8 @@
+ };
+ use crate::ha_launcher::catalog::RendererMode;
+ use crate::ha_launcher::client::android_display::DisplayOption;
+-use crate::ha_launcher::client::ui_theme::{Face, Ui, color::with_alpha};
++use crate::ha_launcher::client::ui_theme::{Face, Icon, Ui, color::with_alpha};
++use sunrise_client::lang::get_or;
+ 
+ const ROW_STEP: f32 = 84.0;
+ const ROW_HEIGHT: f32 = 74.0;
+@@ -25,14 +26,13 @@
+     help: String,
+     device: Option<String>,
+     choices: Vec<(String, String, Action, bool)>,
+-    /// Starling: a Delete at the right of a choice (a profile's), by its index.
+-    deletes: Vec<Option<Action>>,
++    /// Pinned outside the scrollable choices: creating a profile is never a delete target.
++    create: Option<(String, Action)>,
+     pub scroll: f32,
+ }
+ impl Launcher {
+     pub(super) fn open_performance_deck(&mut self) {
+         use super::play_deck::{BOOST_SCALE, scale_state};
+-        use sunrise_client::lang::get_or;
+         crate::ha_launcher::platform::hide();
+         self.catalog.editing = None;
+         let dir = self.catalog.config.game_home(&self.home);
+@@ -69,7 +69,7 @@
+         self.chooser = Some(Chooser {
+             title: get_or("starling.launcher.deck.performance", "Performance"),
+             help: get_or("starling.launcher.deck.help", "Graphics for the next launch"),
+-            device, choices, deletes: Vec::new(), scroll: 0.0,
++            device, choices, create: None, scroll: 0.0,
+         });
+     }
+ 
+@@ -87,7 +87,8 @@
+             None
+         };
+         let c = &self.catalog.config;
+-        let mut deletes = Vec::new();
++        let mut create = None;
++        let profiles = matches!(kind, Kind::Profile);
+         let (title, help, choices) = match kind {
+             Kind::Display(option) => {
+                 let current = option.value(&c.game_settings(&self.home));
+@@ -209,43 +210,25 @@
+                                 .ok()
+                         }),
+                 );
+-                ids.sort_unstable();
+-                ids.dedup();
+-                let next = ids.last().copied().unwrap_or(0).checked_add(1);
+-                // Every profile but the game folder itself (0) can be deleted.
+-                deletes = ids
+-                    .iter()
+-                    .map(|&id| (id != 0).then_some(Action::DeleteProfile(id)))
+-                    .collect();
+-                let mut choices: Vec<_> = ids
+-                    .into_iter()
+-                    .map(|id| {
+-                        (
+-                            // As the Play page counts them: Profile 1 is the game folder (0).
+-                            format!("Profile {}", u64::from(id) + 1),
+-                            if id == 0 {
+-                                "Default profile".into()
+-                            } else {
+-                                "Separate saves, mods and packs".into()
+-                            },
+-                            Action::ChooseProfile(id),
+-                            id == c.profile,
+-                        )
+-                    })
+-                    .collect();
+-                if let Some(id) = next {
+-                    choices.push((
+-                        "Create profile".into(),
+-                        format!("Create Profile {}", id + 1),
++                let next = order_profiles(&mut ids, c.profile);
++                let label = get_or("starling.profiles.name", "Profile");
++                let active = get_or("starling.profiles.active", "In use");
++                let default = get_or("starling.profiles.primary", "Main folder");
++                let separate = get_or("starling.profiles.separate", "Separate worlds and mods");
++                let choices: Vec<_> = ids.into_iter().map(|id| {
++                    let detail = if id == 0 { &default } else { &separate };
++                    (
++                        format!("{label} {}", u64::from(id) + 1),
++                        if id == c.profile { format!("{active} · {detail}") } else { detail.clone() },
+                         Action::ChooseProfile(id),
+-                        false,
+-                    ));
+-                }
+-                (
+-                    "Choose profile",
+-                    "Each profile keeps its own game settings and saves.",
+-                    choices,
+-                )
++                        id == c.profile,
++                    )
++                }).collect();
++                create = next.map(|id| (
++                    format!("+ {} {}", get_or("starling.profiles.create", "New profile"), u64::from(id) + 1),
++                    Action::ChooseProfile(id),
++                ));
++                ("Profiles", "Each profile has its own worlds, mods and settings.", choices)
+             }
+             Kind::UiScale => (
+                 "Launcher UI scale",
+@@ -321,10 +304,10 @@
+             }
+         };
+         self.chooser = Some(Chooser {
+-            title: title.into(),
+-            help: help.into(),
++            title: if profiles { get_or("starling.profiles.title", title) } else { title.into() },
++            help: if profiles { get_or("starling.profiles.help", help) } else { help.into() },
+             choices,
+-            deletes,
++            create,
+             device,
+             scroll: 0.0,
+         });
+@@ -333,60 +316,69 @@
+ impl Chooser {
+     pub(super) fn confirm_delete(name: String) -> Self {
+         Self {
+-            title: "Remove add-on?".into(),
+-            help: "Deletes only the selected file from this profile. This cannot be undone.".into(),
++            title: get_or("starling.profiles.remove_addon", "Remove add-on?"),
++            help: get_or("starling.profiles.addon_loss", "Only this file will be deleted from the current profile."),
+             device: Some(name),
+             choices: vec![
+                 (
+-                    "Remove".into(),
++                    get_or("starling.launcher.progress.cancel", "Cancel"),
+                     String::new(),
++                    Action::Dismiss,
++                    true,
++                ),
++                (
++                    get_or("starling.profiles.delete", "Delete"),
++                    get_or("starling.profiles.permanent", "Cannot be undone"),
+                     Action::ConfirmDeleteLocal,
+                     false,
+                 ),
+-                ("Cancel".into(), String::new(), Action::Dismiss, true),
+             ],
+-            deletes: Vec::new(),
++            create: None,
+             scroll: 0.0,
+         }
+     }
+     /// Starling: deleting profile `id` (its folder: worlds, mods, packs, settings) asks first;
+     /// Cancel goes back to the profiles.
+     pub(super) fn confirm_delete_profile(id: u32) -> Self {
++        let label = get_or("starling.profiles.name", "Profile");
++        let name = format!("{label} {}", u64::from(id) + 1);
+         Self {
+-            title: "Delete profile?".into(),
+-            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.".into(),
+-            device: Some(format!("Profile {}", u64::from(id) + 1)),
++            title: get_or("starling.profiles.confirm", "Delete profile?"),
++            help: get_or("starling.profiles.loss", "Worlds, mods, packs and settings will be lost."),
++            device: Some(name.clone()),
++            // The first focusable action must never remove data.
+             choices: vec![
+                 (
+-                    "Delete".into(),
+-                    format!("Delete Profile {} for good", u64::from(id) + 1),
+-                    Action::ConfirmDeleteProfile(id),
+-                    false,
+-                ),
+-                (
+-                    "Cancel".into(),
+-                    "Back to the profiles".into(),
++                    get_or("starling.launcher.progress.cancel", "Cancel"),
++                    get_or("starling.profiles.keep", "Back to profiles"),
+                     Action::Profile,
+                     true,
+                 ),
++                (
++                    format!("{} · {name}", get_or("starling.profiles.delete", "Delete")),
++                    get_or("starling.profiles.permanent", "Cannot be undone"),
++                    Action::ConfirmDeleteProfile(id),
++                    false,
++                ),
+             ],
+-            deletes: Vec::new(),
++            create: None,
+             scroll: 0.0,
+         }
+     }
++
+     fn row_rect(&self, width: f32, top: f32, index: usize) -> [f32; 4] {
+-        [32.0, top + index as f32 * ROW_STEP - self.scroll, width - 64.0, ROW_HEIGHT]
++        let [x, w] = chooser_column(width);
++        [x, top + index as f32 * ROW_STEP - self.scroll, w, ROW_HEIGHT]
+     }
+ 
+     pub(super) fn navigation(&self, width: f32, top: f32) -> Vec<([f32; 4], Action)> {
+-        self.choices
+-            .iter()
+-            .enumerate()
+-            .map(|(i, (_, _, action, _))| (self.row_rect(width, top, i), *action))
+-            .collect()
++        self.choices.iter().enumerate().map(|(i, (_, _, action, _))| {
++            let row = self.row_rect(width, top, i);
++            (action_parts(row, *action).0, *action)
++        }).collect()
+     }
+ 
+-    /// Return the exact painted viewport for the controller's reveal and scrollbar.
++    /// The controller reveal and scrollbar use exactly the viewport of the painted rows.
+     pub fn draw(
+         &mut self,
+         ui: &mut Ui,
+@@ -395,124 +387,180 @@
+     ) -> [f32; 3] {
+         let (w, h) = (ui.w, ui.h);
+         let theme = crate::ha_launcher::client::ui_theme::active_theme();
+-        let compact = h < 284.0;
+-        let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * if compact { 6.0 } else { 16.0 };
++        let [x, width] = chooser_column(w);
++        let compact = h < 320.0;
++        let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * if compact { 5.0 } else { 12.0 };
++        let title_y = if compact { 7.0 } else { 22.0 } + slide;
++        let confirming = self.choices.iter().take(2)
++            .any(|c| matches!(c.2, Action::ConfirmDeleteProfile(_) | Action::ConfirmDeleteLocal));
++        let color = if confirming { theme.danger } else { theme.accent };
+         targets.clear();
+         ui.draw_theme_background(0.0, 0.0, w, h, &theme);
+-        ui.text_clipped(
+-            Face::SemiBold,
+-            24.0,
+-            32.0,
+-            (if compact { 10.0 } else { 32.0 }) + slide,
+-            (w - 64.0).max(0.0),
+-            theme.text_primary,
+-            &self.title,
+-        );
+-        ui.text_clipped(
+-            Face::Regular,
+-            14.0,
+-            32.0,
+-            (if compact { 43.0 } else { 74.0 }) + slide,
+-            (w - 64.0).max(0.0),
+-            theme.text_muted,
+-            &self.help,
+-        );
++        ui.text_clipped(Face::SemiBold, if compact { 20.0 } else { 25.0 },
++            x, title_y, width, theme.text_primary, &self.title);
++        let mut top = title_y + if compact { 30.0 } else { 39.0 };
++        if h >= 216.0 || confirming {
++            ui.text_clipped(Face::Regular, 13.0, x, top, width, theme.text_muted, &self.help);
++            top += 21.0;
++        }
+         if let Some(device) = &self.device {
+-            ui.hint_line(32.0, (if compact { 64.0 } else { 100.0 }) + slide, (w - 64.0).max(0.0), device, theme.accent);
++            ui.text_clipped(Face::Medium, 13.0, x, top, width, color, device);
++            top += 21.0;
+         }
+-        let top = (if compact { 88.0 } else { 132.0 }) + slide;
+-        let bottom = (h - if compact { 56.0 } else { 94.0 }).max(top);
+-        let maximum = (self.choices.len() as f32 * ROW_STEP - (bottom - top)).max(0.0);
++        top += if compact { 5.0 } else { 13.0 };
++        let footer = h - if compact { 56.0 } else { 64.0 };
++        let bottom = if confirming { h - 8.0 } else { footer - 8.0 }.max(top);
++        let extent = self.choices.len() as f32 * ROW_STEP - (ROW_STEP - ROW_HEIGHT);
++        let maximum = (extent - (bottom - top)).max(0.0);
+         self.scroll = self.scroll.clamp(0.0, maximum);
+         ui.set_clip(Some([0.0, top, w, (bottom - top).max(1.0)]));
+         for (i, (label, detail, action, selected)) in self.choices.iter().enumerate() {
+-            let rect @ [x, y, width, row_height] = self.row_rect(w, top, i);
+-            if y + row_height < top || y > bottom {
+-                continue;
++            let rect @ [rx, y, rw, rh] = self.row_rect(w, top, i);
++            if y + rh <= top || y >= bottom { continue; }
++            let delete = removable_profile(*action);
++            let (select_rect, trash) = action_parts(rect, *action);
++            let destructive = matches!(action, Action::ConfirmDeleteProfile(_) | Action::ConfirmDeleteLocal);
++            let accent = if destructive { theme.danger } else { theme.accent };
++            let outer_w = if destructive { select_rect[2] } else { rw };
++            ui.rounded(rx, y, outer_w, rh, 20.0, if *selected {
++                theme.surface_selected
++            } else { theme.surface });
++            ui.stroke_rounded(rx, y, outer_w, rh, 20.0,
++                if *selected { 1.5 } else { 1.0 },
++                if *selected { accent } else { theme.border });
++            let has_icon = select_rect[2] >= 180.0;
++            if has_icon {
++                let icon = match action {
++                    _ if destructive => Icon::Trash,
++                    _ if *selected => Icon::Check,
++                    Action::ChooseProfile(_) => Icon::Folder,
++                    Action::Renderer | Action::RenderScale => Icon::Monitor,
++                    Action::QuickScale(true) => Icon::Undo,
++                    _ => Icon::ArrowRight,
++                };
++                ui.rounded(rx + 12.0, y + 17.0, 40.0, 40.0, 20.0,
++                    if *selected { accent } else { with_alpha(accent, 0.12) });
++                ui.icon(icon, rx + 21.0, y + 26.0, 22.0,
++                    if *selected { theme.on_accent } else { accent });
+             }
+-            ui.rounded(
+-                x,
+-                y,
+-                width,
+-                row_height,
+-                10.0,
+-                if *selected {
+-                    theme.surface_selected
+-                } else {
+-                    theme.surface
+-                },
+-            );
+-            ui.stroke_rounded(
+-                x,
+-                y,
+-                width,
+-                row_height,
+-                10.0,
+-                if *selected { 1.6 } else { 1.0 },
+-                if *selected {
+-                    theme.accent
+-                } else {
+-                    theme.border
+-                },
+-            );
+-            ui.stroke_rounded(
+-                48.0,
+-                y + 26.0,
+-                22.0,
+-                22.0,
+-                11.0,
+-                1.8,
+-                if *selected {
+-                    theme.accent
+-                } else {
+-                    theme.text_muted
+-                },
+-            );
+-            if *selected {
+-                ui.rounded(53.0, y + 31.0, 12.0, 12.0, 6.0, theme.accent);
+-            }
+-            ui.text_clipped(
+-                Face::SemiBold,
+-                17.0,
+-                84.0,
+-                y + 11.0,
+-                (w - 132.0 - if self.deletes.get(i).copied().flatten().is_some() {100.0} else {0.0}).max(0.0),
+-                theme.text_primary,
+-                label,
+-            );
+-            ui.text_clipped(
+-                Face::Regular,
+-                13.0,
+-                84.0,
+-                y + 40.0,
+-                (w - 132.0 - if self.deletes.get(i).copied().flatten().is_some() {100.0} else {0.0}).max(0.0),
+-                theme.text_muted,
+-                detail,
+-            );
+-            if let Some(c) = ui.clip_rect(rect) {
+-                targets.push((c, *action));
+-            }
+-            // After the card's own target: the last one under a finger wins.
+-            if let Some(delete) = self.deletes.get(i).copied().flatten() {
+-                let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
+-                ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
+-                ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
+-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
+-                if let Some(c) = ui.clip_rect(r) {
+-                    targets.push((c, delete));
+-                }
++            let start = if has_icon { 64.0 } else { 12.0 };
++            let text_w = (select_rect[2] - start - 10.0).max(0.0);
++            let title_offset = if detail.is_empty() { 25.0 } else { 12.0 };
++            ui.text_clipped(Face::SemiBold, 16.0, rx + start, y + title_offset,
++                text_w, if destructive { theme.danger } else { theme.text_primary }, label);
++            ui.text_clipped(Face::Regular, 12.5, rx + start, y + 39.0, text_w,
++                if *selected { theme.accent_text } else { theme.text_muted }, detail);
++            if let Some(c) = ui.clip_rect(select_rect) { targets.push((c, *action)); }
++            if let (Some(id), Some(r)) = (delete, trash) {
++                ui.rounded(r[0], r[1], r[2], r[3], 24.0, with_alpha(theme.danger, 0.10));
++                ui.icon(Icon::Trash, r[0] + 13.0, r[1] + 13.0, 22.0, theme.danger);
++                if let Some(c) = ui.clip_rect(r) { targets.push((c, Action::DeleteProfile(id))); }
+             }
+         }
+         ui.set_clip(None);
+-        button_rounded(
+-            ui,
+-            targets,
+-            [32.0, h - if compact { 50.0 } else { 74.0 }, 160.0_f32.min((w - 64.0).max(0.0)), 44.0],
+-            &sunrise_client::lang::get_or("starling.launcher.progress.cancel", "Cancel"),
+-            Action::Dismiss,
+-            false,
+-            10.0,
+-        );
++        if !confirming {
++            let [dismiss, create] = footer_parts(x, width, footer, self.create.is_some());
++            button_rounded(ui, targets, dismiss,
++                &get_or("starling.launcher.progress.cancel", "Cancel"), Action::Dismiss, false, 24.0);
++            if let Some((label, action)) = &self.create {
++                button_rounded(ui, targets, create, label, *action, true, 24.0);
++            }
++        }
+         [top, bottom, maximum]
+     }
+ }
++
++/// Keep disk IDs stable. Never recycle a hole or wrap on the highest possible ID.
++fn order_profiles(ids: &mut Vec<u32>, active: u32) -> Option<u32> {
++    ids.sort_unstable();
++    ids.dedup();
++    let next = ids.last().copied().unwrap_or(0).checked_add(1);
++    if let Ok(index) = ids.binary_search(&active) {
++        ids[..=index].rotate_right(1);
++    }
++    next
++}
++
++fn removable_profile(action: Action) -> Option<u32> {
++    match action {
++        Action::ChooseProfile(id) if id != 0 => Some(id),
++        _ => None,
++    }
++}
++
++fn chooser_column(w: f32) -> [f32; 2] {
++    let width = (w - if w < 420.0 { 32.0 } else { 48.0 }).clamp(0.0, 672.0);
++    [(w - width) * 0.5, width]
++}
++
++/// Tapping the same trash icon twice must not confirm deletion on the new page.
++/// Keep the entire old trash column outside the destructive action.
++fn action_parts(rect: [f32; 4], action: Action) -> ([f32; 4], Option<[f32; 4]>) {
++    if matches!(action, Action::ConfirmDeleteProfile(_)) {
++        return (row_parts(rect, true).0, None);
++    }
++    row_parts(rect, removable_profile(action).is_some())
++}
++
++// No touch-target overlap: even controller activation at a clipped row's centre
++// cannot be intercepted by its trash affordance.
++fn row_parts(rect: [f32; 4], removable: bool) -> ([f32; 4], Option<[f32; 4]>) {
++    let [x, y, w, h] = rect;
++    if !removable { return (rect, None); }
++    let size = 48.0_f32.min((w - 8.0).max(0.0) * 0.5);
++    let offset = (w - size - 10.0).max(0.0);
++    ([x, y, (offset - 6.0).max(0.0), h],
++     Some([x + offset, y + (h - size) * 0.5, size, size]))
++}
++
++fn footer_parts(x: f32, width: f32, y: f32, create: bool) -> [[f32; 4]; 2] {
++    let gap = if create { 8.0_f32.min(width) } else { 0.0 };
++    let available = (width - gap).max(0.0);
++    let dismiss = if create { (available * 0.35).clamp(48.0, 164.0).min(available * 0.5) }
++        else { width.min(180.0) };
++    [[x, y, dismiss, 48.0], [x + dismiss + gap, y, available - dismiss, 48.0]]
++}
++
++#[cfg(test)]
++mod profile_tests {
++    use super::*;
++
++    #[test]
++    fn stable_ids_keep_active_first_and_do_not_reuse_gaps() {
++        let mut ids = vec![0, 7, 9, 2, 7, 2];
++        assert_eq!(order_profiles(&mut ids, 7), Some(10));
++        assert_eq!(ids, [7, 0, 2, 9]);
++        assert_eq!(order_profiles(&mut vec![0, u32::MAX], 0), None);
++        assert!(removable_profile(Action::ChooseProfile(0)).is_none());
++        assert_eq!(removable_profile(Action::ChooseProfile(7)), Some(7));
++    }
++
++    #[test]
++    fn profile_cancellation_is_focused_before_deletion() {
++        let c = Chooser::confirm_delete_profile(19);
++        assert!(matches!(c.choices[0].2, Action::Profile));
++        assert!(matches!(c.choices[1].2, Action::ConfirmDeleteProfile(19)));
++        assert!(c.create.is_none());
++        let addon = Chooser::confirm_delete("demo".into());
++        assert!(matches!(addon.choices[0].2, Action::Dismiss));
++        assert!(matches!(addon.choices[1].2, Action::ConfirmDeleteLocal));
++    }
++
++    #[test]
++    fn tap_regions_never_overlap_or_escape_the_column() {
++        for w in 160..=1280 {
++            let [x, width] = chooser_column(w as f32);
++            let (select, trash) = row_parts([x, 30.0, width, ROW_HEIGHT], true);
++            let trash = trash.unwrap();
++            assert!(select[2] >= 48.0 && trash[2] == 48.0 && trash[3] == 48.0);
++            assert!(select[0] + select[2] < trash[0]);
++            let (confirm, _) = action_parts([x, 30.0, width, ROW_HEIGHT], Action::ConfirmDeleteProfile(2));
++            assert!(confirm[0] + confirm[2] < trash[0]);
++            assert!(trash[0] + trash[2] <= x + width);
++            let [dismiss, create] = footer_parts(x, width, 310.0, true);
++            assert!(dismiss[2] >= 48.0 && create[2] >= 48.0);
++            assert!(dismiss[0] + dismiss[2] < create[0]);
++            assert!(create[0] + create[2] <= x + width + 0.01);
++        }
++    }
++}
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/launcher.rs p30-integration/crates/sunrise-client/src/ha_launcher/launcher.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/launcher.rs	2026-12-15 14:17:14.768686318 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/launcher.rs	2026-12-15 14:21:55.057142857 +0100
+@@ -77,6 +77,15 @@
+     diagnostic_export: Option<mpsc::Receiver<std::result::Result<String, String>>>,
+ }
+ 
++// The old Android launcher selected EmeraldForest but kept the violet
++// fallback hex values. Resolve those defaults locally, never in the game HUD.
++fn fresh_launcher_theme() -> crate::ha_launcher::client::ui_theme::LauncherThemeConfig {
++    use crate::ha_launcher::client::ui_theme::{LauncherThemeConfig, ThemePreset};
++    let mut theme = LauncherThemeConfig::default();
++    theme.apply_preset(ThemePreset::EmeraldForest);
++    theme
++}
++
+ impl Launcher {
+     pub(super) fn refresh_wardrobe_account(&mut self) {
+         if self.catalog.page == Page::Skins {
+@@ -140,6 +149,10 @@
+             }
+         });
+         let mut catalog = Catalog::new(&home);
++        if catalog.config.theme == crate::ha_launcher::client::ui_theme::LauncherThemeConfig::default() {
++            catalog.config.theme = fresh_launcher_theme();
++            crate::ha_launcher::client::ui_theme::set_active_theme(catalog.config.theme.resolve());
++        }
+         if crate::ha_launcher::diagnostics::previous_unclean(&home) {
+             catalog.status = crate::ha_launcher::diagnostics::summary(&home);
+         }
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/launcher_gesture.rs p30-integration/crates/sunrise-client/src/ha_launcher/launcher_gesture.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/launcher_gesture.rs	2026-12-10 19:03:28.000000000 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/launcher_gesture.rs	2026-12-15 14:23:07.173172283 +0100
+@@ -14,6 +14,7 @@
+ pub(super) struct Drag {
+     origin: [f64; 2],
+     previous_y: f64,
++    owns_scroll: bool,
+     pub(super) moved: bool,
+ }
+ 
+@@ -22,10 +23,18 @@
+         Self {
+             origin: [x, y],
+             previous_y: y,
++            owns_scroll: true,
+             moved: false,
+         }
+     }
+ 
++    /// Keep a navigation drag from scrolling the list behind it. A large
++    /// displacement must still cancel the tap even when this flag is off.
++    pub(super) fn navigation(mut self) -> Self {
++        self.owns_scroll = false;
++        self
++    }
++
+     pub(super) fn origin_y(&self) -> f64 {
+         self.origin[1]
+     }
+@@ -33,7 +42,7 @@
+     pub(super) fn update(&mut self, x: f64, y: f64, density: f64) -> f32 {
+         let density = density.max(0.01);
+         self.moved |= (x - self.origin[0]).hypot(y - self.origin[1]) > 12.0 * density;
+-        let delta = if self.moved {
++        let delta = if self.moved && self.owns_scroll {
+             ((self.previous_y - y) / density) as f32
+         } else {
+             0.0
+@@ -80,6 +89,16 @@
+     }
+ 
+     #[test]
++    fn swiping_across_the_dock_does_not_scroll_or_activate() {
++        let mut drag = Drag::new(32.0, 770.0).navigation();
++        assert_eq!(drag.update(32.0, 766.0, 1.0), 0.0);
++        assert!(!drag.moved);
++        assert_eq!(drag.update(32.0, 650.0, 1.0), 0.0);
++        assert!(drag.moved);
++        assert_eq!(drag.update(32.0, 420.0, 1.0), 0.0);
++    }
++
++    #[test]
+     fn density_scales_threshold_and_scroll_together() {
+         let mut drag = Drag::new(200.0, 600.0);
+         assert_eq!(drag.update(200.0, 580.0, 2.0), 0.0);
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/launcher_pages.rs p30-integration/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/launcher_pages.rs	2026-12-15 14:17:14.769035967 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/launcher_pages.rs	2026-12-15 14:23:07.172940514 +0100
+@@ -7,6 +7,8 @@
+ };
+ #[path = "display_settings.rs"]
+ mod display_settings;
++#[path = "launcher_shell.rs"]
++mod launcher_shell;
+ use crate::ha_launcher::game::Renderer;
+ use std::sync::atomic::Ordering;
+ use winit::{
+@@ -96,7 +98,7 @@
+     progress: motion_runtime::Tween,
+     progress_kind: Option<ProgressKind>,
+     now: Instant,
+-    pub nav_pill_y: f32,
++    pub nav_index: f32,
+     pub page_slide: f32,
+     pub modal_anim: f32,
+     pub theme_pulse: f32,
+@@ -122,7 +124,7 @@
+             progress: motion_runtime::Tween::new(0.0, 126),
+             progress_kind: None,
+             now: Instant::now(),
+-            nav_pill_y: 0.0,
++            nav_index: 0.0,
+             page_slide: 0.0,
+             modal_anim: 0.0,
+             theme_pulse: 1.0,
+@@ -135,7 +137,7 @@
+         &mut self,
+         page: Page,
+         category: SettingsCategory,
+-        target_nav_y: f32,
++        target_nav_index: f32,
+         modal: Option<MotionModal>,
+     ) {
+         let now = Instant::now();
+@@ -154,11 +156,10 @@
+         let theme_requested = std::mem::take(&mut self.theme_requested);
+ 
+         if first || reduced {
+-            self.nav.snap(target_nav_y);
++            self.nav.snap(target_nav_index);
+         } else {
+-            // Carry an in-flight transition through its later samples. Size changes
+-            // also retarget to the new anchor rather than leaving a stale position.
+-            self.nav.retarget(target_nav_y, now);
++            // Animate the destination index rather than a stale pixel offset.
++            self.nav.retarget(target_nav_index, now);
+         }
+         // Keep Play fixed and immediately actionable. Never cover the first frame
+         // with a splash or wait for an animation before processing a Play request.
+@@ -177,7 +178,7 @@
+         } else if theme_requested {
+             self.theme.restart(0.0, 1.0, now);
+         }
+-        self.nav_pill_y = self.nav.sample(now);
++        self.nav_index = self.nav.sample(now);
+         self.page_slide = self.page.sample(now);
+         self.modal_anim = self.modal.sample(now);
+         self.theme_pulse = self.theme.sample(now);
+@@ -523,6 +524,9 @@
+     if on {
+         ui.icon(Icon::Check, thumb_x + 5.0, thumb_y + 5.0, 14.0, accent);
+     }
++    let lang = sunrise_client::lang::current();
++    let state_on = lang.as_deref().and_then(|l| l.get("starling.launcher.deck.on")).unwrap_or("On");
++    let state_off = lang.as_deref().and_then(|l| l.get("starling.launcher.deck.off")).unwrap_or("Off");
+     ui.text_clipped(
+         Face::Medium,
+         11.5,
+@@ -530,7 +534,7 @@
+         y + (h - 17.0) * 0.5,
+         (w - 60.0).max(0.0),
+         my3_muted(),
+-        if on { "Enabled" } else { "Off" },
++        if on { state_on } else { state_off },
+     );
+ }
+ 
+@@ -655,7 +659,8 @@
+     let control_y = if stacked { y + h - control_h - 6.0 } else { y + (h - control_h) * 0.5 };
+     let control = [control_x, control_y, control_w, control_h];
+     if visible {
+-        ui.rounded(x, y, w, h, 15.0, my3_card_bg());
++        let selected = matches!(right_control, SettingControl::Toggle(true, _));
++        ui.rounded(x, y, w, h, 15.0, if selected { my3_surface_high() } else { my3_card_bg() });
+         let text_w = if stacked { inner_w } else { control_x - x - pad - 10.0 };
+         settings_title(
+             ui,
+@@ -683,8 +688,10 @@
+     match right_control {
+         SettingControl::SectionHeader(..) => {}
+         SettingControl::Toggle(on, action) => {
+-            list_targets.push((control, action));
+-            if let Some(c) = ui.clip_rect(control) {
++            // The whole row is one hit target. Keep the uncut rect for D-pad reveal.
++            let row = [x, y, w, h];
++            list_targets.push((row, action));
++            if let Some(c) = ui.clip_rect(row) {
+                 targets.push((c, action));
+                 draw_settings_switch(ui, control, on);
+             }
+@@ -816,7 +823,7 @@
+         Page::Shaders => Icon::Shaders,
+         Page::Installed => Icon::Installed,
+         Page::Settings => Icon::Settings,
+-        Page::Skins => Icon::Installed,
++        Page::Skins => Icon::Pencil,
+     }
+ }
+ 
+@@ -1248,137 +1255,70 @@
+         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
+         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
+ 
+-        // Layer the chrome over the resolved palette once; actions use slightly larger
+-        // hit boxes than their painted pills.
+-        ui.rounded(
+-            6.0,
+-            4.0,
+-            (w - 12.0).max(0.0),
+-            50.0,
+-            16.0,
+-            active_th.header_bg,
+-        );
+-        let narrow_header = w < 320.0;
+-        let (logo_x, logo_y, logo_size) = if narrow_header {
+-            (12.0, 17.0, 22.0)
+-        } else {
+-            (16.0, 14.0, 28.0)
+-        };
+-        ui.sunrise_logo(logo_x, logo_y, logo_size);
+-
+-        let account_name = self
+-            .login
+-            .profile
+-            .as_deref()
+-            .unwrap_or(&self.catalog.config.name);
+-        let account_text_w = ui.measure(Face::Medium, 13.0, account_name);
+-        let pill_w = (account_text_w + 64.0)
+-            .clamp(104.0, 196.0)
+-            .min((w * 0.38).max(54.0));
+-        let pill_x = w - 12.0 - pill_w;
+-        let pill_y = 9.0;
+-        let pill_h = 40.0;
+-
+-        let eq_btn_rect = [pill_x - 56.0, 5.0, 48.0, 48.0];
+-        let control_x = eq_btn_rect[0];
+-        ui.rounded(
+-            control_x + 5.0,
+-            10.0,
+-            38.0,
+-            38.0,
+-            12.0,
+-            active_th.surface_bright,
+-        );
+-        ui.icon(
+-            Icon::MenuEquals,
+-            control_x + 15.0,
+-            20.0,
+-            18.0,
+-            active_th.text_primary,
+-        );
+-        self.targets.push((eq_btn_rect, Action::OpenControlEditor));
+-
+-        let brand_x = logo_x + logo_size + 6.0;
+-        let brand_w = control_x - brand_x - 8.0;
+-        let brand_size = if narrow_header { 15.0 } else { 17.0 };
+-        let wordmark = ui.fit_text(Face::SemiBold, brand_size, "Starling", brand_w);
+-        ui.text(
+-            Face::SemiBold,
+-            brand_size,
+-            brand_x,
+-            if narrow_header { 9.0 } else { 7.0 },
+-            active_th.text_primary,
+-            &wordmark,
+-        );
+-        let fitted_version = ui.fit_text(Face::Mono, 10.5, &self.app_version, brand_w);
+-        ui.text(
+-            Face::Mono,
+-            10.5,
+-            brand_x,
+-            32.0,
+-            active_th.text_muted,
+-            &fitted_version,
+-        );
+-
+-        ui.rounded(
+-            pill_x,
+-            pill_y,
+-            pill_w,
+-            pill_h,
+-            15.0,
+-            active_th.surface_bright,
++        // Keep the entire shell in the existing HUD batch. No bitmap backdrop,
++        // frame clock or extra texture upload is needed for the wordmark.
++        let account_name = self.login.profile.as_deref().unwrap_or(&self.catalog.config.name);
++        let shell = launcher_shell::Shell::new(
++            w, h, Page::ALL.len(), ui.measure(Face::Medium, 13.0, account_name),
+         );
+-        ui.avatar_head_2d(pill_x + 8.0, pill_y + 6.0, 28.0, account_name);
++        let language = sunrise_client::lang::current();
++        let name_for = |page: Page| {
++            let key = match page {
++                Page::Play => "starling.launcher.nav.play",
++                Page::Mods => "starling.launcher.nav.mods",
++                Page::Packs => "starling.launcher.nav.packs",
++                Page::Shaders => "starling.launcher.nav.shaders",
++                Page::Installed => "starling.launcher.nav.installed",
++                Page::Settings => "starling.launcher.nav.settings",
++                Page::Skins => "starling.launcher.nav.skins",
++            };
++            language.as_deref().and_then(|l| l.get(key)).unwrap_or_else(|| page.name())
++        };
++        let [cx, _, _, _] = shell.control;
++        let [ax, _, aw, _] = shell.account;
++        ui.rounded(6.0, 4.0, (w - 12.0).max(0.0), 50.0, 22.0, active_th.header_bg);
++        // Pixel S: five short strokes, letterboxed in the current theme's primary.
++        if cx >= 58.0 {
++            ui.rounded(14.0, 11.0, 36.0, 36.0, 12.0, active_th.accent);
++            for (sx, sy, sw, sh) in [
++                (23.0, 18.0, 18.0, 4.0), (23.0, 18.0, 4.0, 13.0),
++                (23.0, 27.0, 18.0, 4.0), (37.0, 27.0, 4.0, 13.0),
++                (23.0, 36.0, 18.0, 4.0),
++            ] {
++                ui.rounded(sx, sy, sw, sh, 1.5, active_th.on_accent);
++            }
++        }
++        let wide_brand = cx >= 338.0;
++        let brand_room = (cx - 66.0).clamp(0.0, 130.0);
++        let brand = ui.fit_text(Face::SemiBold, 17.0, "Starling", brand_room);
++        ui.text(Face::SemiBold, 17.0, 58.0, 7.0, active_th.text_primary, &brand);
++        let subtitle = if wide_brand { self.app_version.as_str() } else { name_for(self.catalog.page) };
++        let subtitle = ui.fit_text(Face::Medium, 11.0, subtitle, brand_room);
++        ui.text(Face::Medium, 11.0, 58.0, 30.0, active_th.text_muted, &subtitle);
++        if wide_brand {
++            ui.rounded(196.0, 16.0, 1.0, 26.0, 0.5, active_th.border);
++            let section = ui.fit_text(Face::SemiBold, 15.0, name_for(self.catalog.page), cx - 226.0);
++            ui.text(Face::SemiBold, 15.0, 214.0, 18.0, active_th.text_primary, &section);
++        }
++
++        ui.rounded(cx + 4.0, 9.0, 40.0, 40.0, 20.0, active_th.surface_bright);
++        ui.icon(Icon::Gamepad, cx + 12.0, 17.0, 24.0, active_th.text_primary);
++        self.targets.push((shell.control, Action::OpenControlEditor));
++        ui.rounded(ax, 9.0, aw, 40.0, 20.0, active_th.surface_bright);
++        let avatar = ax + if aw < 66.0 { 10.0 } else { 6.0 };
++        ui.avatar_head_2d(avatar, 15.0, 28.0, account_name);
+         if self.login.signed_in {
+-            ui.rounded(
+-                pill_x + 28.0,
+-                pill_y + 26.0,
+-                10.0,
+-                10.0,
+-                5.0,
+-                active_th.surface_bright,
+-            );
+-            ui.rounded(pill_x + 30.0, pill_y + 28.0, 6.0, 6.0, 3.0, active_th.success);
++            ui.rounded(avatar + 19.0, 33.0, 12.0, 12.0, 6.0, active_th.surface_bright);
++            ui.rounded(avatar + 21.0, 35.0, 8.0, 8.0, 4.0, active_th.success);
+         }
+-        let fitted_acct = ui.fit_text(Face::Medium, 13.0, account_name, pill_w - 66.0);
+-        ui.text(
+-            Face::Medium,
+-            13.0,
+-            pill_x + 42.0,
+-            pill_y + 10.0,
+-            active_th.text_primary,
+-            &fitted_acct,
+-        );
+-        ui.icon(
+-            Icon::ChevronDown,
+-            pill_x + pill_w - 20.0,
+-            pill_y + 14.0,
+-            12.0,
+-            active_th.text_muted,
+-        );
+-        self.targets
+-            .push(([pill_x, 5.0, pill_w, 48.0], Action::Account));
++        if aw >= 66.0 {
++            let account = ui.fit_text(Face::Medium, 13.0, account_name, aw - 66.0);
++            ui.text(Face::Medium, 13.0, ax + 40.0, 19.0, active_th.text_primary, &account);
++            ui.icon(Icon::ChevronDown, ax + aw - 21.0, 22.0, 14.0, active_th.text_muted);
++        }
++        self.targets.push((shell.account, Action::Account));
+ 
+-        // Keep the controller's vertical order even in portrait. Fit all destinations
+-        // before sizing the highlight; a fixed minimum row height can hide the last one.
+-        let stacked_nav = w < 500.0;
+-        let sidebar_w = if stacked_nav {
+-            84.0
+-        } else if w < 560.0 {
+-            152.0
+-        } else {
+-            184.0
+-        };
+-        let nav_start_y = 62.0;
+-        let nav_count = Page::ALL.len() as f32;
+-        let nav_step = ((h - nav_start_y - 6.0).max(0.0) / nav_count).min(52.0);
+-        let nav_hit_h = (nav_step - 2.0).max(0.0);
+-        let nav_pill_h = (nav_hit_h - 4.0).max(0.0);
+-        let selected_idx = Page::ALL
+-            .iter()
+-            .position(|p| *p == self.catalog.page)
+-            .unwrap_or(0);
+-        let target_nav_y = nav_start_y + selected_idx as f32 * nav_step;
++        let target_nav_index = Page::ALL.iter().position(|p| *p == self.catalog.page).unwrap_or(0) as f32;
+         let modal = if self.exit_confirmation {
+             Some(MotionModal::Exit)
+         } else if self.diagnostics_modal_open {
+@@ -1402,108 +1342,61 @@
+         self.anim.step(
+             self.catalog.page,
+             self.catalog.settings_category,
+-            target_nav_y,
++            target_nav_index,
+             modal,
+         );
+ 
+-        let rail_y = 56.0;
+-        let rail_h = nav_start_y - rail_y + nav_step * nav_count;
++        let [rx, ry, rw, rh] = shell.track;
++        let inset = if shell.dock { 2.0 } else { 5.0 };
+         ui.rounded(
+-            6.0,
+-            rail_y,
+-            sidebar_w - 12.0,
+-            rail_h,
+-            17.0,
+-            active_th.sidebar_bg,
++            rx - inset, ry - 4.0, rw + 2.0 * inset, rh + 8.0, 22.0, active_th.sidebar_bg,
+         );
+-
+-        let nx = 10.0;
+-        let nw = sidebar_w - 20.0;
+-        // A resize can change the spacing while the animated position is catching up.
+-        let indicator_y = self
+-            .anim
+-            .nav_pill_y
+-            .clamp(nav_start_y, nav_start_y + (nav_count - 1.0) * nav_step)
+-            + 2.0;
+-        // Keep muted labels readable when the moving pill passes beneath them.
+-        let indicator_bg = crate::ha_launcher::client::ui_theme::lerp_color(
+-            active_th.sidebar_bg,
+-            active_th.surface_selected,
+-            0.65,
+-        );
+-        ui.rounded(nx, indicator_y, nw, nav_pill_h, 13.0, indicator_bg);
+-        let marker_h = (nav_pill_h * 0.42).min(16.0);
++        let [ix, iy, iw, ih] = shell.destination(self.anim.nav_index);
++        let vertical_label = !shell.dock && rw >= 100.0;
++        let inset_y = if shell.dock { 1.0 } else { 3.0 };
++        let marker_h = (ih - 2.0 * inset_y).max(0.0);
+         ui.rounded(
+-            nx + 4.0,
+-            indicator_y + (nav_pill_h - marker_h) * 0.5,
+-            3.0,
+-            marker_h,
+-            1.5,
+-            active_th.accent,
++            ix + 2.0, iy + inset_y, iw - 4.0, marker_h, (marker_h * 0.5).min(20.0),
++            active_th.surface_selected,
+         );
+ 
+-        let launcher_language = sunrise_client::lang::current();
+-        for (i, page) in Page::ALL.iter().enumerate() {
+-            let ny = nav_start_y + i as f32 * nav_step;
+-            let selected = *page == self.catalog.page;
++        for (i, &destination) in Page::ALL.iter().enumerate() {
++            let rect = shell.destination(i as f32);
++            let [x, y, width, height] = rect;
++            let selected = destination == self.catalog.page;
+             let (face, fg) = if selected {
+                 (Face::SemiBold, active_th.text_primary)
+             } else {
+                 (Face::Medium, active_th.text_muted)
+             };
+-            let key = match page {
+-                Page::Play => "starling.launcher.nav.play",
+-                Page::Mods => "starling.launcher.nav.mods",
+-                Page::Packs => "starling.launcher.nav.packs",
+-                Page::Shaders => "starling.launcher.nav.shaders",
+-                Page::Installed => "starling.launcher.nav.installed",
+-                Page::Settings => "starling.launcher.nav.settings",
+-                Page::Skins => "starling.launcher.nav.skins",
+-            };
+-            let name = launcher_language.as_deref().and_then(|l| l.get(key)).unwrap_or_else(|| page.name());
+-            if stacked_nav {
+-                let cx = nx + nw * 0.5;
+-                if let Some((first, second)) = name.split_once(' ')
+-                    && nav_hit_h >= 40.0
+-                {
+-                    // Preserve the full Resource Pack label without widening the rail.
+-                    let y = ny + (nav_hit_h - 39.0) * 0.5;
+-                    ui.icon(page_icon(*page), cx - 7.0, y, 14.0, fg);
+-                    ui.text_centered(face, 10.5, cx, y + 13.0, fg, first);
+-                    ui.text_centered(face, 10.5, cx, y + 24.0, fg, second);
+-                } else {
+-                    let y = ny + (nav_hit_h - 33.0) * 0.5;
+-                    ui.icon(page_icon(*page), cx - 8.0, y, 16.0, fg);
+-                    let label = ui.fit_text(face, 11.0, name, nw - 10.0);
+-                    ui.text_centered(face, 11.0, cx, y + 17.0, fg, &label);
+-                }
+-            } else {
+-                ui.icon(
+-                    page_icon(*page),
+-                    nx + 12.0,
+-                    ny + (nav_hit_h - 18.0) * 0.5,
+-                    18.0,
+-                    fg,
+-                );
+-                let font = if sidebar_w < 160.0 { 12.5 } else { 13.0 };
+-                let label = ui.fit_text(face, font, name, nw - 40.0);
+-                ui.text(
+-                    face,
+-                    font,
+-                    nx + 36.0,
+-                    ny + (nav_hit_h - 19.0) * 0.5,
+-                    fg,
+-                    &label,
++            let stacked = !vertical_label && height >= 44.0;
++            let mx = if vertical_label { x + 24.0 } else { x + width * 0.5 };
++            let my = y + height * 0.5 - if stacked { 8.0 } else { 0.0 };
++            let badge = (height - 8.0).clamp(0.0, if stacked { 27.0 } else { 32.0 });
++            if selected {
++                ui.rounded(
++                    mx - badge * 0.5, my - badge * 0.5, badge, badge, badge * 0.5,
++                    active_th.accent,
+                 );
+             }
+-            self.targets
+-                .push(([nx, ny, nw, nav_hit_h], Action::Page(*page)));
+-        }
+-
+-        // ---- Main Content Area (with smooth slide transition offset) ----
+-        let content_gutter = if stacked_nav { 10.0 } else { 22.0 };
+-        let content_x = sidebar_w + content_gutter;
+-        let content_w = (w - content_x - content_gutter).max(160.0);
++            let size = (badge - 2.0).clamp(0.0, 20.0);
++            ui.icon(
++                page_icon(destination), mx - size * 0.5, my - size * 0.5, size,
++                if selected { active_th.on_accent } else { fg },
++            );
++            if vertical_label {
++                let font = if width >= 156.0 { 13.5 } else { 12.0 };
++                let label = ui.fit_text(face, font, name_for(destination), width - 52.0);
++                ui.text(face, font, x + 46.0, my - (font * 1.45).round() * 0.5, fg, &label);
++            } else if stacked {
++                ui.centered_fit(face, 10.0, [x, my + 13.0, width, 15.0], fg, name_for(destination));
++            }
++            self.targets.push((rect, Action::Page(destination)));
++        }
++
++        let content_x = shell.content_x;
++        let content_w = shell.content_w;
++        let h = shell.content_h;
+         let compact = content_w < 430.0;
+         let page = self.catalog.page;
+         let slide_y = self.anim.page_slide;
+@@ -1635,6 +1528,9 @@
+                 self.draw_play_home(&mut ui, content_x, content_w, h, slide_y, installed);
+             }
+         } else if page == Page::Skins {
++            // Wardrobe reads Ui::h, while other page bodies take h explicitly.
++            let viewport_h = ui.h;
++            ui.h = h;
+             self.wardrobe.draw(
+                 &mut ui,
+                 &mut self.targets,
+@@ -1643,6 +1539,7 @@
+                 content_w,
+                 62.0 + slide_y,
+             );
++            ui.h = viewport_h;
+             self.list_view = Some(self.wardrobe.view);
+             self.catalog.scroll = self.catalog.scroll.min(self.wardrobe.view[2]);
+         } else if page.is_catalog() {
+@@ -2134,6 +2031,8 @@
+             }
+         }
+ 
++        // Full-screen overlays own the entire window, including the dock.
++        let h = ui.h;
+         // Material You 3 Project Detail Modal (Versions, Modrinth Description, Gallery Screenshots)
+         if self.catalog.project_modal.is_some() {
+             self.draw_project_modal(&mut ui, w, h);
+@@ -2318,36 +2217,66 @@
+             get_or("starling.launcher.setup", "Set up Starling")
+         };
+         let th = active_theme();
+-        let mint = color::hex(0xB4EECB, 255);
+-        let pine = color::hex(0x112A22, 255);
+-        let secondary = color::hex(0x37594A, 255);
+-        let hero = color::hex(0xD5F5E3, 255);
+-        if hh < 105.0 {
++        let pine = color::hex(0x102F2A, 255);
++        let mint = color::hex(0xC2F6AA, 255);
++        let ink = color::hex(0xF1FFF4, 255);
++        let soft = color::hex(0xB4DACA, 255);
++        let mode = match self.catalog.config.renderer {
++            RendererMode::Vulkan => "Vulkan".to_owned(),
++            RendererMode::OpenGl => "OpenGL ES".to_owned(),
++            RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
++        };
++        let profile = get_or("sunrise.shader_options.profile", "Profile");
++        let number = u64::from(self.catalog.config.profile) + 1;
++        if hh < 110.0 || hw < 144.0 {
+             if launching {
+                 ui.centered_fit(Face::Medium, 14.0, [x, y, hw, 48.0], th.text_primary, &cta);
+             } else {
+                 button(ui, &mut self.targets, [x, y, hw, 48.0], &cta, Action::Play, true);
+             }
+         } else {
+-            let pad = if hw < 245.0 { 14.0 } else { 22.0 };
+-            let lx = x + pad;
+             let rich = hh >= 156.0;
+-            let art = if hw >= 352.0 && rich { (hw * 0.26).min(hh - 34.0).min(146.0) } else { 0.0 };
+-            let text_w = hw - pad * 2.0 - if art > 0.0 { art + 12.0 } else { 0.0 };
+-            ui.rounded(x, y, hw, hh, 26.0, hero);
++            let pad = if hw < 200.0 || !rich { 12.0 } else if hh < 188.0 { 14.0 } else { 20.0 };
++            let lx = x + pad;
++            // Only three mask sizes. No new textures, timer, or frame-flushing animation.
++            let art = if !rich || hw < 260.0 {
++                0.0
++            } else if hw < 312.0 {
++                72.0
++            } else if hw < 380.0 {
++                96.0
++            } else {
++                120.0
++            };
++            let tw = hw - pad * 2.0 - if art > 0.0 { art + 10.0 } else { 0.0 };
++            ui.rounded(x, y, hw, hh, 28.0, pine);
+             if art > 0.0 {
++                // A tiny dusk landscape: solid quads layered over two discs.
+                 let ax = x + hw - pad - art;
+                 let ay = y + (hh - art) * 0.5;
+-                let center = art * 0.5;
+-                ui.rounded(ax, ay, art, art, center, mint);
+-                ui.border(ax + 6.0, ay + 6.0, art - 12.0, art - 12.0, center - 6.0, color::hex(0x88BC9F, 255));
+-                ui.border(ax + 16.0, ay + 16.0, art - 32.0, art - 32.0, center - 16.0, color::hex(0x9CCBAD, 255));
+-                ui.icon(Icon::SunriseLogo, ax + center - 20.0, ay + center - 20.0, 40.0, pine);
+-                ui.rounded(ax + art - 18.0, ay + 8.0, 11.0, 11.0, 4.0, pine);
+-            }
+-            let title_y = y + if rich { pad + 25.0 } else { 8.0 };
+-            let title_size = if rich && hw >= 280.0 && hh >= 181.0 { 38.0 } else if rich { 29.0 } else { 22.0 };
+-            let play = [lx, y + hh - pad - 48.0, text_w.min(214.0), 48.0];
++                let u = art * 0.01;
++                ui.rounded(ax, ay, art, art, art * 0.5, color::hex(0x245649, 255));
++                ui.rounded(ax + 45.0*u, ay + 15.0*u, 33.0*u, 33.0*u, 16.5*u, color::hex(0xFFE2A0, 255));
++                for (dx, dy, dw, dh, tone) in [
++                    (14, 53, 65, 14, 0x568F76), (25, 43, 35, 10, 0x568F76),
++                    (34, 33, 17, 10, 0x81B99B), (34, 33, 17, 4, 0xC1EAC1),
++                    (45, 59, 45, 15, 0x386B55), (58, 50, 20, 10, 0x386B55),
++                    (13, 65, 42, 11, 0x8ACD95), (23, 76, 52, 7, 0x659F80),
++                    (35, 83, 27, 6, 0x396F60), (64, 46, 22, 4, 0xF8DB93),
++                    (76, 32, 19, 3, 0xBDD7BD), (15, 23, 12, 3, 0xD6EBBF),
++                    (19, 19, 3, 11, 0xD6EBBF), (40, 13, 3, 3, 0xD6EBBF),
++                ] {
++                    ui.rounded(
++                        ax + dx as f32 * u, ay + dy as f32 * u, dw as f32 * u, dh as f32 * u,
++                        0.0, color::hex(tone, 255),
++                    );
++                }
++            }
++
++            let play = [lx, y + hh - pad - 48.0, tw.min(224.0), 48.0];
++            let title_size = if !rich { 22.0 } else if hh >= 204.0 && tw >= 190.0 { 36.0 }
++                else if hh >= 188.0 && tw >= 160.0 { 30.0 } else { 24.0 };
++            let title_y = y + pad + if rich { 22.0 } else { 0.0 };
+             if rich {
+                 let status = if failed {
+                     get_or("starling.launcher.launch_failed", "Launch failed")
+@@ -2356,56 +2285,84 @@
+                 } else {
+                     get_or("starling.launcher.deck.first_run", "First run")
+                 };
+-                let status_icon = if failed { Icon::Close } else if installed { Icon::Check } else { Icon::Installed };
+-                let sy = y + pad;
+-                ui.icon(status_icon, lx, sy, 16.0, secondary);
+-                ui.text_clipped(Face::Medium, 12.0, lx + 21.0, sy - 1.0, text_w - 21.0, secondary, &status);
+-            }
+-            ui.text_clipped(Face::SemiBold, title_size, lx, title_y, text_w, pine, "Minecraft");
+-            let edition_y = title_y + title_size * 1.14;
+-            if edition_y + 16.0 <= play[1] {
++                let symbol = if failed { Icon::Close } else if installed { Icon::Check } else { Icon::Installed };
++                let tint = if failed { color::hex(0xFFBDAC, 255) } else { mint };
++                ui.icon(symbol, lx, y + pad, 16.0, tint);
++                ui.text_clipped(Face::Medium, 11.5, lx + 21.0, y + pad, tw - 21.0, tint, &status);
++            }
++            ui.text_clipped(Face::SemiBold, title_size, lx, title_y, tw, ink, "Minecraft");
++            let edition_y = title_y + (title_size * 1.45).round();
++            if edition_y + 20.0 <= play[1] {
+                 let edition = get_or("starling.launcher.java_edition", "Java Edition");
+                 let edition = format!("{edition} · {}", sunrise_core::VANILLA_VERSION);
+-                ui.text_clipped(Face::Medium, 12.0, lx, edition_y, text_w, secondary, &edition);
++                ui.text_clipped(Face::Medium, 12.0, lx, edition_y, tw, soft, &edition);
++                if edition_y + 46.0 <= play[1] {
++                    let session = format!("{profile} {number} · {mode}");
++                    ui.text_clipped(Face::Medium, 12.0, lx, edition_y + 22.0, tw, soft, &session);
++                }
+             }
+-            ui.rounded(play[0], play[1], play[2], play[3], 20.0, pine);
++            ui.rounded(play[0], play[1], play[2], play[3], 24.0, mint);
+             if launching {
+-                ui.centered_fit(Face::Medium, 13.0, play, mint, &cta);
++                ui.centered_fit(Face::Medium, 13.0, play, pine, &cta);
+             } else {
+-                ui.icon(if installed { Icon::Play } else { Icon::Installed }, lx + 10.0, play[1] + 15.0, 18.0, mint);
+-                ui.text_clipped(Face::SemiBold, 14.0, lx + 35.0, play[1] + 14.0, (play[2] - 43.0).max(0.0), mint, &cta);
++                let icon = if installed { Icon::Play } else { Icon::Installed };
++                // On narrow screens retain the whole CTA label before reserving icon space.
++                let font = if play[2] < 156.0 { 13.0 } else { 15.0 };
++                let label_w = ui.measure(Face::SemiBold, font, &cta);
++                if label_w + 46.0 <= play[2] {
++                    let ix = lx + (play[2] - label_w - 26.0) * 0.5;
++                    ui.icon(icon, ix, play[1] + 15.0, 18.0, pine);
++                    ui.text(Face::SemiBold, font, ix + 26.0, play[1] + (48.0 - (font * 1.45).round()) * 0.5, pine, &cta);
++                } else {
++                    ui.centered_fit(Face::SemiBold, font, play, pine, &cta);
++                }
+                 self.targets.push((play, Action::Play));
+             }
+         }
+-        let mode = match self.catalog.config.renderer {
+-            RendererMode::Vulkan => "Vulkan".to_owned(),
+-            RendererMode::OpenGl => "OpenGL ES".to_owned(),
+-            RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
+-        };
+         let on = self.background_session_enabled;
+         let quick = [
+-            (Icon::Settings, "FPS".to_owned(), get_or("starling.launcher.deck.tune", "Tune"), Action::OpenPerformance, true),
+-            (Icon::Pause, get_or("starling.launcher.deck.background", "In background"), if on { get_or("starling.launcher.deck.on", "On") } else { get_or("starling.launcher.deck.off", "Off") }, Action::ToggleBackgroundSession, on),
+-            (Icon::Folder, get_or("sunrise.shader_options.profile", "Profile"), (u64::from(self.catalog.config.profile) + 1).to_string(), Action::Profile, false),
+-            (Icon::Monitor, get_or("starling.launcher.deck.graphics", "GPU"), mode, Action::Renderer, false),
++            (Icon::Settings, "FPS".to_owned(), get_or("starling.launcher.deck.tune", "Tune"), Action::OpenPerformance),
++            (Icon::Pause, get_or("starling.launcher.deck.background", "In background"),
++                if on { get_or("starling.launcher.deck.on", "On") } else { get_or("starling.launcher.deck.off", "Off") },
++                Action::ToggleBackgroundSession),
++            (Icon::Folder, profile, number.to_string(), Action::Profile),
++            (Icon::Monitor, get_or("starling.launcher.deck.graphics", "GPU"), mode, Action::Renderer),
+         ];
+-        for (rect, (icon, label, value, action, standout)) in deck.cards.into_iter().zip(quick) {
++        for (rect, (icon, label, value, action)) in deck.cards.into_iter().zip(quick) {
+             let Some([dx, dy, cw, ch]) = rect else { continue; };
+             let (cx, cy) = (x + dx, y + dy);
+-            let bg = if standout { lerp_color(th.surface, th.accent, if th.is_light { 0.18 } else { 0.14 }) } else { th.surface };
+-            let fg = if standout { th.accent } else { th.text_muted };
++            let toggle = action == Action::ToggleBackgroundSession;
++            let accent = action == Action::OpenPerformance || (toggle && on);
++            let bg = if accent {
++                lerp_color(th.surface, th.accent, if th.is_light { 0.16 } else { 0.14 })
++            } else {
++                th.surface
++            };
+             ui.rounded(cx, cy, cw, ch, 18.0, bg);
+-            ui.border(cx, cy, cw, ch, 18.0, th.border);
+-            let icon_space = if cw >= 130.0 { 39.0 } else { 0.0 };
+-            let ly = cy + (ch - 38.0) * 0.5;
+-            if icon_space > 0.0 {
+-                ui.rounded(cx + 10.0, cy + (ch - 30.0) * 0.5, 30.0, 30.0, 10.0, color::with_alpha(fg, 0.14));
+-                ui.icon(icon, cx + 17.0, cy + (ch - 16.0) * 0.5, 16.0, fg);
+-            }
+-            let tx = cx + 9.0 + icon_space;
+-            let tw = (cw - 18.0 - icon_space).max(0.0);
+-            ui.text_clipped(Face::Medium, if cw < 90.0 { 10.0 } else { 11.0 }, tx, ly, tw, th.text_muted, &label);
+-            ui.text_clipped(Face::SemiBold, 14.0, tx, ly + 16.0, tw, th.text_primary, &value);
++            let pad = if cw >= 116.0 { 13.0 } else { 8.0 };
++            let tall = ch >= 76.0;
++            let ly = cy + (ch - if tall { 52.0 } else { 38.0 }) * 0.5;
++            let show_icon = tall && cw >= 92.0;
++            let switch = toggle && cw >= 106.0;
++            let lead = if show_icon { 21.0 } else { 0.0 };
++            let tx = cx + pad;
++            let tw = cw - pad * 2.0;
++            if show_icon {
++                ui.icon(icon, tx, ly, 16.0, if accent { th.accent } else { th.text_muted });
++            }
++            ui.text_clipped(Face::Medium, if cw < 90.0 { 10.0 } else { 11.0 }, tx + lead, ly, tw - lead, th.text_muted, &label);
++            let value_y = ly + if tall { 24.0 } else { 17.0 };
++            let size = if tall && cw >= 116.0 { 17.0 } else if cw < 96.0 { 12.0 } else { 14.0 };
++            let value_w = tw - if switch { 39.0 } else { 0.0 };
++            ui.text_clipped(Face::SemiBold, size, tx, value_y, value_w, th.text_primary, &value);
++            if switch {
++                let sx = cx + cw - pad - 32.0;
++                let sy = value_y + ((size * 1.45).round() - 18.0) * 0.5;
++                ui.rounded(sx, sy, 32.0, 18.0, 9.0, if on { th.accent } else { th.surface_dim });
++                if !on { ui.border(sx, sy, 32.0, 18.0, 9.0, th.text_muted); }
++                ui.rounded(sx + if on { 16.0 } else { 2.0 }, sy + 2.0, 14.0, 14.0, 7.0,
++                    if on { th.on_accent } else { th.text_muted });
++            }
+             if !launching { self.targets.push(([cx, cy, cw, ch], action)); }
+         }
+     }
+@@ -4000,6 +3957,25 @@
+         ime_top_dp: Option<f32>,
+     ) {
+         let cat = self.catalog.settings_category;
++        let lang = sunrise_client::lang::current();
++        let pref = |key: &str, fallback: &'static str| {
++            lang.as_deref().and_then(|l| l.get(key)).unwrap_or(fallback)
++        };
++        let category = |value: SettingsCategory| {
++            let key = match value {
++                SettingsCategory::Overview => "starling.launcher.nav.settings",
++                SettingsCategory::Video => "starling.launcher.prefs.video",
++                SettingsCategory::Launcher => "starling.launcher.prefs.launcher",
++                SettingsCategory::Theme => "starling.launcher.prefs.theme",
++                SettingsCategory::Controls => "starling.launcher.prefs.controls",
++                SettingsCategory::Experimental => "starling.launcher.prefs.experiment",
++                SettingsCategory::Diagnostics => "starling.launcher.prefs.diagnostics",
++                SettingsCategory::Account => "starling.launcher.prefs.account",
++            };
++            pref(key, if value == SettingsCategory::Experimental { "Experimental" } else { value.title() })
++        };
++        let motion_label = pref("starling.launcher.prefs.motion", "Reduce motion");
++        let motion_hint = pref("starling.launcher.prefs.motion_hint", "Launcher transitions only");
+         if cat == SettingsCategory::Overview {
+             ui.text(
+                 Face::SemiBold,
+@@ -4007,46 +3983,30 @@
+                 content_x,
+                 59.0 + slide_y,
+                 my3_text(),
+-                cat.title(),
++                category(cat),
+             );
+ 
+-            let cards: [(Icon, &str, &str, Action); 6] = [
+-                (
+-                    Icon::Monitor,
+-                    "Video Settings",
+-                    "Rendering, resolution and performance",
+-                    Action::SettingsCat(SettingsCategory::Video),
+-                ),
+-                (
+-                    Icon::Gear,
+-                    "Launcher Settings",
+-                    "Theme customization, profiles, DPI scale & preferences",
+-                    Action::SettingsCat(SettingsCategory::Launcher),
+-                ),
+-                (
+-                    Icon::Gamepad,
+-                    "Controls",
+-                    "HUD touch layout, buttons, sensitivity and profiles",
+-                    Action::SettingsCat(SettingsCategory::Controls),
+-                ),
+-                (
+-                    Icon::Flask,
+-                    "Experimental Stuff",
+-                    "Unstable features. We put the weird shit here.",
+-                    Action::SettingsCat(SettingsCategory::Experimental),
+-                ),
+-                (
+-                    Icon::Terminal,
+-                    "Diagnostics",
+-                    "Logs, device info and troubleshooting",
+-                    Action::SettingsCat(SettingsCategory::Diagnostics),
+-                ),
+-                (
+-                    Icon::MicrosoftGrid,
+-                    "Account",
+-                    "Microsoft and Xbox sign-in",
+-                    Action::Account,
+-                ),
++            // Neither switch needs to parse options.txt or read the touch preset.
++            let quick = [
++                (pref("starling.launcher.prefs.session", "Background"),
++                 pref("starling.launcher.prefs.session_hint", "Uses a notification"),
++                 SettingControl::Toggle(self.background_session_enabled, Action::ToggleBackgroundSession)),
++                (motion_label, motion_hint,
++                 SettingControl::Toggle(self.catalog.config.disable_launcher_animations, Action::ToggleLauncherAnimations)),
++            ];
++            let cards = [
++                (Icon::Monitor, category(SettingsCategory::Video),
++                 pref("starling.launcher.prefs.video_hint", "GPU, resolution, FPS"), Action::SettingsCat(SettingsCategory::Video)),
++                (Icon::Gear, category(SettingsCategory::Launcher),
++                 pref("starling.launcher.prefs.launcher_hint", "Theme, profiles, scaling"), Action::SettingsCat(SettingsCategory::Launcher)),
++                (Icon::Gamepad, category(SettingsCategory::Controls),
++                 pref("starling.launcher.prefs.controls_hint", "Buttons and sensitivity"), Action::SettingsCat(SettingsCategory::Controls)),
++                (Icon::Flask, category(SettingsCategory::Experimental),
++                 pref("starling.launcher.prefs.experiment_hint", "Features in testing"), Action::SettingsCat(SettingsCategory::Experimental)),
++                (Icon::Terminal, category(SettingsCategory::Diagnostics),
++                 pref("starling.launcher.prefs.diagnostics_hint", "Logs and reports"), Action::SettingsCat(SettingsCategory::Diagnostics)),
++                (Icon::MicrosoftGrid, category(SettingsCategory::Account),
++                 pref("starling.launcher.prefs.account_hint", "Microsoft and Xbox"), Action::Account),
+             ];
+ 
+             let grid_top = 100.0 + slide_y;
+@@ -4056,8 +4016,12 @@
+             let card_w = (content_w - (cols - 1) as f32 * gap) / cols as f32;
+             let card_h = if card_w < 250.0 { 74.0 } else { 68.0 };
+             let rows = cards.len().div_ceil(cols);
++            let quick_cols: usize = if content_w >= 580.0 { 2 } else { 1 };
++            let quick_w = (content_w - (quick_cols - 1) as f32 * gap) / quick_cols as f32;
++            let quick_h = quick[0].2.row_height(quick_w);
++            let grid_inset = quick.len().div_ceil(quick_cols) as f32 * (quick_h + gap);
+             let max_scroll =
+-                (rows as f32 * (card_h + gap) - gap - (grid_bottom - grid_top)).max(0.0);
++                (grid_inset + rows as f32 * (card_h + gap) - gap - (grid_bottom - grid_top)).max(0.0);
+             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+             self.list_view = Some([grid_top, grid_bottom, max_scroll]);
+             ui.set_clip(Some([
+@@ -4067,11 +4031,17 @@
+                 (grid_bottom - grid_top).max(0.0),
+             ]));
+ 
++            for (idx, (title, hint, ctrl)) in quick.into_iter().enumerate() {
++                let x = content_x + (idx % quick_cols) as f32 * (quick_w + gap);
++                let y = grid_top + (idx / quick_cols) as f32 * (quick_h + gap) - self.catalog.scroll;
++                draw_setting_card(ui, &mut self.targets, &mut self.list_targets,
++                                  [x, y, quick_w, quick_h], title, hint, ctrl);
++            }
+             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
+                 let col = idx % cols;
+                 let row = idx / cols;
+                 let cx = content_x + col as f32 * (card_w + gap);
+-                let cy = grid_top + row as f32 * (card_h + gap) - self.catalog.scroll;
++                let cy = grid_top + grid_inset + row as f32 * (card_h + gap) - self.catalog.scroll;
+                 let rect = [cx, cy, card_w, card_h];
+                 self.list_targets.push((rect, action));
+                 let Some(c) = ui.clip_rect(rect) else { continue };
+@@ -4128,7 +4098,7 @@
+         ui.rounded(content_x, header_y, back_w, 42.0, 15.0, my3_surface());
+         ui.icon(Icon::ArrowLeft, content_x + 12.0, header_y + 12.0, 18.0, my3_text());
+         if !narrow_header {
+-            ui.text(Face::Medium, 13.0, content_x + 36.0, header_y + 12.0, my3_text(), "Back");
++            ui.text(Face::Medium, 13.0, content_x + 36.0, header_y + 12.0, my3_text(), pref("gui.back", "Back"));
+         }
+         self.targets.push((back, Action::SettingsCat(back_cat)));
+         let title_dx = back_w + 12.0;
+@@ -4136,7 +4106,7 @@
+             ui,
+             [content_x + title_dx, header_y, content_w - title_dx, 42.0],
+             if narrow_header { 14.5 } else { 20.0 },
+-            cat.title(),
++            category(cat),
+         );
+ 
+         let list_top = 108.0 + slide_y;
+@@ -4334,8 +4304,8 @@
+                         SettingControl::Button(&ui_scale_str, Action::UiScale, false),
+                     ),
+                     (
+-                        "Disable Launcher Animations",
+-                        "Turn off page transitions, nav rail slides & modal animations in launcher",
++                        motion_label,
++                        motion_hint,
+                         SettingControl::Toggle(
+                             c.disable_launcher_animations,
+                             Action::ToggleLauncherAnimations,
+@@ -6329,18 +6299,26 @@
+                 crate::android::minimize_game_task();
+             }
+             Some(Action::ToggleLauncherAnimations) => {
+-                self.catalog.config.disable_launcher_animations =
+-                    !self.catalog.config.disable_launcher_animations;
+-                crate::ha_launcher::client::ui_theme::motion::set_launcher_animations_disabled(
+-                    self.catalog.config.disable_launcher_animations,
+-                );
+-                self.catalog.config.save(&self.home)?;
+-                self.catalog.status = if self.catalog.config.disable_launcher_animations {
+-                    "Launcher animations disabled (instant page & modal transitions)."
+-                } else {
+-                    "Launcher animations enabled."
+-                }
+-                .into();
++                use sunrise_client::lang::get_or;
++                // Config::save uses .partial + rename. Never advertise or apply a failed write.
++                let mut next = self.catalog.config.clone();
++                next.disable_launcher_animations = !next.disable_launcher_animations;
++                self.catalog.status = match next.save(&self.home) {
++                    Ok(()) => {
++                        let disabled = next.disable_launcher_animations;
++                        self.catalog.config = next;
++                        crate::ha_launcher::client::ui_theme::motion::set_launcher_animations_disabled(disabled);
++                        if disabled {
++                            get_or("starling.launcher.prefs.reduced", "Reduced motion is on")
++                        } else {
++                            get_or("starling.launcher.prefs.system", "Motion follows system and power settings")
++                        }
++                    }
++                    Err(error) => {
++                        log::warn!("Launcher motion setting not saved: {error}");
++                        get_or("starling.launcher.prefs.failed", "Not saved. Previous setting kept.")
++                    }
++                };
+             }
+             Some(Action::ToggleGameAnimations) => {
+                 let next = !self.catalog.config.disable_game_animations;
+@@ -6520,14 +6498,13 @@
+                 self.catalog.config.save(&self.home)?;
+             }
+             Some(Action::ResetTheme) => {
+-                self.catalog.config.theme =
+-                    crate::ha_launcher::client::ui_theme::LauncherThemeConfig::default();
++                self.catalog.config.theme = super::fresh_launcher_theme();
+                 crate::ha_launcher::client::ui_theme::set_active_theme(
+                     self.catalog.config.theme.resolve(),
+                 );
+                 self.anim.trigger_theme_pulse();
+                 self.catalog.config.save(&self.home)?;
+-                self.catalog.status = "Theme reset to Sunrise default (Obsidian Violet).".into();
++                self.catalog.status = self.catalog.config.theme.preset.label().into();
+             }
+             Some(Action::SetInstalledSubTab(tab)) => {
+                 self.catalog.installed_sub_tab = tab;
+@@ -7008,7 +6985,12 @@
+                     self.apply_slider_fraction(action, frac);
+                 } else {
+                     ACTIVE_SLIDER_DRAG.with(|c| c.set(None));
+-                    self.drag = Some(super::gesture::Drag::new(t.location.x, t.location.y));
++                    let drag = super::gesture::Drag::new(t.location.x, t.location.y);
++                    // Determine ownership once from the same z-ordered targets as activate().
++                    let nav = self.targets.iter().rev().find(|([x, y, w, h], _)| {
++                        (*x..*x + *w).contains(&px) && (*y..*y + *h).contains(&py)
++                    }).is_some_and(|(_, action)| matches!(action, Action::Page(_)));
++                    self.drag = Some(if nav { drag.navigation() } else { drag });
+                 }
+             }
+             TouchPhase::Moved => {
+@@ -7026,7 +7008,10 @@
+                                 modal.scroll = (modal.scroll + delta).max(0.0);
+                             } else if self
+                                 .list_view
+-                                .is_some_and(|view| drag.origin_y() / density_f64 >= view[0] as f64)
++                                .is_some_and(|view| {
++                                    let y = (drag.origin_y() / density_f64) as f32;
++                                    (view[0]..view[1]).contains(&y)
++                                })
+                             {
+                                 self.catalog.scroll = (self.catalog.scroll + delta).max(0.0);
+                             }
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/launcher_shell.rs p30-integration/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/launcher_shell.rs	1970-01-01 01:00:00.000000000 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/launcher_shell.rs	2026-12-15 14:21:55.057821118 +0100
+@@ -0,0 +1,100 @@
++//! Adaptive Android launcher chrome. Coordinates are in the same logical dp
++//! used by the renderer and by the touch/controller hit tester.
++pub(crate) struct Shell {
++    pub dock: bool,
++    pub content_x: f32,
++    pub content_w: f32,
++    pub content_h: f32,
++    pub account: [f32; 4],
++    pub control: [f32; 4],
++    pub track: [f32; 4],
++    cells: f32,
++}
++
++impl Shell {
++    pub(crate) fn new(w: f32, h: f32, count: usize, account_text_w: f32) -> Self {
++        let cells = count.max(1) as f32;
++        // A portrait phone gets the full width of its content. On short
++        // screens favor a side rail so Play never sits behind the dock.
++        let dock = w < 600.0 && h >= 450.0;
++        let edge = if w < 500.0 { 10.0 } else { 14.0 };
++        let room = w - 208.0;
++        let aw = if room < 102.0 {
++            48.0
++        } else {
++            (account_text_w + 66.0).clamp(102.0, 204.0).min(room)
++        };
++        let ax = (w - edge - aw).max(56.0);
++        let (track, content_x, content_h) = if dock {
++            let pad = ((w - 48.0 * cells) * 0.5).clamp(2.0, 10.0);
++            ([pad, h - 62.0, w - 2.0 * pad, 56.0], edge, h - 68.0)
++        } else {
++            let rail = if w < 500.0 { 60.0 } else { (w * 0.218).clamp(136.0, 188.0) };
++            let height = (h - 72.0).clamp(0.0, cells * 61.0);
++            ([edge, 64.0, rail, height], 2.0 * edge + rail, h)
++        };
++        Self {
++            dock,
++            content_x,
++            content_w: (w - edge - content_x).max(0.0),
++            content_h,
++            account: [ax, 5.0, aw, 48.0],
++            control: [ax - 54.0, 5.0, 48.0, 48.0],
++            track,
++            cells,
++        }
++    }
++
++    /// Fractional indices animate across either axis without retaining stale
++    /// pixel coordinates when Android resizes or rotates mid-transition.
++    pub(crate) fn destination(&self, index: f32) -> [f32; 4] {
++        let [x, y, w, h] = self.track;
++        let i = index.clamp(0.0, self.cells - 1.0);
++        if self.dock {
++            [x + i * (w / self.cells), y, w / self.cells, h]
++        } else {
++            [x, y + i * (h / self.cells), w, h / self.cells]
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn chrome_and_body_never_compete_for_a_tap() {
++        for (w, h) in [
++            (340., 590.), (412., 820.), (599., 800.), (600., 800.),
++            (760., 410.), (915., 431.), (1200., 720.),
++        ] {
++            for name in [0., 82., 500.] {
++                let a = Shell::new(w, h, 7, name);
++                assert!(a.control[0] + 48. <= a.account[0] && a.account[0] + a.account[2] <= w);
++                for i in 0..7 {
++                    let [x, y, r, b] = a.destination(i as f32);
++                    assert!(r >= 48. && b >= 48. && y >= 58.);
++                    assert!(x + r <= w + 0.01 && y + b <= h + 0.01);
++                    assert!(x + r <= a.content_x || y >= a.content_h);
++                }
++                assert_eq!(a.destination(8.), a.destination(6.));
++                assert_eq!(a.destination(-3.), a.destination(0.));
++            }
++        }
++    }
++
++    #[test]
++    fn rotate_in_flight_preserves_destination_and_axis() {
++        let phone = Shell::new(360., 800., 7, 135.);
++        let wide = Shell::new(800., 410., 7, 135.);
++        assert!(phone.dock && !wide.dock);
++        for a in [phone, wide] {
++            let axis = usize::from(!a.dock);
++            let start = a.destination(2.);
++            let end = a.destination(3.);
++            let half = a.destination(2.5);
++            assert!((half[axis] - (start[axis] + end[axis]) * 0.5).abs() < 0.001);
++            assert_eq!(start[1 - axis], end[1 - axis]);
++        }
++    }
++}
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/login.rs p30-integration/crates/sunrise-client/src/ha_launcher/login.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/login.rs	2026-12-15 14:17:14.732872388 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/login.rs	2026-12-15 14:22:11.306788499 +0100
+@@ -26,6 +26,29 @@
+     crate::ha_launcher::client::ui_theme::active_theme().accent_soft
+ }
+ 
++/// Use the same coordinates for touch, controller focus and rendering.
++fn login_header(x: f32, y: f32, w: f32, providers: bool) -> ([f32; 4], [f32; 4], f32, f32) {
++    let edge = if w < 300.0 { 8.0 } else { 12.0 };
++    let back = [x + edge, y + 10.0, 48.0, 48.0];
++    let close = [x + w - edge - 48.0, y + 10.0, 48.0, 48.0];
++    let start = if providers { x + 20.0 } else { back[0] + 56.0 };
++    (back, close, start, (close[0] - 8.0 - start).max(0.0))
++}
++
++/// In portrait use full-width rows, in short windows a compact two-column grid.
++fn provider_tile(x: f32, w: f32, top: f32, bottom: f32, count: usize, i: usize) -> [f32; 4] {
++    let gap = 8.0;
++    let n = count.max(1);
++    let room = (bottom - top).max(0.0);
++    let columns = if w < 400.0 && room >= n as f32 * 64.0 { 1 } else { 2 };
++    let rows = n.div_ceil(columns);
++    let cw = ((w - 40.0 - gap * (columns - 1) as f32) / columns as f32).max(0.0);
++    let cap = if columns == 1 { 70.0 } else { 104.0 };
++    let ch = ((room + gap) / rows as f32 - gap).clamp(0.0, cap);
++    [x + 20.0 + (i % columns) as f32 * (cw + gap),
++     top + (i / columns) as f32 * (ch + gap), cw, ch]
++}
++
+ pub(super) struct Login {
+     pub choosing: bool,
+     pub providers: bool,
+@@ -299,25 +322,30 @@
+         let avatar = (h - 12.0).clamp(30.0, 40.0);
+         ui.avatar_head_2d(x + 10.0, y + (h - avatar) * 0.5, avatar, name);
+         let tx = x + avatar + 22.0;
+-        let fitted = ui.fit_text(Face::SemiBold, 14.0, name, (w - avatar - 56.0).max(60.0));
+-        ui.text(Face::SemiBold, 14.0, tx, y + 7.0, login_text(), &fitted);
+-        let detail = if current {
+-            format!("{detail} · Current")
+-        } else {
+-            detail.to_owned()
+-        };
+-        ui.text(
+-            Face::Regular,
+-            11.5,
+-            tx,
+-            y + h - 21.0,
+-            if current {
+-                login_accent()
++        let text_w = (w - avatar - if current { 58.0 } else { 34.0 }).max(0.0);
++        let fitted = ui.fit_text(Face::SemiBold, 14.0, name, text_w);
++        let compact = h < 46.0;
++        ui.text(Face::SemiBold, 14.0, tx, y + if compact { (h - 20.0) * 0.5 } else { 5.0 }, login_text(), &fitted);
++        if !compact {
++            let detail = if current {
++                let current = sunrise_client::lang::get_or("starling.launcher.login.current", "Current");
++                format!("{detail} · {current}")
+             } else {
+-                login_muted()
+-            },
+-            &detail,
+-        );
++                detail.to_owned()
++            };
++            ui.text(
++                Face::Regular,
++                11.5,
++                tx,
++                y + h - 21.0,
++                if current {
++                    login_accent()
++                } else {
++                    login_muted()
++                },
++                &ui.fit_text(Face::Regular, 11.5, &detail, text_w),
++            );
++        }
+         if current {
+             ui.icon(
+                 Icon::Check,
+@@ -372,8 +400,12 @@
+         ui.rounded(x, y, w, h, 26.0, theme.bg_solid);
+         ui.border(x, y, w, h, 26.0, login_border());
+ 
++        let language = sunrise_client::lang::current();
++        let label = |key: &str, fallback: &'static str| {
++            language.as_deref().and_then(|l| l.get(key)).unwrap_or(fallback)
++        };
+         let (title, subtitle): (&str, String) = if self.providers {
+-            ("Accounts", "Choose how you want to play".into())
++            (label("starling.launcher.login.accounts", "Accounts"), label("starling.launcher.login.choose", "Choose how you want to play").into())
+         } else if self.choosing {
+             let line = if let Some(name) = &self.profile {
+                 if self.signed_in {
+@@ -382,18 +414,18 @@
+                     format!("Sign in required for {name}")
+                 }
+             } else {
+-                "Choose an account or play offline".into()
++                label("starling.launcher.login.select", "Choose an account or play offline").into()
+             };
+-            ("Your accounts", line)
++            (label("starling.launcher.login.your", "Your accounts"), line)
+         } else if self.ely {
+             (
+-                "Ely.by account",
+-                "Credentials go only to authserver.ely.by".into(),
++                label("starling.launcher.login.elyby", "Ely.by account"),
++                label("starling.launcher.login.elyhint", "Credentials go only to authserver.ely.by").into(),
+             )
+         } else if self.offline {
+             (
+-                "Offline profile",
+-                "A local name for single-player and LAN".into(),
++                label("starling.launcher.login.offline", "Offline profile"),
++                label("starling.launcher.login.offhint", "A local name for single-player and LAN").into(),
+             )
+         } else {
+             let line = if let Some(name) = &self.profile {
+@@ -403,62 +435,24 @@
+                     format!("Sign in to use {name}")
+                 }
+             } else {
+-                "Xbox and Minecraft profile".into()
++                label("starling.launcher.login.msprofile", "Xbox and Minecraft profile").into()
+             };
+-            ("Microsoft account", line)
++            (label("starling.launcher.login.ms", "Microsoft account"), line)
+         };
++        let (back, close, text_x, text_w) = login_header(x, y, w, self.providers);
+         if !self.providers {
+-            let back = [x + 16.0, y + 16.0, 38.0, 38.0];
+-            ui.rounded(
+-                back[0],
+-                back[1],
+-                back[2],
+-                back[3],
+-                12.0,
+-                login_surface_high(),
+-            );
+-            ui.icon(
+-                Icon::ArrowLeft,
+-                back[0] + 10.0,
+-                back[1] + 10.0,
+-                18.0,
+-                login_text(),
+-            );
++            ui.rounded(back[0], back[1], 48.0, 48.0, 24.0, login_accent_soft());
++            ui.icon(Icon::ArrowLeft, back[0] + 14.0, back[1] + 14.0, 20.0, login_accent());
+             targets.push((back, Action::Account));
+         }
+-        let close = [x + w - 54.0, y + 16.0, 38.0, 38.0];
+-        ui.rounded(
+-            close[0],
+-            close[1],
+-            close[2],
+-            close[3],
+-            12.0,
+-            login_surface_high(),
+-        );
+-        ui.icon(
+-            Icon::Close,
+-            close[0] + 11.0,
+-            close[1] + 11.0,
+-            16.0,
+-            login_text(),
+-        );
++        ui.rounded(close[0], close[1], 48.0, 48.0, 24.0, login_surface_high());
++        ui.icon(Icon::Close, close[0] + 14.0, close[1] + 14.0, 20.0, login_text());
+         targets.push((close, Action::CloseLogin));
+-        let text_x = if self.providers { x + 22.0 } else { x + 64.0 };
+-        ui.text(Face::SemiBold, 20.0, text_x, y + 14.0, login_text(), title);
+-        let fitted = ui.fit_text(
+-            Face::Regular,
+-            12.5,
+-            &subtitle,
+-            (x + w - 70.0 - text_x).max(70.0),
+-        );
+-        ui.text(
+-            Face::Regular,
+-            12.5,
+-            text_x,
+-            y + 42.0,
+-            login_muted(),
+-            &fitted,
+-        );
++        let size = if text_w < 190.0 { 16.0 } else { 20.0 };
++        let fitted = ui.fit_text(Face::SemiBold, size, title, text_w);
++        ui.text(Face::SemiBold, size, text_x, y + 11.0, login_text(), &fitted);
++        let fitted = ui.fit_text(Face::Regular, 12.5, &subtitle, text_w);
++        ui.text(Face::Regular, 12.5, text_x, y + 40.0, login_muted(), &fitted);
+         ui.rounded(x + 20.0, y + 72.0, w - 40.0, 1.0, 0.5, login_border());
+ 
+         let content_y = y + 88.0;
+@@ -468,26 +462,25 @@
+         let field_h = ((content_h - 116.0) / 3.0 - gap).clamp(42.0, 56.0);
+ 
+         if self.providers {
+-            let gap = 12.0;
+-            let cw = ((w - 40.0 - gap) * 0.5).max(120.0);
+-            let ch = ((content_h - 54.0 - gap) * 0.5).clamp(84.0, 96.0);
++            let count = if starling_account::OFFLINE { 4 } else { 2 };
++            let close_y = y + h - 60.0;
+             for (i, (label, note, action, mark)) in [
+                 (
+                     "Microsoft",
+-                    "Xbox and Minecraft",
++                    label("starling.launcher.login.msdetail", "Xbox and Minecraft"),
+                     Action::MicrosoftAccount,
+                     "M",
+                 ),
+-                ("Ely.by", "Alternative auth", Action::ElySignIn, "E"),
++                ("Ely.by", label("starling.launcher.login.alt", "Alternative auth"), Action::ElySignIn, "E"),
+                 (
+-                    "Offline",
+-                    "Play without signing in",
++                    label("starling.launcher.login.offlineoption", "Offline"),
++                    label("starling.launcher.login.guest", "Play without signing in"),
+                     Action::OfflineAccount,
+                     "O",
+                 ),
+                 (
+-                    "Saved accounts",
+-                    "Switch account",
++                    label("starling.launcher.login.saved", "Saved accounts"),
++                    label("starling.launcher.login.switch", "Switch account"),
+                     Action::SavedAccounts,
+                     "S",
+                 ),
+@@ -500,43 +493,31 @@
+             })
+             .enumerate()
+             {
+-                let cx = x + 20.0 + (i % 2) as f32 * (cw + gap);
+-                let cy = content_y + (i / 2) as f32 * (ch + gap);
+-                ui.rounded(cx, cy, cw, ch, 16.0, login_surface());
+-                ui.border(cx, cy, cw, ch, 16.0, login_border());
+-                ui.rounded(cx + 14.0, cy + 14.0, 34.0, 34.0, 11.0, login_accent_soft());
+-                ui.text(
+-                    Face::SemiBold,
+-                    15.0,
+-                    cx + 23.0,
+-                    cy + 21.0,
+-                    login_accent(),
+-                    mark,
+-                );
+-                ui.text(
+-                    Face::SemiBold,
+-                    15.0,
+-                    cx + 14.0,
+-                    cy + 50.0,
+-                    login_text(),
+-                    label,
+-                );
+-                let note = ui.fit_text(Face::Regular, 11.5, note, cw - 28.0);
+-                ui.text(
+-                    Face::Regular,
+-                    11.5,
+-                    cx + 14.0,
+-                    cy + 68.0,
+-                    login_muted(),
+-                    &note,
+-                );
++                let [cx, cy, cw, ch] = provider_tile(x, w, content_y, close_y - 8.0, count, i);
++                ui.rounded(cx, cy, cw, ch, 20.0, login_surface());
++                if cw >= 176.0 && ch >= 54.0 {
++                    let my = cy + (ch - 38.0) * 0.5;
++                    ui.rounded(cx + 12.0, my, 38.0, 38.0, 19.0, login_accent_soft());
++                    ui.centered_fit(Face::SemiBold, 16.0, [cx + 12.0, my, 38.0, 38.0], login_accent(), mark);
++                    let title = ui.fit_text(Face::SemiBold, 15.0, label, cw - 72.0);
++                    let hint = ui.fit_text(Face::Regular, 11.5, note, cw - 72.0);
++                    ui.text(Face::SemiBold, 15.0, cx + 60.0, my - 1.0, login_text(), &title);
++                    ui.text(Face::Regular, 11.5, cx + 60.0, my + 20.0, login_muted(), &hint);
++                } else {
++                    let two = ch >= 54.0;
++                    let top = cy + (ch - if two { 42.0 } else { 22.0 }) * 0.5;
++                    ui.centered_fit(Face::SemiBold, 14.0, [cx + 4.0, top, cw - 8.0, 22.0], login_text(), label);
++                    if two {
++                        ui.centered_fit(Face::Regular, 11.5, [cx + 4.0, top + 23.0, cw - 8.0, 18.0], login_muted(), note);
++                    }
++                }
+                 targets.push(([cx, cy, cw, ch], action));
+             }
+             button(
+                 ui,
+                 targets,
+-                [x + 20.0, footer_y, w - 40.0, 42.0],
+-                "Close",
++                [x + 20.0, close_y, w - 40.0, 48.0],
++                label("starling.launcher.login.close", "Close"),
+                 Action::CloseLogin,
+                 false,
+             );
+@@ -547,7 +528,7 @@
+             let row_h = ((footer_y - content_y - 26.0) / 4.0).clamp(36.0, 56.0);
+             let offline_current = self.profile.is_none();
+             let offline_label = if offline_name.trim().is_empty() {
+-                "Offline player"
++                label("starling.launcher.login.guestname", "Offline player")
+             } else {
+                 offline_name
+             };
+@@ -556,7 +537,7 @@
+                 targets,
+                 [x + 20.0, content_y, w - 40.0, row_h],
+                 offline_label,
+-                "Offline profile",
++                label("starling.launcher.login.offline", "Offline profile"),
+                 offline_current,
+                 Action::SelectOffline,
+             );
+@@ -609,7 +590,7 @@
+                 ui,
+                 targets,
+                 [after, footer_y, add_w, 38.0],
+-                "Add account",
++                label("starling.launcher.login.add", "Add account"),
+                 Action::AddAccount,
+                 false,
+             );
+@@ -617,7 +598,7 @@
+                 ui,
+                 targets,
+                 [after + add_w + 8.0, footer_y, rest - add_w - 8.0, 38.0],
+-                "Done",
++                label("starling.launcher.login.done", "Done"),
+                 Action::CloseLogin,
+                 true,
+             );
+@@ -628,24 +609,24 @@
+             for (i, (name, label, value, secret, placeholder)) in [
+                 (
+                     "ely_username",
+-                    "Username or email",
++                    label("starling.launcher.login.username", "Username or email"),
+                     self.username.as_str(),
+                     false,
+-                    "Username or email",
++                    label("starling.launcher.login.username", "Username or email"),
+                 ),
+                 (
+                     "ely_password",
+-                    "Password",
++                    label("starling.launcher.login.password", "Password"),
+                     self.password.as_str(),
+                     true,
+-                    "Password",
++                    label("starling.launcher.login.password", "Password"),
+                 ),
+                 (
+                     "ely_otp",
+-                    "Two-factor code",
++                    label("starling.launcher.login.otp", "Two-factor code"),
+                     self.otp.as_str(),
+                     true,
+-                    "Optional",
++                    label("starling.launcher.login.optional", "Optional"),
+                 ),
+             ]
+             .into_iter()
+@@ -675,7 +656,7 @@
+                     ui,
+                     targets,
+                     [x + 20.0, footer_y, w - 40.0, 42.0],
+-                    "Done editing",
++                    label("starling.launcher.login.finish", "Done editing"),
+                     Action::FinishNameEdit,
+                     true,
+                 );
+@@ -698,9 +679,9 @@
+                 targets,
+                 [x + 20.0, footer_y, w - 40.0, 42.0],
+                 if self.pending() {
+-                    "Signing in..."
++                    label("starling.launcher.login.signing", "Signing in...")
+                 } else {
+-                    "Sign in to Ely.by"
++                    label("starling.launcher.login.elygo", "Sign in to Ely.by")
+                 },
+                 Action::SubmitEly,
+                 true,
+@@ -709,7 +690,7 @@
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
+-                "Back to accounts",
++                label("starling.launcher.login.back", "Back to accounts"),
+                 Action::Account,
+                 false,
+             );
+@@ -723,9 +704,9 @@
+                 content_y,
+                 w - 40.0,
+                 58.0,
+-                "Player name",
++                label("starling.launcher.login.name", "Player name"),
+                 offline_name,
+-                "Enter a name",
++                label("starling.launcher.login.entername", "Enter a name"),
+                 focused,
+             );
+             targets.push(([x + 20.0, content_y, w - 40.0, 58.0], Action::Field("name")));
+@@ -742,7 +723,7 @@
+                 x + 20.0,
+                 content_y + 88.0,
+                 w - 40.0,
+-                "This name is local; it is not an online identity.",
++                label("starling.launcher.login.local", "This name is local; it is not an online identity."),
+                 login_muted(),
+             );
+             if focused {
+@@ -750,7 +731,7 @@
+                     ui,
+                     targets,
+                     [x + 20.0, footer_y, w - 40.0, 42.0],
+-                    "Done editing",
++                    label("starling.launcher.login.finish", "Done editing"),
+                     Action::FinishNameEdit,
+                     true,
+                 );
+@@ -760,7 +741,7 @@
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y, w - 40.0, 42.0],
+-                "Use offline account",
++                label("starling.launcher.login.use", "Use offline account"),
+                 Action::SelectOffline,
+                 true,
+             );
+@@ -768,7 +749,7 @@
+                 ui,
+                 targets,
+                 [x + 20.0, footer_y - 48.0, w - 40.0, 36.0],
+-                "Back to accounts",
++                label("starling.launcher.login.back", "Back to accounts"),
+                 Action::Account,
+                 false,
+             );
+@@ -813,9 +794,9 @@
+             card[1] + 60.0,
+             login_muted(),
+             if self.signed_in {
+-                "Microsoft · Connected"
++                label("starling.launcher.login.connected", "Microsoft · Connected")
+             } else {
+-                "Microsoft · Not connected"
++                label("starling.launcher.login.notconnected", "Microsoft · Not connected")
+             },
+         );
+ 
+@@ -837,7 +818,7 @@
+                 x + 34.0,
+                 row_y + 12.0,
+                 login_muted(),
+-                "SIGN-IN CODE",
++                label("starling.launcher.login.code", "SIGN-IN CODE"),
+             );
+             ui.text(
+                 Face::SemiBold,
+@@ -853,7 +834,7 @@
+                 ui,
+                 targets,
+                 [x + 20.0, row_y, half, 38.0],
+-                "Copy code",
++                label("starling.launcher.login.copy", "Copy code"),
+                 Action::CopyLoginCode,
+                 false,
+             );
+@@ -861,21 +842,21 @@
+                 ui,
+                 targets,
+                 [x + 32.0 + half, row_y, half, 38.0],
+-                "Open browser",
++                label("starling.launcher.login.open", "Open browser"),
+                 Action::LoginLink,
+                 false,
+             );
+             row_y += 46.0;
+         } else {
+             let text = if self.signed_in {
+-                "Your account is saved on this device. Sessions renew automatically."
++                label("starling.launcher.login.savedhint", "Your account is saved on this device. Sessions renew automatically.")
+             } else {
+-                "You sign in inside Microsoft's browser; this app never sees your password."
++                label("starling.launcher.login.mshint", "You sign in inside Microsoft's browser; this app never sees your password.")
+             };
+             row_y = paragraph(ui, x + 20.0, row_y, w - 40.0, text, login_muted(), 2) + 8.0;
+         }
+         let message = if matches!(&self.state, Some(SignInState::Starting)) {
+-            "Requesting a sign-in code..."
++            label("starling.launcher.login.pending", "Requesting a sign-in code...")
+         } else {
+             self.message.as_str()
+         };
+@@ -887,25 +868,25 @@
+                 ui,
+                 targets,
+                 [x + 20.0, row_y, w - 40.0, 30.0],
+-                "Request Minecraft API approval",
++                label("starling.launcher.login.review", "Request Minecraft API approval"),
+                 Action::ReviewApp,
+                 false,
+             );
+         }
+-        let (label, action) = if matches!(&self.state, Some(SignInState::Code(_))) {
+-            ("Copy code and open browser", Action::LoginLink)
++        let (primary_label, action) = if matches!(&self.state, Some(SignInState::Code(_))) {
++            (label("starling.launcher.login.copyopen", "Copy code and open browser"), Action::LoginLink)
+         } else if self.pending() {
+-            ("Restart browser sign-in", Action::SignIn)
++            (label("starling.launcher.login.restart", "Restart browser sign-in"), Action::SignIn)
+         } else if self.signed_in {
+-            ("Switch Microsoft account", Action::SignIn)
++            (label("starling.launcher.login.switchms", "Switch Microsoft account"), Action::SignIn)
+         } else {
+-            ("Sign in with browser", Action::SignIn)
++            (label("starling.launcher.login.gosign", "Sign in with browser"), Action::SignIn)
+         };
+         button(
+             ui,
+             targets,
+             [x + 20.0, footer_y, w - 40.0, 42.0],
+-            label,
++            primary_label,
+             action,
+             true,
+         );
+@@ -914,16 +895,16 @@
+             ui,
+             targets,
+             [x + 20.0, footer_y - 48.0, half, 38.0],
+-            "Device code",
++            label("starling.launcher.login.device", "Device code"),
+             Action::DeviceSignIn,
+             false,
+         );
+         let (second_label, second_action) = if self.pending() {
+-            ("Cancel", Action::CancelLogin)
++            (label("starling.launcher.login.cancel", "Cancel"), Action::CancelLogin)
+         } else if self.profile.is_some() {
+-            ("Sign out", Action::SignOut)
++            (label("starling.launcher.login.out", "Sign out"), Action::SignOut)
+         } else {
+-            ("Back", Action::Account)
++            (label("starling.launcher.login.return", "Back"), Action::Account)
+         };
+         button(
+             ui,
+@@ -949,8 +930,8 @@
+     let mut line = String::new();
+     let mut row = 0usize;
+     for word in text.split_whitespace() {
+-        if !line.is_empty() && line.len() + word.len() + 1 > limit {
+-            ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &line);
++        if !line.is_empty() && line.chars().count() + word.chars().count() + 1 > limit {
++            ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &ui.fit_text(Face::Regular, 12.5, &line, w));
+             row += 1;
+             line.clear();
+             if row >= max_lines {
+@@ -963,7 +944,7 @@
+         line.push_str(word);
+     }
+     if row < max_lines && !line.is_empty() {
+-        ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &line);
++        ui.text(Face::Regular, 12.5, x, y + row as f32 * 18.0, tone, &ui.fit_text(Face::Regular, 12.5, &line, w));
+         row += 1;
+     }
+     y + row as f32 * 18.0
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/play_deck.rs p30-integration/crates/sunrise-client/src/ha_launcher/play_deck.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/play_deck.rs	2026-12-15 14:17:14.769451875 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/play_deck.rs	2026-12-15 14:20:42.656395447 +0100
+@@ -14,28 +14,53 @@
+ }
+ 
+ pub(super) fn layout(w: f32, available: f32) -> Option<Layout> {
+-    if w < 60.0 || available < 48.0 { return None; }
++    if !w.is_finite() || !available.is_finite() || w < 60.0 || available < 48.0 {
++        return None;
++    }
+     let mut cards = [None; 4];
+     if w >= 460.0 && available >= 166.0 {
+-        let hero_w = (w * 0.60).min(w - 188.0);
+-        let main_h = available.min(240.0);
++        let hero_w = (w * 0.58).min(w - 202.0);
++        let main_h = available.min(268.0);
+         let cw = (w - hero_w - GAP * 2.0) * 0.5;
+         let ch = (main_h - GAP) * 0.5;
+         for (i, slot) in cards.iter_mut().enumerate() {
+-            *slot = Some([hero_w + GAP + (i % 2) as f32 * (cw + GAP), (i / 2) as f32 * (ch + GAP), cw, ch]);
++            *slot = Some([
++                hero_w + GAP + (i % 2) as f32 * (cw + GAP),
++                (i / 2) as f32 * (ch + GAP), cw, ch,
++            ]);
+         }
+         return Some(Layout { hero: [0.0, 0.0, hero_w, main_h], cards, height: main_h });
+     }
+-    let columns = if w >= 328.0 { 4 } else if w >= 136.0 { 2 } else { 0 };
+-    let row_space = CARD + GAP;
+-    let rows = if columns == 0 { 0 } else { ((available - 48.0) / row_space).floor().min((4 / columns) as f32) as usize };
++
++    // Split-screen: keep FPS next to Play where a second row would not fit.
++    if available < CARD + GAP + 48.0 && w >= 244.0 {
++        cards[0] = Some([w - 96.0, 0.0, 96.0, 48.0]);
++        return Some(Layout { hero: [0.0, 0.0, w - 104.0, 48.0], cards, height: 48.0 });
++    }
++    let columns = if w >= 328.0 && available < 294.0 {
++        4
++    } else if w >= 136.0 {
++        2
++    } else {
++        1
++    };
++    let rows = ((available - 48.0) / (CARD + GAP)).floor().min((4 / columns) as f32) as usize;
++    let roomy = w >= 216.0 && available >= 400.0;
++    let card_h = if roomy { ((available - 268.0) * 0.5 - GAP).clamp(CARD, 92.0) } else { CARD };
++    let row_space = card_h + GAP;
+     let room = available - rows as f32 * row_space;
+-    let hero_h = if room >= 166.0 { room.min(234.0) } else { 48.0 };
++    let hero_h = if w >= 144.0 && room >= 110.0 { room.min(268.0) } else { 48.0 };
+     for (i, slot) in cards.iter_mut().enumerate().take(rows * columns) {
+         let cw = (w - (columns - 1) as f32 * GAP) / columns as f32;
+-        *slot = Some([(i % columns) as f32 * (cw + GAP), hero_h + GAP + (i / columns) as f32 * row_space, cw, CARD]);
++        *slot = Some([
++            (i % columns) as f32 * (cw + GAP),
++            hero_h + GAP + (i / columns) as f32 * row_space, cw, card_h,
++        ]);
+     }
+-    Some(Layout { hero: [0.0, 0.0, w, hero_h], cards, height: hero_h + rows as f32 * row_space })
++    Some(Layout {
++        hero: [0.0, 0.0, w, hero_h], cards,
++        height: (hero_h + rows as f32 * row_space).min(available),
++    })
+ }
+ 
+ fn backup(text: &str) -> Option<u32> {
+@@ -102,6 +127,18 @@
+ mod tests {
+     use super::*;
+     #[test]
++    fn play_stays_usable_in_split_and_portrait() {
++        let short = layout(320.0, 84.0).unwrap();
++        assert_eq!(short.hero[2], 216.0);
++        assert_eq!(short.cards[0], Some([224.0, 0.0, 96.0, 48.0]));
++        assert_eq!(layout(120.0, 400.0).unwrap().hero[3], 48.0);
++        let tall = layout(340.0, 500.0).unwrap();
++        assert_eq!(tall.cards[0].unwrap(), [0.0, 276.0, 166.0, 92.0]);
++        assert_eq!(tall.cards[3].unwrap(), [174.0, 376.0, 166.0, 92.0]);
++        assert!(layout(f32::NAN, 180.0).is_none());
++        assert!(layout(360.0, f32::INFINITY).is_none());
++    }
++    #[test]
+     fn bounds_and_touch_targets_on_compact_and_wide_displays() {
+         for w in [60.0, 136.0, 160.0, 328.0, 459.0, 460.0, 760.0, 1120.0] {
+             for h in [48.0, 111.0, 112.0, 165.0, 166.0, 240.0, 300.0, 520.0] {
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/crates/sunrise-client/src/ha_launcher/wardrobe.rs p30-integration/crates/sunrise-client/src/ha_launcher/wardrobe.rs
+--- p30-effective/crates/sunrise-client/src/ha_launcher/wardrobe.rs	2026-12-15 14:17:14.733022000 +0100
++++ p30-integration/crates/sunrise-client/src/ha_launcher/wardrobe.rs	2026-12-15 14:22:48.194958409 +0100
+@@ -21,9 +21,9 @@
+     sync::mpsc,
+ };
+ 
+-const DETAIL_H: f32 = 46.0;
+-const GALLERY_CARD_H: f32 = 42.0;
+-const GALLERY_BOTTOM_PAD: f32 = 42.0;
++const DETAIL_H: f32 = 48.0;
++const GALLERY_CARD_H: f32 = 48.0;
++const GALLERY_BOTTOM_PAD: f32 = 36.0;
+ 
+ struct StudioLayout {
+     wide: bool,
+@@ -39,7 +39,9 @@
+     // Stacking hides the whole gallery on short landscape screens, even if the
+     // main column is technically narrow (e.g. 16:9 at a large launcher scale).
+     let short_landscape = viewport_w >= viewport_h && viewport_h < 520.0;
+-    let wide = width >= 580.0 || (short_landscape && width >= 300.0);
++    // A portrait phone in split-screen can also have a short *content* viewport
++    // after the bottom navigation dock has taken its share.
++    let wide = width >= 580.0 || ((short_landscape || viewport_h < 465.0) && width >= 300.0);
+     let tight_header = short_landscape && viewport_h < 335.0;
+     let tabs_y = top + if tight_header { 24.0 } else { 46.0 };
+     let preview_y = tabs_y + if tight_header { 42.0 } else { 48.0 };
+@@ -49,16 +51,13 @@
+         width
+     };
+     let preview_h = if wide {
+-        let min_h = if tight_header {
+-            64.0
+-        } else if short_landscape {
+-            100.0
+-        } else {
+-            165.0
+-        };
+-        (viewport_h - preview_y - 84.0).clamp(min_h, 276.0)
++        let reserve = if tight_header { 78.0 } else { 92.0 };
++        (viewport_h - preview_y - reserve).clamp(64.0, 276.0)
+     } else {
+-        (viewport_h * 0.30).clamp(138.0, 192.0)
++        // Preserve a full gallery row below the appearance control on a short phone.
++        let room = viewport_h - preview_y - 64.0 - DETAIL_H - 10.0
++            - GALLERY_CARD_H - GALLERY_BOTTOM_PAD;
++        (viewport_h * 0.30).clamp(138.0, 192.0).min(room.max(64.0))
+     };
+     StudioLayout {
+         wide,
+@@ -72,11 +71,11 @@
+ }
+ 
+ fn orbit_buttons([x, y, w, h]: [f32; 4]) -> [[f32; 4]; 2] {
+-    let width = 34.0;
+-    let gap = 6.0;
+-    let x = x + (w - (2.0 * width + gap)) * 0.5;
+-    let y = y + h - 36.0;
+-    [[x, y, width, 28.0], [x + width + gap, y, width, 28.0]]
++    // Reserve the edges for touch, keeping the model's centre clear for drag/pinch.
++    let inset = (w * 0.03).clamp(0.0, 8.0);
++    let size = ((w - 2.0 * inset) * 0.44).clamp(0.0, 48.0).min((h - 8.0).max(0.0));
++    let y = y + h - size - 4.0;
++    [[x + inset, y, size, size], [x + w - inset - size, y, size, size]]
+ }
+ 
+ fn starts_orbit(preview: [f32; 4], [px, py]: [f32; 2]) -> bool {
+@@ -722,9 +721,11 @@
+                 0
+             };
+ 
+-        ui.rounded(x, tabs_y, w, 38.0, 12.0, theme.surface_dim);
+-        ui.border(x, tabs_y, w, 38.0, 12.0, theme.border);
+-        let tw = (w - 8.0) * 0.5;
++        let tabs_h = preview_y - tabs_y;
++        let track_h = tabs_h - 4.0;
++        ui.rounded(x, tabs_y, w, track_h, track_h * 0.5, theme.surface_dim);
++        ui.border(x, tabs_y, w, track_h, track_h * 0.5, theme.border);
++        let tw = w * 0.5;
+         for (i, (lbl, is_cape, active)) in [
+             (format!("Skins ({skin_count})"), false, !self.capes),
+             (format!("Capes ({cape_count})"), true, self.capes),
+@@ -732,15 +733,15 @@
+         .into_iter()
+         .enumerate()
+         {
+-            let tx = x + 3.0 + i as f32 * (tw + 2.0);
+-            let tr = [tx, tabs_y + 3.0, tw, 32.0];
++            let tx = x + i as f32 * tw;
++            let tr = [tx + 3.0, tabs_y + 3.0, tw - 6.0, track_h - 6.0];
+             if active {
+-                ui.rounded(tr[0], tr[1], tr[2], tr[3], 9.0, theme.accent);
++                ui.rounded(tr[0], tr[1], tr[2], tr[3], tr[3] * 0.5, theme.accent);
+                 ui.centered_fit(Face::SemiBold, 12.0, tr, theme.on_accent, &lbl);
+             } else {
+                 ui.centered_fit(Face::Medium, 12.0, tr, theme.text_muted, &lbl);
+             }
+-            targets.push((tr, Action::WardrobeKind(is_cape)));
++            targets.push(([tx, tabs_y, tw, tabs_h], Action::WardrobeKind(is_cape)));
+         }
+ 
+         let selection = self
+@@ -780,66 +781,69 @@
+         ui.rounded(ped_x, ped_y, ped_w, ped_h, 6.0, theme.accent_soft);
+         ui.stroke_rounded(ped_x, ped_y, ped_w, ped_h, 6.0, 1.0, theme.border);
+ 
+-        // Top-left status badge inside studio card
+-        let badge_txt = if self.capes {
+-            if selection.hide_cape {
+-                "Cape Hidden"
++        if preview_h >= 96.0 && preview_w >= 122.0 {
++            // Top-left status badge inside studio card
++            let badge_txt = if self.capes {
++                if selection.hide_cape {
++                    "Cape Hidden"
++                } else {
++                    "3D Cape View"
++                }
++            } else if model == Model::Slim {
++                "Slim (3px Arms)"
+             } else {
+-                "3D Cape View"
+-            }
+-        } else if model == Model::Slim {
+-            "Slim (3px Arms)"
+-        } else {
+-            "Classic (4px Arms)"
+-        };
+-        let badge_w = (ui.measure(Face::SemiBold, 9.5, badge_txt) + 16.0).min(preview_w * 0.55);
+-        ui.rounded(
+-            px + 10.0,
+-            preview_y + 10.0,
+-            badge_w,
+-            20.0,
+-            6.0,
+-            theme.surface_selected,
+-        );
+-        ui.border(
+-            px + 10.0,
+-            preview_y + 10.0,
+-            badge_w,
+-            20.0,
+-            6.0,
+-            theme.accent,
+-        );
+-        ui.centered_fit(
+-            Face::SemiBold,
+-            9.5,
+-            [px + 10.0, preview_y + 10.0, badge_w, 20.0],
+-            theme.text_primary,
+-            badge_txt,
+-        );
++                "Classic (4px Arms)"
++            };
++            let badge_w = (ui.measure(Face::SemiBold, 9.5, badge_txt) + 16.0)
++                .min((preview_w - 70.0).max(0.0));
++            ui.rounded(
++                px + 10.0,
++                preview_y + 10.0,
++                badge_w,
++                20.0,
++                6.0,
++                theme.surface_selected,
++            );
++            ui.border(
++                px + 10.0,
++                preview_y + 10.0,
++                badge_w,
++                20.0,
++                6.0,
++                theme.accent,
++            );
++            ui.centered_fit(
++                Face::SemiBold,
++                9.5,
++                [px + 10.0, preview_y + 10.0, badge_w, 20.0],
++                theme.text_primary,
++                badge_txt,
++            );
+ 
+-        // Top-right orbit & zoom hint
+-        let hint = format!("{:.0}%", self.camera.zoom * 100.0);
+-        let hint_w = 42.0;
+-        ui.rounded(
+-            px + preview_w - hint_w - 10.0,
+-            preview_y + 10.0,
+-            hint_w,
+-            20.0,
+-            6.0,
+-            theme.surface,
+-        );
+-        ui.centered_fit(
+-            Face::Mono,
+-            9.0,
+-            [
++            // Top-right orbit & zoom hint
++            let hint = format!("{:.0}%", self.camera.zoom * 100.0);
++            let hint_w = 42.0;
++            ui.rounded(
+                 px + preview_w - hint_w - 10.0,
+                 preview_y + 10.0,
+                 hint_w,
+                 20.0,
+-            ],
+-            theme.text_muted,
+-            &hint,
+-        );
++                6.0,
++                theme.surface,
++            );
++            ui.centered_fit(
++                Face::Mono,
++                9.0,
++                [
++                    px + preview_w - hint_w - 10.0,
++                    preview_y + 10.0,
++                    hint_w,
++                    20.0,
++                ],
++                theme.text_muted,
++                &hint,
++            );
++        }
+ 
+         // Render 3D character bitmap with subtle selection pop scale
+         let pop = 0.97 + 0.03 * sel_t;
+@@ -875,20 +879,28 @@
+             );
+         }
+ 
+-        // Floating camera orbit & zoom dock at the bottom of the 3D preview card
+-        for (rect, (label, action)) in orbit_buttons(self.rect).into_iter().zip([
+-            ("<", Action::WardrobeRotate(-1)),
+-            (">", Action::WardrobeRotate(1)),
++        // Tonal orbit buttons share their entire hit boxes with the gesture filter.
++        for (rect, (icon, action)) in orbit_buttons(self.rect).into_iter().zip([
++            (Icon::ArrowLeft, Action::WardrobeRotate(-1)),
++            (Icon::ArrowRight, Action::WardrobeRotate(1)),
+         ]) {
+-            button(ui, targets, rect, label, action, false);
++            let [x, y, side, _] = rect;
++            let r = side * 0.42;
++            let inset = side * 0.5 - r;
++            ui.rounded(x + inset, y + inset, r * 2.0, r * 2.0, r, theme.surface_selected);
++            let glyph = side * 0.42;
++            let pad = (side - glyph) * 0.5;
++            ui.icon(icon, x + pad, y + pad, glyph, theme.text_primary);
++            targets.push((rect, action));
+         }
+ 
+         // Primary quick-toggle button directly below 3D preview card
++        let toggle_h = if tight_header { 34.0 } else { 48.0 };
+         if self.capes {
+             button(
+                 ui,
+                 targets,
+-                [px, primary_toggle_y, preview_w, 34.0],
++                [px, primary_toggle_y, preview_w, toggle_h],
+                 if selection.hide_cape {
+                     "Cape Visibility: Hidden (Tap to Show)"
+                 } else {
+@@ -901,7 +913,7 @@
+             button(
+                 ui,
+                 targets,
+-                [px, primary_toggle_y, preview_w, 34.0],
++                [px, primary_toggle_y, preview_w, toggle_h],
+                 if model == Model::Slim {
+                     "Arm Model: Alex / Slim (3px)"
+                 } else {
+@@ -918,7 +930,7 @@
+         let listtop = if wide {
+             preview_y + slide_y
+         } else {
+-            primary_toggle_y + 42.0 + slide_y
++            primary_toggle_y + toggle_h + 8.0 + slide_y
+         };
+ 
+         // Active Appearance Details & Primary Action Bar
+@@ -988,7 +1000,7 @@
+         button(
+             ui,
+             targets,
+-            [lx + lw - import_w - 8.0, listtop + 7.0, import_w, 32.0],
++            [lx + lw - import_w - 8.0, listtop, import_w, DETAIL_H],
+             if compact_gallery {
+                 "+ Import"
+             } else if self.capes {
+@@ -1004,7 +1016,7 @@
+         let bottom = h - GALLERY_BOTTOM_PAD;
+         let mut row = list_start - scroll;
+         let card_h = GALLERY_CARD_H;
+-        let card_step = 48.0;
++        let card_step = card_h + 6.0;
+ 
+         let draw_gallery_item = |ui: &mut Ui,
+                                  targets: &mut Vec<([f32; 4], Action)>,
+@@ -1040,7 +1052,7 @@
+                 },
+             );
+             // Leading icon badge
+-            let ib = [r[0] + 10.0, r[1] + 8.0, 26.0, 26.0];
++            let ib = [r[0] + 10.0, r[1] + 11.0, 26.0, 26.0];
+             ui.rounded(
+                 ib[0],
+                 ib[1],
+@@ -1064,8 +1076,11 @@
+                     theme.text_muted,
+                 );
+             }
+-            let max_tw = (lw - 132.0).max(60.0);
++            // Narrow split views use the checkmark instead of a duplicated state pill.
++            let show_pill = lw >= 216.0;
++            let max_tw = (lw - if show_pill { 128.0 } else { 54.0 }).max(0.0);
+             let t_fit = ui.fit_text(Face::SemiBold, 12.0, title, max_tw);
++            let badge_fit = ui.fit_text(Face::Regular, 9.5, badge, max_tw);
+             ui.text(
+                 Face::SemiBold,
+                 12.0,
+@@ -1084,35 +1099,37 @@
+                 } else {
+                     theme.text_muted
+                 },
+-                badge,
++                &badge_fit,
+             );
+ 
+-            let pill_txt = if is_selected { "Active" } else { "Apply" };
+-            let pill_w = 64.0;
+-            let pr = [r[0] + lw - pill_w - 10.0, r[1] + 8.0, pill_w, 26.0];
+-            ui.rounded(
+-                pr[0],
+-                pr[1],
+-                pr[2],
+-                pr[3],
+-                8.0,
+-                if is_selected {
+-                    theme.accent
+-                } else {
+-                    theme.surface_dim
+-                },
+-            );
+-            ui.centered_fit(
+-                Face::SemiBold,
+-                10.5,
+-                pr,
+-                if is_selected {
+-                    theme.on_accent
+-                } else {
+-                    theme.text_primary
+-                },
+-                pill_txt,
+-            );
++            if show_pill {
++                let pill_txt = if is_selected { "Active" } else { "Apply" };
++                let pill_w = 64.0;
++                let pr = [r[0] + lw - pill_w - 10.0, r[1] + 11.0, pill_w, 26.0];
++                ui.rounded(
++                    pr[0],
++                    pr[1],
++                    pr[2],
++                    pr[3],
++                    8.0,
++                    if is_selected {
++                        theme.accent
++                    } else {
++                        theme.surface_dim
++                    },
++                );
++                ui.centered_fit(
++                    Face::SemiBold,
++                    10.5,
++                    pr,
++                    if is_selected {
++                        theme.on_accent
++                    } else {
++                        theme.text_primary
++                    },
++                    pill_txt,
++                );
++            }
+             targets.push((r, action));
+         };
+ 
+@@ -1122,7 +1139,7 @@
+         if self.capes && self.provider.is_some() {
+             for (index, cape) in self.cache.snapshot.capes.iter().enumerate() {
+                 shown_items += 1;
+-                if row >= list_start - 4.0 && row + card_h <= bottom + 4.0 {
++                if row >= list_start - 4.0 && row + card_h <= bottom + 0.01 {
+                     let is_active = cape.active && selected_id.is_none() && !selection.hide_cape;
+                     draw_gallery_item(
+                         ui,
+@@ -1151,7 +1168,7 @@
+             .filter(|(_, e)| e.kind == self.kind())
+         {
+             shown_items += 1;
+-            if row >= list_start - 4.0 && row + card_h <= bottom + 4.0 {
++            if row >= list_start - 4.0 && row + card_h <= bottom + 0.01 {
+                 let is_sel = selected_id == Some(entry.id.as_str());
+                 draw_gallery_item(
+                     ui,
+@@ -1174,21 +1191,19 @@
+ 
+         // Empty State Card when gallery has no items for this tab
+         if shown_items == 0 {
+-            if row >= list_start - 4.0 && row + 64.0 <= bottom + 8.0 {
++            if row >= list_start - 4.0 && row + 60.0 <= bottom + 0.01 {
+                 ui.rounded(lx, row, lw, 60.0, 12.0, theme.surface_dim);
+                 ui.border(lx, row, lw, 60.0, 12.0, theme.border);
+-                ui.text(
+-                    Face::SemiBold,
+-                    12.0,
+-                    lx + 14.0,
+-                    row + 10.0,
+-                    theme.text_primary,
++                let empty_title = ui.fit_text(
++                    Face::SemiBold, 12.0,
+                     if self.capes {
+                         "No custom capes in your gallery yet"
+                     } else {
+                         "No custom skins in your gallery yet"
+                     },
++                    lw - 28.0,
+                 );
++                ui.text(Face::SemiBold, 12.0, lx + 14.0, row + 10.0, theme.text_primary, &empty_title);
+                 let empty_sub = ui.fit_text(
+                     Face::Regular,
+                     10.0,
+@@ -1213,7 +1228,7 @@
+ 
+         // Account & Reset Action Buttons
+         if self.provider.is_none() {
+-            if row >= list_start - 4.0 && row + 34.0 <= bottom + 4.0 {
++            if row >= list_start - 4.0 && row + 34.0 <= bottom + 0.01 {
+                 button(
+                     ui,
+                     targets,
+@@ -1230,7 +1245,7 @@
+             row += 42.0;
+         } else {
+             let half_w = (lw - 8.0) * 0.5;
+-            if row >= list_start - 4.0 && row + 34.0 <= bottom + 4.0 {
++            if row >= list_start - 4.0 && row + 34.0 <= bottom + 0.01 {
+                 button(
+                     ui,
+                     targets,
+@@ -1254,7 +1269,7 @@
+             }
+             row += 42.0;
+             if !self.capes {
+-                if row >= list_start - 4.0 && row + 34.0 <= bottom + 4.0 {
++                if row >= list_start - 4.0 && row + 34.0 <= bottom + 0.01 {
+                     button(
+                         ui,
+                         targets,
+@@ -1323,6 +1338,33 @@
+     }
+ 
+     #[test]
++    fn orbit_controls_clear_the_model_and_preserve_touch_targets() {
++        for width in [123.0, 150.0, 192.0, 248.0, 320.0, 500.0] {
++            for height in [64.0, 96.0, 138.0, 276.0] {
++                let preview = [18.0, 80.0, width, height];
++                let [left, right] = orbit_buttons(preview);
++                for [x, y, w, h] in [left, right] {
++                    assert!(w >= 48.0 && h >= 48.0);
++                    assert!(x >= 18.0 && x + w <= 18.0 + width + 0.01);
++                    assert!(y >= 80.0 && y + h <= 80.0 + height);
++                    assert!(!starts_orbit(preview, [x + 1.0, y + 1.0]));
++                }
++                assert!(left[0] + left[2] < right[0]);
++                assert!(starts_orbit(preview, [18.0 + width * 0.5, 80.0 + height - 20.0]));
++            }
++        }
++    }
++
++    #[test]
++    fn portrait_dock_does_not_hide_the_first_gallery_row() {
++        for h in [466.0, 490.0, 510.0, 590.0, 665.0, 720.0, 1080.0] {
++            let layout = studio_layout([360.0, h], 340.0, 62.0);
++            assert!(!layout.wide);
++            assert!(layout.toggle_y + 48.0 + 8.0 + DETAIL_H + 10.0 + GALLERY_CARD_H <= h - GALLERY_BOTTOM_PAD);
++        }
++    }
++
++    #[test]
+     fn orbit_gestures_leave_dock_buttons_to_touch_activation() {
+         let preview = [150.0, 160.0, 205.0, 136.0];
+         let [left, right] = orbit_buttons(preview);
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/extras/mods/earshot/assets/earshot/lang/en_us.json p30-integration/extras/mods/earshot/assets/earshot/lang/en_us.json
+--- p30-effective/extras/mods/earshot/assets/earshot/lang/en_us.json	2026-12-15 14:17:14.747398640 +0100
++++ p30-integration/extras/mods/earshot/assets/earshot/lang/en_us.json	2026-12-15 14:21:36.181183821 +0100
+@@ -28,7 +28,7 @@
+   "earshot.soundpad.test_tone": "Test tone",
+   "earshot.soundpad.stop": "Stop",
+   "earshot.soundpad.online": "Online",
+-  "earshot.soundpad.web_local": "Web (local)",
++  "earshot.soundpad.web_local": "Web · me",
+   "earshot.soundpad.custom_slot": "Replace a slot: Soundpad/1.wav or 1.mp3",
+   "earshot.soundpad.mic_test": "Mic test",
+   "earshot.soundpad.chorus_off": "Clone chorus: off",
+@@ -54,7 +54,7 @@
+   "earshot.soundpad.worker_start": "Could not start the audio worker",
+   "earshot.soundpad.empty_query": "Enter a sound name or a supported audio link",
+   "earshot.soundpad.link_rights": "Direct audio link. Tap only if you have permission to send it.",
+-  "earshot.soundpad.link_ready": "Direct audio link. Tap the row to send it.",
++  "earshot.soundpad.link_ready": "Direct audio link. Choose a destination.",
+   "earshot.soundpad.link_required": "Use an MP3 or WAV link from a supported public audio CDN",
+   "earshot.soundpad.search_openverse": "Searching Openverse…",
+   "earshot.soundpad.download_clip": "Downloading clip…",
+@@ -92,8 +92,8 @@
+   "earshot.soundpad.wikimedia_reply": "Unexpected Wikimedia Commons response",
+   "earshot.soundpad.rights_unverified": "Rights unverified",
+   "earshot.soundpad.public_domain": "Public domain",
+-  "earshot.soundpad.public_clips": "Public sounds: {count} · tap to send",
+-  "earshot.soundpad.public_tracks": "Public tracks: {count} · tap to send",
++  "earshot.soundpad.public_clips": "Public sounds: {count} · choose an action",
++  "earshot.soundpad.public_tracks": "Public tracks: {count} · choose an action",
+   "earshot.soundpad.http": "Provider returned HTTP {code}",
+   "earshot.soundpad.library_limit": "Library exceeds {count} files; list shortened",
+   "earshot.soundpad.clip": "Clip",
+@@ -102,5 +102,9 @@
+   "earshot.soundpad.no_matches": "No matching files",
+   "earshot.soundpad.count_file": "Files: {count}",
+   "earshot.soundpad.library_cap": " (first {count})",
++  "earshot.soundpad.listen": "Listen",
++  "earshot.soundpad.send": "To voice",
++  "earshot.soundpad.no_voice_online": "Offline",
++  "earshot.soundpad.local_only": "Local preview only",
+   "earshot.soundpad.online_idle": "Choose sounds or music to search"
+ }
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/extras/mods/earshot/assets/earshot/lang/ru_ru.json p30-integration/extras/mods/earshot/assets/earshot/lang/ru_ru.json
+--- p30-effective/extras/mods/earshot/assets/earshot/lang/ru_ru.json	2026-12-15 14:17:14.747517757 +0100
++++ p30-integration/extras/mods/earshot/assets/earshot/lang/ru_ru.json	2026-12-15 14:21:36.181306906 +0100
+@@ -5,7 +5,7 @@
+   "earshot.key.pad_stop": "Саундпад: стоп",
+   "earshot.soundpad.title_pads": "Саундпад · Голосовой чат",
+   "earshot.soundpad.title_library": "Библиотека · Голосовой чат",
+-  "earshot.soundpad.title_online": "Поиск звуков · Голосовой чат",
++  "earshot.soundpad.title_online": "Онлайн · Голосовой чат",
+   "earshot.soundpad.active_pad": "Саундпад: играет {name}",
+   "earshot.soundpad.entry": "Саундпад",
+   "earshot.soundpad.active_track": "Библиотека: играет {name}",
+@@ -14,7 +14,7 @@
+   "earshot.soundpad.test_tone": "Тестовый звук",
+   "earshot.soundpad.stop": "Стоп",
+   "earshot.soundpad.online": "Онлайн",
+-  "earshot.soundpad.web_local": "Веб (лок.)",
++  "earshot.soundpad.web_local": "Браузер",
+   "earshot.soundpad.custom_slot": "Замена слота: Soundpad/1.wav или 1.mp3",
+   "earshot.soundpad.mic_test": "Тест микрофона",
+   "earshot.soundpad.chorus_off": "Хор клонов: выкл.",
+@@ -39,8 +39,8 @@
+   "earshot.soundpad.music": "Музыка",
+   "earshot.soundpad.worker_start": "Не удалось запустить обработчик звука",
+   "earshot.soundpad.empty_query": "Введите название звука или аудиоссылку",
+-  "earshot.soundpad.link_rights": "Прямая аудиоссылка. Отправляйте только с разрешения.",
+-  "earshot.soundpad.link_ready": "Прямая аудиоссылка. Нажмите, чтобы отправить.",
++  "earshot.soundpad.link_rights": "Ссылка · отправляйте с разрешения",
++  "earshot.soundpad.link_ready": "Аудиоссылка. Выберите действие.",
+   "earshot.soundpad.link_required": "Нужна ссылка на MP3 или WAV с поддерживаемого CDN",
+   "earshot.soundpad.search_openverse": "Поиск в Openverse…",
+   "earshot.soundpad.download_clip": "Скачиваем звук…",
+@@ -78,8 +78,8 @@
+   "earshot.soundpad.wikimedia_reply": "Неожиданный ответ Викисклада",
+   "earshot.soundpad.rights_unverified": "Права не проверены",
+   "earshot.soundpad.public_domain": "Общ. достояние",
+-  "earshot.soundpad.public_clips": "Открытых звуков: {count} · нажмите для отправки",
+-  "earshot.soundpad.public_tracks": "Открытых треков: {count} · нажмите для отправки",
++  "earshot.soundpad.public_clips": "Звуков: {count} · выберите действие",
++  "earshot.soundpad.public_tracks": "Треков: {count} · выберите действие",
+   "earshot.soundpad.http": "Источник вернул ошибку HTTP {code}",
+   "earshot.soundpad.library_limit": "Показаны только первые {count} файлов",
+   "earshot.soundpad.clip": "Клип",
+@@ -88,5 +88,9 @@
+   "earshot.soundpad.no_matches": "Файлы не найдены",
+   "earshot.soundpad.count_file": "Файлов: {count}",
+   "earshot.soundpad.library_cap": " (первые {count})",
++  "earshot.soundpad.listen": "Слушать",
++  "earshot.soundpad.send": "В чат",
++  "earshot.soundpad.no_voice_online": "Нет чата",
++  "earshot.soundpad.local_only": "Прослушивание только на устройстве",
+   "earshot.soundpad.online_idle": "Выберите поиск звуков или музыки"
+ }
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/extras/mods/earshot/src/client.rs p30-integration/extras/mods/earshot/src/client.rs
+--- p30-effective/extras/mods/earshot/src/client.rs	2026-12-15 14:17:14.747659357 +0100
++++ p30-integration/extras/mods/earshot/src/client.rs	2026-12-15 14:21:36.181306906 +0100
+@@ -501,6 +501,9 @@
+         if !web_open {
+             s.web_prompt = None;
+             s.web_download_server = None;
++            s.web.previewing = None;
++            // Do not reopen an abandoned local preview after a quick Back → Online.
++            if s.web.busy() { s.web.cancel_pending(); }
+         }
+         let server = reads.client_session().client_server().and_then(|c| c.address);
+         if let Some(job) = s.web.poll() {
+@@ -509,12 +512,32 @@
+                     s.web.status = match (s.web.music, results.len()) {
+                         (true, 0) => "No supported public tracks found".to_owned(),
+                         (false, 0) => "No supported public clips found".to_owned(),
+-                        (true, n) => format!("{n} public tracks · tap a row to send"),
+-                        (false, n) => format!("{n} public clips · tap a row to play"),
++                        (true, n) => format!("{n} public tracks · choose an action"),
++                        (false, n) => format!("{n} public clips · choose an action"),
+                     };
+                     s.web.results = results;
+                 }
+-                crate::web::Outcome::Ready(entry,file) => {
++                crate::web::Outcome::Ready(entry, file, crate::web::Destination::Local) => {
++                    // This branch never hands the entry to the voice engine or clone chorus.
++                    s.web_download_server = None;
++                    s.web.status = "Stopped".to_owned();
++                    #[cfg(target_os = "android")]
++                    if web_open && sunrise_client_lib::android::is_activity_resumed() {
++                        if entry.path.to_str().is_some_and(|path| {
++                            sunrise_client_lib::android::open_soundpad_preview(
++                                path, &entry.name, soundpad_russian(reads),
++                            )
++                        }) {
++                            s.web.previewing = Some(file);
++                            s.web.status = "Local preview only".to_owned();
++                        } else {
++                            s.web.status = "Could not start this clip".to_owned();
++                        }
++                    }
++                    #[cfg(not(target_os = "android"))]
++                    let _ = (entry, file);
++                }
++                crate::web::Outcome::Ready(entry, file, crate::web::Destination::Voice) => {
+                     // A late download must not send into a different session or closed menu.
+                     let expected = s.web_download_server.take();
+                     if web_open && status.connected && !s.disabled
+@@ -1000,6 +1023,7 @@
+         "No supported public clips found" => "earshot.soundpad.no_clips",
+         "No supported public tracks found" => "earshot.soundpad.no_tracks",
+         "Sending to voice chat" => "earshot.soundpad.voice_send",
++        "Local preview only" => "earshot.soundpad.local_only",
+         "Could not start this clip" => "earshot.soundpad.play_failed",
+         "Nothing sent: voice or menu closed" => "earshot.soundpad.not_sent",
+         "no file (a built-in chime plays instead)" => "earshot.soundpad.missing_pad",
+@@ -1016,8 +1040,8 @@
+         "Public domain" => "earshot.soundpad.public_domain",
+         _ => {
+             for (suffix, key) in [
+-                (" public clips · tap a row to play", "earshot.soundpad.public_clips"),
+-                (" public tracks · tap a row to send", "earshot.soundpad.public_tracks"),
++                (" public clips · choose an action", "earshot.soundpad.public_clips"),
++                (" public tracks · choose an action", "earshot.soundpad.public_tracks"),
+             ] {
+                 if let Some(n) = status.strip_suffix(suffix) {
+                     if n.parse::<usize>().is_ok() {
+@@ -1174,6 +1198,7 @@
+         }).collect(),
+         web_status,
+         web_busy: s.web.busy(),
++        can_preview_local: cfg!(target_os = "android"),
+     }
+ }
+ 
+@@ -1287,6 +1312,13 @@
+             false
+         }
+         MenuAction::OpenBrowser => false,
++        MenuAction::PreviewWeb(_) => {
++            s.web_download_server = None;
++            s.web_pending_clip = None;
++            s.web.previewing = None;
++            settings_changed = false;
++            false
++        }
+         MenuAction::OpenWebSearch | MenuAction::OpenMusicSearch => {
+             s.web_query_open = true;
+             s.web_query_music = matches!(action, MenuAction::OpenMusicSearch);
+@@ -1428,6 +1460,12 @@
+             if matches!(action, MenuAction::OpenBrowser) {
+                 sunrise_client_lib::android::open_soundpad_browser(soundpad_russian(host));
+             }
++            #[cfg(target_os = "android")]
++            if let MenuAction::PreviewWeb(index) = &action
++                && m.can_preview_local && !s.web.busy()
++            {
++                s.web.play(*index, data_dir(host).join("web-cache"), crate::web::Destination::Local);
++            }
+             if apply(s, action) {
+                 save(host, s);
+             }
+@@ -1449,7 +1487,7 @@
+             && let Some(server) = host.client_session().client_server().and_then(|c| c.address)
+         {
+             s.web_download_server = Some(server.to_owned());
+-            s.web.play(index, data_dir(host).join("web-cache"));
++            s.web.play(index, data_dir(host).join("web-cache"), crate::web::Destination::Voice);
+         }
+         inside
+     })
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/extras/mods/earshot/src/core/src/menu.rs p30-integration/extras/mods/earshot/src/core/src/menu.rs
+--- p30-effective/extras/mods/earshot/src/core/src/menu.rs	2026-12-15 14:17:14.748053523 +0100
++++ p30-integration/extras/mods/earshot/src/core/src/menu.rs	2026-12-15 14:21:36.181306906 +0100
+@@ -62,6 +62,8 @@
+     OpenWebSearch,
+     OpenMusicSearch,
+     OpenBrowser,
++    /// Local audition is a distinct action, never a fallback for voice.
++    PreviewWeb(usize),
+     PlayWeb(usize),
+     StopWeb,
+     /// An option's slider moved, or its toggle or choice clicked (the number is ignored then).
+@@ -140,6 +142,7 @@
+     pub web_rows: Vec<(String,String)>,
+     pub web_status: String,
+     pub web_busy: bool,
++    pub can_preview_local: bool,
+ }
+ 
+ impl MenuModel {
+@@ -342,6 +345,7 @@
+     WebSearch,
+     MusicSearch,
+     OpenBrowser,
++    WebPreview(usize),
+     WebClip(usize),
+     WebStop,
+     WebPage(usize),
+@@ -872,7 +876,7 @@
+                     Widget::new(Id::Clip(0), Kind::Button, tr("earshot.soundpad.stop", "Stop")).alert(m.playing.is_some()),
+                     Widget::new(Id::Go(Page::Browser), Kind::Button, tr("earshot.soundpad.library", "Library")),
+                     Widget::new(Id::Go(Page::Web), Kind::Button, tr("earshot.soundpad.online", "Online")).on(true),
+-                    Widget::new(Id::OpenBrowser, Kind::Button, tr("earshot.soundpad.web_local", "Web (local)")),
++                    Widget::new(Id::OpenBrowser, Kind::Button, tr("earshot.soundpad.web_local", "Web · me")),
+                 ], touch_h);
+                 if !compact {
+                     b.text(tr("earshot.soundpad.custom_slot", "Replace a slot: Soundpad/1.wav or 1.mp3"), GREY);
+@@ -911,15 +915,25 @@
+                     b.text(&m.web_status, GREY);
+                 } else if let Some((name, progress)) = &m.track {
+                     b.text(now_playing(m, &short(name), *progress), GREEN_TEXT);
+-                } else if !m.can_play && !m.web_rows.is_empty() {
+-                    voice_status(&mut b, m);
+                 } else {
+                     b.text(&m.web_status, GREY);
+                 }
+                 for (i, (name, source)) in m.web_rows.iter().enumerate().skip(page * per_page).take(per_page) {
+-                    b.height_row(vec![
+-                        Widget::new(Id::WebClip(i), Kind::Button, format!("{name}\n{source}")),
+-                    ], 22.0);
++                    let listen = tr("earshot.soundpad.listen", "Listen");
++                    let detail = if m.can_preview_local {
++                        format!("{listen}  ·  {source}")
++                    } else {
++                        source.clone()
++                    };
++                    b.split_row(
++                        Widget::new(Id::WebPreview(i), Kind::Button, format!("{name}\n{detail}")),
++                        Widget::new(Id::WebClip(i), Kind::Button, if m.can_play {
++                            tr("earshot.soundpad.send", "To voice")
++                        } else {
++                            tr("earshot.soundpad.no_voice_online", "Offline")
++                        }).on(m.can_play && !m.web_busy),
++                        24.0, 60.0,
++                    );
+                 }
+                 if max_page > 0 {
+                     b.height_row(vec![
+@@ -1298,6 +1312,7 @@
+                 Kind::Button => {
+                     let disabled = (matches!(&w.id, Id::Clip(1..=3)) && !m.can_play)
+                         || (matches!(&w.id, Id::WebClip(_)) && (!m.can_play || m.web_busy))
++                        || (matches!(&w.id, Id::WebPreview(_)) && (!m.can_preview_local || m.web_busy))
+                         || (matches!(w.id, Id::WebSearch | Id::MusicSearch) && m.web_busy)
+                         || matches!(w.id, Id::QueueTrack(i) if !m.library.get(i).is_some_and(|r| r.2))
+                         || (w.id == Id::PlayFolder && (!m.can_play || first_playable(m).is_none()))
+@@ -1340,8 +1355,8 @@
+                         }
+                         continue;
+                     }
+-                    if matches!(w.id, Id::WebClip(_)) {
+-                        shape(&mut out, w.rect, 6.0, surface);
++                    if matches!(w.id, Id::WebPreview(_)) {
++                        shape(&mut out, w.rect, 6.0, if disabled || hover { surface } else { STUDIO_SECONDARY });
+                         let (name, source) = w.label.split_once('\n').unwrap_or((&w.label, ""));
+                         let room = w.rect[2] - 10.0;
+                         let at = [w.rect[0] + 5.0, w.rect[1] + 2.0];
+@@ -1458,6 +1473,7 @@
+                 self.web_page = 0;
+                 (!m.web_busy).then_some(MenuAction::OpenMusicSearch)
+             }
++            Id::WebPreview(i) => (m.can_preview_local && !m.web_busy).then_some(MenuAction::PreviewWeb(i)),
+             Id::WebClip(i) => (m.can_play && !m.web_busy).then_some(MenuAction::PlayWeb(i)),
+             Id::WebStop => Some(MenuAction::StopWeb),
+             Id::WebPage(i) => { self.web_page = i; None }
+@@ -2722,6 +2738,50 @@
+     }
+ 
+     #[test]
++    fn audition_and_voice_have_distinct_targets_even_muted_or_offline() {
++        use std::sync::OnceLock;
++        static WORDS: OnceLock<HashMap<String, String>> = OnceLock::new();
++        let mut m = model(true, true);
++        m.can_preview_local = true;
++        m.soundpad_words = Some(WORDS.get_or_init(|| HashMap::from([
++            ("earshot.soundpad.listen".into(), "Слушать".into()),
++            ("earshot.soundpad.send".into(), "В чат".into()),
++        ])));
++        m.web_rows = (0..12).map(|i| (format!("Трек {i}"), "Викисклад".to_owned())).collect();
++        let mut menu = Menu::new();
++        menu.go(Page::Web);
++        for gui in [[230., 170.], [320., 205.], [480., 245.]] {
++            let layout = menu.layout(&m, gui);
++            let widget = |id| layout.widgets.iter().find(|w| w.id == id).unwrap();
++            let point = |id| {
++                let [x,y,w,h] = widget(id).rect;
++                assert!(x >= 0. && y >= 0. && x+w <= gui[0] && y+h <= gui[1]);
++                [x+w/2.,y+h/2.]
++            };
++            let local = point(Id::WebPreview(0));
++            let voice = point(Id::WebClip(0));
++            assert!(widget(Id::WebPreview(0)).label.contains("Слушать"));
++            assert_eq!(widget(Id::WebClip(0)).label, "В чат");
++            assert!(local[0] < voice[0]);
++            assert_eq!(menu.press(&m, gui, local), Some(MenuAction::PreviewWeb(0)));
++            assert_eq!(menu.press(&m, gui, voice), Some(MenuAction::PlayWeb(0)));
++            m.can_play = false;
++            assert_eq!(menu.press(&m, gui, local), Some(MenuAction::PreviewWeb(0)));
++            assert_eq!(menu.press(&m, gui, voice), None);
++            m.web_busy = true;
++            m.can_play = true;
++            assert_eq!(menu.press(&m, gui, local), None);
++            assert_eq!(menu.press(&m, gui, voice), None);
++            assert_eq!(menu.press(&m, gui, point(Id::WebStop)), Some(MenuAction::StopWeb));
++            m.web_busy = false;
++            m.can_preview_local = false;
++            assert_eq!(menu.press(&m, gui, local), None);
++            m.can_preview_local = true;
++            let _ = point(Id::Back);
++        }
++    }
++
++    #[test]
+     fn the_main_button_says_what_is_playing() {
+         let mut m = model(true, false);
+         m.playing = Some((1, 0.1));
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/extras/mods/earshot/src/web.rs p30-integration/extras/mods/earshot/src/web.rs
+--- p30-effective/extras/mods/earshot/src/web.rs	2026-12-15 14:17:14.748461599 +0100
++++ p30-integration/extras/mods/earshot/src/web.rs	2026-12-15 14:21:36.181449701 +0100
+@@ -41,9 +41,13 @@
+     kind: MediaKind,
+ }
+ 
++/// Bind the destination at click time; a late preview can never become voice playback.
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Destination { Local, Voice }
++
+ pub enum Outcome {
+     Found(Vec<Clip>),
+-    Ready(Entry, NamedTempFile),
++    Ready(Entry, NamedTempFile, Destination),
+ }
+ 
+ #[derive(Default)]
+@@ -55,6 +59,8 @@
+     pub query: String,
+     pub status: String,
+     pub playing: Option<NamedTempFile>,
++    /// Retain at most one checked file while the Android audition screen opens.
++    pub previewing: Option<NamedTempFile>,
+ }
+ impl Web {
+     pub fn busy(&self) -> bool { self.receiver.is_some() }
+@@ -138,20 +144,26 @@
+         });
+     }
+ 
+-    pub fn play(&mut self, index: usize, root: PathBuf) {
++    pub fn play(&mut self, index: usize, root: PathBuf, destination: Destination) {
+         let Some(clip) = self.results.get(index).cloned() else { return; };
+         let status = match clip.kind {
+             MediaKind::Clip => "Downloading clip…",
+             MediaKind::Track => "Downloading track…",
+         };
+-        self.start(status, move |cancel| download(clip, root, cancel));
++        self.start(status, move |cancel| download(clip, root, cancel, destination));
+     }
+ 
+-    pub fn stop(&mut self) {
++    pub fn cancel_pending(&mut self) {
+         if let Some(cancel) = &self.cancel {
+             cancel.store(true, Ordering::Relaxed);
++            self.status = "Stopped".to_owned();
+         }
++    }
++
++    pub fn stop(&mut self) {
++        self.cancel_pending();
+         self.playing = None;
++        self.previewing = None;
+         self.status = "Stopped".to_owned();
+     }
+ 
+@@ -462,7 +474,7 @@
+     }
+ }
+ 
+-fn download(clip: Clip, root: PathBuf, cancel: &AtomicBool) -> Result<Outcome, String> {
++fn download(clip: Clip, root: PathBuf, cancel: &AtomicBool, destination: Destination) -> Result<Outcome, String> {
+     cancelled(cancel)?;
+     // A track selected from search must still carry the provider's source page;
+     // a bare user link never inherits the catalog's music reuse guarantee.
+@@ -500,7 +512,7 @@
+         MediaKind::Clip => format!("{} · {}", clip.title, clip.source),
+         MediaKind::Track => format!("{} · {} · {}", clip.title, clip.source, clip.license),
+     };
+-    Ok(Outcome::Ready(Entry { name, path, info: Some(info), bytes }, file))
++    Ok(Outcome::Ready(Entry { name, path, info: Some(info), bytes }, file, destination))
+ }
+ 
+ #[cfg(test)]
+@@ -537,6 +549,31 @@
+     }
+ 
+     #[test]
++    fn cancelling_preview_preserves_the_voice_file_and_discards_late_output() {
++        let mut web = Web::default();
++        web.playing = Some(NamedTempFile::new().unwrap());
++        let (ready, go) = std::sync::mpsc::channel();
++        web.start("Downloading clip…", move |_| {
++            go.recv().unwrap();
++            let file = NamedTempFile::new().unwrap();
++            let entry = Entry {
++                name: "test".into(), path: file.path().to_owned(), bytes: 0, info: None,
++            };
++            Ok(Outcome::Ready(entry, file, Destination::Local))
++        });
++        web.cancel_pending();
++        ready.send(()).unwrap();
++        for _ in 0..100 {
++            assert!(web.poll().is_none());
++            if !web.busy() { break; }
++            std::thread::sleep(Duration::from_millis(5));
++        }
++        assert!(!web.busy());
++        assert!(web.playing.is_some());
++        assert!(web.previewing.is_none());
++    }
++
++    #[test]
+     fn search_retains_only_licensed_public_short_audio() {
+         let value = serde_json::json!({"results":[
+             {"title":"door", "license":"cc0", "duration":3000, "url":"https://cdn.freesound.org/previews/a.mp3"},
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java p30-integration/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+--- p30-effective/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java	2026-12-15 14:17:14.748894351 +0100
++++ p30-integration/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java	2026-12-15 14:21:36.181449701 +0100
+@@ -1,6 +1,14 @@
+ package io.github.juanluci.starling;
+ 
+ import android.app.Activity;
++import android.app.AlertDialog;
++import android.media.MediaPlayer;
++import android.view.Gravity;
++import android.widget.ScrollView;
++import android.widget.SeekBar;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.IOException;
+ import android.content.Context;
+ import android.content.res.Configuration;
+ import java.util.Locale;
+@@ -27,7 +35,21 @@
+     private static final int SURFACE = 0xff101513, CONTAINER = 0xff28342d;
+     private static final int INK = 0xffe2e9e3, PRIMARY = 0xffa6f3c3;
+     static final String EXTRA_RUSSIAN = "soundpad_russian";
++    static final String EXTRA_PREVIEW_PATH = "soundpad_preview_path";
++    static final String EXTRA_PREVIEW_TITLE = "soundpad_preview_title";
+     private Context labels;
++    private MediaPlayer preview;
++    private Button toggle;
++    private TextView clock;
++    private SeekBar seek;
++    private boolean prepared, scrubbing;
++    private final Runnable tick = new Runnable() {
++        @Override public void run() {
++            if (!prepared || preview == null) return;
++            if (!scrubbing) updateTime(preview.getCurrentPosition());
++            if (preview.isPlaying()) clock.postDelayed(this, 500);
++        }
++    };
+     private WebView web;
+     private EditText address;
+     private Button back, forward, copyAudio;
+@@ -60,7 +82,9 @@
+         b.setMinWidth(0);
+         b.setBackground(new android.graphics.drawable.RippleDrawable(
+                 android.content.res.ColorStateList.valueOf(0x33a6f3c3), shape(CONTAINER, 22), null));
+-        row.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
++        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(48), 1);
++        cell.setMargins(dp(2), 0, dp(2), 0);
++        row.addView(b, cell);
+         b.setOnClickListener(v -> click.run());
+         return b;
+     }
+@@ -103,7 +127,13 @@
+ 
+     private void copyAudioLink() {
+         Uri clip = supportedClip(web.getUrl());
+-        if (clip == null) return;
++        if (clip == null) {
++            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++                    .setTitle(labels.getString(R.string.soundpad_web_local))
++                    .setMessage(labels.getString(R.string.soundpad_web_help_body))
++                    .setPositiveButton(android.R.string.ok, null).show();
++            return;
++        }
+         android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+         if (clipboard == null) return;
+         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(labels.getString(R.string.soundpad_clip_label), clip.toString()));
+@@ -116,15 +146,162 @@
+         back.setAlpha(back.isEnabled() ? 1f : .45f);
+         forward.setEnabled(web.canGoForward());
+         forward.setAlpha(forward.isEnabled() ? 1f : .45f);
+-        copyAudio.setEnabled(supportedClip(web.getUrl()) != null);
+-        copyAudio.setAlpha(copyAudio.isEnabled() ? 1f : .45f);
++        boolean link = supportedClip(web.getUrl()) != null;
++        copyAudio.setText(labels.getString(link ? R.string.soundpad_web_copy : R.string.soundpad_web_help));
++        copyAudio.setContentDescription(labels.getString(link ? R.string.soundpad_web_copy_desc : R.string.soundpad_web_help));
++        copyAudio.setTextColor(link ? PRIMARY : INK);
+         if (!address.hasFocus() && web.getUrl() != null) address.setText(web.getUrl());
+     }
+ 
++    private TextView line(LinearLayout card, String text, int size, int color) {
++        TextView view = new TextView(this);
++        view.setText(text);
++        view.setTextSize(size);
++        view.setTextColor(color);
++        view.setPadding(dp(6), dp(4), dp(6), dp(4));
++        card.addView(view, new LinearLayout.LayoutParams(-1, -2));
++        return view;
++    }
++
++    private String stamp(int ms) {
++        int seconds = Math.max(0, ms) / 1000;
++        return String.format(Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
++    }
++
++    private void updateTime(int ms) {
++        clock.setText(stamp(ms) + "  /  " + stamp(seek.getMax()));
++        if (!scrubbing) seek.setProgress(ms);
++    }
++
++    private void pausePreview() {
++        if (preview == null || !prepared) return;
++        clock.removeCallbacks(tick);
++        if (preview.isPlaying()) preview.pause();
++        toggle.setText(labels.getString(R.string.soundpad_preview_play));
++        toggle.setContentDescription(toggle.getText());
++    }
++
++    private void closePreview() {
++        if (clock != null) clock.removeCallbacks(tick);
++        prepared = false;
++        if (preview != null) {
++            preview.release();
++            preview = null;
++        }
++    }
++
++    private void previewError() {
++        closePreview();
++        toggle.setEnabled(false);
++        seek.setEnabled(false);
++        clock.setText(labels.getString(R.string.soundpad_preview_error));
++    }
++
++    // The local player consumes only a size- and duration-checked temporary file. No
++    // remote MediaPlayer URL, automatic playback, WebView, mic or send callback.
++    private void openPreview(String path, String title) {
++        ScrollView scroll = new ScrollView(this);
++        scroll.setFitsSystemWindows(true);
++        scroll.setFillViewport(true);
++        scroll.setBackgroundColor(SURFACE);
++        LinearLayout body = new LinearLayout(this);
++        body.setGravity(Gravity.CENTER_VERTICAL);
++        body.setOrientation(LinearLayout.VERTICAL);
++        body.setPadding(dp(16), dp(12), dp(16), dp(12));
++        scroll.addView(body);
++        LinearLayout card = new LinearLayout(this);
++        card.setOrientation(LinearLayout.VERTICAL);
++        card.setPadding(dp(14), dp(12), dp(14), dp(12));
++        card.setBackground(shape(0xff1c2420, 28));
++        body.addView(card);
++        TextView badge = line(card, labels.getString(R.string.soundpad_web_local), 14, 0xffeaddff);
++        badge.setBackground(shape(0xff403955, 14));
++        badge.setGravity(Gravity.CENTER);
++        TextView name = line(card, title, 19, INK);
++        name.setMaxLines(2);
++        name.setEllipsize(android.text.TextUtils.TruncateAt.END);
++        clock = line(card, labels.getString(R.string.soundpad_preview_loading), 14, PRIMARY);
++        seek = new SeekBar(this);
++        seek.setEnabled(false);
++        seek.setContentDescription(labels.getString(R.string.soundpad_preview_seek));
++        seek.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
++        seek.setThumbTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
++        card.addView(seek, new LinearLayout.LayoutParams(-1, dp(48)));
++        LinearLayout actions = new LinearLayout(this);
++        card.addView(actions);
++        String play = labels.getString(R.string.soundpad_preview_play);
++        toggle = button(actions, play, play, () -> {
++            if (!prepared || preview == null) return;
++            if (preview.isPlaying()) { pausePreview(); return; }
++            preview.start();
++            toggle.setText(labels.getString(R.string.soundpad_preview_pause));
++            toggle.setContentDescription(toggle.getText());
++            clock.removeCallbacks(tick);
++            clock.post(tick);
++        });
++        toggle.setEnabled(false);
++        toggle.setTextColor(0xff073822);
++        toggle.setBackground(new android.graphics.drawable.RippleDrawable(
++                android.content.res.ColorStateList.valueOf(0x33073822), shape(PRIMARY, 24), null));
++        String backLabel = labels.getString(R.string.soundpad_preview_done);
++        button(actions, backLabel, backLabel, this::finish);
++        line(card, labels.getString(R.string.soundpad_preview_hint), 13, 0xffbfcbc2);
++        setContentView(scroll);
++        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++            public void onStartTrackingTouch(SeekBar bar) { scrubbing = true; }
++            public void onStopTrackingTouch(SeekBar bar) {
++                scrubbing = false;
++                if (prepared) preview.seekTo(bar.getProgress());
++            }
++            public void onProgressChanged(SeekBar bar, int ms, boolean user) {
++                if (!prepared || !user) return;
++                if (!scrubbing) preview.seekTo(ms);
++                updateTime(ms);
++            }
++        });
++        try {
++            File file = new File(path).getCanonicalFile();
++            File parent = file.getParentFile();
++            if (parent == null || !"web-cache".equals(parent.getName())
++                    || !file.getName().matches("clip-[a-zA-Z0-9_-]+[.](mp3|wav)") || !file.isFile()) {
++                previewError();
++                return;
++            }
++            preview = new MediaPlayer();
++            preview.setOnErrorListener((player, what, extra) -> { previewError(); return true; });
++            preview.setOnCompletionListener(player -> {
++                if (!prepared || player != preview) return;
++                pausePreview();
++                player.seekTo(0);
++                updateTime(0);
++            });
++            preview.setOnPreparedListener(player -> {
++                if (player != preview || isFinishing() || isDestroyed()) return;
++                prepared = true;
++                seek.setMax(Math.max(1, player.getDuration()));
++                seek.setEnabled(true);
++                toggle.setEnabled(true);
++                updateTime(0);
++            });
++            try (FileInputStream input = new FileInputStream(file)) {
++                preview.setDataSource(input.getFD());
++            }
++            preview.prepareAsync();
++        } catch (IOException | RuntimeException e) {
++            previewError();
++        }
++    }
++
+     @Override public void onCreate(Bundle saved) {
+         super.onCreate(saved);
+         labels = textContext(this, getIntent().getBooleanExtra(EXTRA_RUSSIAN, false));
++        String path = getIntent().getStringExtra(EXTRA_PREVIEW_PATH);
++        if (path != null) {
++            openPreview(path, getIntent().getStringExtra(EXTRA_PREVIEW_TITLE));
++            return;
++        }
+         LinearLayout root = new LinearLayout(this);
++        root.setFitsSystemWindows(true);
+         root.setOrientation(LinearLayout.VERTICAL);
+         root.setBackgroundColor(SURFACE);
+         LinearLayout nav = new LinearLayout(this);
+@@ -154,7 +331,9 @@
+         info.setTextColor(PRIMARY);
+         info.setText(labels.getString(R.string.soundpad_web_local));
+         LinearLayout media = new LinearLayout(this);
+-        media.addView(info, new LinearLayout.LayoutParams(0, -2, 2));
++        media.setGravity(Gravity.CENTER_VERTICAL);
++        media.setPadding(dp(4), dp(4), dp(4), dp(4));
++        media.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+         copyAudio = button(media, labels.getString(R.string.soundpad_web_copy), labels.getString(R.string.soundpad_web_copy_desc), this::copyAudioLink);
+         root.addView(media);
+         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+@@ -198,6 +377,7 @@
+     }
+ 
+     @Override protected void onPause() {
++        pausePreview();
+         if (web != null) web.onPause();
+         super.onPause();
+     }
+@@ -208,6 +388,7 @@
+     }
+ 
+     @Override protected void onDestroy() {
++        closePreview();
+         if (web != null) {
+             web.stopLoading();
+             ((android.view.ViewGroup) web.getParent()).removeView(web);
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java p30-integration/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+--- p30-effective/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java	2026-12-15 14:17:14.748987309 +0100
++++ p30-integration/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java	2026-12-15 14:21:36.181573818 +0100
+@@ -320,6 +320,18 @@
+         });
+     }
+ 
++    /** A local clip never enters the browser network stack or a voice session. */
++    public void openSoundpadPreview(String path, String title, boolean russian) {
++        runOnUiThread(() -> {
++            if (sessionActivityResumed && !isFinishing() && !isDestroyed()) {
++                startActivity(new Intent(this, SoundpadBrowserActivity.class)
++                        .putExtra(SoundpadBrowserActivity.EXTRA_RUSSIAN, russian)
++                        .putExtra(SoundpadBrowserActivity.EXTRA_PREVIEW_PATH, path)
++                        .putExtra(SoundpadBrowserActivity.EXTRA_PREVIEW_TITLE, title));
++            }
++        });
++    }
++
+     /** Only explicit submission sends the sound query to Earshot; cancellation sends nothing. */
+     public void askEarshotQuery(final long token, final String current,
+                                 final boolean music, final boolean russian) {
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/packaging/android/res/values/soundpad.xml p30-integration/packaging/android/res/values/soundpad.xml
+--- p30-effective/packaging/android/res/values/soundpad.xml	2026-12-15 14:17:14.749286173 +0100
++++ p30-integration/packaging/android/res/values/soundpad.xml	2026-12-15 14:21:36.181573818 +0100
+@@ -7,13 +7,22 @@
+     <string name="soundpad_sound_message">Search public sounds, or use a direct link you have permission to send.</string>
+     <string name="soundpad_search">Search</string>
+     <string name="soundpad_clip_label">Soundpad audio link</string>
+-    <string name="soundpad_link_copied">Copied. To share, paste into Soundpad → Online → Sounds / link.</string>
++    <string name="soundpad_link_copied">Copied. Paste under Online → Sounds / link, then choose To voice.</string>
+     <string name="soundpad_web_back">Back</string>
+     <string name="soundpad_web_forward">Forward</string>
+     <string name="soundpad_web_reload">Reload</string>
+     <string name="soundpad_web_close">Close browser</string>
+     <string name="soundpad_web_address">Search or enter an address</string>
+-    <string name="soundpad_web_local">Audio plays on this device only.</string>
+-    <string name="soundpad_web_copy">Copy audio link</string>
++    <string name="soundpad_web_local">Only you can hear this</string>
++    <string name="soundpad_web_copy">Copy link</string>
+     <string name="soundpad_web_copy_desc">Copy a supported audio link to use in Soundpad.</string>
++    <string name="soundpad_web_help">How to share?</string>
++    <string name="soundpad_web_help_body">Web audio stays local. A direct MP3 or WAV link from Freesound previews or Wikimedia Commons enables Copy link. Paste it under Online → Sounds / link. Choose To voice to send.</string>
++    <string name="soundpad_preview_play">Listen</string>
++    <string name="soundpad_preview_pause">Pause</string>
++    <string name="soundpad_preview_done">Back to list</string>
++    <string name="soundpad_preview_seek">Playback position</string>
++    <string name="soundpad_preview_loading">Preparing audio…</string>
++    <string name="soundpad_preview_error">Could not open this recording. Return to the list and try again.</string>
++    <string name="soundpad_preview_hint">To share the recording with voice chat, return to the list and choose To voice.</string>
+ </resources>
+diff -ruN '--exclude=.git' '--exclude=target' '--exclude=*.orig' '--exclude=*.rej' p30-effective/packaging/android/res/values-ru/soundpad.xml p30-integration/packaging/android/res/values-ru/soundpad.xml
+--- p30-effective/packaging/android/res/values-ru/soundpad.xml	2026-12-15 14:17:14.749169560 +0100
++++ p30-integration/packaging/android/res/values-ru/soundpad.xml	2026-12-15 14:21:36.181573818 +0100
+@@ -7,13 +7,22 @@
+     <string name="soundpad_sound_message">Найдите открытый звук или укажите прямую ссылку, которой вправе поделиться.</string>
+     <string name="soundpad_search">Поиск</string>
+     <string name="soundpad_clip_label">Аудиоссылка Саундпада</string>
+-    <string name="soundpad_link_copied">Ссылка скопирована. Чтобы поделиться, откройте Саундпад → Онлайн → Звуки / URL.</string>
++    <string name="soundpad_link_copied">Скопировано. Вставь в «Онлайн → Звуки / URL». Для передачи нажми «В чат».</string>
+     <string name="soundpad_web_back">Назад</string>
+     <string name="soundpad_web_forward">Вперёд</string>
+     <string name="soundpad_web_reload">Обновить</string>
+     <string name="soundpad_web_close">Закрыть браузер</string>
+     <string name="soundpad_web_address">Поиск или адрес</string>
+-    <string name="soundpad_web_local">Звук слышен только на этом устройстве.</string>
+-    <string name="soundpad_web_copy">Копировать ссылку</string>
++    <string name="soundpad_web_local">Слышно только тебе</string>
++    <string name="soundpad_web_copy">Скопировать</string>
+     <string name="soundpad_web_copy_desc">Скопировать поддерживаемую аудиоссылку для Саундпада.</string>
++    <string name="soundpad_web_help">Как в чат?</string>
++    <string name="soundpad_web_help_body">Звук с веб-страниц не передаётся в игру. Для прямой ссылки на MP3 или WAV с Freesound (превью) или Викисклада появится кнопка «Скопировать». Вставь ссылку в «Онлайн → Звуки / URL». Для передачи нажми «В чат».</string>
++    <string name="soundpad_preview_play">Слушать</string>
++    <string name="soundpad_preview_pause">Пауза</string>
++    <string name="soundpad_preview_done">К списку</string>
++    <string name="soundpad_preview_seek">Позиция в записи</string>
++    <string name="soundpad_preview_loading">Готовим запись…</string>
++    <string name="soundpad_preview_error">Не удалось открыть запись. Вернись к списку и попробуй ещё раз.</string>
++    <string name="soundpad_preview_hint">Чтобы передать запись в голосовой чат, вернись к списку и нажми «В чат».</string>
+ </resources>
