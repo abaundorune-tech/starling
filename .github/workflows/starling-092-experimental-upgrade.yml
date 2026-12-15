@@ -10,6 +10,7 @@ on:
       - 'tools/starling-092/material-ui/**'
       - 'tools/starling-092/sound-web/**'
       - 'tools/starling-092/clone-chorus/**'
+      - 'tools/starling-092/quick-ui/**'
   workflow_dispatch:
     inputs:
       earshot:
@@ -28,6 +29,10 @@ on:
         description: Include Clone Chorus and all previous overlays (experimental code 23)
         type: boolean
         default: false
+      quick_ui:
+        description: Include quick Material 3 settings, Soundpad browser and Baritone fixes (experimental code 24)
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -43,6 +48,7 @@ jobs:
       MATERIAL_UI: ${{ inputs.material_ui && '1' || '0' }}
       ONLINE_SOUND: ${{ inputs.online_sound && '1' || '0' }}
       CLONE_CHORUS: ${{ inputs.clone_chorus && '1' || '0' }}
+      QUICK_UI: ${{ inputs.quick_ui && '1' || '0' }}
     steps:
       - name: Fetch this branch revision
         run: |
@@ -76,7 +82,11 @@ jobs:
           # Push can build the complete variant even if this branch-only workflow
           # is not offered under Run workflow on the repository's default branch.
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -f "$mod" ]; then
+            QUICK_UI=1
+          fi
+          if [ "$QUICK_UI" = 1 ]; then
             CLONE_CHORUS=1
+            printf '%s\n' QUICK_UI=1 >> "$GITHUB_ENV"
           fi
           if [ "$CLONE_CHORUS" = 1 ]; then
             ONLINE_SOUND=1
@@ -102,6 +112,9 @@ jobs:
           fi
           if [ "$CLONE_CHORUS" = 1 ]; then
             bash tools/starling-092/clone-chorus/apply.sh "$RUNNER_TEMP/source"
+          fi
+          if [ "$QUICK_UI" = 1 ]; then
+            bash tools/starling-092/quick-ui/apply.sh "$RUNNER_TEMP/source"
           fi
       - name: Install Android and Rust tools
         run: |
@@ -154,6 +167,7 @@ jobs:
           if [ "$MATERIAL_UI" = 1 ]; then version=21; fi
           if [ "$ONLINE_SOUND" = 1 ]; then version=22; fi
           if [ "$CLONE_CHORUS" = 1 ]; then version=23; fi
+          if [ "$QUICK_UI" = 1 ]; then version=24; fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='$version'"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -t "$apk" >/dev/null
