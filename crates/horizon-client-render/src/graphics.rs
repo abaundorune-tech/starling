@@ -1467,7 +1467,11 @@ impl Graphics {
             self.parallel_tick.name(),
             bool_text(self.ray_tracing),
         );
-        text += &format!("galaxyA16Renderer:{}\nrenderDiagnostics:{}\n", bool_text(self.galaxy_a16_renderer), bool_text(self.render_diagnostics));
+        text += &format!(
+            "galaxyA16Renderer:{}\nrenderDiagnostics:{}\n",
+            bool_text(self.galaxy_a16_renderer),
+            bool_text(self.render_diagnostics)
+        );
         if let Some(driver) = &self.hdr_failed_start {
             text += &format!("hdrFailedStart:{driver}\n");
         }
@@ -1753,9 +1757,15 @@ mod tests {
     #[test]
     fn a_driver_crash_at_start_leaves_vulkan_for_opengl() {
         assert_eq!(after_driver_crash(GraphicsApi::Auto), GraphicsApi::GlesLite);
-        assert_eq!(after_driver_crash(GraphicsApi::Vulkan), GraphicsApi::GlesLite);
+        assert_eq!(
+            after_driver_crash(GraphicsApi::Vulkan),
+            GraphicsApi::GlesLite
+        );
         assert_eq!(after_driver_crash(GraphicsApi::OpenGl), GraphicsApi::OpenGl);
-        assert_eq!(after_driver_crash(GraphicsApi::GlesLite), GraphicsApi::GlesLite);
+        assert_eq!(
+            after_driver_crash(GraphicsApi::GlesLite),
+            GraphicsApi::GlesLite
+        );
         assert_eq!(after_driver_crash(GraphicsApi::Dx12), GraphicsApi::Dx12);
     }
     #[test]

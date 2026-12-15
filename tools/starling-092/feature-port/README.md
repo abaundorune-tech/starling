@@ -35,7 +35,7 @@ look state before reuse. Neither reset nor reuse is allowed until all tracked wo
 for that seat finish; this does not prove that other hooks or late-running asynchronous
 tasks have stopped accessing that seat.
 
-Preview upgrades retain resource-only export and use versionCodes 24–29 for
+Preview upgrades retain resource-only export and use versionCodes 24–30 for
 the different variants. They require the original Preview signing key and application ID.
 Do not distribute an incomplete build as a completed feature. Functional tests are
 not run by the dedicated build workflow, at the user's request.
