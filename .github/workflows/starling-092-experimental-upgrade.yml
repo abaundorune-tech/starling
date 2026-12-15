@@ -15,6 +15,7 @@ on:
       - 'tools/starling-092/clone-ai/**'
       - 'tools/starling-092/launcher-studio/**'
       - 'tools/starling-092/launcher-soundpad/**'
+      - 'tools/starling-092/live-performance/**'
   workflow_dispatch:
     inputs:
       earshot:
@@ -53,6 +54,10 @@ on:
         description: Include menu-first launch and updated Soundpad (experimental code 28)
         type: boolean
         default: false
+      live_performance:
+        description: Include launcher performance controls and live profiles (experimental code 29)
+        type: boolean
+        default: false
 permissions:
   contents: read
   actions: read
@@ -73,6 +78,7 @@ jobs:
       CLONE_AI: ${{ inputs.clone_ai && '1' || '0' }}
       LAUNCHER_STUDIO: ${{ inputs.launcher_studio && '1' || '0' }}
       LAUNCHER_SOUNDPAD: ${{ inputs.launcher_soundpad && '1' || '0' }}
+      LIVE_PERFORMANCE: ${{ inputs.live_performance && '1' || '0' }}
     steps:
       - name: Fetch this branch revision
         run: |
@@ -106,7 +112,11 @@ jobs:
           # Push can build the complete variant even if this branch-only workflow
           # is not offered under Run workflow on the repository's default branch.
           if [ "$GITHUB_EVENT_NAME" = push ] && [ -f "$mod" ]; then
+            LIVE_PERFORMANCE=1
+          fi
+          if [ "$LIVE_PERFORMANCE" = 1 ]; then
             LAUNCHER_SOUNDPAD=1
+            printf '%s\n' LIVE_PERFORMANCE=1 >> "$GITHUB_ENV"
           fi
           if [ "$LAUNCHER_SOUNDPAD" = 1 ]; then
             LAUNCHER_STUDIO=1
@@ -168,6 +178,9 @@ jobs:
           if [ "$LAUNCHER_SOUNDPAD" = 1 ]; then
             bash tools/starling-092/launcher-soundpad/apply.sh "$RUNNER_TEMP/source"
           fi
+          if [ "$LIVE_PERFORMANCE" = 1 ]; then
+            bash tools/starling-092/live-performance/apply.sh "$RUNNER_TEMP/source"
+          fi
       - name: Install Android and Rust tools
         run: |
           set -eu
@@ -180,7 +193,10 @@ jobs:
           cargo install cargo-ndk --version 3.5.4 --locked
       - name: Build Android library without functional tests
         working-directory: ${{ runner.temp }}/source
-        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --library-only
+        run: |
+          profile=quick
+          if [ "$LIVE_PERFORMANCE" = 1 ]; then profile=fast; fi
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$profile" --preview --library-only
       - name: Package with the existing Preview key
         working-directory: ${{ runner.temp }}/source
         env:
@@ -195,7 +211,9 @@ jobs:
           printf '%s' "$PREVIEW_KEY" | base64 --decode > "$SUNRISE_ANDROID_KEYSTORE"
           unset PREVIEW_KEY
           trap 'rm -f "$SUNRISE_ANDROID_KEYSTORE"' EXIT
-          python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --preview --no-build
+          profile=quick
+          if [ "$LIVE_PERFORMANCE" = 1 ]; then profile=fast; fi
+          python3 packaging/android/build_apk.py --abi arm64-v8a --profile "$profile" --preview --no-build
       - name: Verify upgrade identity, signature and checksum
         working-directory: ${{ runner.temp }}/source
         env:
@@ -224,6 +242,7 @@ jobs:
           if [ "$CLONE_AI" = 1 ]; then version=26; fi
           if [ "$LAUNCHER_STUDIO" = 1 ]; then version=27; fi
           if [ "$LAUNCHER_SOUNDPAD" = 1 ]; then version=28; fi
+          if [ "$LIVE_PERFORMANCE" = 1 ]; then version=29; fi
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -F "name='io.github.juanluci.starling.preview' versionCode='$version'"
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 "$apk"
           unzip -t "$apk" >/dev/null
