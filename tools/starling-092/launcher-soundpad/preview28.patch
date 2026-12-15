@@ -1,0 +1,4108 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+index 2ab6952..e7f2511 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -319,10 +319,6 @@ impl Loading {
+         if self.window.as_ref().is_none_or(|w| w.id() != id) {
+             return;
+         }
+-        #[cfg(target_os = "android")]
+-        if self.onboarding_input(&event) {
+-            return;
+-        }
+         if self.show_startup_console()
+             && matches!(
+                 event,
+@@ -482,21 +478,6 @@ impl Loading {
+             event_loop.exit();
+             return;
+         }
+-        if self.setup.onboarding_visible() {
+-            #[cfg(target_os = "android")]
+-            if self.finish_saved_onboarding() {
+-                return;
+-            }
+-            // Draw the first frame explicitly, then redraw only for input and window events.
+-            if !self.shown
+-                && !self.suspended
+-                && let Some(window) = &self.window
+-            {
+-                window.request_redraw();
+-            }
+-            event_loop.set_control_flow(ControlFlow::Wait);
+-            return;
+-        }
+         if self.failure.is_some() {
+             // Prepared resources handed in (Android's "Open with" or the picker): load again.
+             if self.imports.poll(&self.vanilla_root)
+@@ -569,12 +550,8 @@ impl Loading {
+     }
+     pub(in crate::game::client_side) fn draw(&mut self) {
+         let console = self.show_startup_console();
+-        let onboarding = self.setup.onboarding_visible();
+-        if onboarding && self.setup.onboarding_already_chosen() {
+-            return;
+-        }
+         // Android may still deliver a redraw queued just before the renderer started building.
+-        if console && !onboarding && self.shown && self.world_renderer.is_some() {
++        if console && self.shown && self.world_renderer.is_some() {
+             return;
+         }
+         let _frame = startup::step("loading.frame");
+@@ -593,9 +570,7 @@ impl Loading {
+             return;
+         };
+         let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+-        if onboarding || (console && self.setup.onboarding_pending()) {
+-            self.draw_setup(&mut batch, "");
+-        } else if self.failure.is_some() && self.menu.options_open {
++        if self.failure.is_some() && self.menu.options_open {
+             // The setup's settings: the menu's own screens, in the skin it put on.
+             self.draw_menu(&mut batch);
+         } else if let Some(failure) = &self.failure {
+@@ -622,7 +597,7 @@ impl Loading {
+         );
+         let diagnostic_prepared = diagnostic_started.elapsed();
+         let drawn = if let Some(boot) = &mut self.boot_renderer {
+-            match boot.render(&batch, yaw, !console && !onboarding) {
++            match boot.render(&batch, yaw, !console) {
+                 Ok(drawn) => drawn,
+                 Err(e) => {
+                     log::warn!("Sunrise: loading screen frame failed: {e}");
+@@ -735,9 +710,6 @@ impl Loading {
+     /// loaded resources and the world's renderer.
+     #[cfg(feature = "client")]
+     fn poll_handoff(&mut self) -> Option<Result<Option<crate::game::ClientGame<'static>>>> {
+-        if self.setup.onboarding_visible() {
+-            return None;
+-        }
+         // Offscreen there is no boot renderer: the world's is built at the handoff, on the main
+         // thread, from the loading renderer's device.
+         let threaded = self.boot_renderer.is_some() || self.world_renderer.is_some();
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
+index 404a96e..50a101a 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen/starling.rs
+@@ -89,11 +89,6 @@ impl Loading {
+ 
+     /// Load the resources again (they were imported after a failure): a fresh loader, as at start.
+     pub(in crate::game) fn retry(&mut self) -> Result<()> {
+-        #[cfg(target_os = "android")]
+-        if self.vanilla_root.join("sunrise-resources.json").is_file() && self.show_onboarding() {
+-            self.failure = None;
+-            return Ok(());
+-        }
+         let options = self.options.as_ref().ok_or("loading already finished")?;
+         if let Some(handle) = self.handle.take() {
+             let _ = handle.join();
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/resource_loader.rs b/crates/sunrise-client-gameplay/src/game/runtime/resource_loader.rs
+index aea34a1..2d7c69c 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/resource_loader.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/resource_loader.rs
+@@ -572,36 +572,22 @@ pub fn run_loading(
+     session_verifier: SessionVerifier,
+     profile_resolver: ProfileResolverFactory,
+ ) -> Result<()> {
+-    // Starling: a phone's setup (game/starling/setup), before the game files may exist.
+-    #[cfg(target_os = "android")]
+-    let setup = if options.offscreen || options.world.is_some() {
+-        crate::game::client_side::setup::Setup::default()
+-    } else {
+-        crate::game::client_side::setup::Setup::for_launch(&vanilla_root)
+-    };
+-    #[cfg(not(target_os = "android"))]
+-    let setup = crate::game::client_side::setup::Setup::default();
+     let progress = Progress::new();
+     let menu = startup_menu::StartupMenu::new(&options, pack_error.as_deref())?;
+     let max_atlas_size = Arc::new(AtomicU32::new(sunrise_client::hud::MAX_ATLAS_SIZE));
+-    let waiting_for_choice = setup.onboarding_visible();
+-    let (receiver, loader) = if waiting_for_choice {
+-        // Setup finished on a previous run. Game starts its loader when chosen.
+-        (std::sync::mpsc::channel().1, None)
+-    } else {
+-        let (receiver, loader) = startup_menu::spawn_loader(
+-            &options,
+-            &settings,
+-            menu.pack_selection_revision,
+-            mods::LoadRole::startup(options.execution_role),
+-            &vanilla_root,
+-            started,
+-            &progress,
+-            &max_atlas_size,
+-        )?;
+-        (receiver, Some(loader))
+-    };
+-    let sound_registry = (!waiting_for_choice && options.dedicated.is_none()).then(|| {
++    // Android reaches this loader after Play. If files are missing, setup can
++    // prepare or import them and retry in this same launch, without a second choice.
++    let (receiver, loader) = startup_menu::spawn_loader(
++        &options,
++        &settings,
++        menu.pack_selection_revision,
++        mods::LoadRole::startup(options.execution_role),
++        &vanilla_root,
++        started,
++        &progress,
++        &max_atlas_size,
++    )?;
++    let sound_registry = options.dedicated.is_none().then(|| {
+         let root = vanilla_root.clone();
+         std::thread::spawn(move || {
+             // Starling: a phone's setup before 0.1.6 left the sounds out.
+@@ -637,14 +623,14 @@ pub fn run_loading(
+         receiver,
+         loaded: None,
+         delivered: false,
+-        handle: loader,
++        handle: Some(loader),
+         shown: false,
+         ui_at: None,
+         title_drawn: false,
+         menu,
+         error: None,
+         failure: None,
+-        setup,
++        setup: crate::game::client_side::setup::Setup::default(),
+         touch_pointer: Default::default(),
+         imports: Default::default(),
+         audio: None,
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+index cd647ab..54234bb 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -350,8 +350,13 @@ impl crate::game::ClientGame<'_> {
+         #[cfg(not(target_os = "android"))]
+         let background_account = false;
+         if !background_account { self.fire_dropped_files(); }
++        #[cfg(target_os = "android")]
++        let notification_stop = !background_account
++            && sunrise_client::android::take_background_session_stop();
++        #[cfg(not(target_os = "android"))]
++        let notification_stop = false;
+         let quit_requested = match self.client.client_quit.get() {
+-            ClientQuit::Running => sunrise_threads::stop_requests() > 0,
++            ClientQuit::Running => notification_stop || sunrise_threads::stop_requests() > 0,
+             ClientQuit::Requested => true,
+             ClientQuit::Stopping => false,
+         };
+@@ -445,6 +450,16 @@ impl crate::game::ClientGame<'_> {
+         sunrise_level::spans::time("menu_focus", || self.menu_focus_frame(event_loop));
+         self.settle_after_run(event_loop);
+         self.pause_if_inactive();
++        #[cfg(target_os = "android")]
++        if !background_account {
++            // Arm only a joined session; title screens, installers and lobby menus do
++            // not get indefinite foreground priority. Detached rendering and game-thread
++            // packet dispatch stay off. The network thread retains its usual keepalives.
++            let live = self.client.title.0.is_none()
++                && self.common.player.is_some()
++                && (self.client.remote.is_some() || self.client.integrated.is_some());
++            sunrise_client::android::set_background_session_live(live);
++        }
+         if let Some(limit) = time_limit(&self.common.options)
+             && self.client.started.elapsed() > limit
+         {
+@@ -702,6 +717,8 @@ impl ApplicationHandler for crate::game::ClientGame<'_> {
+     /// applicationWillTerminate without a CloseRequested; vanilla's GLFW
+     /// window turns it into a window close, so Minecraft.stop saves the world.
+     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
++        #[cfg(target_os = "android")]
++        sunrise_client::android::set_background_session_live(false);
+         self.shut_down();
+     }
+ }
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
+index a882536..bcc35ee 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/setup/mod.rs
+@@ -6,8 +6,6 @@
+ //! game's settings, drawn in the low-budget skin the app carries (packaging/lowbudget).
+ mod account_form;
+ pub(super) mod fishing;
+-#[cfg(target_os = "android")]
+-mod onboarding;
+ use account_form::{Form, Kind};
+ 
+ use super::{Audio, Loading, UiResources};
+@@ -53,12 +51,6 @@ enum Step {
+     Unpacking,
+     /// sunrise-prepare's last line.
+     Preparing(String),
+-    /// First setup completed: choose what the app opens on subsequent starts.
+-    #[cfg(target_os = "android")]
+-    StartupScreen {
+-        directly: bool,
+-        error: Option<String>,
+-    },
+     /// Prepared: the game loads.
+     Done,
+     /// The last attempt failed, and why.
+@@ -123,8 +115,6 @@ enum Action {
+     Back,
+     Settings,
+     Diagnostics,
+-    #[cfg(target_os = "android")]
+-    FinishOnboarding(bool),
+ }
+ 
+ /// `pub` for the joined pair's tests (crates/sunrise-client/src/cut_layout), which build a
+@@ -159,8 +149,6 @@ pub struct Setup {
+     /// Prepared and loading: the setup stays up until the menu's font is there (the loading
+     /// screen without it draws every letter as an empty box).
+     pub(super) starting: bool,
+-    #[cfg(target_os = "android")]
+-    onboarding: Option<onboarding::Onboarding>,
+     /// The buttons as last drawn (dp): rectangle and what it does.
+     buttons: Cell<[Option<([f32; 4], Action)>; 5]>,
+     fishing: fishing::Fishing,
+@@ -189,27 +177,6 @@ fn setup_density(width: u32, height: u32) -> f32 {
+ }
+ 
+ impl Setup {
+-    pub(in crate::game) fn onboarding_pending(&self) -> bool {
+-        #[cfg(target_os = "android")]
+-        return self.onboarding.is_some();
+-        #[cfg(not(target_os = "android"))]
+-        false
+-    }
+-
+-    pub(in crate::game) fn onboarding_visible(&self) -> bool {
+-        #[cfg(target_os = "android")]
+-        return self.onboarding.as_ref().is_some_and(|setup| setup.visible);
+-        #[cfg(not(target_os = "android"))]
+-        false
+-    }
+-
+-    pub(in crate::game) fn onboarding_already_chosen(&self) -> bool {
+-        #[cfg(target_os = "android")]
+-        return self.onboarding.as_ref().is_some_and(|setup| setup.chosen);
+-        #[cfg(not(target_os = "android"))]
+-        false
+-    }
+-
+     /// How soon the screen draws again: often while the water or the settings show.
+     pub(super) fn frame(&self, settings_open: bool) -> std::time::Duration {
+         let lively = self.pond.get().is_some() || settings_open;
+@@ -233,13 +200,6 @@ fn step(setup: &Setup, failure: &str, resources: bool) -> Step {
+     // Only Android opens native mods' own libraries (`ModsFailed`).
+     #[cfg(not(target_os = "android"))]
+     let _ = resources;
+-    #[cfg(target_os = "android")]
+-    if let Some(onboarding) = setup.onboarding.as_ref().filter(|setup| setup.visible) {
+-        return Step::StartupScreen {
+-            directly: onboarding.directly,
+-            error: onboarding.error.clone(),
+-        };
+-    }
+     if setup.starting {
+         return Step::Done;
+     }
+@@ -494,13 +454,6 @@ fn texts(step: &Step) -> (&'static str, String, Option<String>) {
+             "This takes a few minutes. Keep Starling open.".into(),
+             Some(line.clone()),
+         ),
+-        #[cfg(target_os = "android")]
+-        Step::StartupScreen { error, .. } => (
+-            "Starling is ready",
+-            "Open the launcher or go straight to the game. Starling remembers your choice. Change it anytime in Settings > Launcher."
+-                .into(),
+-            error.clone(),
+-        ),
+         Step::Done => (
+             "Starting Starling",
+             "The game files are ready.".into(),
+@@ -560,11 +513,6 @@ fn buttons(step: &Step) -> Vec<(String, Action)> {
+             literal("Next", Action::SunriseDone),
+             literal("Pick the folder again", Action::Sunrise),
+         ],
+-        #[cfg(target_os = "android")]
+-        Step::StartupScreen { .. } => vec![
+-            literal("Game", Action::FinishOnboarding(true)),
+-            literal("Launcher", Action::FinishOnboarding(false)),
+-        ],
+         // The online build (accounts::OFFLINE off): a Microsoft account only.
+         Step::Start if !accounts::OFFLINE => vec![
+             (tr("setup.microsoft"), Action::SignIn),
+@@ -750,7 +698,6 @@ impl Loading {
+     pub(super) fn draw_setup(&self, batch: &mut HudBatch, failure: &str) {
+         let atlas = match &self.gui {
+             Some(gui) => &gui.atlas,
+-            None if self.setup.onboarding_pending() => &self.boot,
+             None => {
+                 // The boot screen holds the window while the setup skin loads.
+                 let logs = sunrise_client::logging::recent_lines();
+@@ -901,13 +848,7 @@ impl Loading {
+                     bw,
+                     button_h,
+                 ];
+-                let primary = match (&step, action) {
+-                    #[cfg(target_os = "android")]
+-                    (Step::StartupScreen { directly, .. }, Action::FinishOnboarding(choice)) => {
+-                        directly == choice
+-                    }
+-                    _ => i == 0,
+-                };
++                let primary = i == 0;
+                 let (fill, ink) = if primary {
+                     (color::ACCENT, color::ON_ACCENT)
+                 } else {
+@@ -1088,8 +1029,6 @@ impl Loading {
+     }
+     fn setup_action(&mut self, action: Action) {
+         match action {
+-            #[cfg(target_os = "android")]
+-            Action::FinishOnboarding(directly) => self.finish_onboarding(directly),
+             Action::Ely => {
+                 self.setup.provider = Some(Kind::Ely);
+                 self.setup.dismiss_signin_error = true;
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/setup/onboarding.rs b/crates/sunrise-client-gameplay/src/game/starling/setup/onboarding.rs
+deleted file mode 100644
+index 4ea63d0..0000000
+--- a/crates/sunrise-client-gameplay/src/game/starling/setup/onboarding.rs
++++ /dev/null
+@@ -1,156 +0,0 @@
+-//! One-time preferences after the Android installer has prepared the game files.
+-use super::{Action, Loading, Setup};
+-use crate::ha_launcher::{
+-    backend,
+-    catalog::{Config, OnboardingState},
+-};
+-use std::path::Path;
+-use winit::{
+-    dpi::PhysicalPosition,
+-    event::{ElementState, MouseButton, WindowEvent},
+-    keyboard::{KeyCode, PhysicalKey},
+-};
+-
+-pub(super) struct Onboarding {
+-    pub(super) visible: bool,
+-    pub(super) chosen: bool,
+-    pub(super) directly: bool,
+-    pub(super) error: Option<String>,
+-    cursor: PhysicalPosition<f64>,
+-}
+-
+-impl Setup {
+-    pub(in crate::game) fn for_launch(resources: &Path) -> Self {
+-        let home = backend::data_dir();
+-        let mut config = Config::load(&home);
+-        let pending = match config.onboarding {
+-            OnboardingState::Complete => false,
+-            OnboardingState::Pending | OnboardingState::Chosen => true,
+-            OnboardingState::Unseen if !resources.join("sunrise-resources.json").is_file() => {
+-                config.onboarding = OnboardingState::Pending;
+-                if let Err(error) = config.save(&home) {
+-                    log::warn!("Starling: could not save pending first-run setup: {error}");
+-                }
+-                true
+-            }
+-            OnboardingState::Unseen => false,
+-        };
+-        Self {
+-            onboarding: pending.then_some(Onboarding {
+-                visible: resources.join("sunrise-resources.json").is_file(),
+-                chosen: config.onboarding == OnboardingState::Chosen,
+-                directly: config.open_directly,
+-                error: None,
+-                cursor: PhysicalPosition::new(-1.0, -1.0),
+-            }),
+-            ..Self::default()
+-        }
+-    }
+-}
+-
+-impl Loading {
+-    pub(in crate::game) fn show_onboarding(&mut self) -> bool {
+-        let Some(onboarding) = &mut self.setup.onboarding else {
+-            return false;
+-        };
+-        if !onboarding.visible {
+-            onboarding.visible = true;
+-            log::info!("Starling: showing first-run preferences");
+-            self.setup.buttons.set([None; 5]);
+-            self.setup.pond.set(None);
+-            if let Some(window) = &self.window {
+-                window.request_redraw();
+-            }
+-        }
+-        true
+-    }
+-
+-    pub(in crate::game) fn onboarding_input(&mut self, event: &WindowEvent) -> bool {
+-        let Some(onboarding) = self.setup.onboarding.as_mut().filter(|setup| setup.visible) else {
+-            return false;
+-        };
+-        match event {
+-            WindowEvent::Touch(touch) => self.setup_touch(touch),
+-            WindowEvent::CursorMoved { position, .. } => onboarding.cursor = *position,
+-            WindowEvent::CursorLeft { .. } => {
+-                onboarding.cursor = PhysicalPosition::new(-1.0, -1.0);
+-            }
+-            WindowEvent::MouseInput {
+-                state: ElementState::Released,
+-                button: MouseButton::Left,
+-                ..
+-            } => {
+-                let cursor = onboarding.cursor;
+-                if let Some(window) = &self.window {
+-                    let size = window.inner_size();
+-                    let density = super::setup_density(size.width, size.height);
+-                    let (x, y) = (cursor.x as f32 / density, cursor.y as f32 / density);
+-                    self.setup_action_at(&|[left, top, width, height]| {
+-                        x >= left && x <= left + width && y >= top && y <= top + height
+-                    });
+-                }
+-            }
+-            WindowEvent::KeyboardInput { event, .. }
+-                if event.state.is_pressed() && !event.repeat =>
+-            {
+-                match event.physical_key {
+-                    PhysicalKey::Code(KeyCode::ArrowLeft) => onboarding.directly = false,
+-                    PhysicalKey::Code(KeyCode::ArrowRight) => onboarding.directly = true,
+-                    PhysicalKey::Code(KeyCode::Tab) => onboarding.directly = !onboarding.directly,
+-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) => {
+-                        let directly = onboarding.directly;
+-                        self.setup_action(Action::FinishOnboarding(directly));
+-                    }
+-                    _ => {}
+-                }
+-            }
+-            WindowEvent::MouseInput { .. }
+-            | WindowEvent::KeyboardInput { .. }
+-            | WindowEvent::MouseWheel { .. } => {}
+-            _ => return false,
+-        }
+-        if let Some(window) = &self.window {
+-            window.request_redraw();
+-        }
+-        true
+-    }
+-
+-    pub(in crate::game) fn finish_saved_onboarding(&mut self) -> bool {
+-        let Some(onboarding) = self.setup.onboarding.as_mut().filter(|setup| setup.chosen) else {
+-            return false;
+-        };
+-        onboarding.chosen = false;
+-        let directly = onboarding.directly;
+-        self.finish_onboarding(directly);
+-        if let Some(window) = &self.window {
+-            window.request_redraw();
+-        }
+-        true
+-    }
+-
+-    pub(super) fn finish_onboarding(&mut self, directly: bool) {
+-        let Some(onboarding) = &mut self.setup.onboarding else {
+-            return;
+-        };
+-        let home = backend::data_dir();
+-        let mut config = Config::load(&home);
+-        config.open_directly = directly;
+-        config.onboarding = OnboardingState::Complete;
+-        if let Err(error) = config.save(&home) {
+-            onboarding.error = Some(format!(
+-                "Could not save your choice. Tap again to retry. {error}"
+-            ));
+-            return;
+-        }
+-        self.setup.onboarding = None;
+-        if directly {
+-            self.setup.starting = false;
+-            if let Err(error) = self.retry() {
+-                self.failure = Some(error.to_string());
+-            }
+-        } else {
+-            crate::ha_launcher::back_to_launcher();
+-            sunrise_client::preparer::drop_downloads(&self.vanilla_root);
+-        }
+-    }
+-}
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 825c12a..e8585ec 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -729,5 +729,12 @@
+   "starling.launcher.nav.installed": "Installed",
+   "starling.launcher.nav.settings": "Settings",
+   "starling.launcher.nav.skins": "Skins",
+-  "starling.launcher.cta_play": "Play"
++  "starling.launcher.cta_play": "Play",
++  "starling.launcher.background.title": "Keep game open in background",
++  "starling.launcher.background.description": "Keep an active session when you switch apps. Swiping Starling away stops it.",
++  "starling.launcher.background.enabled": "Active sessions can now stay open when you switch apps.",
++  "starling.launcher.background.disabled": "Background sessions are off.",
++  "starling.launcher.background.blocked": "Allow Starling notifications to enable background sessions.",
++  "starling.launcher.background.request": "Allow the notification to turn on background sessions.",
++  "starling.launcher.background.minimize": "Minimize"
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 0619819..fdd9640 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -563,5 +563,12 @@
+   "starling.launcher.nav.installed": "Установлено",
+   "starling.launcher.nav.settings": "Настройки",
+   "starling.launcher.nav.skins": "Скины",
+-  "starling.launcher.cta_play": "Играть"
++  "starling.launcher.cta_play": "Играть",
++  "starling.launcher.background.title": "Оставлять игру в фоне",
++  "starling.launcher.background.description": "Сохраняет активную сессию при переключении приложений. Смахивание Starling из недавних завершает игру.",
++  "starling.launcher.background.enabled": "Активная сессия может оставаться открытой при переключении приложений.",
++  "starling.launcher.background.disabled": "Фоновый режим выключен.",
++  "starling.launcher.background.blocked": "Разрешите уведомления Starling, чтобы включить фоновый режим.",
++  "starling.launcher.background.request": "Разрешите уведомления, чтобы включить фоновый режим.",
++  "starling.launcher.background.minimize": "Свернуть"
+ }
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+index 26456da..f243202 100644
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -17,6 +17,10 @@ use std::sync::OnceLock;
+ use winit::platform::android::activity::AndroidApp;
+ 
+ static APP: OnceLock<AndroidApp> = OnceLock::new();
++
++pub use background_session::*;
++#[path = "android_background_session.rs"]
++mod background_session;
+ static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+ /// Shared storage's Starling folder, when the player allowed the app to use it.
+ static SHARED_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+@@ -151,7 +155,13 @@ pub fn exit_after(written: std::time::SystemTime) -> Option<bool> {
+ pub fn with_activity<R>(
+     f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> jni::errors::Result<R>,
+ ) -> Option<R> {
+-    let app = APP.get()?;
++    call_activity(APP.get()?, f)
++}
++
++fn call_activity<R>(
++    app: &AndroidApp,
++    f: impl FnOnce(&mut jni::JNIEnv, &jni::objects::JObject) -> jni::errors::Result<R>,
++) -> Option<R> {
+     // SAFETY: the VM and the activity are NativeActivity's, alive as long as the process; the
+     // activity is a global reference, which this neither deletes nor keeps.
+     let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) }.ok()?;
+@@ -537,17 +547,6 @@ pub fn open_file_access_settings() {
+ /// The game drew its first frame: the activity lets its window show, and the system's
+ /// starting window (the app icon) goes.
+ pub fn first_frame_shown() {
+-    static SHOWN_GAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-    use std::sync::atomic::Ordering;
+-    if IN_GAME.load(Ordering::Relaxed) && !SHOWN_GAME.swap(true, Ordering::Relaxed) {
+-        // Use the same directory as `main` did when selecting the startup route,
+-        // even when a test overrides SUNRISE_PRIVATE for its resources and logs.
+-        let private = APP
+-            .get()
+-            .and_then(AndroidApp::internal_data_path)
+-            .unwrap_or_else(|| PathBuf::from("/data/local/tmp/sunrise"));
+-        crate::ha_launcher::acknowledge_play(&private);
+-    }
+     crate::gpu_drivers::note_first_frame();
+     with_activity(|env, activity| {
+         env.call_method(activity, "firstFrame", "()V", &[])
+@@ -599,17 +598,27 @@ pub fn clone_ai_configuration() -> Option<String> {
+     }).filter(|s| !s.is_empty())
+ }
+ 
+-pub fn open_soundpad_browser() {
++pub fn open_soundpad_browser(russian: bool) {
+     with_activity(|env, activity| {
+-        env.call_method(activity, "openSoundpadBrowser", "()V", &[]).map(drop)
++        env.call_method(
++            activity, "openSoundpadBrowser", "(Z)V",
++            &[jni::objects::JValue::Bool(u8::from(russian))],
++        ).map(drop)
+     });
+ }
+ 
+-pub fn ask_earshot_query(token: i64, current: &str) {
++pub fn ask_earshot_query(token: i64, current: &str, music: bool, russian: bool) {
+     with_activity(|env, activity| {
+         let current = env.new_string(current)?;
+-        env.call_method(activity, "askEarshotQuery", "(JLjava/lang/String;)V",
+-            &[jni::objects::JValue::Long(token), jni::objects::JValue::Object(&current)]).map(drop)
++        env.call_method(
++            activity, "askEarshotQuery", "(JLjava/lang/String;ZZ)V",
++            &[
++                jni::objects::JValue::Long(token),
++                jni::objects::JValue::Object(&current),
++                jni::objects::JValue::Bool(u8::from(music)),
++                jni::objects::JValue::Bool(u8::from(russian)),
++            ],
++        ).map(drop)
+     });
+ }
+ 
+@@ -632,22 +641,28 @@ pub fn restart_app() {
+ 
+ /// `restart_app`, with what the restart screen says meanwhile: why the game starts again.
+ pub fn restart_app_saying(message: &str) {
+-    if IN_GAME.load(std::sync::atomic::Ordering::Relaxed) {
+-        crate::ha_launcher::restart_into_game();
++    if IN_GAME.load(std::sync::atomic::Ordering::Relaxed) && !crate::ha_launcher::launcher_next() {
++        if let Err(error) = crate::ha_launcher::restart_into_game(message) {
++            log::warn!("Starling could not restart the game: {error}");
++        }
++    } else {
++        let _ = call_restart(message, false);
+     }
+-    let _ = call_restart(message);
+ }
+ 
+-/// `StarlingActivity.restart(String)`: the restart screen shows `message`.
+-pub fn call_restart(message: &str) -> bool {
++/// The private restart activity will carry the handoff bit, never an ordinary app open.
++pub fn call_restart(message: &str, game_handoff: bool) -> bool {
+     keep_restart_look();
+     with_activity(|env, activity| {
+         let text = env.new_string(message)?;
+         env.call_method(
+             activity,
+             "restart",
+-            "(Ljava/lang/String;)V",
+-            &[jni::objects::JValue::Object(&text)],
++            "(Ljava/lang/String;Z)V",
++            &[
++                jni::objects::JValue::Object(&text),
++                jni::objects::JValue::Bool(u8::from(game_handoff)),
++            ],
+         )
+         .map(drop)
+     })
+@@ -1715,6 +1730,14 @@ pub struct Start {
+ /// (see [`main`]).
+ static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+ 
++/// The persistent routing directory is always Android's private files, not a
++/// SUNRISE_PRIVATE override for test resources or logs in the game process.
++pub(crate) fn launcher_state_dir() -> PathBuf {
++    APP.get()
++        .and_then(AndroidApp::internal_data_path)
++        .unwrap_or_else(|| PathBuf::from("/data/local/tmp/sunrise"))
++}
++
+ /// The process's start-up, from the cdylib's `android_main`: the game folder, the environment
+ /// (`SUNRISE_HOME`, `SUNRISE_PRIVATE`, `sunrise-args.txt`'s), the platform hooks, then the game as
+ /// the desktop binary starts it (`entry::start`), and the activity's end.
+@@ -1741,7 +1764,12 @@ pub fn main(app: AndroidApp, hooks: Start) {
+     let mut notes = Vec::new();
+     let folder = game_folder(&private, &mut notes);
+     // Horizon Android's launcher, or the game in the instance it chose: one of them a process.
+-    let chosen = crate::ha_launcher::start(&private, &folder);
++    let handoff = call_activity(&app, |env, activity| {
++        env.call_method(activity, "gameHandoffRequested", "()Z", &[])?
++            .z()
++    })
++    .unwrap_or(false);
++    let chosen = crate::ha_launcher::start(&private, &folder, handoff);
+     let home = match &chosen {
+         crate::ha_launcher::Start::Game(instance) => instance.clone(),
+         crate::ha_launcher::Start::Launcher => folder.clone(),
+@@ -1875,10 +1903,10 @@ pub fn finish_and_exit() -> ! {
+     crate::diagnostics::finish();
+     // The Launcher button: the app starts again into the launcher once this process is gone.
+     if crate::ha_launcher::launcher_next() {
+-        let _ = call_restart(&sunrise_client::lang::get_or(
+-            "starling.restart.launcher",
+-            "Opening the launcher…",
+-        ));
++        let _ = call_restart(
++            &sunrise_client::lang::get_or("starling.restart.launcher", "Opening the launcher…"),
++            false,
++        );
+     } else {
+         with_activity(|env, activity| env.call_method(activity, "finish", "()V", &[]).map(drop));
+     }
+diff --git a/crates/sunrise-client/src/android_background_session.rs b/crates/sunrise-client/src/android_background_session.rs
+new file mode 100644
+index 0000000..85fce94
+--- /dev/null
++++ b/crates/sunrise-client/src/android_background_session.rs
+@@ -0,0 +1,82 @@
++//! Bridges a user-enabled Android service to session and media lifecycle.
++use super::{APP, with_activity};
++use jni::objects::JValue;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++static RESUMED: AtomicBool = AtomicBool::new(false);
++static LIVE: AtomicBool = AtomicBool::new(false);
++static QUIT: AtomicBool = AtomicBool::new(false);
++static PREFERENCE_CHANGED: AtomicBool = AtomicBool::new(false);
++
++/// Background sessions never imply permission to capture or transmit audio.
++pub fn is_activity_resumed() -> bool {
++    RESUMED.load(Ordering::Acquire)
++}
++
++/// Called on Android's main thread. Wake the native looper for asynchronous
++/// notification permission results and the Stop action.
++pub fn background_session_event(event: i32, value: bool) {
++    match event {
++        0 => RESUMED.store(value, Ordering::Release),
++        2 if value => QUIT.store(true, Ordering::Release),
++        3 => PREFERENCE_CHANGED.store(true, Ordering::Release),
++        _ => return,
++    }
++    if let Some(app) = APP.get() {
++        app.create_waker().wake();
++    }
++}
++
++pub fn take_background_session_stop() -> bool {
++    QUIT.swap(false, Ordering::AcqRel)
++}
++
++pub fn take_background_session_preference_change() -> bool {
++    PREFERENCE_CHANGED.swap(false, Ordering::AcqRel)
++}
++
++pub fn background_session_enabled() -> bool {
++    with_activity(|env, activity| {
++        env.call_method(activity, "backgroundSessionEnabled", "()Z", &[])?
++            .z()
++    })
++    .unwrap_or(false)
++}
++
++/// 0: disabled, 1: enabled, 2: asking for permission, -1: notifications blocked.
++pub fn set_background_session_enabled(enabled: bool) -> i32 {
++    with_activity(|env, activity| {
++        env.call_method(
++            activity,
++            "setBackgroundSessionEnabled",
++            "(Z)I",
++            &[JValue::Bool(u8::from(enabled))],
++        )?
++        .i()
++    })
++    .unwrap_or(-1)
++}
++
++/// Only a session already attached to a world may ask for Android continuity.
++/// Java completes the call on its main thread; never start an activity here.
++pub fn set_background_session_live(live: bool) {
++    if LIVE.swap(live, Ordering::Relaxed) == live {
++        return;
++    }
++    let _ = with_activity(|env, activity| {
++        env.call_method(
++            activity,
++            "setBackgroundSessionLive",
++            "(Z)V",
++            &[JValue::Bool(u8::from(live))],
++        )
++        .map(drop)
++    });
++}
++
++/// Move this task to Android Recents, without finishing it.
++pub fn minimize_game_task() {
++    let _ = with_activity(|env, activity| {
++        env.call_method(activity, "minimizeGameTask", "()V", &[]).map(drop)
++    });
++}
+diff --git a/crates/sunrise-client/src/android_lib.rs b/crates/sunrise-client/src/android_lib.rs
+index bb0a857..be8740f 100644
+--- a/crates/sunrise-client/src/android_lib.rs
++++ b/crates/sunrise-client/src/android_lib.rs
+@@ -282,6 +282,17 @@ extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_nativeDocum
+     sunrise_client::ha_launcher::document_result(env, activity, request, result, uri);
+ }
+ 
++/// Visibility, notification permission, or user Stop from the Android main thread.
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onBackgroundSessionEvent(
++    _env: *mut std::ffi::c_void,
++    _class: *mut std::ffi::c_void,
++    event: jni::sys::jint,
++    value: jni::sys::jboolean,
++) {
++    sunrise_client::android::background_session_event(event, value != 0);
++}
++
+ /// `StarlingActivity.onImeHeight` (packaging/android/java), called on the UI thread.
+ #[unsafe(no_mangle)]
+ extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onImeHeight(
+diff --git a/crates/sunrise-client/src/ha_launcher/catalog.rs b/crates/sunrise-client/src/ha_launcher/catalog.rs
+index 0434275..b4d7108 100644
+--- a/crates/sunrise-client/src/ha_launcher/catalog.rs
++++ b/crates/sunrise-client/src/ha_launcher/catalog.rs
+@@ -81,12 +81,6 @@ impl RendererMode {
+ #[serde(default)]
+ pub struct Config {
+     pub profile: u32,
+-    /// Starling: the app opens straight into this instance, past the launcher; the Launcher
+-    /// button of the title screen and the pause menu comes back here.
+-    #[serde(default)]
+-    pub open_directly: bool,
+-    #[serde(skip_serializing_if = "OnboardingState::is_unseen")]
+-    pub onboarding: OnboardingState,
+     pub proxy: Option<String>,
+     pub name: String,
+     #[serde(skip)]
+@@ -133,21 +127,6 @@ pub struct Config {
+     pub theme: crate::ha_launcher::client::ui_theme::LauncherThemeConfig,
+ }
+ 
+-#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+-#[serde(rename_all = "kebab-case")]
+-pub enum OnboardingState {
+-    #[default]
+-    Unseen,
+-    Pending,
+-    Chosen,
+-    Complete,
+-}
+-impl OnboardingState {
+-    fn is_unseen(&self) -> bool {
+-        *self == Self::Unseen
+-    }
+-}
+-
+ fn default_true() -> bool {
+     true
+ }
+diff --git a/crates/sunrise-client/src/ha_launcher/launch_route.rs b/crates/sunrise-client/src/ha_launcher/launch_route.rs
+new file mode 100644
+index 0000000..b9687b3
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/launch_route.rs
+@@ -0,0 +1,70 @@
++//! One-shot native startup handoff. A normal app launch also discards a pending
++//! marker, but never uses it to authorize game startup.
++use std::path::Path;
++
++const PLAY: &str = "launcher-play-once";
++
++pub(super) fn request_play(private: &Path) -> std::io::Result<()> {
++    std::fs::write(private.join(PLAY), b"")
++}
++
++pub(super) fn take_play(private: &Path, handoff: bool) -> bool {
++    // Older builds left a marker on disk until the game presented its first frame.
++    // It cannot authorize a Preview 28 launch.
++    let _ = std::fs::remove_file(private.join("launcher-play"));
++    let pending = std::fs::remove_file(private.join(PLAY)).is_ok();
++    handoff && pending
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::path::PathBuf;
++    use std::sync::atomic::{AtomicU32, Ordering};
++
++    struct Scratch(PathBuf);
++
++    impl Scratch {
++        fn new() -> Self {
++            static NEXT: AtomicU32 = AtomicU32::new(0);
++            let dir = std::env::temp_dir().join(format!(
++                "starling-launch-route-{}-{}",
++                std::process::id(),
++                NEXT.fetch_add(1, Ordering::Relaxed),
++            ));
++            std::fs::create_dir(&dir).unwrap();
++            Self(dir)
++        }
++    }
++
++    impl Drop for Scratch {
++        fn drop(&mut self) {
++            let _ = std::fs::remove_dir_all(&self.0);
++        }
++    }
++
++    #[test]
++    fn normal_open_never_uses_pending_request() {
++        let scratch = Scratch::new();
++        assert!(!take_play(&scratch.0, false));
++        request_play(&scratch.0).unwrap();
++        assert!(!take_play(&scratch.0, false));
++        assert!(!take_play(&scratch.0, true));
++    }
++
++    #[test]
++    fn private_handoff_can_start_only_once() {
++        let scratch = Scratch::new();
++        request_play(&scratch.0).unwrap();
++        assert!(take_play(&scratch.0, true));
++        assert!(!take_play(&scratch.0, true));
++    }
++
++    #[test]
++    fn previous_preview_marker_cannot_start_game() {
++        let scratch = Scratch::new();
++        std::fs::write(scratch.0.join("launcher-play"), b"").unwrap();
++        assert!(!take_play(&scratch.0, true));
++        assert!(!scratch.0.join("launcher-play").exists());
++    }
++}
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+index 267274a..173d46a 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -41,6 +41,7 @@ pub(super) struct Launcher {
+     redraw_dirty: bool,
+     surface_retry: bool,
+     ime_bottom: Option<u32>,
++    background_session_enabled: bool,
+     document_overlay: (bool, bool),
+     renderer: Option<Renderer>,
+     gui: Option<game::UiResources>,
+@@ -65,7 +66,6 @@ pub(super) struct Launcher {
+     drag: Option<gesture::Drag>,
+     chooser: Option<chooser::Chooser>,
+     exit_confirmation: bool,
+-    setup_destination_open: bool,
+     login: login::Login,
+     wardrobe: wardrobe::Wardrobe,
+     pub(super) launching: bool,
+@@ -192,6 +192,7 @@ impl Launcher {
+             redraw_dirty: true,
+             surface_retry: false,
+             ime_bottom: None,
++            background_session_enabled: crate::android::background_session_enabled(),
+             document_overlay: (false, false),
+             renderer: None,
+             gui: None,
+@@ -216,7 +217,6 @@ impl Launcher {
+             drag: None,
+             chooser: None,
+             exit_confirmation: false,
+-            setup_destination_open: false,
+             login: login::Login::new(),
+             launching: false,
+             launch_pending_tick: false,
+@@ -405,8 +405,6 @@ impl Launcher {
+         }
+         if self.diagnostics_modal_open {
+             self.diagnostics_modal_open = false;
+-        } else if self.setup_destination_open {
+-            self.setup_destination_open = false;
+         } else if self.exit_confirmation {
+             self.exit_confirmation = false;
+         } else if self.catalog.fm_modal.take().is_some() {
+@@ -451,7 +449,6 @@ impl Launcher {
+ 
+     fn action(&mut self, _events: &ActiveEventLoop) -> Result<()> {
+         if self.exit_confirmation
+-            || self.setup_destination_open
+             || self.chooser.is_some()
+             || self.worker.is_some()
+             || self.launching
+@@ -479,17 +476,6 @@ impl Launcher {
+             self.login.visible = true;
+             return Ok(());
+         }
+-        if !crate::ha_launcher::client::official_install::ready(&self.home)
+-            && matches!(
+-                self.catalog.config.onboarding,
+-                crate::ha_launcher::catalog::OnboardingState::Unseen
+-                    | crate::ha_launcher::catalog::OnboardingState::Pending
+-            )
+-        {
+-            self.focus = None;
+-            self.setup_destination_open = true;
+-            return Ok(());
+-        }
+         crate::ha_launcher::diagnostics::heartbeat(
+             "play_requested",
+             || serde_json::json!({"renderer":self.catalog.config.renderer.label(),"resolution_percent":self.catalog.config.game_render_scale(&self.home).percent()}),
+@@ -551,6 +537,9 @@ impl Launcher {
+ impl ApplicationHandler for Launcher {
+     fn resumed(&mut self, events: &ActiveEventLoop) {
+         self.refresh_system_motion();
++        if let Some(audio) = &mut self.audio {
++            audio.resume_output();
++        }
+         if let Err(error) = self.open(events) {
+             self.fail(error);
+             events.exit();
+@@ -560,6 +549,9 @@ impl ApplicationHandler for Launcher {
+     fn suspended(&mut self, _events: &ActiveEventLoop) {
+         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+         self.drag = None;
++        if let Some(audio) = &mut self.audio {
++            audio.suspend_output();
++        }
+         self.frame_clock = Default::default();
+         self.redraw_dirty = true;
+         if let Some(renderer) = &mut self.renderer {
+@@ -572,6 +564,7 @@ impl ApplicationHandler for Launcher {
+             return;
+         }
+         if matches!(event, WindowEvent::Focused(true)) {
++            self.background_session_enabled = crate::android::background_session_enabled();
+             self.configure_screen();
+             self.refresh_system_motion();
+         }
+@@ -695,6 +688,21 @@ impl ApplicationHandler for Launcher {
+     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+         crate::ha_launcher::diagnostics::heartbeat("launcher", || serde_json::json!({}));
+         self.poll_gui_assets();
++        if crate::android::take_background_session_preference_change() {
++            self.background_session_enabled = crate::android::background_session_enabled();
++            self.catalog.status = if self.background_session_enabled {
++                crate::ha_launcher::client::lang::get_or(
++                    "starling.launcher.background.enabled",
++                    "Active sessions can now stay open when you switch apps.",
++                )
++            } else {
++                crate::ha_launcher::client::lang::get_or(
++                    "starling.launcher.background.blocked",
++                    "Allow Starling notifications to enable background sessions.",
++                )
++            };
++            self.redraw_dirty = true;
++        }
+         if let Some(result) = self
+             .diagnostic_export
+             .as_ref()
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index eb3f831..a4529be 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -238,7 +238,6 @@ pub(super) enum Action {
+     Page(Page),
+     SettingsCat(SettingsCategory),
+     Play,
+-    ChooseSetupDestination(bool),
+     PauseInstall,
+     CancelInstall,
+     PauseCatalogDownload,
+@@ -333,8 +332,9 @@ pub(super) enum Action {
+     ToggleMenuBlur,
+     FovDelta(f32),
+     // Animation & Diagnostics Modal actions
++    ToggleBackgroundSession,
++    MinimizeTask,
+     ToggleLauncherAnimations,
+-    ToggleOpenDirectly,
+     ToggleGameAnimations,
+     CloseDiagnosticsSummary,
+     OpenReportsFolder,
+@@ -1393,8 +1393,6 @@ impl Launcher {
+         let target_nav_y = nav_start_y + selected_idx as f32 * nav_step;
+         let modal = if self.exit_confirmation {
+             Some(MotionModal::Exit)
+-        } else if self.setup_destination_open {
+-            None // This sheet stays fixed so setup can be confirmed immediately.
+         } else if self.diagnostics_modal_open {
+             Some(MotionModal::Diagnostics)
+         } else if self.catalog.fm_modal.is_some() {
+@@ -2193,59 +2191,41 @@ impl Launcher {
+         if self.diagnostics_modal_open {
+             self.draw_diagnostics_summary_modal(&mut ui, w, h);
+         }
+-        if self.setup_destination_open {
++        if self.exit_confirmation {
+             self.targets.clear();
+             self.list_targets.clear();
+             self.list_view = None;
+-            ui.fill(
++            let modal_t = self.anim.modal_anim.clamp(0.2, 1.0);
++            ui.rounded(
+                 0.0,
+                 0.0,
+                 w,
+                 h,
+-                crate::ha_launcher::client::hud::rgba(0, 0, 0, 180),
++                0.0,
++                crate::ha_launcher::client::hud::rgba(0, 0, 0, (180.0 * modal_t) as u8),
+             );
+-            let width = (w - 32.0).min(440.0);
++            let scale_in = 0.94 + 0.06 * modal_t;
++            let width = (w - 32.0).min(360.0) * scale_in;
+             let x = (w - width) * 0.5;
+-            let y = (h - 176.0) * 0.5;
+-            ui.rounded(x, y, width, 176.0, 20.0, my3_surface());
+-            ui.border(x, y, width, 176.0, 20.0, my3_border());
++            let y = (h - 160.0) * 0.5 + (1.0 - modal_t) * 8.0;
++            ui.rounded(x, y, width, 160.0, 20.0, my3_surface());
++            ui.border(x, y, width, 160.0, 20.0, my3_border());
+             ui.text(
+                 Face::SemiBold,
+                 20.0,
+                 x + 22.0,
+-                y + 21.0,
++                y + 24.0,
+                 my3_text(),
+-                "Set up Starling",
++                "Exit Starling?",
+             );
+-            ui.text(
+-                Face::Regular,
+-                14.0,
+-                x + 22.0,
+-                y + 56.0,
+-                my3_muted(),
+-                "What should open after setup?",
++            let minimize = crate::ha_launcher::client::lang::get_or(
++                "starling.launcher.background.minimize", "Minimize",
+             );
+-            ui.text(
+-                Face::Regular,
+-                13.0,
+-                x + 22.0,
+-                y + 81.0,
+-                my3_muted(),
+-                "Change this later in Settings > Launcher.",
+-            );
+-            let bw = (width - 64.0) / 3.0;
+-            for (index, (label, action, primary)) in [
++            let bw = (width - 48.0) / 3.0;
++            for (i, (label, action, primary)) in [
+                 ("Cancel", Action::Dismiss, false),
+-                (
+-                    "Launcher",
+-                    Action::ChooseSetupDestination(false),
+-                    !self.catalog.config.open_directly,
+-                ),
+-                (
+-                    "Game",
+-                    Action::ChooseSetupDestination(true),
+-                    self.catalog.config.open_directly,
+-                ),
++                (minimize.as_str(), Action::MinimizeTask, false),
++                ("Exit", Action::ConfirmExit, true),
+             ]
+             .into_iter()
+             .enumerate()
+@@ -2253,58 +2233,13 @@ impl Launcher {
+                 button(
+                     &mut ui,
+                     &mut self.targets,
+-                    [x + 22.0 + index as f32 * (bw + 10.0), y + 112.0, bw, 42.0],
++                    [x + 16.0 + i as f32 * (bw + 8.0), y + 94.0, bw, 42.0],
+                     label,
+                     action,
+                     primary,
+                 );
+             }
+         }
+-        if self.exit_confirmation {
+-            self.targets.clear();
+-            self.list_targets.clear();
+-            self.list_view = None;
+-            let modal_t = self.anim.modal_anim.clamp(0.2, 1.0);
+-            ui.rounded(
+-                0.0,
+-                0.0,
+-                w,
+-                h,
+-                0.0,
+-                crate::ha_launcher::client::hud::rgba(0, 0, 0, (180.0 * modal_t) as u8),
+-            );
+-            let scale_in = 0.94 + 0.06 * modal_t;
+-            let width = (w - 32.0).min(360.0) * scale_in;
+-            let x = (w - width) * 0.5;
+-            let y = (h - 160.0) * 0.5 + (1.0 - modal_t) * 8.0;
+-            ui.rounded(x, y, width, 160.0, 20.0, my3_surface());
+-            ui.border(x, y, width, 160.0, 20.0, my3_border());
+-            ui.text(
+-                Face::SemiBold,
+-                20.0,
+-                x + 22.0,
+-                y + 24.0,
+-                my3_text(),
+-                "Exit Starling?",
+-            );
+-            let bw = (width - 52.0) * 0.5;
+-            button(
+-                &mut ui,
+-                &mut self.targets,
+-                [x + 20.0, y + 94.0, bw, 42.0],
+-                "Cancel",
+-                Action::Dismiss,
+-                false,
+-            );
+-            button(
+-                &mut ui,
+-                &mut self.targets,
+-                [x + 32.0 + bw, y + 94.0, bw, 42.0],
+-                "Exit",
+-                Action::ConfirmExit,
+-                true,
+-            );
+-        }
+         if let Some(action) = self.pending_focus.take() {
+             self.focus = self.targets.iter().position(|(_, a)| *a == action);
+         }
+@@ -4528,7 +4463,15 @@ impl Launcher {
+                 };
+                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
+ 
+-                let rows: [(&str, &str, SettingControl<'_>); 11] = [
++                use crate::ha_launcher::client::lang::get_or;
++                let background_label = get_or(
++                    "starling.launcher.background.title", "Keep game open in background",
++                );
++                let background_description = get_or(
++                    "starling.launcher.background.description",
++                    "Keep an active session when you switch apps. Swiping Starling away stops it.",
++                );
++                let rows: &[(&str, &str, SettingControl<'_>)] = &[
+                     (
+                         "APPEARANCE, DPI SCALING & MOTION",
+                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
+@@ -4572,9 +4515,12 @@ impl Launcher {
+                         SettingControl::Button(&profile_str, Action::Profile, false),
+                     ),
+                     (
+-                        "Open directly in the game",
+-                        "Start in the selected instance. H > Launcher and the pause menu can still open the launcher",
+-                        SettingControl::Toggle(c.open_directly, Action::ToggleOpenDirectly),
++                        &background_label,
++                        &background_description,
++                        SettingControl::Toggle(
++                            self.background_session_enabled,
++                            Action::ToggleBackgroundSession,
++                        ),
+                     ),
+                     (
+                         "Input host mode",
+@@ -4601,7 +4547,7 @@ impl Launcher {
+                     &mut self.list_view,
+                     list_bounds,
+                     [0.0, extra_ime],
+-                    &rows,
++                    rows,
+                     |_, _, _, _| {},
+                 );
+             }
+@@ -6324,13 +6270,6 @@ impl Launcher {
+                 self.catalog.browse(&self.home);
+             }
+             Some(Action::Play) => self.action(events)?,
+-            Some(Action::ChooseSetupDestination(directly)) => {
+-                self.setup_destination_open = false;
+-                self.catalog.config.open_directly = directly;
+-                self.catalog.config.onboarding =
+-                    crate::ha_launcher::catalog::OnboardingState::Chosen;
+-                self.action(events)?;
+-            }
+             Some(Action::WardrobeKind(cape)) => {
+                 self.wardrobe.set_tab(cape);
+                 self.catalog.scroll = 0.0;
+@@ -6483,7 +6422,6 @@ impl Launcher {
+                 self.open_chooser(chooser::Kind::Profile);
+             }
+             Some(Action::Dismiss) => {
+-                self.setup_destination_open = false;
+                 self.exit_confirmation = false;
+                 self.chooser = None;
+             }
+@@ -6509,25 +6447,29 @@ impl Launcher {
+                     "Reports are saved in Starling's diagnostics.".into()
+                 };
+             }
+-            Some(Action::ToggleOpenDirectly) => {
+-                self.catalog.config.open_directly = !self.catalog.config.open_directly;
+-                // A first start that chose its destination and never finished the game's setup (`Chosen`)
+-                // still opened the game at every start: the switch is the player's choice now.
+-                if self.catalog.config.onboarding
+-                    == crate::ha_launcher::catalog::OnboardingState::Chosen
+-                {
+-                    self.catalog.config.onboarding =
+-                        crate::ha_launcher::catalog::OnboardingState::Complete;
+-                }
+-                self.catalog.config.save(&self.home)?;
+-                self.catalog.status = if self.catalog.config.open_directly {
+-                    format!(
+-                        "Starling now opens directly in profile {}. Press Launcher in the H menu or the pause menu to come back.",
+-                        self.catalog.config.profile + 1
+-                    )
+-                } else {
+-                    "Starling opens in the launcher.".into()
++            Some(Action::ToggleBackgroundSession) => {
++                let (key, fallback) = match crate::android::set_background_session_enabled(
++                    !self.background_session_enabled,
++                ) {
++                    1 => {
++                        self.background_session_enabled = true;
++                        ("starling.launcher.background.enabled",
++                         "Active sessions can now stay open when you switch apps.")
++                    }
++                    0 => {
++                        self.background_session_enabled = false;
++                        ("starling.launcher.background.disabled", "Background sessions are off.")
++                    }
++                    2 => ("starling.launcher.background.request",
++                          "Allow the notification to turn on background sessions."),
++                    _ => ("starling.launcher.background.blocked",
++                          "Allow Starling notifications to enable background sessions."),
+                 };
++                self.catalog.status = crate::ha_launcher::client::lang::get_or(key, fallback);
++            }
++            Some(Action::MinimizeTask) => {
++                self.exit_confirmation = false;
++                crate::android::minimize_game_task();
+             }
+             Some(Action::ToggleLauncherAnimations) => {
+                 self.catalog.config.disable_launcher_animations =
+diff --git a/crates/sunrise-client/src/ha_launcher/mod.rs b/crates/sunrise-client/src/ha_launcher/mod.rs
+index 7b1bbe8..54f7a7b 100644
+--- a/crates/sunrise-client/src/ha_launcher/mod.rs
++++ b/crates/sunrise-client/src/ha_launcher/mod.rs
+@@ -10,8 +10,8 @@
+ //! A process runs the launcher or the game, never both: winit's event loop is made once a process
+ //! (`android::main`). Play keeps the chosen instance in `android-launcher.json` and starts the app
+ //! again into the game ([`play`]); the Launcher button of the title screen and the pause menu
+-//! starts it again into the launcher ([`back_to_launcher`]). An instance can open directly, which
+-//! skips the launcher until the player turns that off there.
++//! starts it again into the launcher ([`back_to_launcher`]). Normal opens always show the launcher;
++//! only Play and deliberate game restarts can start the game.
+ #![allow(dead_code, clippy::all)]
+ 
+ pub mod catalog;
+@@ -22,6 +22,7 @@ pub mod document_store;
+ pub mod documents;
+ pub mod gallery;
+ pub mod launcher;
++mod launch_route;
+ pub mod native_ime;
+ pub mod platform;
+ pub mod search_queue;
+@@ -247,12 +248,6 @@ pub fn configure_input_mode(mode: catalog::InputHost) {
+     client::android_runtime::configure_input(mode);
+ }
+ 
+-/// Written by Play: the next start is the game's, in the instance `android-launcher.json` names.
+-const PLAY: &str = "launcher-play";
+-/// Written by the Launcher button: the next start is the launcher's, even for an instance that
+-/// opens directly.
+-const OPEN: &str = "launcher-open";
+-
+ /// What this start of the app runs.
+ pub enum Start {
+     /// The launcher, over the game folder.
+@@ -261,31 +256,13 @@ pub enum Start {
+     Game(PathBuf),
+ }
+ 
+-/// The start's choice, from the app's private files and the game folder `home`: the launcher
+-/// after its button, the game after Play (or a restart the game asked for), else the launcher
+-/// unless the chosen instance opens directly.
+-pub fn start(private: &Path, home: &Path) -> Start {
+-    let open = std::fs::remove_file(private.join(OPEN)).is_ok();
+-    let play = private.join(PLAY).is_file();
+-    if open {
+-        acknowledge_play(private);
+-    }
+-    let mut config = catalog::Config::load(home);
+-    // `Chosen`: the destination the setup dialog asked for. Its Play starts the game this once
+-    // (`PLAY`), then the switch decides. The game never marked it done here (its setup reads the
+-    // app's private folder), so a launcher chosen there, or switched to later, still opened the
+-    // game at every start.
+-    if config.onboarding == catalog::OnboardingState::Chosen {
+-        config.onboarding = catalog::OnboardingState::Complete;
+-        if let Err(error) = config.save(home) {
+-            log::warn!("Launcher: could not save the setup's choice: {error}");
+-        }
+-    }
++/// Choose the native route. An internal, one-shot handoff is required, not just
++/// an installed game or a leftover marker from an interrupted restart.
++pub fn start(private: &Path, home: &Path, handoff: bool) -> Start {
++    let play = launch_route::take_play(private, handoff);
++    let config = catalog::Config::load(home);
+     display::migrate_preferences(&config, home);
+-    // The online build starts the game only for an account that owns it: without one, the
+-    // launcher opens, whose Play asks for it (`Launcher::action`), as Sunrise's does.
+-    let owner = crate::accounts::has_owner_in(&private.join("accounts"));
+-    if !open && owner && (play || config.open_directly) {
++    if play && crate::accounts::has_owner_in(&private.join("accounts")) {
+         let instance = config.profile_home(home);
+         let _ = std::fs::create_dir_all(&instance);
+         return Start::Game(instance);
+@@ -303,31 +280,15 @@ pub fn chosen_instance(folder: &Path) -> PathBuf {
+     .profile_home(folder)
+ }
+ 
+-/// Keep the Play request until the game draws, so Android recovery retries the same startup.
+-pub fn acknowledge_play(private: &Path) {
+-    if let Err(error) = std::fs::remove_file(private.join(PLAY))
+-        && error.kind() != std::io::ErrorKind::NotFound
+-    {
+-        log::warn!("Launcher: could not clear the launch request: {error}");
+-    }
+-}
+-
+ /// The game's next start, in the instance the launcher chose: the app starts again
+ /// (`StarlingActivity.restart`).
+ pub fn play(installed: bool) -> Result<(), String> {
+-    let marker = sunrise_client::logging::private_home().join(PLAY);
+-    std::fs::write(&marker, b"")
+-        .map_err(|error| format!("Could not save the launch request. {error}"))?;
+     let message = if installed {
+         sunrise_client::lang::get_or("starling.restart.play", "Starting Starling…")
+     } else {
+         sunrise_client::lang::get_or("starling.restart.setup", "Opening setup…")
+     };
+-    if !crate::android::call_restart(&message) {
+-        let _ = std::fs::remove_file(marker);
+-        return Err("Android could not start Starling. Try again.".into());
+-    }
+-    Ok(())
++    restart_into_game(&message)
+ }
+ 
+ /// Set by the Launcher button: the game ends as Quit ends it (the world saved first), then the app
+@@ -336,7 +297,6 @@ static LAUNCHER_NEXT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
+ 
+ /// The title screen's and the pause menu's Launcher button, before the game quits.
+ pub fn back_to_launcher() {
+-    let _ = std::fs::write(sunrise_client::logging::private_home().join(OPEN), b"");
+     LAUNCHER_NEXT.store(true, std::sync::atomic::Ordering::Relaxed);
+ }
+ 
+@@ -347,10 +307,15 @@ pub fn launcher_next() -> bool {
+ 
+ /// A restart the game asks for (a build with other native mods, a file opened with Starling)
+ /// comes back to the game.
+-pub fn restart_into_game() {
+-    if !launcher_next() {
+-        let _ = std::fs::write(sunrise_client::logging::private_home().join(PLAY), b"");
++pub fn restart_into_game(message: &str) -> Result<(), String> {
++    let private = crate::android::launcher_state_dir();
++    launch_route::request_play(&private)
++        .map_err(|error| format!("Could not save the launch request. {error}"))?;
++    if !crate::android::call_restart(message, true) {
++        launch_route::take_play(&private, false);
++        return Err("Android could not start Starling. Try again.".into());
+     }
++    Ok(())
+ }
+ 
+ /// The game's process, in an instance of the game folder `folder`: what the launcher's settings
+diff --git a/extras/mods/earshot/assets/earshot/lang/en_us.json b/extras/mods/earshot/assets/earshot/lang/en_us.json
+index e53fb3c..66d6470 100644
+--- a/extras/mods/earshot/assets/earshot/lang/en_us.json
++++ b/extras/mods/earshot/assets/earshot/lang/en_us.json
+@@ -16,5 +16,91 @@
+   "earshot.message.icons_hidden": "Voice chat icons hidden",
+   "earshot.message.icons_visible": "Voice chat icons visible",
+   "earshot.option.debug": "Debug info",
+-  "earshot.option.voice_chat": "Voice chat"
++  "earshot.option.voice_chat": "Voice chat",
++  "earshot.soundpad.title_pads": "Soundpad · Voice chat",
++  "earshot.soundpad.title_library": "Library · Voice chat",
++  "earshot.soundpad.title_online": "Online sounds · Voice chat",
++  "earshot.soundpad.active_pad": "Soundpad: {name} playing",
++  "earshot.soundpad.entry": "Soundpad",
++  "earshot.soundpad.active_track": "Browser: {name} playing",
++  "earshot.soundpad.library": "Library",
++  "earshot.soundpad.seconds": "s",
++  "earshot.soundpad.test_tone": "Test tone",
++  "earshot.soundpad.stop": "Stop",
++  "earshot.soundpad.online": "Online",
++  "earshot.soundpad.web_local": "Web (local)",
++  "earshot.soundpad.custom_slot": "Replace a slot: Soundpad/1.wav or 1.mp3",
++  "earshot.soundpad.mic_test": "Mic test",
++  "earshot.soundpad.chorus_off": "Clone chorus: off",
++  "earshot.soundpad.back": "Back",
++  "earshot.soundpad.online_search": "Search / audio link",
++  "earshot.soundpad.prev": "Previous",
++  "earshot.soundpad.to_pad": "Soundpad",
++  "earshot.soundpad.next": "Next",
++  "earshot.soundpad.library_status": "In this folder",
++  "earshot.soundpad.library_search": "Search the library",
++  "earshot.soundpad.rescan": "Rescan",
++  "earshot.soundpad.clear_queue": "Clear ({count})",
++  "earshot.soundpad.play_first": "Play first",
++  "earshot.soundpad.queue_folder": "Queue folder",
++  "earshot.soundpad.unsupported": "Unsupported audio",
++  "earshot.soundpad.play": "Play",
++  "earshot.soundpad.queue_one": "+ Queue",
++  "earshot.soundpad.voice_unavailable": "Join a voice server to play",
++  "earshot.soundpad.voice_ready": "Voice chat · clip replaces your mic",
++  "earshot.soundpad.playing": "Playing",
++  "earshot.soundpad.effects": "Sounds / link",
++  "earshot.soundpad.music": "Find music",
++  "earshot.soundpad.worker_start": "Could not start the audio worker",
++  "earshot.soundpad.empty_query": "Enter a sound name or a supported audio link",
++  "earshot.soundpad.link_rights": "Direct audio link. Tap only if you have permission to send it.",
++  "earshot.soundpad.link_ready": "Direct audio link. Tap the row to send it.",
++  "earshot.soundpad.link_required": "Use an MP3 or WAV link from a supported public audio CDN",
++  "earshot.soundpad.search_openverse": "Searching Openverse…",
++  "earshot.soundpad.download_clip": "Downloading clip…",
++  "earshot.soundpad.download_track": "Downloading track…",
++  "earshot.soundpad.stopped": "Stopped",
++  "earshot.soundpad.worker_error": "Audio worker stopped",
++  "earshot.soundpad.rate_limit": "Provider rate limit reached. Try later.",
++  "earshot.soundpad.offline": "Could not reach the audio provider",
++  "earshot.soundpad.response_refused": "Redirect or invalid response refused",
++  "earshot.soundpad.too_large": "This file is too large",
++  "earshot.soundpad.read_file": "Could not read the file",
++  "earshot.soundpad.search_unexpected": "Unexpected search response",
++  "earshot.soundpad.search_invalid": "Invalid search response",
++  "earshot.soundpad.not_audio": "File is not WAV or MP3 audio",
++  "earshot.soundpad.cache": "Could not create the clip cache",
++  "earshot.soundpad.save_file": "Could not save this clip temporarily",
++  "earshot.soundpad.write_file": "Could not write this clip",
++  "earshot.soundpad.invalid_audio": "Invalid or unsupported audio file",
++  "earshot.soundpad.clip_duration": "Choose a clip under 2 minutes",
++  "earshot.soundpad.track_duration": "Choose a track under 10 minutes",
++  "earshot.soundpad.no_clips": "No supported public clips found",
++  "earshot.soundpad.no_tracks": "No supported public tracks found",
++  "earshot.soundpad.voice_send": "Sending to voice chat",
++  "earshot.soundpad.play_failed": "Could not start this clip",
++  "earshot.soundpad.not_sent": "Nothing sent: voice or menu closed",
++  "earshot.soundpad.missing_pad": "no file (a built-in chime plays instead)",
++  "earshot.soundpad.unsupported_pad": "not a WAV or MP3 this build can play",
++  "earshot.soundpad.ogg_pad": "OGG is not decoded: use WAV or MP3",
++  "earshot.soundpad.read_pad": "the file could not be read",
++  "earshot.soundpad.read_folder": "the folder could not be read",
++  "earshot.soundpad.music_query": "Enter a song or artist name",
++  "earshot.soundpad.music_not_link": "Enter a song or artist name, not a link",
++  "earshot.soundpad.search_wikimedia": "Searching Wikimedia Commons…",
++  "earshot.soundpad.wikimedia_offline": "Wikimedia Commons temporarily unavailable",
++  "earshot.soundpad.wikimedia_reply": "Unexpected Wikimedia Commons response",
++  "earshot.soundpad.rights_unverified": "Rights unverified",
++  "earshot.soundpad.public_domain": "Public domain",
++  "earshot.soundpad.public_clips": "Public sounds: {count} · tap to send",
++  "earshot.soundpad.public_tracks": "Public tracks: {count} · tap to send",
++  "earshot.soundpad.http": "Provider returned HTTP {code}",
++  "earshot.soundpad.library_limit": "Library exceeds {count} files; list shortened",
++  "earshot.soundpad.clip": "Clip",
++  "earshot.soundpad.reading_library": "Reading the library…",
++  "earshot.soundpad.empty_library": "Add WAV or MP3 to Soundpad/Library",
++  "earshot.soundpad.no_matches": "No matching files",
++  "earshot.soundpad.count_file": "Files: {count}",
++  "earshot.soundpad.library_cap": " (first {count})",
++  "earshot.soundpad.online_idle": "Choose sounds or music to search"
+ }
+diff --git a/extras/mods/earshot/assets/earshot/lang/ru_ru.json b/extras/mods/earshot/assets/earshot/lang/ru_ru.json
+index 0b36c38..cd352de 100644
+--- a/extras/mods/earshot/assets/earshot/lang/ru_ru.json
++++ b/extras/mods/earshot/assets/earshot/lang/ru_ru.json
+@@ -2,5 +2,91 @@
+   "earshot.key.pad1": "Саундпад: клип 1",
+   "earshot.key.pad2": "Саундпад: клип 2",
+   "earshot.key.pad3": "Саундпад: клип 3",
+-  "earshot.key.pad_stop": "Саундпад: стоп"
++  "earshot.key.pad_stop": "Саундпад: стоп",
++  "earshot.soundpad.title_pads": "Саундпад · Голосовой чат",
++  "earshot.soundpad.title_library": "Библиотека · Голосовой чат",
++  "earshot.soundpad.title_online": "Поиск звуков · Голосовой чат",
++  "earshot.soundpad.active_pad": "Саундпад: играет {name}",
++  "earshot.soundpad.entry": "Саундпад",
++  "earshot.soundpad.active_track": "Библиотека: играет {name}",
++  "earshot.soundpad.library": "Библиотека",
++  "earshot.soundpad.seconds": "с",
++  "earshot.soundpad.test_tone": "Тестовый звук",
++  "earshot.soundpad.stop": "Стоп",
++  "earshot.soundpad.online": "Онлайн",
++  "earshot.soundpad.web_local": "Веб (лок.)",
++  "earshot.soundpad.custom_slot": "Замена слота: Soundpad/1.wav или 1.mp3",
++  "earshot.soundpad.mic_test": "Тест микрофона",
++  "earshot.soundpad.chorus_off": "Хор клонов: выкл.",
++  "earshot.soundpad.back": "Назад",
++  "earshot.soundpad.online_search": "Поиск / аудиоссылка",
++  "earshot.soundpad.prev": "Назад ←",
++  "earshot.soundpad.to_pad": "Саундпад",
++  "earshot.soundpad.next": "Далее →",
++  "earshot.soundpad.library_status": "В этой папке",
++  "earshot.soundpad.library_search": "Поиск по библиотеке",
++  "earshot.soundpad.rescan": "Обновить",
++  "earshot.soundpad.clear_queue": "Сброс ({count})",
++  "earshot.soundpad.play_first": "Первый ▶",
++  "earshot.soundpad.queue_folder": "Вся папка",
++  "earshot.soundpad.unsupported": "Формат не поддерживается",
++  "earshot.soundpad.play": "Играть",
++  "earshot.soundpad.queue_one": "В очередь",
++  "earshot.soundpad.voice_unavailable": "Зайдите на сервер с голосовым чатом",
++  "earshot.soundpad.voice_ready": "Голосовой чат · звук вместо микрофона",
++  "earshot.soundpad.playing": "Играет",
++  "earshot.soundpad.effects": "Звуки / URL",
++  "earshot.soundpad.music": "Музыка",
++  "earshot.soundpad.worker_start": "Не удалось запустить обработчик звука",
++  "earshot.soundpad.empty_query": "Введите название звука или аудиоссылку",
++  "earshot.soundpad.link_rights": "Прямая аудиоссылка. Отправляйте только с разрешения.",
++  "earshot.soundpad.link_ready": "Прямая аудиоссылка. Нажмите, чтобы отправить.",
++  "earshot.soundpad.link_required": "Нужна ссылка на MP3 или WAV с поддерживаемого CDN",
++  "earshot.soundpad.search_openverse": "Поиск в Openverse…",
++  "earshot.soundpad.download_clip": "Скачиваем звук…",
++  "earshot.soundpad.download_track": "Скачиваем трек…",
++  "earshot.soundpad.stopped": "Остановлено",
++  "earshot.soundpad.worker_error": "Обработчик звука остановился",
++  "earshot.soundpad.rate_limit": "Слишком много запросов. Попробуйте позже.",
++  "earshot.soundpad.offline": "Источник звука недоступен. Проверьте сеть.",
++  "earshot.soundpad.response_refused": "Переадресация или неверный ответ отклонены",
++  "earshot.soundpad.too_large": "Слишком большой файл",
++  "earshot.soundpad.read_file": "Не удалось прочитать файл",
++  "earshot.soundpad.search_unexpected": "Неожиданный ответ поиска",
++  "earshot.soundpad.search_invalid": "Неверный ответ поиска",
++  "earshot.soundpad.not_audio": "Файл не является WAV или MP3",
++  "earshot.soundpad.cache": "Не удалось создать кэш аудио",
++  "earshot.soundpad.save_file": "Не удалось сохранить звук во временный файл",
++  "earshot.soundpad.write_file": "Не удалось записать файл звука",
++  "earshot.soundpad.invalid_audio": "Повреждённый или неподдерживаемый аудиофайл",
++  "earshot.soundpad.clip_duration": "Выберите звук короче двух минут",
++  "earshot.soundpad.track_duration": "Выберите трек короче десяти минут",
++  "earshot.soundpad.no_clips": "Подходящих открытых звуков нет",
++  "earshot.soundpad.no_tracks": "Подходящих открытых треков нет",
++  "earshot.soundpad.voice_send": "Воспроизводится в голосовом чате",
++  "earshot.soundpad.play_failed": "Не удалось воспроизвести звук",
++  "earshot.soundpad.not_sent": "Звук не отправлен: чат или меню закрыто",
++  "earshot.soundpad.missing_pad": "Нет файла. Звучит встроенный сигнал.",
++  "earshot.soundpad.unsupported_pad": "Этот WAV или MP3 не поддерживается",
++  "earshot.soundpad.ogg_pad": "OGG не поддерживается. Используйте WAV или MP3.",
++  "earshot.soundpad.read_pad": "Не удалось прочитать файл",
++  "earshot.soundpad.read_folder": "Не удалось прочитать папку",
++  "earshot.soundpad.music_query": "Введите название песни или имя исполнителя",
++  "earshot.soundpad.music_not_link": "Введите название песни или имя исполнителя, а не ссылку",
++  "earshot.soundpad.search_wikimedia": "Поиск на Викискладе…",
++  "earshot.soundpad.wikimedia_offline": "Викисклад временно недоступен",
++  "earshot.soundpad.wikimedia_reply": "Неожиданный ответ Викисклада",
++  "earshot.soundpad.rights_unverified": "Права не проверены",
++  "earshot.soundpad.public_domain": "Общ. достояние",
++  "earshot.soundpad.public_clips": "Открытых звуков: {count} · нажмите для отправки",
++  "earshot.soundpad.public_tracks": "Открытых треков: {count} · нажмите для отправки",
++  "earshot.soundpad.http": "Источник вернул ошибку HTTP {code}",
++  "earshot.soundpad.library_limit": "Показаны только первые {count} файлов",
++  "earshot.soundpad.clip": "Клип",
++  "earshot.soundpad.reading_library": "Читаем библиотеку…",
++  "earshot.soundpad.empty_library": "Добавьте WAV или MP3 в Soundpad/Library",
++  "earshot.soundpad.no_matches": "Файлы не найдены",
++  "earshot.soundpad.count_file": "Файлов: {count}",
++  "earshot.soundpad.library_cap": " (первые {count})",
++  "earshot.soundpad.online_idle": "Выберите поиск звуков или музыки"
+ }
+diff --git a/extras/mods/earshot/src/client.rs b/extras/mods/earshot/src/client.rs
+index 14e34c1..2951d71 100644
+--- a/extras/mods/earshot/src/client.rs
++++ b/extras/mods/earshot/src/client.rs
+@@ -138,6 +138,7 @@ struct State {
+     web: crate::web::Web,
+     web_prompt: Option<i64>,
+     web_query_open: bool,
++    web_query_music: bool,
+     web_pending_clip: Option<usize>,
+     web_download_server: Option<String>,
+ 
+@@ -216,6 +217,8 @@ fn load(host: &dyn Host) -> State {
+         .iter()
+         .filter_map(|(k, v)| Some((Uuid::parse(k.strip_prefix("name.")?)?, v.clone())))
+         .collect::<HashMap<_, _>>();
++    #[cfg(target_os = "android")]
++    VoiceClient::register_media_visibility(sunrise_client_lib::android::is_activity_resumed);
+     let client = VoiceClient::new(settings.clone());
+     client.apply_settings(settings.clone());
+     let (muted, deafened) = (get("muted").as_deref() != Some("false"), flag("deafened"));
+@@ -251,6 +254,7 @@ fn load(host: &dyn Host) -> State {
+         web: Default::default(),
+         web_prompt: None,
+         web_query_open: false,
++        web_query_music: false,
+         web_pending_clip: None,
+         web_download_server: None,
+     }
+@@ -486,7 +490,13 @@ pub fn tick(host: &mut dyn ClientHost) {
+             && web_open && s.web_prompt == Some(token)
+         {
+             s.web_prompt = None;
+-            if let Some(query) = query { s.web.search(query); }
++            if let Some(query) = query {
++                if s.web_query_music {
++                    s.web.search_music(query);
++                } else {
++                    s.web.search(query);
++                }
++            }
+         }
+         if !web_open {
+             s.web_prompt = None;
+@@ -496,8 +506,12 @@ pub fn tick(host: &mut dyn ClientHost) {
+         if let Some(job) = s.web.poll() {
+             match job {
+                 crate::web::Outcome::Found(results) => {
+-                    s.web.status = if results.is_empty() { "No supported public clips found".to_owned() }
+-                        else { format!("{} public clips · tap a row to play", results.len()) };
++                    s.web.status = match (s.web.music, results.len()) {
++                        (true, 0) => "No supported public tracks found".to_owned(),
++                        (false, 0) => "No supported public clips found".to_owned(),
++                        (true, n) => format!("{n} public tracks · tap a row to send"),
++                        (false, n) => format!("{n} public clips · tap a row to play"),
++                    };
+                     s.web.results = results;
+                 }
+                 crate::web::Outcome::Ready(entry,file) => {
+@@ -940,7 +954,98 @@ fn offline_players(s: &State, status: &Status) -> Vec<(Uuid, String, f32)> {
+     out
+ }
+ 
++fn soundpad_russian(host: &dyn ClientHost) -> bool {
++    host.client_session().client_language().is_some_and(|language| language.as_ref() == "ru_ru")
++}
++
++fn soundpad_words(host: &dyn ClientHost) -> Option<&'static HashMap<String, String>> {
++    static RU: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
++    soundpad_russian(host).then(|| {
++        RU.get_or_init(|| serde_json::from_str(include_str!("../assets/earshot/lang/ru_ru.json"))
++            .expect("bundled Earshot Russian language"))
++    })
++}
++
++/// Localize the voice/decoder diagnostics at the UI boundary, retaining unknown details.
++fn translated_soundpad_status(
++    status: &str,
++    words: Option<&'static HashMap<String, String>>,
++) -> String {
++    let Some(words) = words else { return status.to_owned() };
++    let key = match status {
++        "Could not start the audio worker" => "earshot.soundpad.worker_start",
++        "Enter a sound name or a supported audio link" => "earshot.soundpad.empty_query",
++        "Direct audio link. Tap only if you have permission to send it." => "earshot.soundpad.link_rights",
++        "Direct audio link. Tap the row to send it." => "earshot.soundpad.link_ready",
++        "Use an MP3 or WAV link from a supported public audio CDN" => "earshot.soundpad.link_required",
++        "Searching Openverse…" => "earshot.soundpad.search_openverse",
++        "Downloading clip…" => "earshot.soundpad.download_clip",
++        "Downloading track…" => "earshot.soundpad.download_track",
++        "Stopped" => "earshot.soundpad.stopped",
++        "Audio worker stopped" => "earshot.soundpad.worker_error",
++        "Provider rate limit reached. Try later." => "earshot.soundpad.rate_limit",
++        "Could not reach the audio provider" => "earshot.soundpad.offline",
++        "Redirect or invalid response refused" => "earshot.soundpad.response_refused",
++        "This file is too large" => "earshot.soundpad.too_large",
++        "Could not read the file" => "earshot.soundpad.read_file",
++        "Unexpected search response" => "earshot.soundpad.search_unexpected",
++        "Invalid search response" => "earshot.soundpad.search_invalid",
++        "File is not WAV or MP3 audio" => "earshot.soundpad.not_audio",
++        "Could not create the clip cache" => "earshot.soundpad.cache",
++        "Could not save this clip temporarily" => "earshot.soundpad.save_file",
++        "Could not write this clip" => "earshot.soundpad.write_file",
++        "Invalid or unsupported audio file" => "earshot.soundpad.invalid_audio",
++        "Choose a clip under 2 minutes" => "earshot.soundpad.clip_duration",
++        "Choose a track under 10 minutes" => "earshot.soundpad.track_duration",
++        "No supported public clips found" => "earshot.soundpad.no_clips",
++        "No supported public tracks found" => "earshot.soundpad.no_tracks",
++        "Sending to voice chat" => "earshot.soundpad.voice_send",
++        "Could not start this clip" => "earshot.soundpad.play_failed",
++        "Nothing sent: voice or menu closed" => "earshot.soundpad.not_sent",
++        "no file (a built-in chime plays instead)" => "earshot.soundpad.missing_pad",
++        "not a WAV or MP3 this build can play" => "earshot.soundpad.unsupported_pad",
++        "OGG is not decoded: use WAV or MP3" => "earshot.soundpad.ogg_pad",
++        "the file could not be read" => "earshot.soundpad.read_pad",
++        "the folder could not be read" => "earshot.soundpad.read_folder",
++        "Enter a song or artist name" => "earshot.soundpad.music_query",
++        "Enter a song or artist name, not a link" => "earshot.soundpad.music_not_link",
++        "Searching Wikimedia Commons…" => "earshot.soundpad.search_wikimedia",
++        "Wikimedia Commons temporarily unavailable" => "earshot.soundpad.wikimedia_offline",
++        "Unexpected Wikimedia Commons response" => "earshot.soundpad.wikimedia_reply",
++        "Rights unverified" => "earshot.soundpad.rights_unverified",
++        "Public domain" => "earshot.soundpad.public_domain",
++        _ => {
++            for (suffix, key) in [
++                (" public clips · tap a row to play", "earshot.soundpad.public_clips"),
++                (" public tracks · tap a row to send", "earshot.soundpad.public_tracks"),
++            ] {
++                if let Some(n) = status.strip_suffix(suffix) {
++                    if n.parse::<usize>().is_ok() {
++                        return words.get(key).map_or_else(|| status.to_owned(), |message| {
++                            message.replace("{count}", n)
++                        });
++                    }
++                }
++            }
++            if let Some(code) = status.strip_prefix("Provider returned HTTP ") {
++                if let Some(message) = words.get("earshot.soundpad.http") {
++                    return message.replace("{code}", code);
++                }
++            }
++            if status.starts_with("more than ") && status.ends_with(" files: the list is cut") {
++                if let Some(message) = words.get("earshot.soundpad.library_limit") {
++                    return message.replace("{count}", &earshot_core::browser::MAX_ENTRIES.to_string());
++                }
++            }
++            return status.to_owned();
++        }
++    };
++    words.get(key).cloned().unwrap_or_else(|| status.to_owned())
++}
++
+ fn model(host: &dyn ClientHost, s: &State) -> MenuModel {
++    let words = soundpad_words(host);
++    let tr = |key, fallback| earshot_core::menu::soundpad_text(words, key, fallback);
+     let status = s.client.status();
+     let players = nearby_players(host, &status)
+         .into_iter()
+@@ -966,7 +1071,7 @@ fn model(host: &dyn ClientHost, s: &State) -> MenuModel {
+         .pad_clips()
+         .into_iter()
+         .map(|(slot, info)| {
+-            let name = format!("Clip {slot}");
++            let name = format!("{} {slot}", tr("earshot.soundpad.clip", "Clip"));
+             match info {
+                 Some(i) => (slot, name, i.seconds, true),
+                 None => (slot, name, 0.0, false),
+@@ -983,21 +1088,28 @@ fn model(host: &dyn ClientHost, s: &State) -> MenuModel {
+         .collect();
+     let total = library.entries.len();
+     let mut library_status = if library.loading {
+-        "Reading the library…".to_string()
++        tr("earshot.soundpad.reading_library", "Reading the library…").to_owned()
+     } else if total == 0 {
+-        "No .wav files: put songs in Soundpad/Library".to_string()
+-    } else if query.is_empty() {
+-        format!("{total} files")
++        tr("earshot.soundpad.empty_library", "Add WAV or MP3 to Soundpad/Library").to_owned()
++    } else if rows.is_empty() {
++        tr("earshot.soundpad.no_matches", "No matching files").to_owned()
+     } else {
+-        format!("{} of {total} match \"{query}\"", rows.len())
++        tr("earshot.soundpad.count_file", "Files: {count}").replace("{count}", &rows.len().to_string())
+     };
+     if total > earshot_core::browser::MAX_ENTRIES {
+-        library_status.push_str(&format!(" (first {})", earshot_core::browser::MAX_ENTRIES));
++        library_status.push_str(&tr("earshot.soundpad.library_cap", " (first {count})")
++            .replace("{count}", &earshot_core::browser::MAX_ENTRIES.to_string()));
+     }
+     let queued = s.client.browser_queue().len();
++    let web_status = if s.web.status.is_empty() {
++        tr("earshot.soundpad.online_idle", "Choose sounds or music to search").to_owned()
++    } else {
++        translated_soundpad_status(&s.web.status, words)
++    };
+     let ptt_key = key_binding(host, KEY_PTT);
+     let (chorus_label, chorus_armed) = crate::chorus::labels(host);
+     MenuModel {
++        soundpad_words: words,
+         chorus_label,
+         chorus_armed,
+         status: connection,
+@@ -1049,15 +1161,18 @@ fn model(host: &dyn ClientHost, s: &State) -> MenuModel {
+         group_problem: status.group_problem.clone(),
+         clips,
+         playing,
+-        pad_problem,
+-        can_play: status.connected,
++        pad_problem: pad_problem.map(|problem| translated_soundpad_status(&problem, words)),
++        can_play: status.connected && !s.disabled,
+         library: shown,
+-        library_status: library_status,
+-        library_problem: library.problem,
++        library_status,
++        library_problem: library.problem.map(|problem| translated_soundpad_status(&problem, words)),
+         track: library.now.map(|n| (n.name, n.progress)),
+         queued,
+-        web_rows: s.web.results.iter().map(|c| (c.title.clone(),c.source.clone())).collect(),
+-        web_status: if s.web.status.is_empty() { "Search for a sound by name".to_owned() } else { s.web.status.clone() },
++        web_rows: s.web.results.iter().map(|clip| {
++            let rights = translated_soundpad_status(clip.license, words);
++            (clip.title.clone(), format!("{} · {rights}", clip.source))
++        }).collect(),
++        web_status,
+         web_busy: s.web.busy(),
+     }
+ }
+@@ -1150,7 +1265,7 @@ fn apply(s: &mut State, action: MenuAction) -> bool {
+             let folder = name.rsplit_once('/').map(|(f, _)| f.to_string());
+             for entry in &view.entries {
+                 let same = entry.name.rsplit_once('/').map(|(f, _)| f.to_string()) == folder;
+-                if same {
++                if same && entry.info.is_some() {
+                     s.client
+                         .browser_command(earshot_core::browser::Command::Queue(entry.clone()));
+                 }
+@@ -1171,12 +1286,12 @@ fn apply(s: &mut State, action: MenuAction) -> bool {
+             settings_changed = false;
+             false
+         }
+-        MenuAction::OpenBrowser => {
+-            #[cfg(target_os = "android")]
+-            sunrise_client_lib::android::open_soundpad_browser();
++        MenuAction::OpenBrowser => false,
++        MenuAction::OpenWebSearch | MenuAction::OpenMusicSearch => {
++            s.web_query_open = true;
++            s.web_query_music = matches!(action, MenuAction::OpenMusicSearch);
+             false
+         }
+-        MenuAction::OpenWebSearch => { s.web_query_open = true; false }
+         MenuAction::PlayWeb(index) => { s.web_pending_clip = Some(index); false }
+         MenuAction::StopWeb => {
+             crate::chorus::stop(&s.client);
+@@ -1308,17 +1423,26 @@ pub fn screen_press(host: &dyn ClientHost, rect: [f32; 4], mouse: [f32; 2]) -> b
+     with_state(host, |s| {
+         let m = model(host, s);
+         let inside = s.menu.contains(&m, size, mouse);
+-        if let Some(action) = s.menu.press(&m, size, mouse)
+-            && apply(s, action)
+-        {
+-            save(host, s);
++        if let Some(action) = s.menu.press(&m, size, mouse) {
++            #[cfg(target_os = "android")]
++            if matches!(action, MenuAction::OpenBrowser) {
++                sunrise_client_lib::android::open_soundpad_browser(soundpad_russian(host));
++            }
++            if apply(s, action) {
++                save(host, s);
++            }
+         }
+         #[cfg(target_os = "android")]
+         if std::mem::take(&mut s.web_query_open) {
+             static PROMPT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+             let id = PROMPT.fetch_add(1,std::sync::atomic::Ordering::Relaxed) + 1;
+             s.web_prompt = Some(id);
+-            sunrise_client_lib::android::ask_earshot_query(id, &s.web.query);
++            sunrise_client_lib::android::ask_earshot_query(
++                id,
++                &s.web.query,
++                s.web_query_music,
++                soundpad_russian(host),
++            );
+         }
+         if let Some(index) = s.web_pending_clip.take()
+             && m.can_play && !s.disabled && !s.web.busy()
+diff --git a/extras/mods/earshot/src/core/src/engine.rs b/extras/mods/earshot/src/core/src/engine.rs
+index 66fe28e..4374d13 100644
+--- a/extras/mods/earshot/src/core/src/engine.rs
++++ b/extras/mods/earshot/src/core/src/engine.rs
+@@ -11,7 +11,7 @@
+ 
+ use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
+ use std::sync::atomic::{AtomicBool, Ordering};
+-use std::sync::{Arc, Mutex, MutexGuard};
++use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+ use std::thread::JoinHandle;
+ use std::time::{Duration, Instant};
+ 
+@@ -120,7 +120,14 @@ pub struct GroupInfo {
+ 
+ use crate::chorus::{Phrase, Playback as ChorusPlayback, Recorder, Source};
+ 
++static MEDIA_VISIBILITY: OnceLock<fn() -> bool> = OnceLock::new();
++
++fn media_visible() -> bool {
++    MEDIA_VISIBILITY.get().is_none_or(|visible| visible())
++}
++
+ struct Inner {
++    media_suspended: bool,
+     chorus_record: Recorder,
+     chorus_play: Option<ChorusPlayback>,
+     relay_only: bool,
+@@ -207,7 +214,26 @@ impl Inner {
+         }
+     }
+ 
++    fn suspend_media(&mut self) {
++        if self.media_suspended {
++            return;
++        }
++        self.media_suspended = true;
++        self.reset_capture();
++        self.mic_test = false;
++        self.ptt_down = false;
++        self.whisper_down = false;
++        self.pad.stop();
++        self.pad_next = 0;
++        self.track.stop();
++        self.cancel_chorus();
++        self.mixer.clear_samples();
++    }
++
+     fn audio_devices(&self) -> (Option<Option<String>>, Option<Option<String>>) {
++        if !media_visible() {
++            return (None, None);
++        }
+         let voice = self.target.is_some();
+         let test = self.mic_test && !self.muted;
+         let active = self.settings.use_audio_devices && !self.session.disabled && (voice || test);
+@@ -487,8 +513,15 @@ impl VoiceClient {
+         Self::new_inner(settings, false)
+     }
+ 
++    /// Set the process-wide activity visibility probe before opening devices.
++    /// This also protects relay workers, which can run without game ticks.
++    pub fn register_media_visibility(visible: fn() -> bool) {
++        let _ = MEDIA_VISIBILITY.set(visible);
++    }
++
+     fn new_inner(settings: Settings, relay_only: bool) -> Self {
+         let inner = Inner {
++            media_suspended: false,
+             chorus_record: Default::default(),
+             chorus_play: None,
+             relay_only,
+@@ -1132,7 +1165,7 @@ fn worker(shared: Arc<Shared>) {
+                     Ok(msg) => {
+                         let ty = msg.encode()[0];
+                         inner.udp_types[ty as usize] += 1;
+-                        if let Message::PlayerSound(s) = &msg && !relay_only {
++                        if let Message::PlayerSound(s) = &msg && !relay_only && media_visible() {
+                             inner.voice_frames_received += 1;
+                             // Each frame names its range: shorter for a whisper (capture 07).
+                             inner.mixer.push_ranged(
+@@ -1142,7 +1175,7 @@ fn worker(shared: Arc<Shared>) {
+                                 s.distance as f64,
+                             );
+                         }
+-                        if let Message::GroupSound(s) = &msg && !relay_only {
++                        if let Message::GroupSound(s) = &msg && !relay_only && media_visible() {
+                             inner.voice_frames_received += 1;
+                             inner.mixer.push_group(s.sender, s.sequence, s.opus.clone());
+                         }
+@@ -1168,6 +1201,17 @@ fn worker(shared: Arc<Shared>) {
+         let actions = inner.session.poll(shared.now());
+         run_actions(&mut inner, actions);
+         let now = shared.now();
++        if !media_visible() {
++            // Keep the handshake and transport alive, but no background capture,
++            // received/queued audio playback or transmit (even a Soundpad clip).
++            inner.suspend_media();
++            if let Ok(mut queue) = playback.lock() {
++                queue.clear();
++            }
++            mixed_frames = now / 20;
++            continue;
++        }
++        inner.media_suspended = false;
+         if relay_only {
+             if inner.chorus_ready() {
+                 let frame = inner.chorus_play.as_mut().and_then(|play| play.frame(now));
+@@ -1270,7 +1314,7 @@ fn worker(shared: Arc<Shared>) {
+ 
+ /// The Opus/UDP tail: one voice frame for the server, whatever made the sound.
+ fn send_voice_frame(inner: &mut Inner, frame: [f32; FRAME_SAMPLES]) -> bool {
+-    if !inner.session.is_connected() {
++    if !media_visible() || !inner.session.is_connected() {
+         return false;
+     }
+     let mtu = inner
+@@ -1293,6 +1337,9 @@ fn send_voice_frame(inner: &mut Inner, frame: [f32; FRAME_SAMPLES]) -> bool {
+         sequence: inner.sequence,
+         flag: inner.whisper_down as u8,
+     });
++    if !media_visible() {
++        return false;
++    }
+     inner.sequence += 1;
+     inner.mic_frames_sent += 1;
+     send_udp(inner, &msg);
+@@ -1354,6 +1401,24 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn leaving_the_activity_clears_transient_media_without_changing_user_mute() {
++        let client = VoiceClient::new(Settings {
++            use_audio_devices: false,
++            ..Settings::default()
++        });
++        let mut inner = client.shared.lock();
++        inner.pad.chime(1);
++        inner.ptt_down = true;
++        inner.whisper_down = true;
++        inner.mic_test = true;
++        inner.transmitting = true;
++        inner.suspend_media();
++        assert!(!inner.pad.active());
++        assert!(!inner.ptt_down && !inner.whisper_down && !inner.mic_test);
++        assert!(!inner.transmitting && !inner.muted);
++    }
++
+     #[test]
+     fn audio_devices_follow_mute_and_voice_chat() {
+         let client = VoiceClient::new(Settings {
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+index 9bcaff9..8e63e32 100644
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -7,6 +7,8 @@
+ //! The game glue only paints and forwards input, so layout and behaviour are unit-tested here.
+ //! The look and wording are Earshot's own.
+ 
++use std::collections::HashMap;
++
+ use crate::options::{Opt, OptKind, Options};
+ use crate::plugin::GroupType;
+ use crate::ui::{Draw, lock_icon};
+@@ -58,6 +60,7 @@ pub enum MenuAction {
+     /// The browser was opened or asked for a re-read.
+     RescanLibrary,
+     OpenWebSearch,
++    OpenMusicSearch,
+     OpenBrowser,
+     PlayWeb(usize),
+     StopWeb,
+@@ -79,6 +82,9 @@ pub enum MenuKey {
+ /// What the menu shows. Built fresh each frame from the client's state.
+ #[derive(Debug, Clone, Default)]
+ pub struct MenuModel {
++    /// Immutable strings for the player's selected language. English fallbacks keep the
++    /// standalone core independent of the game's resource loader.
++    pub soundpad_words: Option<&'static HashMap<String, String>>,
+     pub status: String,
+     pub connected: bool,
+     pub muted: bool,
+@@ -136,6 +142,24 @@ pub struct MenuModel {
+     pub web_busy: bool,
+ }
+ 
++impl MenuModel {
++    pub fn soundpad_text(&self, key: &str, fallback: &'static str) -> &'static str {
++        soundpad_text(self.soundpad_words, key, fallback)
++    }
++}
++
++pub fn soundpad_text(
++    words: Option<&'static HashMap<String, String>>,
++    key: &str,
++    fallback: &'static str,
++) -> &'static str {
++    if let Some(words) = words {
++        words.get(key).map_or(fallback, String::as_str)
++    } else {
++        fallback
++    }
++}
++
+ /// The menu's screens.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum Page {
+@@ -313,7 +337,10 @@ enum Id {
+     Chorus,
+     /// A row of the browser's list, by its index in the shown page.
+     Track(usize),
++    QueueTrack(usize),
++    LibraryPage(usize),
+     WebSearch,
++    MusicSearch,
+     OpenBrowser,
+     WebClip(usize),
+     WebStop,
+@@ -411,6 +438,16 @@ impl Builder {
+         self.y += height + GAP;
+     }
+ 
++    /// A wide primary control and a separate, narrower action with its own hit target.
++    fn split_row(&mut self, mut main: Widget, mut side: Widget, height: f32, side_w: f32) {
++        let side_w = side_w.min(self.w * 0.42);
++        let main_w = (self.w - side_w - GAP).max(0.0);
++        main.rect = [self.x, self.y, main_w, height];
++        side.rect = [self.x + main_w + GAP, self.y, side_w, height];
++        self.widgets.extend([main, side]);
++        self.y += height + GAP;
++    }
++
+     fn text(&mut self, text: impl Into<String>, rgb: u32) {
+         self.texts.push((text.into(), [self.x, self.y + 1.0], rgb));
+         self.y += TEXT_H + 5.0;
+@@ -450,6 +487,7 @@ fn list_room(gui_h: f32, other_rows: usize) -> usize {
+ pub struct Menu {
+     page: Page,
+     web_page: usize,
++    library_page: usize,
+     quick_settings: bool,
+     dragging: Option<Id>,
+     edit: Editing,
+@@ -460,6 +498,7 @@ impl Default for Menu {
+         Self {
+             page: Page::Main,
+             web_page: 0,
++            library_page: 0,
+             quick_settings: false,
+             dragging: None,
+             edit: Editing::default(),
+@@ -556,12 +595,13 @@ impl Menu {
+             texts: Vec::new(),
+         };
+         let page = self.page(m);
++        let tr = |key: &str, fallback: &'static str| m.soundpad_text(key, fallback);
+         let title = match page {
+             Page::Main => "Earshot".to_string(),
+             Page::Settings => "Settings".to_string(),
+-            Page::Soundpad => "Soundpad".to_string(),
+-            Page::Browser => "Soundpad browser".to_string(),
+-            Page::Web => "Online sounds · Openverse".to_string(),
++            Page::Soundpad => tr("earshot.soundpad.title_pads", "Soundpad · Voice chat").to_owned(),
++            Page::Browser => tr("earshot.soundpad.title_library", "Library · Voice chat").to_owned(),
++            Page::Web => tr("earshot.soundpad.title_online", "Online sounds · Voice chat").to_owned(),
+             Page::Advanced => "Advanced".to_string(),
+             Page::Display => "Icons".to_string(),
+             Page::Positions => "Icon positions".to_string(),
+@@ -619,16 +659,16 @@ impl Menu {
+                     format!("Players ({})", m.players.len()),
+                 )]);
+                 let pad = match m.playing {
+-                    Some((slot, _)) => format!("Soundpad: {} playing", clip_name(m, slot)),
+-                    None => "Soundpad".to_string(),
++                    Some((slot, _)) => tr("earshot.soundpad.active_pad", "Soundpad: {name} playing").replace("{name}", &clip_name(m, slot)),
++                    None => tr("earshot.soundpad.entry", "Soundpad").to_owned(),
+                 };
+                 b.row(vec![
+                     Widget::new(Id::Go(Page::Soundpad), Kind::Button, pad).on(m.playing.is_some()),
+                 ]);
+                 let browser = match &m.track {
+-                    Some((name, _)) => format!("Browser: {} playing", short(name)),
+-                    None if !m.library.is_empty() => format!("Browser ({})", m.library.len()),
+-                    None => "Browser".to_string(),
++                    Some((name, _)) => tr("earshot.soundpad.active_track", "Browser: {name} playing").replace("{name}", &short(name)),
++                    None if !m.library.is_empty() => format!("{} ({})", tr("earshot.soundpad.library", "Library"), m.library.len()),
++                    None => tr("earshot.soundpad.library", "Library").to_owned(),
+                 };
+                 b.row(vec![
+                     Widget::new(Id::Go(Page::Browser), Kind::Button, browser).on(m.track.is_some()),
+@@ -803,20 +843,11 @@ impl Menu {
+             }
+             Page::Soundpad => {
+                 if let Some((slot, progress)) = m.playing {
+-                    let line = format!(
+-                        "Playing {}  {:>3}%",
+-                        clip_name(m, slot),
+-                        (progress * 100.0) as u32
+-                    );
+-                    b.text(line, GREEN_TEXT);
++                    b.text(now_playing(m, &clip_name(m, slot), progress), GREEN_TEXT);
+                 } else if let Some(p) = &m.pad_problem {
+                     b.text(p.clone(), RED_TEXT);
+-                } else if !m.can_play {
+-                    b.text("Join a voice server to send clips", 0xFFAA55);
+-                } else if m.muted {
+-                    b.text("Mic muted: only the clip is sent", GREEN_TEXT);
+                 } else {
+-                    b.text("Mic stays off: only the clip is sent", GREY);
++                    voice_status(&mut b, m);
+                 }
+                 let compact = gui[1] < 205.0;
+                 let touch_h = if compact { 20.0 } else { 28.0 };
+@@ -825,141 +856,150 @@ impl Menu {
+                     let clip = m.clips.iter().find(|c| c.0 == slot);
+                     let label = clip_name(m, slot);
+                     let detail = match clip {
+-                        Some((_, _, secs, true)) => format!("{secs:.1} s"),
+-                        _ => "Test tone".to_string(),
++                        Some((_, _, secs, true)) => format!("{secs:.1} {}", tr("earshot.soundpad.seconds", "s")),
++                        _ => tr("earshot.soundpad.test_tone", "Test tone").to_owned(),
+                     };
+-                    b.height_row(vec![
+-                        Widget::new(Id::Clip(slot), Kind::Button, format!("{slot:02}   {label}   ·   {detail}")).on(playing),
+-                    ], touch_h);
++                    b.height_row(
++                        vec![Widget::new(
++                            Id::Clip(slot),
++                            Kind::Button,
++                            format!("{slot:02}   {label}   ·   {detail}"),
++                        ).on(playing)],
++                        touch_h,
++                    );
+                 }
+                 b.height_row(vec![
+-                    Widget::new(Id::Clip(0), Kind::Button, "Stop").alert(m.playing.is_some()),
+-                    Widget::new(Id::Go(Page::Browser), Kind::Button, "Library"),
+-                    Widget::new(Id::Go(Page::Web), Kind::Button, "Online").on(true),
+-                    Widget::new(Id::OpenBrowser, Kind::Button, if compact { "Web" } else { "Web browser" }),
++                    Widget::new(Id::Clip(0), Kind::Button, tr("earshot.soundpad.stop", "Stop")).alert(m.playing.is_some()),
++                    Widget::new(Id::Go(Page::Browser), Kind::Button, tr("earshot.soundpad.library", "Library")),
++                    Widget::new(Id::Go(Page::Web), Kind::Button, tr("earshot.soundpad.online", "Online")).on(true),
++                    Widget::new(Id::OpenBrowser, Kind::Button, tr("earshot.soundpad.web_local", "Web (local)")),
+                 ], touch_h);
+                 if !compact {
+-                    b.text("Put 1.wav or 1.mp3 in Soundpad to replace clip 1.", GREY);
++                    b.text(tr("earshot.soundpad.custom_slot", "Replace a slot: Soundpad/1.wav or 1.mp3"), GREY);
+                 }
+-                let monitor = if m.mic_test {
+-                    "Monitor: on"
++                let monitor = Widget::new(
++                    Id::MicTest,
++                    Kind::Switch,
++                    tr("earshot.soundpad.mic_test", "Mic test"),
++                ).on(m.mic_test);
++                let name = if m.chorus_label.is_empty() {
++                    tr("earshot.soundpad.chorus_off", "Clone chorus: off")
+                 } else {
+-                    "Monitor clips: off"
++                    &m.chorus_label
+                 };
+-                let monitor = Widget::new(Id::MicTest, Kind::Switch, monitor).on(m.mic_test);
+-                let label = if m.chorus_label.is_empty() { "Clone chorus: off" } else { &m.chorus_label };
+-                let chorus = Widget::new(Id::Chorus, Kind::Switch, label).on(m.chorus_armed);
++                let chorus = Widget::new(Id::Chorus, Kind::Switch, name).on(m.chorus_armed);
+                 if compact {
+-                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor, chorus], touch_h);
++                    b.height_row(vec![
++                        Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back")),
++                        monitor,
++                        chorus,
++                    ], touch_h);
+                 } else {
+                     b.row(vec![monitor, chorus]);
+                 }
+             }
+             Page::Web => {
+-                let per_page = if gui[1] >= 245.0 {4} else if gui[1] >= 205.0 {3} else {2};
++                let per_page = if gui[1] >= 245.0 { 4 } else if gui[1] >= 205.0 { 3 } else { 2 };
+                 let max_page = m.web_rows.len().saturating_sub(1) / per_page;
+                 let page = self.web_page.min(max_page);
+                 b.height_row(vec![
+-                    Widget::new(Id::WebSearch, Kind::Button, "Search / audio link").on(!m.web_busy),
+-                    Widget::new(Id::WebStop, Kind::Button, "Stop").alert(true),
++                    Widget::new(Id::WebSearch, Kind::Button, tr("earshot.soundpad.effects", "Sounds / link")).on(!m.web_busy),
++                    Widget::new(Id::MusicSearch, Kind::Button, tr("earshot.soundpad.music", "Find music")).on(!m.web_busy),
++                    Widget::new(Id::WebStop, Kind::Button, tr("earshot.soundpad.stop", "Stop")).alert(m.track.is_some() || m.web_busy),
+                 ], 22.0);
+-                if let Some((name, progress)) = &m.track {
+-                    b.text(format!("Playing {}  {:.0}%", short(name), progress*100.0), GREEN_TEXT);
++                if m.web_busy {
++                    b.text(&m.web_status, GREY);
++                } else if let Some((name, progress)) = &m.track {
++                    b.text(now_playing(m, &short(name), *progress), GREEN_TEXT);
+                 } else if !m.can_play && !m.web_rows.is_empty() {
+-                    b.text("Join a Simple Voice Chat server to send clips", GREY);
++                    voice_status(&mut b, m);
+                 } else {
+                     b.text(&m.web_status, GREY);
+                 }
+-                for (i,(name,source)) in m.web_rows.iter().enumerate().skip(page*per_page).take(per_page) {
++                for (i, (name, source)) in m.web_rows.iter().enumerate().skip(page * per_page).take(per_page) {
+                     b.height_row(vec![
+-                        Widget::new(Id::WebClip(i), Kind::Button, format!("{source} · {name}")),
++                        Widget::new(Id::WebClip(i), Kind::Button, format!("{name}\n{source}")),
+                     ], 22.0);
+                 }
+                 if max_page > 0 {
+                     b.height_row(vec![
+-                        Widget::new(Id::WebPage(page.saturating_sub(1)), Kind::Button, "Previous"),
+-                        Widget::new(Id::Back, Kind::Button, "Back"),
+-                        Widget::new(Id::WebPage((page+1).min(max_page)), Kind::Button, "Next"),
++                        Widget::new(Id::WebPage(page.saturating_sub(1)), Kind::Button, tr("earshot.soundpad.prev", "Previous")),
++                        Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.to_pad", "Soundpad")),
++                        Widget::new(Id::WebPage((page+1).min(max_page)), Kind::Button, tr("earshot.soundpad.next", "Next")),
+                     ], 20.0);
+                 } else {
+-                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back")],20.0);
++                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back"))], 20.0);
+                 }
+             }
+             Page::Browser => {
+-                // Where the list stands, or what went wrong reading the folder.
+-                if let Some(p) = &m.library_problem {
+-                    b.text(p.clone(), RED_TEXT);
++                let list_title = tr("earshot.soundpad.library_status", "In this folder");
++                if let Some(p) = m.pad_problem.as_ref().or(m.library_problem.as_ref()) {
++                    b.text(p, RED_TEXT);
+                 } else if let Some((name, progress)) = &m.track {
+-                    b.text(
+-                        format!(
+-                            "Playing {}  {:>3}%   (Stop below)",
+-                            short(name),
+-                            (progress * 100.0) as u32
+-                        ),
+-                        GREEN_TEXT,
+-                    );
+-                } else if !m.can_play {
+-                    b.text("Join a voice server to send songs", 0xFFAA55);
+-                } else if m.muted {
+-                    b.text("Mic muted: only the song is sent", GREEN_TEXT);
++                    b.text(now_playing(m, &short(name), *progress), GREEN_TEXT);
++                } else if m.library.is_empty() {
++                    b.text(&m.library_status, GREY);
+                 } else {
+-                    b.text("Mic stays off: only the song is sent", GREY);
++                    voice_status(&mut b, m);
+                 }
+-                // The search box first: typing filters the list as you go.
+-                b.row(vec![Widget::new(
+-                    Id::Input(Field::Search),
+-                    Kind::Field {
+-                        field: Field::Search,
+-                        placeholder: "Search the library",
+-                        secret: false,
+-                    },
+-                    self.edit.search.clone(),
+-                )]);
+-                // Above the list: the folder's own buttons and the queue's length.
+-                let queue = if m.queued == 0 {
+-                    "Queue empty".to_string()
+-                } else {
+-                    format!("{} queued", m.queued)
+-                };
+-                b.row(vec![
+-                    Widget::new(Id::Rescan, Kind::Button, "Rescan"),
+-                    Widget::new(Id::PlayFolder, Kind::Button, "Play folder"),
+-                    Widget::new(Id::QueueFolder, Kind::Button, "Queue folder"),
+-                ]);
+-                b.row(vec![
++                b.split_row(
++                    Widget::new(
++                        Id::Input(Field::Search),
++                        Kind::Field {
++                            field: Field::Search,
++                            placeholder: tr("earshot.soundpad.library_search", "Search the library"),
++                            secret: false,
++                        },
++                        self.edit.search.clone(),
++                    ),
++                    Widget::new(Id::Rescan, Kind::Button, tr("earshot.soundpad.rescan", "Rescan")),
++                    20.0,
++                    60.0,
++                );
++                let queue = tr("earshot.soundpad.clear_queue", "Clear ({count})").replace("{count}", &m.queued.to_string());
++                b.height_row(vec![
++                    Widget::new(Id::PlayFolder, Kind::Button, tr("earshot.soundpad.play_first", "Play first")),
++                    Widget::new(Id::QueueFolder, Kind::Button, tr("earshot.soundpad.queue_folder", "Queue folder")),
+                     Widget::new(Id::ClearQueue, Kind::Button, queue),
+-                    Widget::new(Id::StopTrack, Kind::Button, "Stop").alert(m.track.is_some()),
+-                ]);
+-                if m.library.is_empty() {
+-                    b.text(m.library_status.clone(), GREY);
+-                }
+-                // The rows: what's shown is one page of the filtered list.
++                    Widget::new(Id::StopTrack, Kind::Button, tr("earshot.soundpad.stop", "Stop")).alert(m.track.is_some()),
++                ], 20.0);
++
++                let row_h = if gui[1] < 205.0 { 24.0 } else { 30.0 };
++                // Reserve footer, panel padding and minimum outer inset before choosing rows.
++                let per_page = ((gui[1] - b.y - 20.0 - PAD - 4.0) / (row_h + GAP))
++                    .floor()
++                    .clamp(1.0, BROWSER_ROWS as f32) as usize;
+                 let total = m.library.len();
+-                // The search narrows the list; the screen shows its first rows and counts
+-                // the rest (the smod's menu has no page buttons).
+-                for (i, (name, right, playable)) in m.library.iter().take(BROWSER_ROWS).enumerate()
+-                {
++                let max_page = total.saturating_sub(1) / per_page;
++                let page = self.library_page.min(max_page);
++                for (i, (name, right, playable)) in m.library.iter().enumerate().skip(page * per_page).take(per_page) {
+                     let playing = m.track.as_ref().is_some_and(|(t, _)| t == name);
+-                    let label = format!(
+-                        "{}{name}\n{right}{}",
+-                        if playing { "> " } else { "" },
+-                        if *playable { "" } else { "  no decoder" }
+-                    );
+-                    b.row2(vec![
+-                        Widget::new(Id::Track(i), Kind::Label, label).on(playing),
+-                    ]);
+-                }
+-                if total > BROWSER_ROWS {
+-                    b.text(
+-                        format!("and {} more - type to search", total - BROWSER_ROWS),
+-                        GREY,
++                    let detail = if !playable {
++                        tr("earshot.soundpad.unsupported", "Unsupported audio").to_owned()
++                    } else if playing {
++                        format!("▶  {right}")
++                    } else {
++                        format!("{}  ·  {right}", tr("earshot.soundpad.play", "Play"))
++                    };
++                    b.split_row(
++                        Widget::new(Id::Track(i), Kind::Label, format!("{name}\n{detail}")).on(playing),
++                        Widget::new(Id::QueueTrack(i), Kind::Button, tr("earshot.soundpad.queue_one", "+ Queue")),
++                        row_h,
++                        58.0,
+                     );
+                 }
+-                if total > 0 {
+-                    b.text(
+-                        format!("{}  (click a row to play it)", m.library_status),
+-                        GREY,
+-                    );
++                let back = Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back"));
++                if max_page > 0 {
++                    b.height_row(vec![
++                        Widget::new(Id::LibraryPage(page.saturating_sub(1)), Kind::Button, tr("earshot.soundpad.prev", "Previous")),
++                        back,
++                        Widget::new(Id::LibraryPage((page + 1).min(max_page)), Kind::Button, format!("{} / {}  →", page + 1, max_page + 1)),
++                    ], 20.0);
++                } else {
++                    if total > 0 && gui[1] - b.y >= 51.0 {
++                        b.text(format!("{list_title}: {total}"), GREY);
++                    }
++                    b.height_row(vec![back], 20.0);
+                 }
+             }
+             Page::Players => {
+@@ -1126,9 +1166,9 @@ impl Menu {
+                 ]);
+             }
+         }
+-        if !matches!(page, Page::Main | Page::Web) && !(page == Page::Soundpad && gui[1] < 205.0) {
++        if !matches!(page, Page::Main | Page::Web | Page::Browser) && !(page == Page::Soundpad && gui[1] < 205.0) {
+             b.space(2.0);
+-            b.row(vec![Widget::new(Id::Back, Kind::Button, "Back")]);
++            b.row(vec![Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back"))]);
+         }
+ 
+         // Centre vertically: everything was laid out from the panel's top.
+@@ -1212,6 +1252,10 @@ impl Menu {
+                         rect: w.rect,
+                         argb: if w.on { BUTTON_HOVER } else { BUTTON },
+                     });
++                    if matches!(w.id, Id::Track(_)) {
++                        push_label_lines(&mut out, w, &w.label, w.rect[0] + 5.0, text_width);
++                        continue;
++                    }
+                     let mut text_x = w.rect[0] + 5.0;
+                     if let Some(id) = w.avatar {
+                         out.extend(avatar(
+@@ -1254,7 +1298,10 @@ impl Menu {
+                 Kind::Button => {
+                     let disabled = (matches!(&w.id, Id::Clip(1..=3)) && !m.can_play)
+                         || (matches!(&w.id, Id::WebClip(_)) && (!m.can_play || m.web_busy))
+-                        || (w.id == Id::WebSearch && m.web_busy);
++                        || (matches!(w.id, Id::WebSearch | Id::MusicSearch) && m.web_busy)
++                        || matches!(w.id, Id::QueueTrack(i) if !m.library.get(i).is_some_and(|r| r.2))
++                        || (w.id == Id::PlayFolder && (!m.can_play || first_playable(m).is_none()))
++                        || (w.id == Id::QueueFolder && first_playable(m).is_none());
+                     let primary = w.on || matches!(&w.id, Id::Go(Page::Soundpad));
+                     let (surface, ink) = match (disabled, w.alert, primary, hover) {
+                         (true, _, _, _) => (TRACK, GREY),
+@@ -1293,6 +1340,19 @@ impl Menu {
+                         }
+                         continue;
+                     }
++                    if matches!(w.id, Id::WebClip(_)) {
++                        shape(&mut out, w.rect, 6.0, surface);
++                        let (name, source) = w.label.split_once('\n').unwrap_or((&w.label, ""));
++                        let room = w.rect[2] - 10.0;
++                        let at = [w.rect[0] + 5.0, w.rect[1] + 2.0];
++                        out.push(Draw::Label { text: fit(name, room, text_width), at, rgb: ink });
++                        out.push(Draw::Label {
++                            text: fit(source, room, text_width),
++                            at: [at[0], at[1] + TEXT_H + 1.0],
++                            rgb: if disabled { GREY } else { STUDIO_ON_SECONDARY },
++                        });
++                        continue;
++                    }
+                     shape(&mut out, w.rect, w.rect[3] * 0.5, surface);
+                     if w.lock {
+                         out.extend(lock_icon(
+@@ -1394,16 +1454,29 @@ impl Menu {
+                 self.web_page = 0;
+                 (!m.web_busy).then_some(MenuAction::OpenWebSearch)
+             }
++            Id::MusicSearch => {
++                self.web_page = 0;
++                (!m.web_busy).then_some(MenuAction::OpenMusicSearch)
++            }
+             Id::WebClip(i) => (m.can_play && !m.web_busy).then_some(MenuAction::PlayWeb(i)),
+             Id::WebStop => Some(MenuAction::StopWeb),
+             Id::WebPage(i) => { self.web_page = i; None }
+             Id::Track(i) => {
+-                // The list is one page of the filtered rows; the model has the same order.
+-                let name = m.library.get(i).map(|r| r.0.clone())?;
++                let name = m.library.get(i).filter(|r| r.2 && m.can_play)?.0.clone();
+                 Some(MenuAction::PlayTrack(name))
+             }
+-            Id::PlayFolder => Some(MenuAction::PlayTrack(first_folder(m))),
+-            Id::QueueFolder => Some(MenuAction::QueueFolder(first_folder(m))),
++            Id::QueueTrack(i) => {
++                let name = m.library.get(i).filter(|r| r.2)?.0.clone();
++                Some(MenuAction::QueueTrack(name))
++            }
++            Id::LibraryPage(i) => {
++                self.library_page = i;
++                None
++            }
++            Id::PlayFolder => m.can_play.then(|| first_playable(m)).flatten()
++                .map(|r| MenuAction::PlayTrack(r.0.clone())),
++            Id::QueueFolder => first_playable(m)
++                .map(|_| MenuAction::QueueFolder(first_folder(m))),
+             Id::ClearQueue => Some(MenuAction::ClearQueue),
+             Id::StopTrack => Some(MenuAction::StopTrack),
+             Id::Rescan => Some(MenuAction::RescanLibrary),
+@@ -1449,6 +1522,9 @@ impl Menu {
+         self.quick_settings = false;
+         self.page = page;
+         self.dragging = None;
++        if page == Page::Browser {
++            self.library_page = 0;
++        }
+         self.edit.focus = match page {
+             Page::CreateGroup => Some(Field::NewName),
+             Page::Password(_) => {
+@@ -1508,6 +1584,9 @@ impl Menu {
+         };
+         if text.chars().count() < max {
+             text.push(c);
++            if self.edit.focus == Some(Field::Search) {
++                self.library_page = 0;
++            }
+         }
+     }
+ 
+@@ -1522,6 +1601,7 @@ impl Menu {
+                     Field::JoinPassword => self.edit.join_password.pop(),
+                     Field::Search => {
+                         self.edit.search.pop();
++                        self.library_page = 0;
+                         None
+                     }
+                 };
+@@ -1585,21 +1665,6 @@ impl Menu {
+     }
+ }
+ 
+-/// A list row with a second line: the browser's names on top, lengths below.
+-const ROW2_H: f32 = ROW_H + 12.0;
+-
+-impl Builder {
+-    /// Like `row`, but tall enough for two lines of text.
+-    fn row2(&mut self, cells: Vec<Widget>) {
+-        let y = self.y;
+-        self.row(cells);
+-        for w in self.widgets.iter_mut().filter(|w| w.rect[1] == y) {
+-            w.rect[3] = ROW2_H;
+-        }
+-        self.y = y + ROW2_H + GAP;
+-    }
+-}
+-
+ /// Draws a label's text, one line or two (a `\n` splits it) — the browser's rows use two.
+ fn push_label_lines(
+     out: &mut Vec<Draw>,
+@@ -1627,10 +1692,28 @@ fn push_label_lines(
+ 
+ /// The browser's first row, or the playing/queued track's folder: what the folder buttons
+ /// work on. An empty list gives an empty string, which the game ignores.
++fn first_playable(m: &MenuModel) -> Option<&(String, String, bool)> {
++    m.library.iter().find(|r| r.2)
++}
++
++fn now_playing(m: &MenuModel, name: &str, progress: f32) -> String {
++    let title = m.soundpad_text("earshot.soundpad.playing", "Playing");
++    format!("{title} {name}  {:.0}%", progress.clamp(0.0, 1.0) * 100.0)
++}
++
++fn voice_status(b: &mut Builder, m: &MenuModel) {
++    let tr = |key, fallback| m.soundpad_text(key, fallback);
++    if !m.can_play {
++        b.text(tr("earshot.soundpad.voice_unavailable", "Join a voice server to play"), RED_TEXT);
++    } else {
++        b.text(tr("earshot.soundpad.voice_ready", "Voice chat · clip replaces your mic"), GREEN_TEXT);
++    }
++}
++
+ fn first_folder(m: &MenuModel) -> String {
+     match &m.track {
+         Some((name, _)) => name.clone(),
+-        None => m.library.first().map(|r| r.0.clone()).unwrap_or_default(),
++        None => first_playable(m).map(|r| r.0.clone()).unwrap_or_default(),
+     }
+ }
+ 
+@@ -2830,6 +2913,60 @@ pub mod browser_screen_tests {
+         );
+     }
+ 
++    #[test]
++    fn compact_library_pages_keep_transport_reachable_and_do_not_queue_bad_files() {
++        let mut m = model();
++        m.library = vec![
++            entry("alpha.wav", 3.0),
++            ("broken.wav".into(), "—".into(), false),
++            entry("beta.mp3", 5.0),
++        ];
++        let gui = [230.0, 170.0];
++        let mut menu = open_browser(&m);
++        let hit = |menu: &Menu, id| {
++            let layout = menu.layout(&m, gui);
++            let widget = layout.widgets.iter().find(|widget| widget.id == id).unwrap();
++            let [x, y, w, h] = widget.rect;
++            assert!(x >= 0.0 && y >= 0.0 && x + w <= gui[0] && y + h <= gui[1]);
++            assert!(h >= 20.0);
++            [x + w * 0.5, y + h * 0.5]
++        };
++        let queue = hit(&menu, Id::QueueTrack(0));
++        assert_eq!(menu.press(&m, gui, queue), Some(MenuAction::QueueTrack("alpha.wav".into())));
++        let next = hit(&menu, Id::LibraryPage(1));
++        assert_eq!(menu.press(&m, gui, next), None);
++        let broken = hit(&menu, Id::Track(1));
++        let queue_broken = hit(&menu, Id::QueueTrack(1));
++        assert_eq!(menu.press(&m, gui, broken), None);
++        assert_eq!(menu.press(&m, gui, queue_broken), None);
++        for id in [Id::Back, Id::StopTrack, Id::ClearQueue] {
++            hit(&menu, id);
++        }
++    }
++
++    #[test]
++    fn music_search_request_has_its_own_action_and_localized_label() {
++        use std::sync::OnceLock;
++        static WORDS: OnceLock<HashMap<String, String>> = OnceLock::new();
++        let m = MenuModel {
++            soundpad_words: Some(WORDS.get_or_init(|| HashMap::from([
++                ("earshot.soundpad.music".into(), "Музыка".into()),
++            ]))),
++            ..model()
++        };
++        let mut menu = Menu::new();
++        menu.open_page(Page::Web);
++        let gui = [230.0, 170.0];
++        let layout = menu.layout(&m, gui);
++        let widget = layout.widgets.iter().find(|w| w.id == Id::MusicSearch).unwrap();
++        assert_eq!(widget.label, "Музыка");
++        let [x, y, w, h] = widget.rect;
++        assert_eq!(
++            menu.press(&m, gui, [x + w * 0.5, y + h * 0.5]),
++            Some(MenuAction::OpenMusicSearch),
++        );
++    }
++
+     #[test]
+     fn opening_the_browser_focuses_search_and_leaving_clears_it() {
+         let m = model();
+diff --git a/extras/mods/earshot/src/core/src/mixer.rs b/extras/mods/earshot/src/core/src/mixer.rs
+index 76b6106..1f1f421 100644
+--- a/extras/mods/earshot/src/core/src/mixer.rs
++++ b/extras/mods/earshot/src/core/src/mixer.rs
+@@ -87,6 +87,12 @@ impl Mixer {
+         }
+     }
+ 
++    /// Drop buffered audio without changing placement or volume preferences.
++    pub(crate) fn clear_samples(&mut self) {
++        self.speakers.clear();
++        self.local.clear();
++    }
++
+     /// Sound made on this computer (48 kHz mono), mixed in from the next frame on.
+     pub fn push_local(&mut self, samples: &[f32]) {
+         self.local.extend(samples.iter().copied());
+diff --git a/extras/mods/earshot/src/web.rs b/extras/mods/earshot/src/web.rs
+index ebba1ae..81e8f17 100644
+--- a/extras/mods/earshot/src/web.rs
++++ b/extras/mods/earshot/src/web.rs
+@@ -1,7 +1,12 @@
+-//! Openverse sound search. Never captures Android audio or opens the microphone.
++//! Openverse effects and Wikimedia Commons music. Search never opens the microphone,
++//! downloads a track, or sends audio: only explicit selection starts a cancellable download.
+ use std::io::{Read, Write};
+ use std::path::PathBuf;
+-use std::sync::mpsc::{self, Receiver, TryRecvError};
++use std::sync::{
++    Arc,
++    atomic::{AtomicBool, Ordering},
++    mpsc::{self, Receiver, TryRecvError},
++};
+ use std::time::Duration;
+ 
+ use earshot_core::browser::Entry;
+@@ -12,13 +17,28 @@ use url::Url;
+ const SEARCH_BYTES: u64 = 512 * 1024;
+ const AUDIO_BYTES: u64 = 6 * 1024 * 1024;
+ const MAX_SECONDS: f32 = 120.0;
+-const USER_AGENT: &str = "Starling-Preview-Earshot/0.9.2";
++const MUSIC_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
++const MUSIC_MAX_SECONDS: f32 = 600.0;
++const USER_AGENT: &str = concat!(
++    "Starling-Earshot/", env!("CARGO_PKG_VERSION"), " (https://github.com/starling-client/starling)"
++);
++const COMMONS_API: &str = "https://commons.wikimedia.org/w/api.php";
++const COMMONS: &str = "Wikimedia Commons";
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++enum MediaKind {
++    Clip,
++    Track,
++}
+ 
+ #[derive(Clone, Debug)]
+ pub struct Clip {
+     pub title: String,
+     pub source: String,
++    pub license: &'static str,
++    pub source_page: Option<Url>,
+     url: Url,
++    kind: MediaKind,
+ }
+ 
+ pub enum Outcome {
+@@ -29,7 +49,8 @@ pub enum Outcome {
+ #[derive(Default)]
+ pub struct Web {
+     receiver: Option<Receiver<Result<Outcome, String>>>,
+-    ignore: bool,
++    cancel: Option<Arc<AtomicBool>>,
++    pub music: bool,
+     pub results: Vec<Clip>,
+     pub query: String,
+     pub status: String,
+@@ -38,15 +59,23 @@ pub struct Web {
+ impl Web {
+     pub fn busy(&self) -> bool { self.receiver.is_some() }
+ 
+-    fn start(&mut self, status: &str, task: impl FnOnce() -> Result<Outcome,String> + Send + 'static) {
+-        if self.busy() { return; }
++    fn start(
++        &mut self,
++        status: &str,
++        task: impl FnOnce(&AtomicBool) -> Result<Outcome, String> + Send + 'static,
++    ) {
++        if self.busy() {
++            return;
++        }
+         let (tx, rx) = mpsc::sync_channel(1);
++        let cancel = Arc::new(AtomicBool::new(false));
++        let running = cancel.clone();
+         match std::thread::Builder::new().name("earshot-web".into()).spawn(move || {
+-            let _ = tx.send(task());
++            let _ = tx.send(task(&running));
+         }) {
+             Ok(_) => {
+                 self.receiver = Some(rx);
+-                self.ignore = false;
++                self.cancel = Some(cancel);
+                 self.status = status.to_owned();
+             }
+             Err(_) => self.status = "Could not start the audio worker".to_owned(),
+@@ -56,37 +85,72 @@ impl Web {
+     pub fn search(&mut self, query: String) {
+         if self.busy() { return; }
+         let query = clean(&query, 360);
++        self.query = query.clone();
++        self.music = false;
++        self.results.clear();
+         if query.is_empty() {
+             self.status = "Enter a sound name or a supported audio link".to_owned();
+             return;
+         }
+-        self.query = query.clone();
+-        self.results.clear();
+-        // Direct media links are opt-in guesses only from known public CDNs;
++        // Direct media links are opt-in only from known public CDNs;
+         // the URL itself is not sent to the search provider.
+         if query.contains("://") {
+             match media_url(&query) {
+                 Some(url) => {
+                     let source = url.host_str().unwrap_or("").to_owned();
+                     let title = url.path().rsplit('/').next().unwrap_or("Audio").to_owned();
+-                    self.results.push(Clip { title, source, url });
+-                    self.status = "Direct audio link. Tap the row to send it.".to_owned();
++                    self.results.push(Clip {
++                        title,
++                        source,
++                        license: "Rights unverified",
++                        source_page: None,
++                        url,
++                        kind: MediaKind::Clip,
++                    });
++                    self.status = "Direct audio link. Tap only if you have permission to send it.".to_owned();
+                 }
+                 None => self.status = "Use an MP3 or WAV link from a supported public audio CDN".to_owned(),
+             }
+             return;
+         }
+         let query = clean(&query, 100);
+-        self.start("Searching Openverse…", move || search(&query).map(Outcome::Found));
++        self.start("Searching Openverse…", move |_| search(&query).map(Outcome::Found));
++    }
++
++    pub fn search_music(&mut self, query: String) {
++        if self.busy() {
++            return;
++        }
++        self.music = true;
++        self.query = clean(&query, 100);
++        self.results.clear();
++        if query.contains("://") {
++            self.status = "Enter a song or artist name, not a link".to_owned();
++            return;
++        }
++        let query = music_query(&self.query);
++        if !query.chars().any(char::is_alphanumeric) {
++            self.status = "Enter a song or artist name".to_owned();
++            return;
++        }
++        self.start("Searching Wikimedia Commons…", move |_| {
++            search_music(&query).map(Outcome::Found)
++        });
+     }
+ 
+     pub fn play(&mut self, index: usize, root: PathBuf) {
+         let Some(clip) = self.results.get(index).cloned() else { return; };
+-        self.start("Downloading clip…", move || download(clip, root));
++        let status = match clip.kind {
++            MediaKind::Clip => "Downloading clip…",
++            MediaKind::Track => "Downloading track…",
++        };
++        self.start(status, move |cancel| download(clip, root, cancel));
+     }
+ 
+     pub fn stop(&mut self) {
+-        if self.busy() { self.ignore = true; }
++        if let Some(cancel) = &self.cancel {
++            cancel.store(true, Ordering::Relaxed);
++        }
+         self.playing = None;
+         self.status = "Stopped".to_owned();
+     }
+@@ -98,7 +162,9 @@ impl Web {
+             Err(TryRecvError::Empty) => return None,
+         };
+         self.receiver = None;
+-        if std::mem::take(&mut self.ignore) { return None; }
++        if self.cancel.take().is_some_and(|c| c.load(Ordering::Relaxed)) {
++            return None;
++        }
+         match answer {
+             Ok(value) => Some(value),
+             Err(error) => { self.status = error; None }
+@@ -127,8 +193,158 @@ fn media_url(s: &str) -> Option<Url> {
+     Some(url)
+ }
+ 
++/// Plain words only: CirrusSearch operators are supplied by the app, not the player.
++fn music_query(s: &str) -> String {
++    s.chars()
++        .map(|c| if c.is_alphanumeric() || matches!(c, '’' | '\'') { c } else { ' ' })
++        .collect::<String>()
++        .split_whitespace()
++        .collect::<Vec<_>>()
++        .join(" ")
++}
++
++/// A provider's original file page, carried for provenance rather than a new request.
++fn commons_source_page(raw: &str) -> Option<Url> {
++    let mut url = Url::parse(raw).ok()?;
++    if url.scheme() != "https"
++        || url.host_str() != Some("commons.wikimedia.org")
++        || url.port_or_known_default() != Some(443)
++        || !url.username().is_empty()
++        || url.password().is_some()
++        || !url.path().starts_with("/wiki/File:")
++    {
++        return None;
++    }
++    url.set_fragment(None);
++    url.set_query(None);
++    Some(url)
++}
++
++fn original_commons_mp3(raw: &str) -> Option<Url> {
++    let url = media_url(raw)?;
++    if url.host_str() != Some("upload.wikimedia.org") {
++        return None;
++    }
++    let mut segments = url.path().strip_prefix("/wikipedia/commons/")?.split('/');
++    let (a, ab, file) = (segments.next()?, segments.next()?, segments.next()?);
++    (a.len() == 1
++        && ab.len() == 2
++        && ab.starts_with(a)
++        && ab.bytes().all(|b| b.is_ascii_hexdigit())
++        && file.to_ascii_lowercase().ends_with(".mp3")
++        && segments.next().is_none())
++    .then_some(url)
++}
++
++fn commons_field<'a>(meta: &'a Value, field: &str) -> Option<&'a str> {
++    meta.get(field)?.get("value")?.as_str().map(str::trim)
++}
++
++fn parse_music_results(payload: &Value) -> Result<Vec<Clip>, String> {
++    if payload.get("error").is_some() {
++        return Err("Wikimedia Commons temporarily unavailable".to_owned());
++    }
++    let Some(pages) = payload.pointer("/query/pages") else {
++        return if payload.get("batchcomplete").is_some() {
++            Ok(Vec::new())
++        } else {
++            Err("Unexpected Wikimedia Commons response".to_owned())
++        };
++    };
++    let pages = pages.as_array().ok_or("Unexpected Wikimedia Commons response")?;
++    let mut ordered: Vec<_> = pages.iter().collect();
++    ordered.sort_by_key(|page| page["index"].as_u64().unwrap_or(u64::MAX));
++    let mut out: Vec<Clip> = Vec::new();
++    for page in ordered {
++        let Some(info) = page["imageinfo"].get(0) else {
++            continue;
++        };
++        if page["ns"].as_u64() != Some(6)
++            || info["mime"].as_str() != Some("audio/mpeg")
++            || !info["size"].as_u64().is_some_and(|size| (1..=MUSIC_AUDIO_BYTES).contains(&size))
++        {
++            continue;
++        }
++        let metadata = &info["extmetadata"];
++        // These are the hosting provider's own per-file reuse fields, not just a
++        // search label. SVC listeners have no metadata panel, so reject tracks
++        // that require attribution or show restrictions rather than omit them.
++        if commons_field(metadata, "AttributionRequired") != Some("false")
++            || commons_field(metadata, "Restrictions") != Some("")
++        {
++            continue;
++        }
++        let license = match (
++            commons_field(metadata, "License"),
++            commons_field(metadata, "LicenseShortName"),
++        ) {
++            (Some("pd"), Some("Public domain")) => "Public domain",
++            (Some("cc-zero" | "cc0"), Some("CC0" | "CC0 1.0")) => "CC0",
++            _ => continue,
++        };
++        let Some(url) = info["url"].as_str().and_then(original_commons_mp3) else {
++            continue;
++        };
++        let source_page = info["descriptionurl"].as_str().and_then(commons_source_page);
++        let Some(source_page) = source_page else {
++            continue;
++        };
++        if out.iter().any(|clip| clip.url == url) {
++            continue;
++        }
++        let fallback = page["title"].as_str().unwrap_or("").trim_start_matches("File:");
++        let fallback = fallback.strip_suffix(".mp3").unwrap_or(fallback);
++        let title = commons_field(metadata, "ObjectName")
++            .filter(|s| !s.is_empty() && !s.contains(['<', '>']))
++            .unwrap_or(fallback);
++        let title = clean(title, 120);
++        if title.is_empty() {
++            continue;
++        }
++        out.push(Clip {
++            title,
++            source: COMMONS.to_owned(),
++            license,
++            source_page: Some(source_page),
++            url,
++            kind: MediaKind::Track,
++        });
++        if out.len() == 16 {
++            break;
++        }
++    }
++    Ok(out)
++}
++
++fn search_music(query: &str) -> Result<Vec<Clip>, String> {
++    // Official Action API, one bounded request per submitted search. The catalog
++    // returns actual MP3 files; no player embeds, preview extraction or API keys.
++    // https://www.mediawiki.org/wiki/API:Search
++    // https://www.mediawiki.org/wiki/API:Imageinfo
++    let query = format!("{query} filemime:audio/mpeg");
++    let res = agent()
++        .get(COMMONS_API)
++        .query("action", "query")
++        .query("generator", "search")
++        .query("gsrsearch", &query)
++        .query("gsrnamespace", "6")
++        .query("gsrlimit", "25")
++        .query("prop", "imageinfo")
++        .query("iiprop", "url|mime|size|extmetadata")
++        .query("iiextmetadatafilter", "License|LicenseShortName|Restrictions|AttributionRequired|ObjectName")
++        .query("maxlag", "5")
++        .query("formatversion", "2")
++        .query("format", "json")
++        .call()
++        .map_err(network_error)?;
++    let data = response_bytes(res, SEARCH_BYTES)?;
++    let value = serde_json::from_slice(&data).map_err(|_| "Unexpected Wikimedia Commons response")?;
++    parse_music_results(&value)
++}
++
+ fn agent() -> ureq::Agent {
+     ureq::AgentBuilder::new()
++        .https_only(true)
+         .redirects(0)
+         .timeout(Duration::from_secs(14))
+         .timeout_connect(Duration::from_secs(5))
+@@ -144,11 +360,18 @@ fn network_error(e: ureq::Error) -> String {
+     }
+ }
+ 
+-fn response_bytes(res: ureq::Response, limit: u64) -> Result<Vec<u8>, String> {
+-    if res.status() != 200 { return Err("Redirect or invalid response refused".into()); }
++fn check_response(res: &ureq::Response, limit: u64) -> Result<(), String> {
++    if res.status() != 200 {
++        return Err("Redirect or invalid response refused".into());
++    }
+     if res.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > limit) {
+         return Err("This file is too large".into());
+     }
++    Ok(())
++}
++
++fn response_bytes(res: ureq::Response, limit: u64) -> Result<Vec<u8>, String> {
++    check_response(&res, limit)?;
+     let mut data = Vec::new();
+     res.into_reader().take(limit + 1).read_to_end(&mut data).map_err(|_| "Could not read the file")?;
+     if data.len() as u64 > limit { return Err("This file is too large".into()); }
+@@ -171,7 +394,20 @@ fn parse_results(payload: &Value) -> Result<Vec<Clip>, String> {
+             Some("cdn.freesound.org") => "Freesound",
+             _ => "Wikimedia Commons",
+         };
+-        out.push(Clip { title, source: source.to_owned(), url });
++        let license = if row["license"].as_str() == Some("cc0") {
++            "CC0"
++        } else {
++            "Public domain"
++        };
++        let source_page = row["foreign_landing_url"].as_str().and_then(commons_source_page);
++        out.push(Clip {
++            title,
++            source: source.to_owned(),
++            license,
++            source_page,
++            url,
++            kind: MediaKind::Clip,
++        });
+         if out.len() == 12 { break; }
+     }
+     Ok(out)
+@@ -188,25 +424,83 @@ fn search(query: &str) -> Result<Vec<Clip>, String> {
+     parse_results(&value)
+ }
+ 
+-fn download(clip: Clip, root: PathBuf) -> Result<Outcome, String> {
++fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
++    if cancel.load(Ordering::Relaxed) {
++        Err("Stopped".to_owned())
++    } else {
++        Ok(())
++    }
++}
++
++fn copy_audio(
++    mut source: impl Read,
++    mut output: impl Write,
++    header: &[u8],
++    byte_limit: u64,
++    cancel: &AtomicBool,
++) -> Result<u64, String> {
++    cancelled(cancel)?;
++    let mut written = header.len() as u64;
++    if written > byte_limit {
++        return Err("This file is too large".to_owned());
++    }
++    output.write_all(header).map_err(|_| "Could not write this clip")?;
++    let mut chunk = [0; 32 * 1024];
++    loop {
++        cancelled(cancel)?;
++        let wanted = chunk.len().min((byte_limit - written + 1) as usize);
++        let read = source.read(&mut chunk[..wanted]).map_err(|_| "Could not read the file")?;
++        if read == 0 {
++            return Ok(written);
++        }
++        written += read as u64;
++        if written > byte_limit {
++            return Err("This file is too large".to_owned());
++        }
++        cancelled(cancel)?;
++        output.write_all(&chunk[..read]).map_err(|_| "Could not write this clip")?;
++    }
++}
++
++fn download(clip: Clip, root: PathBuf, cancel: &AtomicBool) -> Result<Outcome, String> {
++    cancelled(cancel)?;
++    // A track selected from search must still carry the provider's source page;
++    // a bare user link never inherits the catalog's music reuse guarantee.
++    if clip.kind == MediaKind::Track && clip.source_page.is_none() {
++        return Err("Unexpected Wikimedia Commons response".to_owned());
++    }
++    let (byte_limit, seconds_limit, length_error) = match clip.kind {
++        MediaKind::Clip => (AUDIO_BYTES, MAX_SECONDS, "Choose a clip under 2 minutes"),
++        MediaKind::Track => (MUSIC_AUDIO_BYTES, MUSIC_MAX_SECONDS, "Choose a track under 10 minutes"),
++    };
+     let res = agent().get(clip.url.as_str()).call().map_err(network_error)?;
+-    let data = response_bytes(res, AUDIO_BYTES)?;
+-    let looks_wav = data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE");
+-    let looks_mp3 = data.starts_with(b"ID3")
+-        || data.get(..2).is_some_and(|b| b[0] == 0xff && b[1] & 0xe0 == 0xe0);
+-    if !looks_wav && !looks_mp3 { return Err("File is not WAV or MP3 audio".to_owned()); }
++    check_response(&res, byte_limit)?;
++    cancelled(cancel)?;
++    let mut body = res.into_reader();
++    let mut header = [0; 12];
++    body.read_exact(&mut header).map_err(|_| "Could not read the file")?;
++    let looks_wav = header.starts_with(b"RIFF") && &header[8..12] == b"WAVE";
++    let looks_mp3 = header.starts_with(b"ID3") || (header[0] == 0xff && header[1] & 0xe0 == 0xe0);
++    if !looks_mp3 && !(clip.kind == MediaKind::Clip && looks_wav) {
++        return Err("File is not WAV or MP3 audio".to_owned());
++    }
+     std::fs::create_dir_all(&root).map_err(|_| "Could not create the clip cache")?;
+-    let suffix = if clip.url.path().to_ascii_lowercase().ends_with(".wav") { ".wav" } else { ".mp3" };
++    let suffix = if looks_wav { ".wav" } else { ".mp3" };
+     let mut file = tempfile::Builder::new().prefix("clip-").suffix(suffix).tempfile_in(root)
+         .map_err(|_| "Could not save this clip temporarily")?;
+-    file.write_all(&data).map_err(|_| "Could not write this clip")?;
++    let bytes = copy_audio(body, &mut file, &header, byte_limit, cancel)?;
+     let path = file.path().to_path_buf();
++    cancelled(cancel)?;
+     let info = earshot_core::soundpad::describe_file(&path).ok_or("Invalid or unsupported audio file")?;
+-    if !info.seconds.is_finite() || !(0.0..=MAX_SECONDS).contains(&info.seconds) || info.seconds == 0.0 {
+-        return Err("Choose a clip under 2 minutes".to_owned());
++    cancelled(cancel)?;
++    if !info.seconds.is_finite() || !(0.0..=seconds_limit).contains(&info.seconds) || info.seconds == 0.0 {
++        return Err(length_error.to_owned());
+     }
+-    let entry = Entry { name: format!("{} · {}",clip.title,clip.source), path, info: Some(info), bytes: data.len() as u64 };
+-    Ok(Outcome::Ready(entry,file))
++    let name = match clip.kind {
++        MediaKind::Clip => format!("{} · {}", clip.title, clip.source),
++        MediaKind::Track => format!("{} · {} · {}", clip.title, clip.source, clip.license),
++    };
++    Ok(Outcome::Ready(Entry { name, path, info: Some(info), bytes }, file))
+ }
+ 
+ #[cfg(test)]
+@@ -227,7 +521,7 @@ mod tests {
+     fn cancelled_job_cannot_return_a_playable_result() {
+         let mut web = Web::default();
+         let (ready, go) = std::sync::mpsc::channel();
+-        web.start("Downloading clip…", move || {
++        web.start("Downloading clip…", move |_| {
+             go.recv().unwrap();
+             Ok(Outcome::Found(Vec::new()))
+         });
+@@ -255,4 +549,97 @@ mod tests {
+         assert_eq!(rows.len(), 1);
+         assert_eq!(rows[0].title, "door");
+     }
++    fn commons_result(index: u64, hash: &str, title: &str, code: &str, label: &str) -> Value {
++        serde_json::json!({
++            "ns": 6, "index": index, "title": format!("File:{title}.mp3"),
++            "imageinfo": [{
++                "mime": "audio/mpeg", "size": 1_200_000,
++                "url": format!("https://upload.wikimedia.org/wikipedia/commons/{}/{hash}/{title}.mp3?utm_source=commons", &hash[..1]),
++                "descriptionurl": format!("https://commons.wikimedia.org/wiki/File:{title}.mp3"),
++                "extmetadata": {
++                    "AttributionRequired": {"value": "false"},
++                    "Restrictions": {"value": ""},
++                    "License": {"value": code},
++                    "LicenseShortName": {"value": label},
++                    "ObjectName": {"value": title}
++                }
++            }]
++        })
++    }
++
++    #[test]
++    fn song_queries_preserve_cyrillic_but_not_search_operators() {
++        assert_eq!(music_query("Бах: токката / piano*"), "Бах токката piano");
++        assert_eq!(music_query("D’Angelo  O'Connor"), "D’Angelo O'Connor");
++        assert!(music_query(" - ? \\ ").is_empty());
++
++        let mut web = Web::default();
++        web.search_music("https://open.spotify.com/track/example".into());
++        assert!(web.music);
++        assert!(web.results.is_empty());
++        assert!(!web.busy());
++        assert_eq!(web.status, "Enter a song or artist name, not a link");
++    }
++
++    #[test]
++    fn songs_use_ranked_original_mp3s_with_provider_verified_rights_metadata() {
++        let pd = commons_result(2, "ab", "Piano", "pd", "Public domain");
++        let cc0 = commons_result(1, "ef", "Sonata", "cc-zero", "CC0 1.0");
++        let attribution = commons_result(0, "cd", "Concert", "cc-by-4.0", "CC BY 4.0");
++        let mut fake_host = commons_result(3, "aa", "Spoof", "pd", "Public domain");
++        fake_host["imageinfo"][0]["url"] = Value::String(
++            "https://upload.wikimedia.org.evil.test/wikipedia/commons/a/aa/Spoof.mp3".to_owned()
++        );
++        let mut restricted = commons_result(4, "0a", "Restricted", "pd", "Public domain");
++        restricted["imageinfo"][0]["extmetadata"]["Restrictions"]["value"] =
++            Value::String("non-copyright restriction".to_owned());
++        let mut missing_rights = commons_result(5, "12", "Unknown", "pd", "Public domain");
++        missing_rights["imageinfo"][0]["extmetadata"].as_object_mut().unwrap().remove("AttributionRequired");
++        let mut oversized = commons_result(6, "34", "Big", "pd", "Public domain");
++        oversized["imageinfo"][0]["size"] = Value::from(MUSIC_AUDIO_BYTES + 1);
++
++        let results = serde_json::json!({"query":{"pages":[
++            pd.clone(), fake_host, cc0, attribution, restricted, missing_rights, oversized, pd,
++        ]}});
++        let clips = parse_music_results(&results).unwrap();
++        assert_eq!(clips.len(), 2);
++        assert_eq!((clips[0].title.as_str(), clips[0].license), ("Sonata", "CC0"));
++        assert_eq!((clips[1].title.as_str(), clips[1].license), ("Piano", "Public domain"));
++        assert_eq!(clips[0].source, COMMONS);
++        assert_eq!(clips[0].kind, MediaKind::Track);
++        assert_eq!(clips[0].source_page.as_ref().unwrap().host_str(), Some("commons.wikimedia.org"));
++        assert!(clips[0].url.query().is_none());
++        assert!(parse_music_results(&serde_json::json!({"batchcomplete": true})).unwrap().is_empty());
++        assert!(parse_music_results(&serde_json::json!({"error":{"code":"maxlag"}})).is_err());
++    }
++
++    #[test]
++    fn streaming_copy_enforces_limit_and_honors_cancel() {
++        let mut out = Vec::new();
++        let cancel = AtomicBool::new(false);
++        assert_eq!(copy_audio(&b"data"[..], &mut out, b"head", 8, &cancel), Ok(8));
++        assert_eq!(out, b"headdata");
++        out.clear();
++        assert_eq!(
++            copy_audio(&b"overflow"[..], &mut out, b"head", 8, &cancel),
++            Err("This file is too large".to_owned()),
++        );
++        assert_eq!(out, b"head");
++
++        struct CancelOnRead<'a>(&'a AtomicBool);
++        impl Read for CancelOnRead<'_> {
++            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
++                self.0.store(true, Ordering::Relaxed);
++                buf[0] = b'x';
++                Ok(1)
++            }
++        }
++        out.clear();
++        assert_eq!(
++            copy_audio(CancelOnRead(&cancel), &mut out, b"head", 8, &cancel),
++            Err("Stopped".to_owned()),
++        );
++        assert_eq!(out, b"head");
++    }
++
+ }
+diff --git a/packaging/android/AndroidManifest.xml b/packaging/android/AndroidManifest.xml
+index a3c7a01..253aa8a 100644
+--- a/packaging/android/AndroidManifest.xml
++++ b/packaging/android/AndroidManifest.xml
+@@ -22,6 +22,7 @@
+          or the game files download, which many phones would otherwise cut off the internet. -->
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+     <!-- A controller's motors (StarlingActivity.vibratePad): hits, explosions, a totem. -->
+     <uses-permission android:name="android.permission.VIBRATE" />
+@@ -110,9 +111,17 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+         </activity-alias>
++        <activity
++            android:name="io.github.juanluci.starling.RestartActivity"
++            android:exported="false"
++            android:process=":launcher"
++            android:taskAffinity="@APPLICATION_ID@.launcher"
++            android:excludeFromRecents="true"
++            android:noHistory="true"
++            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+         <activity
+             android:name="io.github.juanluci.starling.GameActivity"
+-            android:exported="true"
++            android:exported="false"
+             android:launchMode="singleTask"
+             android:screenOrientation="sensorLandscape"
+             android:resizeableActivity="false"
+@@ -132,7 +141,15 @@
+         <service
+             android:name="io.github.juanluci.starling.WorkService"
+             android:exported="false"
+-            android:foregroundServiceType="dataSync" />
++            android:foregroundServiceType="dataSync"
++            android:stopWithTask="true" />
++        <service
++            android:name="io.github.juanluci.starling.BackgroundSessionService"
++            android:exported="false"
++            android:foregroundServiceType="specialUse">
++            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
++                android:value="User-enabled continuity of an already active Minecraft world or server session while the player briefly switches apps. No rendering, microphone, or audio playback; terminates when the game task is removed or the player stops it." />
++        </service>
+         <!-- The downloaded update, for the installer only (UpdateProvider). -->
+         <provider
+             android:name="io.github.juanluci.starling.UpdateProvider"
+diff --git a/packaging/android/java/io/github/juanluci/starling/BackgroundSessionService.java b/packaging/android/java/io/github/juanluci/starling/BackgroundSessionService.java
+new file mode 100644
+index 0000000..cd03554
+--- /dev/null
++++ b/packaging/android/java/io/github/juanluci/starling/BackgroundSessionService.java
+@@ -0,0 +1,146 @@
++package io.github.juanluci.starling;
++
++import android.app.Notification;
++import android.app.NotificationChannel;
++import android.app.NotificationManager;
++import android.app.PendingIntent;
++import android.app.Service;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.content.pm.ServiceInfo;
++import android.os.Build;
++import android.os.IBinder;
++
++/** Only retains a live, user-opted-in game while the player switches apps. */
++public final class BackgroundSessionService extends Service {
++    private static final String CHANNEL = "game-session";
++    private static final int ID = 4208;
++    private static final String START = "starling.session.START";
++    private static final String STOP = "starling.session.STOP";
++
++    // All activity and service calls here are on the Android main thread.
++    private static boolean wanted;
++    private static boolean stoppedForSession;
++    private static BackgroundSessionService running;
++
++    static boolean canNotify(Context context) {
++        NotificationManager manager = context.getSystemService(NotificationManager.class);
++        if (manager == null || !manager.areNotificationsEnabled()) return false;
++        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
++        return channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE;
++    }
++
++    static void update(StarlingActivity activity, boolean live, boolean enabled, boolean visible) {
++        if (!live) stoppedForSession = false;
++        if (!live || !enabled || stoppedForSession || !canNotify(activity)) {
++            wanted = false;
++            if (running != null) running.end();
++            return;
++        }
++        // Never initiate a foreground service from a paused activity. Keep a request
++        // made while visible until the explicitly opted-in session ends.
++        if (wanted || !visible) return;
++        wanted = true;
++        try {
++            activity.startForegroundService(new Intent(activity, BackgroundSessionService.class)
++                    .setAction(START));
++        } catch (RuntimeException e) {
++            wanted = false;
++            android.util.Log.w("starling", "Android refused background session", e);
++        }
++    }
++
++    private Notification notification() {
++        NotificationManager manager = getSystemService(NotificationManager.class);
++        if (manager != null) {
++            manager.createNotificationChannel(new NotificationChannel(
++                    CHANNEL, getString(R.string.starling_session_channel), NotificationManager.IMPORTANCE_LOW));
++        }
++        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
++        Intent game = new Intent(this, GameActivity.class)
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
++        PendingIntent resume = PendingIntent.getActivity(this, ID, game, flags);
++        Intent stopAction = new Intent(this, BackgroundSessionService.class).setAction(STOP);
++        PendingIntent stop = PendingIntent.getService(this, ID, stopAction, flags);
++        return new Notification.Builder(this, CHANNEL)
++                .setSmallIcon(android.R.drawable.ic_media_play)
++                .setContentTitle(getString(R.string.starling_session_title))
++                .setContentText(getString(R.string.starling_session_message))
++                .setContentIntent(resume)
++                .addAction(new Notification.Action.Builder(
++                        null, getString(R.string.starling_session_stop), stop).build())
++                .setCategory(Notification.CATEGORY_SERVICE)
++                .setVisibility(Notification.VISIBILITY_PRIVATE)
++                .setOngoing(true)
++                .build();
++    }
++
++    @Override public int onStartCommand(Intent intent, int flags, int startId) {
++        String action = intent == null ? null : intent.getAction();
++        if (STOP.equals(action)) {
++            if (wanted || running == this) {
++                stoppedForSession = true;
++                wanted = false;
++                StarlingActivity.reportBackgroundEvent(2, true);
++            }
++            end();
++            return START_NOT_STICKY;
++        }
++        if (!START.equals(action)) {
++            end();
++            return START_NOT_STICKY;
++        }
++        try {
++            // Complete Android's start contract even when the game quit in the short
++            // interval between startForegroundService and onStartCommand.
++            Notification notification = notification();
++            if (Build.VERSION.SDK_INT >= 34) {
++                startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
++            } else {
++                startForeground(ID, notification);
++            }
++            if (!wanted || !canNotify(this)) {
++                wanted = false;
++                end();
++            } else {
++                running = this;
++            }
++        } catch (RuntimeException e) {
++            wanted = false;
++            end();
++            android.util.Log.w("starling", "Could not post background session notification", e);
++        }
++        return START_NOT_STICKY;
++    }
++
++    @Override public void onTaskRemoved(Intent rootIntent) {
++        ComponentName root = rootIntent == null ? null : rootIntent.getComponent();
++        if (root == null || GameActivity.class.getName().equals(root.getClassName())) {
++            stoppedForSession = true;
++            wanted = false;
++            StarlingActivity.reportBackgroundEvent(2, true);
++            end();
++        }
++    }
++
++    private void end() {
++        if (running == this) {
++            running = null;
++        }
++        stopForeground(STOP_FOREGROUND_REMOVE);
++        stopSelf();
++    }
++
++    @Override public void onDestroy() {
++        if (running == this) {
++            running = null;
++            wanted = false;
++        }
++        super.onDestroy();
++    }
++
++    @Override public IBinder onBind(Intent intent) {
++        return null;
++    }
++}
+diff --git a/packaging/android/java/io/github/juanluci/starling/LauncherActivity.java b/packaging/android/java/io/github/juanluci/starling/LauncherActivity.java
+index 1920e8c..7c5c0f5 100644
+--- a/packaging/android/java/io/github/juanluci/starling/LauncherActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/LauncherActivity.java
+@@ -24,6 +24,7 @@ import java.io.FileInputStream;
+ import java.io.FileOutputStream;
+ import java.io.InputStream;
+ import java.io.OutputStream;
++import java.util.function.Consumer;
+ 
+ /**
+  * What runs before the game (StarlingActivity) when it is handed something, in a process and a
+@@ -32,17 +33,24 @@ import java.io.OutputStream;
+  * (crates/sunrise-client/src/import.rs); and a restart the game asked for starts it again once
+  * its old process has ended.
+  */
+-public final class LauncherActivity extends Activity {
++public class LauncherActivity extends Activity {
+     /** The game's process id: start the game again once it has ended. */
+     static final String AFTER = "io.github.juanluci.starling.AFTER";
+     /** What the restart screen says while the game starts again (StarlingActivity.restart). */
+     static final String MESSAGE = "io.github.juanluci.starling.MESSAGE";
++    static final String GAME_HANDOFF = "io.github.juanluci.starling.GAME_HANDOFF";
++
++    /** True only in the non-exported restart component. */
++    protected boolean handlesRestart() {
++        return false;
++    }
+ 
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
+         super.onCreate(savedInstanceState);
+         Intent intent = getIntent();
+-        final int after = intent == null ? 0 : intent.getIntExtra(AFTER, 0);
++        final int after = handlesRestart() && intent != null ? intent.getIntExtra(AFTER, 0) : 0;
++        final boolean gameHandoff = after > 0 && intent.getBooleanExtra(GAME_HANDOFF, false);
+         Uri file = handedFile(intent);
+         if (after != 0) {
+             showRestarting(intent.getStringExtra(MESSAGE));
+@@ -60,7 +68,7 @@ public final class LauncherActivity extends Activity {
+                     runOnUiThread(new Runnable() {
+                         @Override
+                         public void run() {
+-                            play();
++                            openNative(gameHandoff);
+                         }
+                     });
+                 }
+@@ -68,22 +76,24 @@ public final class LauncherActivity extends Activity {
+         } else if (file != null) {
+             final AlertDialog copying =
+                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+-                            .setMessage("Handing the file to Starling...")
++                            .setMessage(R.string.import_copying)
+                             .setCancelable(false)
+                             .show();
+-            receive(this, file, new Runnable() {
+-                @Override
+-                public void run() {
+-                    copying.dismiss();
+-                    play();
+-                }
++            receive(this, file, copied -> {
++                if (isFinishing() || isDestroyed()) return;
++                copying.dismiss();
++                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++                        .setMessage(copied ? R.string.import_queued : R.string.import_copy_failed)
++                        .setPositiveButton(R.string.import_open_launcher, (dialog, button) -> openNative(false))
++                        .setOnCancelListener(dialog -> finish())
++                        .show();
+             });
+         } else if (StartupRecovery.interrupted(this)) {
+             startActivity(new Intent(this, DiagnosticsActivity.class)
+                     .putExtra(StartupRecovery.RECOVERY, true));
+             finish();
+         } else {
+-            play();
++            openNative(false);
+         }
+     }
+ 
+@@ -115,11 +125,12 @@ public final class LauncherActivity extends Activity {
+         return new File("/proc/" + pid).exists();
+     }
+ 
+-    private void play() {
+-        // The game's own task (singleTask): it stays in the recents, this one does not.
+-        Intent game = new Intent(this, GameActivity.class);
+-        game.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+-        startActivity(game);
++    private void openNative(boolean gameHandoff) {
++        // The native shell's task stays in Recents whether it shows the launcher or the game.
++        Intent shell = new Intent(this, GameActivity.class);
++        if (gameHandoff) shell.putExtra(GAME_HANDOFF, true);
++        shell.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
++        startActivity(shell);
+         finish();
+         // Straight into the game's black first frame, no window animation between.
+         overridePendingTransition(0, 0);
+@@ -312,9 +323,9 @@ public final class LauncherActivity extends Activity {
+ 
+     /**
+      * Copy a file into the game's import inbox as `name.part`, renamed to `name` once complete,
+-     * on a thread of its own; then `done` on the UI thread (if any).
++     * on a thread of its own; then report whether the file was queued on the UI thread (if requested).
+      */
+-    static void receive(final Activity activity, final Uri file, final Runnable done) {
++    static void receive(final Activity activity, final Uri file, final Consumer<Boolean> done) {
+         final File inbox = new File(activity.getFilesDir(), "import-inbox");
+         final String name = displayName(activity, file);
+         new Thread(new Runnable() {
+@@ -322,24 +333,29 @@ public final class LauncherActivity extends Activity {
+             public void run() {
+                 inbox.mkdirs();
+                 File part = new File(inbox, name + ".part");
+-                try (InputStream in = activity.getContentResolver().openInputStream(file);
+-                        OutputStream out = new FileOutputStream(part)) {
+-                    if (in == null) {
+-                        throw new java.io.IOException("nothing to read");
++                boolean success = false;
++                try {
++                    try (InputStream in = activity.getContentResolver().openInputStream(file);
++                            OutputStream out = new FileOutputStream(part)) {
++                        if (in == null) {
++                            throw new java.io.IOException("nothing to read");
++                        }
++                        byte[] buffer = new byte[1 << 16];
++                        for (int n; (n = in.read(buffer)) > 0; ) {
++                            out.write(buffer, 0, n);
++                        }
+                     }
+-                    byte[] buffer = new byte[1 << 16];
+-                    for (int n; (n = in.read(buffer)) > 0; ) {
+-                        out.write(buffer, 0, n);
++                    if (!part.renameTo(new File(inbox, name))) {
++                        throw new java.io.IOException("could not queue the file");
+                     }
++                    success = true;
+                 } catch (Exception e) {
+                     part.delete();
+                     android.util.Log.w("starling", "could not receive " + name, e);
+                 }
+-                if (part.exists() && !part.renameTo(new File(inbox, name))) {
+-                    part.delete();
+-                }
+                 if (done != null) {
+-                    activity.runOnUiThread(done);
++                    final boolean copied = success;
++                    activity.runOnUiThread(() -> done.accept(copied));
+                 }
+             }
+         }, "starling-receive").start();
+diff --git a/packaging/android/java/io/github/juanluci/starling/RestartActivity.java b/packaging/android/java/io/github/juanluci/starling/RestartActivity.java
+new file mode 100644
+index 0000000..bba0a54
+--- /dev/null
++++ b/packaging/android/java/io/github/juanluci/starling/RestartActivity.java
+@@ -0,0 +1,9 @@
++package io.github.juanluci.starling;
++
++/** Internal process handoff; home/icon and file intents cannot opt into this route. */
++public final class RestartActivity extends LauncherActivity {
++    @Override
++    protected boolean handlesRestart() {
++        return true;
++    }
++}
+diff --git a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+index 239bea5..c3426ee 100644
+--- a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+@@ -1,6 +1,9 @@
+ package io.github.juanluci.starling;
+ 
+ import android.app.Activity;
++import android.content.Context;
++import android.content.res.Configuration;
++import java.util.Locale;
+ import android.graphics.drawable.GradientDrawable;
+ import android.net.Uri;
+ import android.os.Bundle;
+@@ -23,11 +26,19 @@ import android.widget.TextView;
+ public final class SoundpadBrowserActivity extends Activity {
+     private static final int SURFACE = 0xff101513, CONTAINER = 0xff28342d;
+     private static final int INK = 0xffe2e9e3, PRIMARY = 0xffa6f3c3;
++    static final String EXTRA_RUSSIAN = "soundpad_russian";
++    private Context labels;
+     private WebView web;
+     private EditText address;
+     private Button back, forward, copyAudio;
+     private ProgressBar progress;
+ 
++    static Context textContext(Context base, boolean russian) {
++        Configuration config = new Configuration(base.getResources().getConfiguration());
++        config.setLocale(Locale.forLanguageTag(russian ? "ru" : "en-US"));
++        return base.createConfigurationContext(config);
++    }
++
+     private int dp(float value) {
+         return Math.round(value * getResources().getDisplayMetrics().density);
+     }
+@@ -95,8 +106,8 @@ public final class SoundpadBrowserActivity extends Activity {
+         if (clip == null) return;
+         android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+         if (clipboard == null) return;
+-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Soundpad audio link", clip.toString()));
+-        android.widget.Toast.makeText(this, "Copied. Paste into Soundpad → Online to send.", android.widget.Toast.LENGTH_LONG).show();
++        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(labels.getString(R.string.soundpad_clip_label), clip.toString()));
++        android.widget.Toast.makeText(this, labels.getString(R.string.soundpad_link_copied), android.widget.Toast.LENGTH_LONG).show();
+     }
+ 
+     private void state() {
+@@ -112,21 +123,22 @@ public final class SoundpadBrowserActivity extends Activity {
+ 
+     @Override public void onCreate(Bundle saved) {
+         super.onCreate(saved);
++        labels = textContext(this, getIntent().getBooleanExtra(EXTRA_RUSSIAN, false));
+         LinearLayout root = new LinearLayout(this);
+         root.setOrientation(LinearLayout.VERTICAL);
+         root.setBackgroundColor(SURFACE);
+         LinearLayout nav = new LinearLayout(this);
+         nav.setPadding(dp(4), dp(4), dp(4), dp(4));
+         root.addView(nav);
+-        back = button(nav, "‹", "Back", () -> web.goBack());
+-        forward = button(nav, "›", "Forward", () -> web.goForward());
+-        button(nav, "↻", "Reload", () -> web.reload());
+-        button(nav, "×", "Close browser", this::finish);
++        back = button(nav, "‹", labels.getString(R.string.soundpad_web_back), () -> web.goBack());
++        forward = button(nav, "›", labels.getString(R.string.soundpad_web_forward), () -> web.goForward());
++        button(nav, "↻", labels.getString(R.string.soundpad_web_reload), () -> web.reload());
++        button(nav, "×", labels.getString(R.string.soundpad_web_close), this::finish);
+         address = new EditText(this);
+         address.setSingleLine(true);
+         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+         address.setImeOptions(EditorInfo.IME_ACTION_GO);
+-        address.setHint("Search or enter an address");
++        address.setHint(labels.getString(R.string.soundpad_web_address));
+         address.setTextColor(INK);
+         address.setHintTextColor(0xffafbeb2);
+         address.setPadding(dp(16), 0, dp(16), 0);
+@@ -140,10 +152,10 @@ public final class SoundpadBrowserActivity extends Activity {
+         TextView info = new TextView(this);
+         info.setPadding(dp(12), dp(4), dp(12), dp(4));
+         info.setTextColor(PRIMARY);
+-        info.setText("Soundpad browser · audio plays on this device only");
++        info.setText(labels.getString(R.string.soundpad_web_local));
+         LinearLayout media = new LinearLayout(this);
+         media.addView(info, new LinearLayout.LayoutParams(0, -2, 2));
+-        copyAudio = button(media, "Copy audio link", "Copy supported audio link for Soundpad Online", this::copyAudioLink);
++        copyAudio = button(media, labels.getString(R.string.soundpad_web_copy), labels.getString(R.string.soundpad_web_copy_desc), this::copyAudioLink);
+         root.addView(media);
+         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+index 5b8e61a..420b2e2 100644
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -74,6 +74,77 @@ import javax.crypto.spec.GCMParameterSpec;
+  */
+ public class StarlingActivity extends NativeActivity {
+     private DisplayPreferences displayPreferences;
++    private static final int BACKGROUND_NOTICE_PERMISSION = 4208;
++    private static final String BACKGROUND_SETTINGS = "background-session";
++    private static final String BACKGROUND_ENABLED = "enabled";
++    private boolean backgroundSessionLive;
++    private boolean sessionActivityResumed;
++
++    private static native void onBackgroundSessionEvent(int event, boolean value);
++
++    static void reportBackgroundEvent(int event, boolean value) {
++        try {
++            onBackgroundSessionEvent(event, value);
++        } catch (UnsatisfiedLinkError e) {
++            // An older native-mod build still uses the original lifecycle.
++        }
++    }
++
++    private android.content.SharedPreferences backgroundSettings() {
++        return getSharedPreferences(BACKGROUND_SETTINGS, MODE_PRIVATE);
++    }
++
++    public boolean backgroundSessionEnabled() {
++        return backgroundSettings().getBoolean(BACKGROUND_ENABLED, false)
++                && BackgroundSessionService.canNotify(this);
++    }
++
++    /** 0=off, 1=enabled, 2=permission requested, -1=notifications blocked. */
++    public int setBackgroundSessionEnabled(boolean enable) {
++        if (enable && Build.VERSION.SDK_INT >= 33
++                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
++                        != PackageManager.PERMISSION_GRANTED) {
++            runOnUiThread(() -> {
++                if (!isFinishing() && !isDestroyed()) {
++                    requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS },
++                            BACKGROUND_NOTICE_PERMISSION);
++                }
++            });
++            return 2;
++        }
++        if (enable && !BackgroundSessionService.canNotify(this)) return -1;
++        backgroundSettings().edit().putBoolean(BACKGROUND_ENABLED, enable).apply();
++        runOnUiThread(this::syncBackgroundSession);
++        return enable ? 1 : 0;
++    }
++
++    @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
++        super.onRequestPermissionsResult(code, permissions, results);
++        if (code != BACKGROUND_NOTICE_PERMISSION) return;
++        if (results.length == 1 && results[0] == PackageManager.PERMISSION_GRANTED
++                && BackgroundSessionService.canNotify(this)) {
++            backgroundSettings().edit().putBoolean(BACKGROUND_ENABLED, true).apply();
++        }
++        syncBackgroundSession();
++        reportBackgroundEvent(3, backgroundSessionEnabled());
++    }
++
++    /** Native calls only on join/leave transitions, not every frame. */
++    public void setBackgroundSessionLive(boolean live) {
++        runOnUiThread(() -> {
++            backgroundSessionLive = live && !isFinishing() && !isDestroyed();
++            syncBackgroundSession();
++        });
++    }
++
++    public void minimizeGameTask() {
++        runOnUiThread(() -> moveTaskToBack(true));
++    }
++
++    private void syncBackgroundSession() {
++        BackgroundSessionService.update(this, backgroundSessionLive,
++                backgroundSessionEnabled(), sessionActivityResumed);
++    }
+     private static final int PICK_FILE = 1;
+     /** Horizon Android's folder picked: its worlds and packs come over (SunriseImport). */
+     private static final int PICK_SUNRISE = 2;
+@@ -240,31 +311,34 @@ public class StarlingActivity extends NativeActivity {
+     }
+ 
+     /** Open the isolated browser only on explicit Soundpad action. */
+-    public void openSoundpadBrowser() {
++    public void openSoundpadBrowser(boolean russian) {
+         runOnUiThread(() -> {
+             if (!isFinishing() && !isDestroyed()) {
+-                startActivity(new android.content.Intent(this, SoundpadBrowserActivity.class));
++                startActivity(new Intent(this, SoundpadBrowserActivity.class)
++                        .putExtra(SoundpadBrowserActivity.EXTRA_RUSSIAN, russian));
+             }
+         });
+     }
+ 
+     /** Only explicit submission sends the sound query to Earshot; cancellation sends nothing. */
+-    public void askEarshotQuery(final long token, final String current) {
++    public void askEarshotQuery(final long token, final String current,
++                                final boolean music, final boolean russian) {
+         runOnUiThread(() -> {
+             if (isFinishing() || isDestroyed()) return;
++            final Context labels = SoundpadBrowserActivity.textContext(this, russian);
+             final EditText text = new EditText(this);
+             text.setSingleLine(true);
+             text.setInputType(InputType.TYPE_CLASS_TEXT);
+-            text.setHint("Sound name or supported MP3/WAV link");
++            text.setHint(labels.getString(music ? R.string.soundpad_music_hint : R.string.soundpad_sound_hint));
+             text.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(360) });
+             text.setText(current);
+             text.setSelectAllOnFocus(true);
+             AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+-                .setTitle("Online sounds · Openverse")
+-                .setMessage("Search public audio, or enter a supported direct audio link.")
++                .setTitle(labels.getString(music ? R.string.soundpad_music_title : R.string.soundpad_sound_title))
++                .setMessage(labels.getString(music ? R.string.soundpad_music_message : R.string.soundpad_sound_message))
+                 .setView(text)
+-                .setPositiveButton("Search", (d, which) -> onEarshotQuery(token, text.getText().toString()))
+-                .setNegativeButton(android.R.string.cancel, (d, which) -> onEarshotQuery(token, null))
++                .setPositiveButton(labels.getString(R.string.soundpad_search), (d, which) -> onEarshotQuery(token, text.getText().toString()))
++                .setNegativeButton(labels.getString(android.R.string.cancel), (d, which) -> onEarshotQuery(token, null))
+                 .setOnCancelListener(d -> onEarshotQuery(token, null))
+                 .create();
+             text.setOnEditorActionListener((view, action, event) -> {
+@@ -343,8 +417,18 @@ public class StarlingActivity extends NativeActivity {
+         });
+     }
+ 
++    private volatile boolean gameHandoff;
++
++    /** Read once by native startup, before it decides whether to render the launcher or the game. */
++    public boolean gameHandoffRequested() {
++        return gameHandoff;
++    }
++
+     @Override
+     protected void onCreate(Bundle savedInstanceState) {
++        Intent initial = getIntent();
++        gameHandoff = savedInstanceState == null && initial != null
++                && initial.getBooleanExtra(LauncherActivity.GAME_HANDOFF, false);
+         StartupRecovery.begin(this);
+         loadGame();
+         // Before super.onCreate starts the game's thread, which reads it first thing.
+@@ -429,10 +513,15 @@ public class StarlingActivity extends NativeActivity {
+         super.onResume();
+         displayPreferences.listen(true);
+         displayPreferences.layout();
++        sessionActivityResumed = true;
++        reportBackgroundEvent(0, true);
++        syncBackgroundSession();
+     }
+ 
+     @Override
+     protected void onPause() {
++        sessionActivityResumed = false;
++        reportBackgroundEvent(0, false);
+         displayPreferences.listen(false);
+         super.onPause();
+     }
+@@ -637,6 +726,8 @@ public class StarlingActivity extends NativeActivity {
+ 
+     @Override
+     protected void onDestroy() {
++        backgroundSessionLive = false;
++        syncBackgroundSession();
+         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+         android.os.Process.killProcess(android.os.Process.myPid());
+         super.onDestroy();
+@@ -906,20 +997,21 @@ public class StarlingActivity extends NativeActivity {
+     }
+ 
+     /**
+-     * Start the game again in a new process (the game folder is chosen at start): LauncherActivity,
++     * Restart into the launcher in a new process: RestartActivity,
+      * in a process of its own, waits for this one to end.
+      */
+     public void restart() {
+-        restart(null);
++        restart(null, false);
+     }
+ 
+     /**
+      * As {@link #restart()}, with what the restart screen says meanwhile (the reason, in the
+      * player's language: the world's mods, the launcher, the files moving); null for the default.
+      */
+-    public void restart(String message) {
+-        Intent again = new Intent(this, LauncherActivity.class);
++    public void restart(String message, boolean gameHandoff) {
++        Intent again = new Intent(this, RestartActivity.class);
+         again.putExtra(LauncherActivity.AFTER, android.os.Process.myPid());
++        if (gameHandoff) again.putExtra(LauncherActivity.GAME_HANDOFF, true);
+         if (message != null && !message.isEmpty()) {
+             again.putExtra(LauncherActivity.MESSAGE, message);
+         }
+diff --git a/packaging/android/res/values-ru/background_session.xml b/packaging/android/res/values-ru/background_session.xml
+new file mode 100644
+index 0000000..26581bc
+--- /dev/null
++++ b/packaging/android/res/values-ru/background_session.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="starling_session_channel">Игровая сессия</string>
++    <string name="starling_session_title">Игровая сессия Starling</string>
++    <string name="starling_session_message">Нажмите, чтобы вернуться. Сессию можно завершить в любой момент.</string>
++    <string name="starling_session_stop">Завершить игру</string>
++</resources>
+diff --git a/packaging/android/res/values-ru/import.xml b/packaging/android/res/values-ru/import.xml
+new file mode 100644
+index 0000000..16858f8
+--- /dev/null
++++ b/packaging/android/res/values-ru/import.xml
+@@ -0,0 +1,6 @@
++<resources>
++    <string name="import_copying">Копируем файл в Starling…</string>
++    <string name="import_queued">Файл в очереди. Нажмите «Играть» в лаунчере, чтобы завершить импорт.</string>
++    <string name="import_copy_failed">Не удалось скопировать файл. Попробуйте снова отправить его из приложения «Файлы».</string>
++    <string name="import_open_launcher">Открыть лаунчер</string>
++</resources>
+diff --git a/packaging/android/res/values-ru/soundpad.xml b/packaging/android/res/values-ru/soundpad.xml
+new file mode 100644
+index 0000000..7b35b34
+--- /dev/null
++++ b/packaging/android/res/values-ru/soundpad.xml
+@@ -0,0 +1,19 @@
++<resources>
++    <string name="soundpad_music_title">Поиск музыки · Викисклад</string>
++    <string name="soundpad_music_hint">Название песни или исполнитель</string>
++    <string name="soundpad_music_message">Поиск записей MP3 с пометкой CC0 или «общественное достояние». Поиск ничего не воспроизводит.</string>
++    <string name="soundpad_sound_title">Звуки · Openverse</string>
++    <string name="soundpad_sound_hint">Название звука или ссылка на MP3 / WAV</string>
++    <string name="soundpad_sound_message">Найдите открытый звук или укажите прямую ссылку, которой вправе поделиться.</string>
++    <string name="soundpad_search">Поиск</string>
++    <string name="soundpad_clip_label">Аудиоссылка Саундпада</string>
++    <string name="soundpad_link_copied">Ссылка скопирована. Чтобы поделиться, откройте Саундпад → Онлайн → Звуки / URL.</string>
++    <string name="soundpad_web_back">Назад</string>
++    <string name="soundpad_web_forward">Вперёд</string>
++    <string name="soundpad_web_reload">Обновить</string>
++    <string name="soundpad_web_close">Закрыть браузер</string>
++    <string name="soundpad_web_address">Поиск или адрес</string>
++    <string name="soundpad_web_local">Звук слышен только на этом устройстве.</string>
++    <string name="soundpad_web_copy">Копировать ссылку</string>
++    <string name="soundpad_web_copy_desc">Скопировать поддерживаемую аудиоссылку для Саундпада.</string>
++</resources>
+diff --git a/packaging/android/res/values/background_session.xml b/packaging/android/res/values/background_session.xml
+new file mode 100644
+index 0000000..aeba12a
+--- /dev/null
++++ b/packaging/android/res/values/background_session.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="starling_session_channel">Game session</string>
++    <string name="starling_session_title">Starling game session</string>
++    <string name="starling_session_message">Tap to return. You can stop the session at any time.</string>
++    <string name="starling_session_stop">Stop game</string>
++</resources>
+diff --git a/packaging/android/res/values/diagnostics.xml b/packaging/android/res/values/diagnostics.xml
+index 8772605..50ebb95 100644
+--- a/packaging/android/res/values/diagnostics.xml
++++ b/packaging/android/res/values/diagnostics.xml
+@@ -8,7 +8,7 @@
+     <string name="diagnostics_reset_gpu_driver">Reset GPU driver</string>
+     <string name="diagnostics_gpu_driver_reset">Custom GPU driver off: the system driver plays next start.</string>
+     <string name="diagnostics_gpu_driver_system">Already on the system GPU driver.</string>
+-    <string name="diagnostics_start">Try starting the game</string>
++    <string name="diagnostics_start">Open launcher</string>
+     <string name="diagnostics_working">Preparing report…</string>
+     <string name="diagnostics_exported">Report exported. Review it before sharing.</string>
+     <string name="diagnostics_failed">Diagnostic operation failed: %1$s</string>
+diff --git a/packaging/android/res/values/import.xml b/packaging/android/res/values/import.xml
+new file mode 100644
+index 0000000..5925d47
+--- /dev/null
++++ b/packaging/android/res/values/import.xml
+@@ -0,0 +1,6 @@
++<resources>
++    <string name="import_copying">Copying the file to Starling…</string>
++    <string name="import_queued">File queued. Select Play in the launcher to finish importing it.</string>
++    <string name="import_copy_failed">Starling could not copy the file. Try sharing it again from Files.</string>
++    <string name="import_open_launcher">Open launcher</string>
++</resources>
+diff --git a/packaging/android/res/values/soundpad.xml b/packaging/android/res/values/soundpad.xml
+new file mode 100644
+index 0000000..f02b159
+--- /dev/null
++++ b/packaging/android/res/values/soundpad.xml
+@@ -0,0 +1,19 @@
++<resources>
++    <string name="soundpad_music_title">Find music · Wikimedia Commons</string>
++    <string name="soundpad_music_hint">Song or artist</string>
++    <string name="soundpad_music_message">Search MP3 recordings marked CC0 or public domain. Searching does not play audio.</string>
++    <string name="soundpad_sound_title">Sounds · Openverse</string>
++    <string name="soundpad_sound_hint">Sound name or supported MP3 / WAV link</string>
++    <string name="soundpad_sound_message">Search public sounds, or use a direct link you have permission to send.</string>
++    <string name="soundpad_search">Search</string>
++    <string name="soundpad_clip_label">Soundpad audio link</string>
++    <string name="soundpad_link_copied">Copied. To share, paste into Soundpad → Online → Sounds / link.</string>
++    <string name="soundpad_web_back">Back</string>
++    <string name="soundpad_web_forward">Forward</string>
++    <string name="soundpad_web_reload">Reload</string>
++    <string name="soundpad_web_close">Close browser</string>
++    <string name="soundpad_web_address">Search or enter an address</string>
++    <string name="soundpad_web_local">Audio plays on this device only.</string>
++    <string name="soundpad_web_copy">Copy audio link</string>
++    <string name="soundpad_web_copy_desc">Copy a supported audio link to use in Soundpad.</string>
++</resources>
