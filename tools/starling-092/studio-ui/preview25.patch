@@ -1,0 +1,237 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -107,13 +107,6 @@
+         }
+     }
+
+-    let camera = first_item.map(|_| {
+-        let width = (right_w - 16.0).min(320.0);
+-        let rect = [right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0];
+-        y += rect[3] + 10.0;
+-        rect
+-    });
+-
+     let inline_send = actions.iter().position(|button| id(button) == Some("starling:multiaccount_send_inline"));
+     let primary = |button: &sunrise_sim::dialog::Button| matches!(id(button), Some(
+         "starling:multiaccount_target" | "starling:multiaccount_start" | "starling:multiaccount_view" |
+@@ -129,6 +122,13 @@
+         n += 1;
+     }
+     if n > 0 { y += n.div_ceil(columns) as f32 * stride + 4.0; }
++    // Keep view, Follow and Mirror above the preview on short phone screens.
++    let camera = first_item.map(|_| {
++        let width = (right_w - 20.0).min(320.0);
++        let rect = [right_x + (right_w - width) / 2.0, y + 3.0, width, width * 9.0 / 16.0];
++        y += rect[3] + 16.0;
++        rect
++    });
+     if !dialog.inputs.is_empty() && let Some(index) = inline_send {
+         body.push(Part::Line(Text::translate("starling.multiaccount.message_label", &[]), right_x + 4.0, y));
+         y += 13.0;
+@@ -153,7 +153,9 @@
+         let grid_x = right_x + ((right_w - 162.0) / 2.0).max(4.0);
+         body.push(Part::Item { body: index, rect: [grid_x + col as f32 * 18.0, y + row as f32 * 18.0, 18.0, 18.0] });
+         item_count += 1;
+-        if item_count == 36 { y += 4.0 * 18.0 + 10.0; }
++    }
++    if item_count != 0 {
++        y += item_count.div_ceil(9) as f32 * 18.0 + 10.0;
+     }
+     if let Some(first) = first_item {
+         for item in dialog.body.iter().skip(first) {
+@@ -789,16 +791,20 @@
+     }
+
+     fn dialog_layout(&self) -> Option<Layout> {
++        self.dialog_layout_with_preview().map(|(layout, _)| layout)
++    }
++
++    fn dialog_layout_with_preview(&self) -> Option<(Layout, Option<[f32; 4]>)> {
+         let open = self.client.dialogs.0.open.as_ref()?;
+         #[cfg(target_os = "android")]
+-        if open.local && let Some((layout, _)) = multiaccount_dashboard_layout(&open.dialog, &self.client.gui.atlas.font, self.gui_size()) {
+-            return Some(layout);
+-        }
+-        Some(Layout::new(
++        if open.local && let Some(dashboard) = multiaccount_dashboard_layout(&open.dialog, &self.client.gui.atlas.font, self.gui_size()) {
++            return Some(dashboard);
++        }
++        Some((Layout::new(
+             &open.dialog,
+             &self.client.gui.atlas.font,
+             self.gui_size(),
+-        ))
++        ), None))
+     }
+
+     /// `WaitingForResponseScreen.tick` (`WaitingForResponseScreen.java:53-64`):
+@@ -865,7 +871,7 @@
+             self.draw_overlay_mounted_widgets(batch, "dialog");
+             return;
+         }
+-        let Some(layout) = self.dialog_layout() else {
++        let Some((layout, _camera_rect)) = self.dialog_layout_with_preview() else {
+             return;
+         };
+         // Out of `self` while it draws: an item body draws through `self`.
+@@ -884,19 +890,29 @@
+         let material = false;
+         use ui::material as m;
+         if material {
+-            m::shape(batch, atlas, [ax, ay-23.0, aw, ah+25.0], 15.0, m::color(m::CONTAINER));
+-            // The hairline separates the pinned title from the scrollable actions.
+-            batch.fill(atlas, ax+10.0, ay-2.0, aw-20.0, 1.0, m::color(m::HIGH));
++            // The shell and rail share the same palette as Earshot Studio.
++            m::shape(batch, atlas, [ax, ay - 27.0, aw, ah + 30.0], 17.0, m::color(m::CONTAINER));
++            m::shape(batch, atlas, [ax + 4.0, ay - 24.0, aw - 8.0, 21.0], 10.0, m::color(m::HIGH));
++            m::shape(batch, atlas, [ax + 10.0, ay - 20.0, 13.0, 13.0], 6.5, m::color(m::PRIMARY));
++            // A pair of overlapping tiles, drawn with the existing atlas.
++            m::shape(batch, atlas, [ax + 13.0, ay - 17.0, 5.0, 5.0], 1.0, m::color(m::ON_PRIMARY));
++            m::shape(batch, atlas, [ax + 15.0, ay - 15.0, 5.0, 5.0], 1.0, m::color(m::SURFACE));
++            let has_rail = w >= 430.0 && matches!(&open.dialog.kind,
++                Kind::MultiAction { actions, .. } if actions.iter().any(|b| matches!(
++                    multiaccount_action_id(b), Some("starling:multiaccount_select" | "starling:multiaccount_account")
++                )));
++            if has_rail {
++                let rail = (aw * 0.30).clamp(145.0, 190.0);
++                m::shape(batch, atlas, [ax + 1.0, ay + 1.0, rail - 2.0, ah - 2.0], 10.0, m::color(m::SURFACE));
++                batch.fill(atlas, ax + rail + 5.0, ay + 7.0, 1.0, (ah - 14.0).max(0.0), m::color(m::TINT));
++            }
+         }
+         #[cfg(target_os = "android")]
+-        if let Some([x, top, width, height]) = open.local
+-            .then(|| multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)))
+-            .flatten().and_then(|(_, camera)| camera)
+-        {
++        if let Some([x, top, width, height]) = _camera_rect {
+             let y = ay + top - open.scroll.amount;
+             let start = batch.vertices.len();
+-            m::shape(batch, atlas, [x-3.0,y-3.0,width+6.0,height+6.0], 7.0, m::color(m::TINT));
+-            m::shape(batch, atlas, [x,y,width,height], 5.0, m::color(m::SURFACE));
++            m::shape(batch, atlas, [x - 3.0, y - 3.0, width + 6.0, height + 6.0], 7.0, m::color(m::TINT));
++            m::shape(batch, atlas, [x, y, width, height], 5.0, m::color(m::SURFACE));
+             let camera = self.client.multiaccount.camera.as_ref().filter(|(key, _)|
+                 self.client.multiaccount.dashboard_key.as_deref() == Some(key.as_str()));
+             if let Some((_, picture)) = camera {
+@@ -908,6 +924,10 @@
+                 let text_x = x + (width - atlas.font.width(&label)) / 2.0;
+                 batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, m::color(m::MUTED), false);
+             }
++            // Frame the feed without extra render passes or obscuring its centre.
++            let signal = if camera.is_some() { m::PRIMARY } else { m::OUTLINE };
++            m::shape(batch, atlas, [x + 5.0, y + 5.0, 16.0, 10.0], 5.0, m::color(m::SURFACE));
++            m::shape(batch, atlas, [x + 10.0, y + 7.0, 6.0, 6.0], 3.0, m::color(signal));
+             batch.clip_since(start, ax, ay, ax + aw, ay + ah);
+         }
+         // DialogScreen: titled by its dialog; a new dialog is a new screen.
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -219,6 +219,8 @@
+ const TITLE: u32 = 0xA6F3C3;
+ const GREEN_TEXT: u32 = 0xA6F3C3;
+ const RED_TEXT: u32 = 0xFFDAD5;
++const STUDIO_SECONDARY: u32 = 0xFF403955;
++const STUDIO_ON_SECONDARY: u32 = 0xEADDFF;
+
+ // Upper/lower corner strips and one centre: bounded batches, no new textures.
+ fn shape(out: &mut Vec<Draw>, rect: [f32;4], radius: f32, ink: u32) {
+@@ -1156,13 +1158,22 @@
+     ) -> Vec<Draw> {
+         let l = self.layout(m, gui);
+         let p = l.panel;
+-        let mut out = Vec::with_capacity(l.widgets.len()*14+24);
+-        shape(&mut out, p, 10.0, BG);
+-        shape(&mut out, [p[0]+4.0,p[1]+4.0,p[2]-8.0,TITLE_H], 7.0, TITLE_BG);
++        let mut out = Vec::with_capacity(l.widgets.len() * 18 + 60);
++        let studio = matches!(self.page(m), Page::Soundpad | Page::Browser | Page::Web);
++        shape(&mut out, p, if studio { 15.0 } else { 10.0 }, BG);
++        let top = [p[0] + 4.0, p[1] + 4.0, p[2] - 8.0, TITLE_H];
++        shape(&mut out, top, 8.0, if studio { STUDIO_SECONDARY } else { TITLE_BG });
++        let title_x = if studio { 30.0 } else { PAD };
++        if studio && p[2] > 44.0 {
++            shape(&mut out, [p[0] + 8.0, p[1] + 6.0, 15.0, 14.0], 7.0, ON);
++            for (i, h) in [5.0, 9.0, 7.0].into_iter().enumerate() {
++                shape(&mut out, [p[0] + 12.0 + i as f32 * 3.0, p[1] + 13.0 - h * 0.5, 1.5, h], 0.0, 0xFF000000 | ON_INK);
++            }
++        }
+         out.push(Draw::Label {
+-            text: fit(&l.title, p[2]-2.0*PAD, text_width),
+-            at: [p[0]+PAD, p[1]+(TITLE_H+4.0-TEXT_H)*0.5],
+-            rgb: TITLE,
++            text: fit(&l.title, (p[2] - title_x - PAD).max(0.0), text_width),
++            at: [p[0] + title_x, p[1] + 4.0 + (TITLE_H - TEXT_H) * 0.5],
++            rgb: if studio { STUDIO_ON_SECONDARY } else { TITLE },
+         });
+         for (text, at, rgb) in &l.texts {
+             out.push(Draw::Label {
+@@ -1254,15 +1265,35 @@
+                         (_, _, _, true) => (BUTTON_HOVER, WHITE),
+                         _ => (BUTTON, WHITE),
+                     };
+-                    shape(&mut out, w.rect, w.rect[3]*0.5, surface);
+-                    if let Id::Clip(slot) = &w.id
+-                        && let Some((active, progress)) = m.playing
+-                        && active == *slot && !disabled
+-                    {
+-                        let [x,y,w,h] = w.rect;
+-                        shape(&mut out, [x+9.0,y+h-5.0,(w-18.0)*progress.clamp(0.0,1.0),2.0],
+-                              1.0, 0xFF466957);
++                    if let Id::Clip(slot @ 1..=3) = w.id {
++                        let [x, y, width, h] = w.rect;
++                        shape(&mut out, w.rect, 8.0, surface);
++                        let side = (h - 8.0).clamp(10.0, 18.0);
++                        let badge = [x + 5.0, y + (h - side) * 0.5, side, side];
++                        shape(&mut out, badge, 5.0, if primary && !disabled { 0xFF073822 } else { STUDIO_SECONDARY });
++                        let number = slot.to_string();
++                        out.push(Draw::Label {
++                            at: [badge[0] + (side - text_width(&number)) * 0.5, y + (h - TEXT_H) * 0.5],
++                            text: number,
++                            rgb: if primary && !disabled { TITLE } else { STUDIO_ON_SECONDARY },
++                        });
++                        let label_x = side + 10.0;
++                        let label = w.label.split_once("   ").map_or(w.label.as_str(), |(_, label)| label);
++                        out.push(Draw::Label {
++                            text: fit(label, (width - label_x - 6.0).max(0.0), text_width),
++                            at: [x + label_x, y + (h - TEXT_H) * 0.5],
++                            rgb: ink,
++                        });
++                        if let Some((active, progress)) = m.playing
++                            && active == slot && !disabled
++                        {
++                            let available = (width - label_x - 8.0).max(0.0);
++                            shape(&mut out, [x + label_x, y + h - 4.0, available, 2.0], 1.0, 0xFF73B891);
++                            shape(&mut out, [x + label_x, y + h - 4.0, available * progress.clamp(0.0, 1.0), 2.0], 1.0, 0xFF073822);
++                        }
++                        continue;
+                     }
++                    shape(&mut out, w.rect, w.rect[3] * 0.5, surface);
+                     if w.lock {
+                         out.extend(lock_icon(
+                             [
+@@ -2569,6 +2600,24 @@
+     }
+
+     #[test]
++    fn studio_pads_keep_contact_targets_and_draw_a_progress_track() {
++        let mut m = model(true, true);
++        let mut menu = Menu::new();
++        menu.go(Page::Soundpad);
++        m.playing = Some((2, 0.5));
++        for gui in [[230.0, 176.0], [300.0, 245.0], [540.0, 300.0]] {
++            let layout = menu.layout(&m, gui);
++            let pad = layout.widgets.iter().find(|widget| widget.id == Id::Clip(2)).unwrap();
++            let [x, y, w, h] = pad.rect;
++            let cursor = [x + w * 0.5, y + h * 0.5];
++            let draw = menu.draw(&m, gui, cursor, &|s| s.chars().count() as f32 * 5.0);
++            assert!(draw.iter().any(|cmd| matches!(cmd, Draw::Label { text, .. } if text == "2")));
++            assert!(draw.iter().any(|cmd| matches!(cmd, Draw::Fill { rect, argb: 0xFF73B891 } if rect[1] >= y && rect[1] + rect[3] <= y + h)));
++            assert_eq!(menu.press(&m, gui, cursor), Some(MenuAction::PlayClip(2)));
++        }
++    }
++
++    #[test]
+     fn online_sound_click_is_explicit_and_compact_back_is_reachable() {
+         let mut m = model(true, true);
+         m.web_rows = (0..5).map(|i| (format!("Clip {i}"), "Freesound".to_owned())).collect();
