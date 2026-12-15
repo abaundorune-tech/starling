@@ -1,5 +1,7 @@
 /.local/
 /target/
+# Local encrypted APK signing backup and password; never put signing material in Git.
+/private-signing/
 **/__pycache__/
 *.py[cod]
 /.venv/

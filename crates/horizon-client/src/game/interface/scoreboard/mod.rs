@@ -1017,7 +1017,8 @@ impl Game<'_> {
             self.serving.is_none(),
             "a server thread calls no client hook"
         );
-        let marked = horizon_hooks::engine::player_mark;
+        let hook_mode = self.player_hook_mode();
+        let marked = move |id| super::player_hooks::dispatch::player_mark(hook_mode, id);
 
         let inputs = TabInputs {
             players: &players,

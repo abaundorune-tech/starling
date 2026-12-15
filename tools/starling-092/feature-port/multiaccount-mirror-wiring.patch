@@ -1,0 +1,82 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1307,6 +1307,10 @@
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_bot: multiaccount_bot::Baritone,
+     #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_mirror: Option<multiaccount_mirror::Movement>,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_input: Option<(u64, std::time::Instant, multiaccount_mirror::Movement)>,
++    #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_runtime: Option<Box<multiaccount_runtime::Runtime<'static>>>,
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_suspended: bool,
+@@ -2223,6 +2227,10 @@
+             #[cfg(target_os = "android")]
+             multiaccount_bot: multiaccount_bot::Baritone::default(),
+             #[cfg(target_os = "android")]
++            multiaccount_mirror: None,
++            #[cfg(target_os = "android")]
++            multiaccount_input: None,
++            #[cfg(target_os = "android")]
+             multiaccount_runtime: None,
+             #[cfg(target_os = "android")]
+             multiaccount_suspended: false,
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
+@@ -241,7 +241,11 @@
+         if stick.is_some() && playing {
+             self.stick_used();
+         }
+-        let steer = if mode == sunrise_client::gamepad::ServerStick::Free {
++        #[cfg(target_os = "android")]
++        let mirror_active = self.client.multiaccount_mirror.is_some();
++        #[cfg(not(target_os = "android"))]
++        let mirror_active = false;
++        let steer = if !mirror_active && mode == sunrise_client::gamepad::ServerStick::Free {
+             self.stick_steer(stick.filter(|_| playing))
+         } else {
+             None
+@@ -250,6 +254,20 @@
+             (keys.forward, keys.backward, keys.left, keys.right) = (true, false, false, false);
+             keys.analog = None;
+         }
++        #[cfg(target_os = "android")]
++        if let Some(mirror) = self.client.multiaccount_mirror {
++            let ready = playing && self.remote_movement_ready();
++            let mirror = crate::game::client_side::multiaccount_mirror::gated(mirror, ready);
++            keys.forward = mirror.forward;
++            keys.backward = mirror.backward;
++            keys.left = mirror.left;
++            keys.right = mirror.right;
++            keys.jump = mirror.jump;
++            keys.shift = false;
++            keys.sprint = false;
++            keys.analog = if mode == sunrise_client::gamepad::ServerStick::Analog { mirror.analog } else { None };
++            if mirror.active { self.common.yaw = mirror.yaw; }
++        }
+         if let Some(r) = self.client.remote.as_mut() {
+             r.starling.steer_yaw = steer;
+         }
+@@ -654,6 +672,21 @@
+                 data: 0,
+             }));
+         }
++        // Only capture the window player's processed, movement-only input. A
++        // sample expires quickly if ticks stop; UI/focus gating is checked again
++        // by the scheduler before a helper receives it.
++        #[cfg(target_os = "android")]
++        if !self.client.multiaccount_background {
++            let bits = u8::from(packet_keys.forward)
++                | u8::from(packet_keys.backward) << 1
++                | u8::from(packet_keys.left) << 2
++                | u8::from(packet_keys.right) << 3
++                | u8::from(packet_keys.jump) << 4;
++            self.client.multiaccount_input = self.client.remote.as_ref().map(|r| (r.session.serial(), Instant::now(),
++                crate::game::client_side::multiaccount_mirror::from_input(
++                    bits, steer.unwrap_or(self.common.yaw), packet_keys.analog,
++                    playing && self.client.focused && self.controls_camera())));
++        }
+         // LocalPlayer.sendChanges sends the final key presses, not the move vector.
+         Ok(Some(
+             u8::from(packet_keys.forward)

@@ -1,0 +1,45 @@
+name: Bedrock auth candidate metadata only
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-auth-candidate/**'
+      - 'tools/bedrock-transport/check-licenses.py'
+      - 'tools/bedrock-transport/test-license-gate.py'
+      - '.github/workflows/bedrock-auth-metadata.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Check out metadata candidate
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test fail-closed license gate
+        run: python3 tools/bedrock-transport/test-license-gate.py
+      - name: Resolve metadata without compiling
+        working-directory: tools/bedrock-auth-candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
+            if ! cargo metadata --quiet --format-version 1 --filter-platform "$target" > "$RUNNER_TEMP/meta.json" 2> "$RUNNER_TEMP/resolve-errors"; then
+              cat "$RUNNER_TEMP/resolve-errors"
+              echo "::error::base64-resolution:$(tail -c 3500 "$RUNNER_TEMP/resolve-errors" | base64 -w 0)"
+              exit 1
+            fi
+            if python3 ../bedrock-transport/check-licenses.py < "$RUNNER_TEMP/meta.json" 2> "$RUNNER_TEMP/license-errors"; then
+              echo "::notice title=Metadata only::$target metadata passed the automated filter; further provenance and security review are required. No build was run."
+            else
+              cat "$RUNNER_TEMP/license-errors"
+              echo "::warning title=License gate blocked::$target candidate is not approved and was not built."
+              echo "::notice title=Metadata report base64::$(tail -c 5000 "$RUNNER_TEMP/license-errors" | base64 -w 0)"
+            fi
+          done

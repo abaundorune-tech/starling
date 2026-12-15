@@ -1,0 +1,5 @@
+name: Upload standalone WebRTC diagnostic
+description: Upload only the separate debug-signed WebView test APK
+runs:
+  using: node20
+  main: upload.js

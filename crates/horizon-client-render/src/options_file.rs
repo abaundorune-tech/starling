@@ -235,6 +235,10 @@ static TABLE: LazyLock<Vec<Def>> = LazyLock::new(|| {
         pb("skipMultiplayerWarning", false),
         b("hideMatchedNames", true),
         pb("joinedFirstServer", false),
+        // Reserved settings for the outbound packet inspector; the UI and packet
+        // gating are not wired up yet.
+        pb("verificationMode", false),
+        pb("gateMovement", false),
         pb("syncChunkWrites", false),
         b("showAutosaveIndicator", true),
         b("allowServerListing", true),

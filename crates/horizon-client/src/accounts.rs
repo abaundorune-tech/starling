@@ -113,7 +113,10 @@ pub fn store() -> Arc<dyn SecretStore> {
 
 /// Hand `account`'s session to the game: online-mode servers join with it, worlds open with its
 /// name.
-fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
+fn make_session(
+    account: &Account,
+    secrets: &starling_account::Secrets,
+) -> Result<crate::auth::AuthSession, String> {
     let uuid = account
         .uuid_u128()
         .ok_or("The Minecraft profile has no valid UUID.")?;
@@ -126,8 +129,20 @@ fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result
         }
     };
     session.xuid = secrets.xuid().map(str::to_owned);
-    crate::auth::set_current(session);
+    Ok(session)
+}
+
+fn use_session(account: &Account, secrets: &starling_account::Secrets) -> Result<(), String> {
+    crate::auth::set_current(make_session(account, secrets)?);
     Ok(())
+}
+
+/// Obtain a separate saved account's session without switching the active account. Renewal
+/// can perform network requests, so call this on a worker thread, not the window thread.
+pub fn session_for_account(key: &str) -> Result<Arc<crate::auth::AuthSession>, String> {
+    let (account, secrets) =
+        starling_account::session_for_account(&Endpoints::live(), store().as_ref(), &dir(), key)?;
+    Ok(Arc::new(make_session(&account, &secrets)?))
 }
 
 /// Where the game's account is: what the account screen shows.
@@ -213,6 +228,14 @@ pub fn profiles() -> starling_account::Accounts {
         .clone()
 }
 
+/// Add a helper profile without changing the globally selected player or its session.
+/// Called on the helper preparation worker, never on the rendering thread.
+pub fn save_offline_helper(name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    starling_account::save_offline_if(&dir(), name, cancelled)?;
+    shared().profiles = Some(starling_account::Accounts::load(&dir()));
+    Ok(())
+}
+
 #[cfg(target_os = "android")]
 pub fn reflect_cape(key: &str, cape: Option<String>) {
     let mut state = shared();
@@ -246,6 +269,33 @@ fn player() -> Option<starling_account::Player> {
 /// (`own_skin::SkinChoice::for_profile`). None without profiles (a desktop and its launcher).
 pub fn player_key() -> Option<String> {
     player().map(|p| p.key())
+}
+
+/// Saved account metadata for a particular session, without selecting that account.
+/// Never falls back to the globally selected profile when the key is missing.
+pub fn account_by_key(key: &str) -> Option<Account> {
+    shared()
+        .profiles
+        .get_or_insert_with(|| starling_account::Accounts::load(&dir()))
+        .accounts
+        .iter()
+        .find(|account| account.key() == key)
+        .cloned()
+}
+
+/// Where a particular account's skin may be uploaded. A missing account is local only.
+pub fn account_skin_cloud(key: &str) -> crate::own_skin::Cloud {
+    use crate::own_skin::{Cloud, Upload};
+    let Some(account) = account_by_key(key) else {
+        return Cloud::Local;
+    };
+    match account.provider {
+        Provider::Ely => Cloud::Ely,
+        Provider::Microsoft => Cloud::Microsoft(match &shared().skin_upload {
+            Some((to, upload)) if to == key => upload.clone(),
+            _ => Upload::None,
+        }),
+    }
 }
 
 /// The playing Microsoft account's skin on its profile, as last read (at sign-in, on renewal, after
@@ -293,7 +343,7 @@ pub fn skin_cloud() -> crate::own_skin::Cloud {
 /// Send `png` (checked and written anew: `own_skin::upload_png`) as the skin of the Microsoft
 /// profile `key`, with slim or classic arms, off the window thread; [`skin_cloud`] tells how it
 /// goes. One upload at a time.
-pub fn upload_skin(key: String, png: Vec<u8>, slim: bool) -> bool {
+pub fn upload_skin(key: String, png: Vec<u8>, slim: bool, separate_account: bool) -> bool {
     use crate::own_skin::Upload;
     {
         let mut s = shared();
@@ -303,7 +353,12 @@ pub fn upload_skin(key: String, png: Vec<u8>, slim: bool) -> bool {
         s.skin_upload = Some((key.clone(), Upload::Sending));
     }
     std::thread::spawn(move || {
-        let result = starling_account::skins::upload_skin(
+        let upload = if separate_account {
+            starling_account::skins::upload_skin_for_account
+        } else {
+            starling_account::skins::upload_skin
+        };
+        let result = upload(
             &Endpoints::live(),
             store().as_ref(),
             &dir(),

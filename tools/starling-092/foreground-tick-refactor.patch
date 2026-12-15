@@ -1,0 +1,67 @@
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -2040,6 +2040,4 @@
+                         sunrise_level::spans::time("update_world", || self.client_update_world());
+-                    } else if let Err(e) =
+-                        sunrise_level::spans::time("poll_remote", || self.poll_remote())
+-                    {
+-                        log::warn!("Sunrise: {e}");
++                    } else {
++                        self.poll_remote_for_frame();
+                     }
+@@ -2051,11 +2049,3 @@
+                     self.report_activity();
+-                    let target = self.tick_target_millis();
+-                    let steps = self.common.clock.advance(elapsed, target);
+-                    if steps > 0
+-                        && self.client.title.0.is_none()
+-                        && let Err(e) = self.poll_remote_before_tick()
+-                    {
+-                        log::warn!("Sunrise: {e}");
+-                    }
+-                    self.client_tick_steps(steps, Some(event_loop))?;
++                    self.advance_client_frame_ticks(elapsed, event_loop)?;
+                     self.extras_frame(elapsed);
+--- a/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/client_tick_steps.rs
+@@ -5,2 +5,20 @@
+ impl crate::game::ClientGame<'_> {
++    /// Advance the existing foreground frame clock and drain the ordered packet
++    /// backlog before running its ticks. This is not a background-safe entry
++    /// point: tick handlers can still touch UI, audio, and renderer state.
++    pub(in crate::game) fn advance_client_frame_ticks(
++        &mut self,
++        elapsed: std::time::Duration,
++        event_loop: &dyn EventLoopCtl,
++    ) -> Result<()> {
++        let target = self.tick_target_millis();
++        let steps = self.common.clock.advance(elapsed, target);
++        if steps > 0
++            && self.client.title.0.is_none()
++            && let Err(e) = self.poll_remote_before_tick()
++        {
++            log::warn!("Sunrise: {e}");
++        }
++        self.client_tick_steps(steps, Some(event_loop))
++    }
+     /// Runs `steps` client ticks: each tells `client_tick_pre`, ticks the game unless it is
+--- a/crates/sunrise-client-gameplay/src/game/world/world_update.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/world_update.rs
+@@ -6,2 +6,10 @@
+ impl crate::game::ClientGame<'_> {
++    /// Foreground packet polling shared by the world and title frame paths.
++    /// Packet handlers can mutate render and UI state; this must not be called
++    /// on a detached Android surface until those handlers have been audited.
++    pub(in crate::game) fn poll_remote_for_frame(&mut self) {
++        if let Err(e) = sunrise_level::spans::time("poll_remote", || self.poll_remote()) {
++            log::warn!("Sunrise: {e}");
++        }
++    }
+     pub fn client_update_world(&mut self) {
+@@ -11,5 +19,3 @@
+         );
+-        if let Err(e) = sunrise_level::spans::time("poll_remote", || self.poll_remote()) {
+-            log::warn!("Sunrise: {e}");
+-        }
++        self.poll_remote_for_frame();
+         // A disconnect during poll_remote ends the client session; stop before world work runs.

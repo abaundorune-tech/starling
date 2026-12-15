@@ -1,0 +1,50 @@
+name: Dependency-free NetherNet framing
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-nethernet-core/**'
+      - '.github/workflows/bedrock-nethernet-core.yml'
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-transport/src/settings.rs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out isolated Rust code
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test framing, limits and poisoned sessions
+        run: |
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/nethernet-framing-test"
+          "$RUNNER_TEMP/nethernet-framing-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/session.rs -o "$RUNNER_TEMP/nethernet-session-test"
+          "$RUNNER_TEMP/nethernet-session-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/settings_session.rs -o "$RUNNER_TEMP/nethernet-settings-test"
+          "$RUNNER_TEMP/nethernet-settings-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/move_player.rs -o "$RUNNER_TEMP/nethernet-move-test"
+          "$RUNNER_TEMP/nethernet-move-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/plain_batch.rs -o "$RUNNER_TEMP/nethernet-batch-test"
+          "$RUNNER_TEMP/nethernet-batch-test"
+          rustc --edition 2021 --test tools/bedrock-nethernet-core/fixture_ffi.rs -o "$RUNNER_TEMP/nethernet-ffi-test"
+          "$RUNNER_TEMP/nethernet-ffi-test"
+      - name: Cross-check against independent WebView framing
+        run: |
+          rustc --edition 2021 tools/bedrock-nethernet-core/crosscheck.rs -o "$RUNNER_TEMP/framing-crosscheck"
+          node tools/bedrock-nethernet-core/crosscheck.cjs "$RUNNER_TEMP/framing-crosscheck"
+      - name: Check Android arm64 library without an APK
+        run: |
+          rustup target add aarch64-linux-android
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/framing.rs -o "$RUNNER_TEMP/libnethernet_framing.rlib"
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/session.rs -o "$RUNNER_TEMP/libnethernet_session.rlib"
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/settings_session.rs -o "$RUNNER_TEMP/libnethernet_settings.rlib"
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/move_player.rs -o "$RUNNER_TEMP/libnethernet_move.rlib"
+          rustc --edition 2021 --crate-type lib --target aarch64-linux-android tools/bedrock-nethernet-core/plain_batch.rs -o "$RUNNER_TEMP/libnethernet_batch.rlib"

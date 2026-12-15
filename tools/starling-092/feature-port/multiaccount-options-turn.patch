@@ -1,0 +1,35 @@
+--- a/crates/sunrise-gameplay-common/src/game/interface/option_paths.rs
++++ b/crates/sunrise-gameplay-common/src/game/interface/option_paths.rs
+@@ -1,7 +1,31 @@
+ /// This player's `options.txt`: in the game folder, or in `--player-dir` when several
+ /// players share one (`logging::set_player_dir`).
+ pub fn options_path() -> std::path::PathBuf {
+-    sunrise_level::logging::player_dir().join("options.txt")
++    HELPER_OPTIONS.with_borrow(Clone::clone)
++        .unwrap_or_else(|| sunrise_level::logging::player_dir().join("options.txt"))
++}
++
++thread_local! {
++    /// Set only on the thread executing a helper turn, never process-wide.
++    static HELPER_OPTIONS: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
++}
++
++/// Scoped override for one helper turn. Nested turns and unwinding restore the
++/// previous path. The Rc marker prevents moving the guard to another thread.
++pub struct OptionsTurn {
++    previous: Option<std::path::PathBuf>,
++    not_send: std::marker::PhantomData<std::rc::Rc<()>>,
++}
++impl OptionsTurn {
++    pub fn enter(path: std::path::PathBuf) -> Self {
++        let previous = HELPER_OPTIONS.with(|slot| slot.replace(Some(path)));
++        Self { previous, not_send: std::marker::PhantomData }
++    }
++}
++impl Drop for OptionsTurn {
++    fn drop(&mut self) {
++        HELPER_OPTIONS.with(|slot| { slot.replace(self.previous.take()); });
++    }
+ }
+ 
+ /// The game folder (the working directory): what its players share, saves, packs, mods.

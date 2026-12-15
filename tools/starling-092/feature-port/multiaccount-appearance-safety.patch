@@ -1,0 +1,106 @@
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -812,6 +812,9 @@
+             }
+         }
+         for action in self.client.chat_ui.options.take_skin_actions() {
++            // A stale queued action must not write the process-selected profile
++            // while a different account has the window.
++            if self.client.multiaccount_identity.is_some() { continue; }
+             match action {
+                 SkinAction::Name(name) => self.keep_player_name(&name),
+                 SkinAction::Choice(choice) => self.choose_own_skin(choice),
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
+@@ -183,6 +183,7 @@
+ 
+     /// Skin Customization's name: kept for the next world or server.
+     pub(in crate::game) fn keep_player_name(&mut self, name: &str) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         if let Err(e) = offline_name::choose(&Self::player_dir(), name) {
+             log::warn!("Sunrise: {e}");
+             self.client.chat_ui.options.skin_warning(e);
+@@ -193,6 +194,7 @@
+ 
+     /// Skin Customization's Ely.by Skins: kept, and the skins shown again.
+     pub(in crate::game) fn keep_elyby(&mut self, on: bool) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         if let Err(e) = sunrise_client::elyby::set_enabled(&Self::player_dir(), on) {
+             log::warn!("Sunrise: could not keep Ely.by Skins: {e}");
+         }
+@@ -374,6 +376,7 @@
+ 
+     /// Skin Customization's skin or model: kept and put on.
+     pub(in crate::game) fn choose_own_skin(&mut self, choice: SkinChoice) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         if let Err(error) = self.put_on_skin(choice.clone()) {
+             log::warn!("Sunrise: own skin: {error}");
+             self.client.chat_ui.options.refresh_skin_page();
+@@ -392,6 +395,7 @@
+     /// Skin Customization's Choose a File...: the system's picker, whose file comes through the
+     /// import inbox (`own_skin_imported`).
+     pub(in crate::game) fn pick_skin_file(&mut self) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         #[cfg(target_os = "android")]
+         self.pick_wardrobe_png(crate::ha_launcher::skins::library::Kind::Skin);
+         #[cfg(not(target_os = "android"))]
+@@ -405,6 +409,7 @@
+ 
+     /// A skin the import inbox put in `skins/`: worn at once, the page showing it.
+     pub(in crate::game) fn own_skin_imported(&mut self, path: &Path) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         let Some(file) = path.file_name().and_then(|f| f.to_str()) else {
+             return;
+         };
+@@ -465,6 +470,7 @@
+ 
+     /// Skin Customization's account rows follow the playing profile and its upload.
+     pub(in crate::game) fn show_skin_cloud(&mut self) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         self.client.chat_ui.options.skin_cloud = sunrise_client::accounts::skin_cloud();
+         #[cfg(target_os = "android")]
+         self.show_wardrobe();
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
+@@ -206,6 +206,7 @@
+         cape: Option<Option<String>>,
+         skin: Option<SkinChoice>,
+     ) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         if cape.is_some() {
+             match self.account_capes(cape) {
+                 Ok(()) => self.client.own_skin.wardrobe.pending_upload = skin,
+@@ -366,6 +367,7 @@
+     }
+ 
+     pub(in crate::game) fn pick_wardrobe_png(&mut self, kind: Kind) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         match documents::begin_appearance(Self::wardrobe_root(), kind) {
+             Ok(()) => self.client.own_skin.wardrobe.picking = true,
+             Err(error) => self.client.chat_ui.options.skin_warning(error),
+@@ -429,6 +431,7 @@
+     }
+ 
+     pub(in crate::game) fn choose_own_cape(&mut self, choice: CapeChoice) {
++        if self.client.multiaccount_identity.is_some() { return; }
+         let key = sunrise_client::accounts::player_key();
+         let result = Self::cape_image(&choice).and_then(|image| {
+             choice
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
+@@ -257,10 +257,13 @@
+             let (skin, cape) = (skin.to_owned(), cape.map(str::to_owned));
+             // Starling: the wardrobe's cape (Android), in place of the account's.
+             #[cfg(target_os = "android")]
+-            let cape = if show_cape {
++            let cape = if !show_cape {
++                None
++            } else if self.client.multiaccount_identity.is_none() {
+                 self.wardrobe_cape(cape)
+             } else {
+-                None
++                // The helper's server profile, never the process host's wardrobe.
++                cape
+             };
+             if let Some(mob) = self.client.player_model.as_mut() {
+                 mob.skin = Some(skin);

@@ -1,0 +1,99 @@
+name: Starling 0.9.2 renderer integration check
+
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/starling-092/**'
+      - '.github/workflows/sunrise-092-check.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      WGPU_BACKEND: vulkan
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Check out the integration patch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare pinned 0.9.2 source outside the checkout
+        run: tools/starling-092/prepare.sh "$RUNNER_TEMP/sunrise-092"
+      - name: Check foreground frame refactor preserves ordering
+        run: python3 tools/starling-092/test-foreground-tick-refactor.py "$RUNNER_TEMP/sunrise-092"
+      - name: Install Rust and software Vulkan
+        run: |
+          set -eu
+          source tools/ci/apt_retry.sh
+          retry sudo apt-get update
+          retry sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libvulkan1 mesa-vulkan-drivers
+          bash "$RUNNER_TEMP/sunrise-092/tools/ci/rustup_install.sh" --profile minimal
+      - name: Test the experimental Bedrock offline exchange
+        working-directory: ${{ runner.temp }}/sunrise-092
+        run: |
+          rustc --edition 2024 --test crates/sunrise-client-gameplay/src/remote/bedrock/raknet.rs -o "$RUNNER_TEMP/bedrock-raknet-tests"
+          "$RUNNER_TEMP/bedrock-raknet-tests" --nocapture
+          "$RUNNER_TEMP/bedrock-raknet-tests" --ignored --nocapture
+      - name: Check client gameplay integration
+        working-directory: ${{ runner.temp }}/sunrise-092
+        run: cargo check -p sunrise-client-gameplay --lib
+      - name: Test settings, UI, diagnostics and GPU pixels
+        working-directory: ${{ runner.temp }}/sunrise-092
+        shell: bash
+        run: |
+          set -euo pipefail
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP/xdg-runtime"
+          mkdir -p "$XDG_RUNTIME_DIR"
+          chmod 700 "$XDG_RUNTIME_DIR"
+          cargo test -p sunrise-client-render --lib galaxy_renderer_is_opt_in -- --nocapture
+          cargo test -p sunrise-client-render --lib one_screen_holds_every_video_setting_once_with_a_short_description -- --nocapture
+          cargo test -p sunrise-client-render --lib galaxy_migration_reads_old_graphics -- --nocapture
+          cargo test -p sunrise-client-render --lib galaxy_diagnostics -- --nocapture
+          cargo test -p sunrise-client-render --lib only_android_mali_vulkan_is_supported -- --nocapture
+          cargo test -p sunrise-client-render --lib incompatible_frames_fall_back -- --nocapture
+          cargo test -p sunrise-client-render --lib galaxy_a16_pipeline_preserves_terrain_pixels -- --nocapture 2>&1 | tee "$RUNNER_TEMP/galaxy-gpu.log"
+          grep -q 'Galaxy A16 terrain GPU test exercised' "$RUNNER_TEMP/galaxy-gpu.log"
+
+  android-check:
+    needs: integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: '3'
+      SUNRISE_TELEMETRY_URL: 'off'
+    steps:
+      - name: Check out the integration patch
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Prepare pinned 0.9.2 source
+        run: tools/starling-092/prepare.sh "$RUNNER_TEMP/sunrise-092"
+      - name: Install Android tools and Rust
+        run: |
+          set -eu
+          test -x "$JAVA_HOME_25_X64/bin/java"
+          echo "JAVA_HOME=$JAVA_HOME_25_X64" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_25_X64/bin" >> "$GITHUB_PATH"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash "$RUNNER_TEMP/sunrise-092/tools/ci/rustup_install.sh" --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Check Android library compilation
+        working-directory: ${{ runner.temp }}/sunrise-092
+        run: python3 packaging/android/build_apk.py --abi arm64-v8a --profile quick --check

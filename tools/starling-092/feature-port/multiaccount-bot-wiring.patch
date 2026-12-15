@@ -1,0 +1,34 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1302,6 +1302,8 @@
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount: multiaccount_state::State,
+     #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_bot: multiaccount_bot::Baritone,
++    #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_runtime: Option<Box<multiaccount_runtime::Runtime<'static>>>,
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_suspended: bool,
+@@ -2216,6 +2218,8 @@
+             #[cfg(target_os = "android")]
+             multiaccount: multiaccount_state::State::default(),
+             #[cfg(target_os = "android")]
++            multiaccount_bot: multiaccount_bot::Baritone::default(),
++            #[cfg(target_os = "android")]
+             multiaccount_runtime: None,
+             #[cfg(target_os = "android")]
+             multiaccount_suspended: false,
+--- a/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
+@@ -68,7 +68,11 @@
+         if self.ctl.exit.get() { return None; }
+         if now < self.next { return Some(self.next); }
+         self.ctl.flow.set(ControlFlow::Poll);
++        #[cfg(target_os = "android")]
++        if game.client.multiaccount_background { game.guard_baritone_session(); }
+         game.idle(&self.ctl);
++        #[cfg(target_os = "android")]
++        if game.client.multiaccount_background { game.advance_baritone(&self.ctl); }
+         if self.ctl.exit.get() { return None; }
+         // A past WaitUntil must not make the host spin on a single helper.
+         self.next = self.ctl.next_step(now).max(now + Duration::from_millis(1));

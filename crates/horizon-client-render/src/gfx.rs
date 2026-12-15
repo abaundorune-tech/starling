@@ -472,6 +472,8 @@ mod screenshot;
 pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 mod solid_paths;
+mod galaxy_a16;
+mod galaxy_diagnostics;
 mod stars;
 mod surface_setup;
 use surface_setup::{AdapterChoice, AdapterFailure, open_adapter, pick_adapter, set_up_surface};
@@ -1299,6 +1301,12 @@ pub struct Renderer {
     /// Cheaper pipelines for those two passes, on Adreno's Vulkan (`solid_paths`).
     solid_paths: Option<solid_paths::SolidPaths>,
     solid_settled_single: Option<wgpu::RenderPipeline>,
+    galaxy_a16_solid: Option<wgpu::RenderPipeline>,
+    /// The selected renderer type; unsupported frames keep the normal pipeline.
+    pub galaxy_a16_renderer: bool,
+    pub render_diagnostics_enabled: bool,
+    galaxy_diagnostics: galaxy_diagnostics::Recorder,
+    galaxy_diagnostic_frame: galaxy_diagnostics::Frame,
     settled_single_on: bool,
     pub settled_single_active: bool,
     solid_paths_sdr: Option<solid_paths::SolidPaths>,
@@ -2954,6 +2962,7 @@ impl Renderer {
     pub async fn new(
         window: Arc<Window>,
         offscreen: bool,
+        offscreen_size: Option<[u32; 2]>,
         sprite_pixels: &[u8],
         sprite_size: u32,
         sprite_minimum_size: u32,
@@ -3042,7 +3051,12 @@ impl Renderer {
         let info = adapter.get_info();
         surface_setup::log_sprite_split(&info, split, layers);
         crate::graphics::suggest_reduced_far_detail(crate::graphics::lod_capped(&info));
-        let size = window.inner_size();
+        // A small offscreen camera must never first allocate full-window frame targets.
+        let size = if offscreen {
+            offscreen_size.map_or_else(|| window.inner_size(), |[w, h]| winit::dpi::PhysicalSize::new(w, h))
+        } else {
+            window.inner_size()
+        };
         let max_side = device.limits().max_texture_dimension_2d;
         let configured = match (&surface, configured) {
             (Some(_), Some(configured)) => Some(configured),
@@ -5257,6 +5271,43 @@ impl Renderer {
             )
         })
         .flatten();
+        // A separate, fallible single-pass terrain pipeline for Mali's Android Vulkan.
+        // Retain fs_solid's alpha, fades and fog; only the nearest sampling arithmetic
+        // differs. No settled-section assumption. A failed pipeline leaves the usual renderer.
+        let galaxy_a16_solid = galaxy_a16::supported(cfg!(target_os = "android"), info.backend, info.vendor)
+        .then(|| {
+            let constants = [plain_constants[0], plain_constants[1], plain_constants[2],
+                ("MALI_TERRAIN", 1.0)];
+            let pulled_layout = flat.as_ref().map(|flat| {
+                kept.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("Galaxy A16 terrain layout (pulled)"),
+                    bind_group_layouts: &[Some(&bindings), Some(&flat.draw_layout)],
+                    ..Default::default()
+                })
+            });
+            let origins = [None, terrain_buffers[1].clone()];
+            let (layout, vertex, buffers) = match pulled_layout.as_ref() {
+                Some(layout) => (layout, "vs_section", origins.as_slice()),
+                None => (&layout, "vs_terrain", terrain_buffers.as_slice()),
+            };
+            adreno::TerrainModule {
+                kept: &kept,
+                shader: &shader,
+                format: frame_format,
+                constants: &constants,
+            }
+            .pipeline(
+                layout,
+                "Galaxy A16 Mali terrain",
+                vertex,
+                "fs_solid",
+                buffers,
+                Some(wgpu::Face::Back),
+                true,
+                None,
+            )
+        })
+        .flatten();
         // Without indirect draws (OpenGL before 4.0 without indirect execution, or
         // before 4.2 + GL_ARB_shader_draw_parameters without indirect first instance)
         // even creating an indirect buffer fails; one draw per section reads
@@ -5388,6 +5439,11 @@ impl Renderer {
             solid_split,
             solid_paths,
             solid_settled_single,
+            galaxy_a16_solid,
+            galaxy_a16_renderer: false,
+            render_diagnostics_enabled: false,
+            galaxy_diagnostics: Default::default(),
+            galaxy_diagnostic_frame: Default::default(),
             settled_single_on: true,
             settled_single_active: false,
             solid_paths_sdr,
@@ -8003,6 +8059,30 @@ impl Renderer {
         self.pack_post = None;
     }
     /// Diagnostic distributions from the existing pass timers, without another profiler.
+    /// Record completed world frames only, while the user has explicitly enabled diagnostics.
+    pub fn record_render_diagnostics(&mut self, playing: bool, elapsed: std::time::Duration,
+        cpu: std::time::Duration, settings: &crate::settings::Settings) {
+        let info = &self.info;
+        let config = &self.config;
+        let frame = self.galaxy_diagnostic_frame;
+        let filtering = self.texture_filtering;
+        let supported = self.gpu_timer.is_some();
+        self.galaxy_diagnostics.observe(self.render_diagnostics_enabled, playing, frame, elapsed,
+            cpu, self.last_encode, self.last_wait, &self.gpu_times, || serde_json::json!({
+                "gpu":info.name, "vendor":info.vendor, "backend":format!("{:?}", info.backend),
+                "driver":info.driver, "driver_info":info.driver_info,
+                "gpu_timestamp_available":supported, "gpu_samples_are_delayed":true,
+                "surface_size":[config.width, config.height], "world_size":frame.world_size,
+                "present_mode":format!("{:?}", config.present_mode),
+                "vsync":settings.vsync, "max_fps":settings.max_fps,
+                "render_distance":settings.render_distance,
+                "resolution_scale":settings.horizon.resolution_scale,
+                "dynamic_resolution":settings.horizon.dynamic_resolution,
+                "target_fps":settings.horizon.target_fps,
+                "battery_mode":settings.horizon.battery,
+                "texture_filtering":filtering
+            }));
+    }
     pub fn diagnostic_pass_times(&self) -> serde_json::Value {
         let shader = match (&self.pack_post, &self.native) {
             (Some((_, Some(post))), _) => post.timing.as_ref(),
@@ -10939,9 +11019,32 @@ impl Renderer {
                 && phase1_draws > 0
                 && solid_paths::can_use_settled(&self.origins, self.texture_filtering)
         });
-        self.settled_single_active = settled_single.is_some();
+        let galaxy_frame = galaxy_a16::Frame {
+            selected: self.galaxy_a16_renderer,
+            hdr,
+            title: frame.title,
+            flat: flat_frame,
+            gpu_culling: gpu_frame,
+            occlusion: cull.is_some(),
+            native_pack: self.native.is_some(),
+            shader_pack: pack_terrain,
+            post_pack: self.pack_post.is_some(),
+        };
+        let galaxy_a16 = self.galaxy_a16_solid.as_ref().filter(|_| galaxy_frame.supported());
+        self.settled_single_active = galaxy_a16.is_none() && settled_single.is_some();
+        if self.render_diagnostics_enabled {
+            self.galaxy_diagnostic_frame = galaxy_diagnostics::Frame {
+                conditions: galaxy_frame,
+                device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
+                pipeline_available: self.galaxy_a16_solid.is_some(),
+                galaxy_active: galaxy_a16.is_some(),
+                settled_active: self.settled_single_active,
+                solid_draws: solid_draws.saturating_add(gpu_solid as u32),
+                world_size: [world_depth.texture().width(), world_depth.texture().height()],
+            };
+        }
         let solid_pipeline = material.map_or(
-            settled_single.unwrap_or_else(|| self.solid.get(hdr)),
+            galaxy_a16.or(settled_single).unwrap_or_else(|| self.solid.get(hdr)),
             |(m, _)| &m.solid,
         );
         // Two solid passes only where a discard costs the GPU its hidden surface

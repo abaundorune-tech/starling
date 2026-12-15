@@ -1,0 +1,99 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1268,6 +1268,11 @@
+ 
+ #[cfg(feature = "client")]
+ pub struct ClientState {
++    /// None inherits the window player's identity. Some(None) is an explicitly
++    /// offline helper; Some(Some(..)) holds that helper's own authentication.
++    /// Never put this field in debug output or persist its token.
++    pub(in crate::game) multiaccount_identity:
++        Option<Option<std::sync::Arc<sunrise_client_render::auth::AuthSession>>>,
+     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
+     pub integrated_starting: Option<integrated_client::Starting>,
+     pub(in crate::game::client_side) station_loom: loom::LoomState,
+@@ -2164,6 +2169,7 @@
+             Vec::new()
+         };
+         Box::new(Self {
++            multiaccount_identity: None,
+             integrated_starting: None,
+             station_loom: Default::default(),
+             client_inside: Default::default(),
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/session_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/session_state.rs
+@@ -755,7 +755,19 @@
+     pub(in crate::game) fn auth(
+         &self,
+     ) -> Option<std::sync::Arc<sunrise_client_render::auth::AuthSession>> {
+-        sunrise_client_render::auth::current()
++        match &self.client.multiaccount_identity {
++            Some(identity) => identity.clone(),
++            None => sunrise_client_render::auth::current(),
++        }
++    }
++
++    /// Bind a separate identity before a helper opens its first connection.
++    /// Passing None is an explicit offline identity, not the window's account.
++    pub(in crate::game) fn set_multiaccount_identity(
++        &mut self,
++        auth: Option<std::sync::Arc<sunrise_client_render::auth::AuthSession>>,
++    ) {
++        self.client.multiaccount_identity = Some(auth);
+     }
+ 
+     /// `ClientSuggestionProvider.customCompletionSuggestions` of the server
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
+@@ -230,6 +230,11 @@
+     pub(in crate::game) fn own_elyby_textures(
+         &mut self,
+     ) -> Option<sunrise_client::skins::Textures> {
++        // The saved Ely profile belongs to the window player, never a helper.
++        // A helper's remote texture fetch uses its own auth session instead.
++        if self.client.multiaccount_identity.is_some() {
++            return None;
++        }
+         let session = sunrise_client::auth::current();
+         if session.as_ref().is_some_and(|a| !a.is_ely()) {
+             return None;
+--- a/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
+@@ -45,6 +45,37 @@
+     }
+ }
+ 
++/// A non-blocking headless turn for a background game hosted by a window loop.
++/// It never changes the window loop's control flow and never sleeps that thread.
++/// This is only a scheduler primitive: callers own cancellation and game teardown.
++pub(in crate::game) struct BackgroundStepper {
++    ctl: HeadlessLoop,
++    next: Instant,
++}
++
++impl BackgroundStepper {
++    pub(in crate::game) fn new(game: &mut ClientGame<'_>, now: Instant) -> Self {
++        game.client.previous = now;
++        Self {
++            ctl: HeadlessLoop { exit: Cell::new(false), flow: Cell::new(ControlFlow::Poll) },
++            next: now,
++        }
++    }
++
++    /// One due turn at most. None means the helper requested termination;
++    /// callers must not step it again, and must close its connection separately.
++    pub(in crate::game) fn step(&mut self, game: &mut ClientGame<'_>, now: Instant) -> Option<Instant> {
++        if self.ctl.exit.get() { return None; }
++        if now < self.next { return Some(self.next); }
++        self.ctl.flow.set(ControlFlow::Poll);
++        game.idle(&self.ctl);
++        if self.ctl.exit.get() { return None; }
++        // A past WaitUntil must not make the host spin on a single helper.
++        self.next = self.ctl.next_step(now).max(now + Duration::from_millis(1));
++        Some(self.next)
++    }
++}
++
+ impl ClientGame<'_> {
+     /// Runs the game until it asks to stop (`sunrise-ctl quit`, a signal, an error), then
+     /// saves as a window's game does when its loop ends.

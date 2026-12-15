@@ -1,0 +1,80 @@
+--- a/crates/sunrise-hooks/src/lib.rs
++++ b/crates/sunrise-hooks/src/lib.rs
+@@ -74,6 +74,10 @@
+     /// The game is ending normally: its window closed and the world is saved. Not after a crash.
+     fn shutdown(&self) {}
+
++    /// A nonzero local seat is being retired. Drop state owned by this seat;
++    /// it may be assigned to a different player after this callback returns.
++    fn seat_released(&self) {}
++
+     /// The resolver of `friend:` addresses this crate offers ([`tunnel`]); the first hook that
+     /// offers one is used. Asked on the network thread when joining and on the game thread when
+     /// an address is shown, never per frame.
+@@ -305,6 +309,19 @@
+         SEAT.set(seat);
+     }
+
++    /// Retire a non-host seat after its game has stopped, before it can be reused.
++    /// Other asynchronous tasks must already have stopped accessing the seat.
++    pub fn release_seat(seat: usize) {
++        if seat == 0 { return; }
++        struct RestoreSeat(usize);
++        impl Drop for RestoreSeat {
++            fn drop(&mut self) { SEAT.set(self.0); }
++        }
++        let _restore = RestoreSeat(SEAT.replace(seat));
++        crate::look::engine::reset(seat);
++        for hook in all() { hook.seat_released(); }
++    }
++
+     /// Seals every list (hooks and the registries); their first use does it anyway. Call where
+     /// registration ends.
+     pub fn seal() {
+--- a/crates/sunrise-hooks/src/look.rs
++++ b/crates/sunrise-hooks/src/look.rs
+@@ -46,6 +46,16 @@
+         GENERATION.load(Ordering::Acquire)
+     }
+
++    /// Forget a retired non-host seat without touching any other player.
++    pub fn reset(seat: usize) {
++        if seat == 0 { return; }
++        let mut looks = LOOKS.lock().unwrap_or_else(PoisonError::into_inner);
++        if let Some(look) = looks.get_mut(seat) {
++            *look = Look::default();
++            GENERATION.fetch_add(1, Ordering::Release);
++        }
++    }
++
+     /// Player `seat`'s look: vanilla's when nothing changed it.
+     pub fn get(seat: usize) -> Look {
+         let looks = LOOKS.lock().unwrap_or_else(PoisonError::into_inner);
+--- a/crates/sunrise-reconnect/src/lib.rs
++++ b/crates/sunrise-reconnect/src/lib.rs
+@@ -28,6 +28,11 @@
+ pub struct Reconnect;
+
+ impl Hooks for Reconnect {
++    fn seat_released(&self) {
++        // A retired slot must not pass settings or runtime data to its next owner.
++        with_seat(|seat| *seat = Seat::default());
++    }
++
+     fn connecting(&self, server: &Server) {
+         with_seat(|seat| seat.connecting(server));
+     }
+--- a/crates/sunrise-perf-overlay/src/lib.rs
++++ b/crates/sunrise-perf-overlay/src/lib.rs
+@@ -202,6 +202,11 @@
+ pub struct PerfOverlay;
+
+ impl Hooks for PerfOverlay {
++    fn seat_released(&self) {
++        // A retired slot must not pass settings or runtime data to its next owner.
++        with_seat(|seat| *seat = Seat::default());
++    }
++
+     fn frame_timed(&self, times: &FrameTimes) {
+         with_seat(|s| {
+             s.graph.dynamic_scale = times.dynamic_scale;

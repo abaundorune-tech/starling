@@ -2,6 +2,11 @@
 //! `releaseMouse`), the cursor icon, and pausing a world whose window loses focus.
 use super::*;
 
+// The window was deliberately handed to another account, not lost by the user.
+fn focus_pause_allowed(no_pause: bool, multiaccount_background: bool) -> bool {
+    !no_pause && !multiaccount_background
+}
+
 fn studio_suppresses_focus_pause(replay_active: bool, freecam_active: bool) -> bool {
     replay_active || freecam_active
 }
@@ -128,7 +133,7 @@ impl Game<'_> {
             && self.screen == Screen::Playing
             && !studio_suppresses_focus_pause(self.replay.playing(), self.studio.flying())
             && self.player.is_some()
-            && !self.options.no_pause
+            && focus_pause_allowed(self.options.no_pause, self.multiaccount_background)
             && self.settings.file.bool("pauseOnLostFocus")
             && !self.pad_keeps_playing_unfocused()
             && self.book.is_none()

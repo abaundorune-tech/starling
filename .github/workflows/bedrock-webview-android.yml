@@ -1,0 +1,47 @@
+name: Experimental Android WebRTC diagnostic APK
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webview-probe/index.html'
+      - 'tools/bedrock-webview-probe/probe.js'
+      - 'tools/bedrock-webview-probe/framing.js'
+      - 'tools/bedrock-webview-probe/android/**'
+      - '.github/workflows/bedrock-webview-android.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out diagnostic
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Install Android SDK tools
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-36" > /dev/null
+      - name: Test fixed native message validation
+        run: |
+          mkdir -p "$RUNNER_TEMP/bridge-test"
+          javac --release 8 -d "$RUNNER_TEMP/bridge-test" tools/bedrock-webview-probe/android/ProbePayload{,Test}.java
+          java -cp "$RUNNER_TEMP/bridge-test" io.github.juanluci.starling.webviewprobe.ProbePayloadTest
+      - name: Build and verify standalone diagnostic APK
+        run: |
+          set -o pipefail
+          if ! tools/bedrock-webview-probe/android/build.sh "$RUNNER_TEMP/webview-probe" > "$RUNNER_TEMP/build.log" 2>&1; then
+            cat "$RUNNER_TEMP/build.log"
+            echo "::error::$(tail -c 3000 "$RUNNER_TEMP/build.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build.log"
+          echo "::notice title=Diagnostic APK SHA256::$(sha256sum "$RUNNER_TEMP/webview-probe/starling-webrtc-test.apk" | cut -d' ' -f1)"
+      - name: Install uploader dependencies
+        run: npm ci --prefix .github/actions/preview-upload --ignore-scripts --no-audit --no-fund
+      - name: Upload standalone diagnostic APK
+        uses: ./.github/actions/webview-probe-upload

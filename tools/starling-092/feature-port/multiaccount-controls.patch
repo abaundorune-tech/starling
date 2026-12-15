@@ -1,0 +1,55 @@
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -516,6 +516,8 @@
+             13 => self.confirm_trusted_link(feedback_link(), Screen::Paused),
+             // PauseScreen: `new SocialInteractionsScreen(this)`.
+             15 => self.open_social(true),
++            #[cfg(target_os = "android")]
++            33 if self.external_server() => self.show_multiaccount_dialog(0),
+             id @ ADDED_PAGES.. => {
+                 let page = usize::from(id - ADDED_PAGES);
+                 self.open_options_at(false, sunrise_client::options_ui::Page::Added(page));
+@@ -537,6 +539,10 @@
+     }
+     /// The registered full-width rows above Options, by their title.
+     fn pause_rows(&self) -> impl Iterator<Item = (&'static str, u8)> {
++        #[cfg(target_os = "android")]
++        let multiaccount = self.external_server().then_some(("starling.multiaccount.title", 33));
++        #[cfg(not(target_os = "android"))]
++        let multiaccount = None;
+         sunrise_hooks::pages::engine::all()
+             .iter()
+             .enumerate()
+@@ -545,6 +551,7 @@
+                     && *i < usize::from(u8::MAX - ADDED_PAGES)
+             })
+             .map(|(i, page)| (page.title(), ADDED_PAGES + i as u8))
++            .chain(multiaccount)
+     }
+     pub fn pause_click(&mut self) -> Result<bool> {
+         self.with_screen_input_overrides(|game| game.pause_click_inner())
+--- a/crates/sunrise-client-gameplay/src/game/interface/chat.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/chat.rs
+@@ -843,9 +843,21 @@
+     /// so a control-socket `chat` cannot send what the player's setting hides.
+     pub fn handle_chat_input(&mut self, message: &str) {
+         let message = normalize_chat_message(message);
+-        if message.is_empty() || !self.chat_abilities().allows(&message) {
++        if message.is_empty() { return; }
++        // The local prefixes must never be sent to a server, including malformed
++        // commands. They are handled before the server's chat restrictions.
++        #[cfg(target_os = "android")]
++        if let Some(command) = super::multiaccount_baritone::parse(&message) {
++            self.client.chat_ui.chat.add_recent(&message);
++            self.baritone_queue(command);
+             return;
+         }
++        #[cfg(target_os = "android")]
++        if self.multiaccount_chat_command(&message) {
++            self.client.chat_ui.chat.add_recent(&message);
++            return;
++        }
++        if !self.chat_abilities().allows(&message) { return; }
+         self.client.chat_ui.chat.add_recent(&message);
+         if let Some(args) =
+             sunrise_profiler_args(&message, self.client.remote.as_ref().map(|r| &r.chat_tree))

@@ -1,0 +1,35 @@
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -261,8 +261,10 @@
+         let minecart_improvements = self.minecart_improvements();
+         let ui = &mut self.client.chat_ui.options;
+         // The game puts the skin on (game/own_skin.rs).
+-        ui.skin_page = true;
+-        ui.wardrobe_enabled = cfg!(target_os = "android");
++        // Account appearance controls use the process-selected credentials;
++        // they must not mutate the host while a helper owns the window.
++        ui.skin_page = self.client.multiaccount_identity.is_none();
++        ui.wardrobe_enabled = cfg!(target_os = "android") && self.client.multiaccount_identity.is_none();
+         ui.profile_name = sunrise_client::accounts::player_name();
+         ui.profile_key = sunrise_client::accounts::player_key();
+         ui.skin_cloud = sunrise_client::accounts::skin_cloud();
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin.rs
+@@ -473,6 +473,7 @@
+     /// Skin Customization's upload: the chosen skin, written anew, to the playing Microsoft
+     /// account's profile (`accounts::upload_skin`), for every server to show.
+     pub(in crate::game) fn upload_own_skin(&mut self, choice: SkinChoice) -> Result<(), String> {
++        if self.client.multiaccount_identity.is_some() { return Err("starling.skin.error.signed_out".into()); }
+         let key = sunrise_client::accounts::player_key().ok_or("starling.skin.error.signed_out")?;
+         let file = choice.file.ok_or("starling.skin.upload_choose")?;
+         let png = own_skin::upload_png(&Self::skins_dir(), &file)?;
+--- a/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/own_skin/wardrobe.rs
+@@ -238,6 +238,7 @@
+         &mut self,
+         change: Option<Option<String>>,
+     ) -> Result<(), String> {
++        if self.client.multiaccount_identity.is_some() { return Err("starling.skin.error.signed_out".into()); }
+         self.ensure_wardrobe_profile();
+         if self.client.own_skin.wardrobe.account_worker.is_some() {
+             return Err("starling.skin.error.busy".into());

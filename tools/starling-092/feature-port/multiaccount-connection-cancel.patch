@@ -1,0 +1,211 @@
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -466,7 +466,16 @@
+     }
+ }
+ 
++/// Cancellation also covers the period before the play writer is published.
++/// The lock orders socket registration, writer publication and disconnect.
++#[derive(Default)]
++struct ConnectLifecycle {
++    cancelled: bool,
++    closer: Option<sunrise_protocol::connection::Closer>,
++}
++
+ pub struct Session {
++    lifecycle: Arc<Mutex<ConnectLifecycle>>,
+     events: ingress::Consumer<Event>,
+     payload_events: ingress::Producer<Event>,
+     payloads: Arc<crate::raw_payloads::Transport>,
+@@ -674,6 +683,7 @@
+             pings: Arc::default(),
+             serial: next_serial(),
+             payload_output: std::sync::OnceLock::new(),
++            lifecycle: Arc::default(),
+         }
+     }
+     fn start(req: StartRequest<'_>) -> Self {
+@@ -708,6 +718,8 @@
+         let (thread_writer, thread_counters, thread_cookies) =
+             (writer.clone(), counters.clone(), cookies.clone());
+         let thread_configuring = configuring.clone();
++        let lifecycle = Arc::new(Mutex::new(ConnectLifecycle::default()));
++        let thread_lifecycle = lifecycle.clone();
+         let far = Arc::new(crate::lod_net::Inbox::default());
+         let thread_far = far.clone();
+         let recorder = Arc::new(Mutex::new(None));
+@@ -744,9 +756,19 @@
+                         &thread_pings,
+                         &reports,
+                         &inventory,
++                        &thread_lifecycle,
+                         &mut after_login,
+                     )
+                 });
++                // No connection can be registered after the worker exits.
++                // Release the independent login closer even if login failed
++                // before the ordinary writer was published.
++                let closer = {
++                    let mut state = thread_lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++                    state.cancelled = true;
++                    state.closer.take()
++                };
++                if let Some(closer) = closer { closer.close(); }
+                 // The physical close is immediate. Session::disconnect retires
+                 // the payload epoch when main drops the listener, so a bundle
+                 // already in its member loop still has its handler table.
+@@ -765,6 +787,7 @@
+             .ok();
+         let debug = std::env::var_os("SUNRISE_NET_DEBUG").is_some();
+         Self {
++            lifecycle,
+             events,
+             payload_events,
+             payloads,
+@@ -1049,6 +1072,12 @@
+     /// doesn't wake a read already waiting, so joining it held the window until
+     /// the server dropped the connection, many seconds later.
+     pub fn disconnect(&mut self) {
++        let closer = {
++            let mut lifecycle = self.lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++            lifecycle.cancelled = true;
++            lifecycle.closer.take()
++        };
++        if let Some(closer) = closer { closer.close(); }
+         self.payloads.close();
+         if let Some(w) = self.writer.lock().unwrap().take()
+             && !w.is_terminal()
+@@ -1591,11 +1620,15 @@
+     pings: &PingSamples,
+     reports: &Arc<crate::chunk_io::Reports>,
+     inventory: &LocalInventory,
++    lifecycle: &Arc<Mutex<ConnectLifecycle>>,
+     after_login: &mut bool,
+ ) -> Result<Reason, Reason> {
++    if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
++        return Err(Reason::plain("Connection cancelled"));
++    }
+     let singleplayer = local.is_some();
+-    let (host, port, mut c) = if let Some(pipe) = local {
+-        (address.to_owned(), 0, Connection::local(pipe))
++    let (host, port, mut c, token) = if let Some(pipe) = local {
++        (address.to_owned(), 0, Connection::local(pipe), Vec::new())
+     } else {
+         let (host, port, token) = match address.strip_prefix(FRIEND) {
+             Some(code) => join_friend(code, lang, send)?,
+@@ -1612,17 +1645,29 @@
+                 (target.0, target.1, Vec::new())
+             }
+         };
+-        let (mut c, host, port) =
++        if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
++            return Err(Reason::plain("Connection cancelled"));
++        }
++        let (c, host, port) =
+             connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
+                 .map_err(Reason::plain)?;
+-        // The tunnel's port takes only the client that sends its token first.
+-        if !token.is_empty() {
+-            c.writer
+-                .write_raw(&token)
+-                .map_err(|e| Reason::plain(e.to_string()))?;
+-        }
+-        (host, port, c)
++        (host, port, c, token)
+     };
++    // DNS and connect may already be in progress when cancelled. Register a
++    // closer before sending anything, or close immediately if cancellation won.
++    let closer = c.writer.closer().map_err(|e| Reason::plain(e.to_string()))?;
++    {
++        let mut state = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++        if state.cancelled {
++            closer.close();
++            return Err(Reason::plain("Connection cancelled"));
++        }
++        state.closer = Some(closer);
++    }
++    // The tunnel's port takes only the client that sends its token first.
++    if !token.is_empty() {
++        c.writer.write_raw(&token).map_err(|e| Reason::plain(e.to_string()))?;
++    }
+     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
+     let e = |e: sunrise_protocol::Error| connection_lost(e, lang);
+     // ConnectScreen constructs ClientHandshakePacketListenerImpl only once
+@@ -1682,6 +1727,9 @@
+                     let authenticated = auth
+                         .ok_or_else(|| Reason::keyed("sunrise.multiplayer.not_signed_in", lang))
+                         .and_then(|account| {
++                            if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
++                                return Err(Reason::plain("Connection cancelled"));
++                            }
+                             let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
+                             // The session service's refusal: the wrapped
+                             // `disconnect.loginFailedInfo` text is shown, and
+@@ -1763,7 +1811,18 @@
+     {
+         writer.attach_droppable(queue.clone());
+     }
+-    *shared_writer.lock().unwrap() = Some(writer);
++    {
++        // A disconnect must not race with installing a new live writer.
++        let mut state = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++        if state.cancelled {
++            writer.shutdown();
++            return Err(Reason::plain("Connection cancelled"));
++        }
++        *shared_writer.lock().unwrap() = Some(writer);
++        // The queued writer now owns shutdown. Dropping only the duplicate
++        // login handle preserves close-after-pending and transfer drains.
++        drop(state.closer.take());
++    }
+     let (registries, datapacks, custom_registries_synced) = configure(
+         &mut reader,
+         shared_writer,
+@@ -4746,6 +4805,7 @@
+                 let _ = finished.send(());
+             });
+             let mut session = Session {
++                lifecycle: Arc::default(),
+                 events,
+                 payload_events: event_channel().0,
+                 payloads: crate::raw_payloads::Transport::empty(),
+@@ -4880,6 +4940,7 @@
+         let writer = Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap())));
+         let (send, events) = ingress::channel(capacity, Event::ingress_charge).unwrap();
+         let session = Session {
++            lifecycle: Arc::default(),
+             events,
+             payload_events: event_channel().0,
+             payloads: crate::raw_payloads::Transport::empty(),
+@@ -5442,6 +5503,7 @@
+         let (_, writer) = Connection::local(client).split();
+         let (_, events) = event_channel();
+         let session = Session {
++            lifecycle: Arc::default(),
+             events,
+             payload_events: event_channel().0,
+             payloads: crate::raw_payloads::Transport::empty(),
+@@ -5504,6 +5566,7 @@
+         );
+         let (send, events) = event_channel();
+         let session = Session {
++            lifecycle: Arc::default(),
+             events,
+             payload_events: event_channel().0,
+             payloads: crate::raw_payloads::Transport::empty(),
+@@ -5662,6 +5725,7 @@
+ 
+         let (send, events) = event_channel();
+         let session = Session {
++            lifecycle: Arc::default(),
+             events,
+             payload_events: event_channel().0,
+             payloads: crate::raw_payloads::Transport::empty(),
+@@ -6002,6 +6066,7 @@
+         let (mut reader, writer) = Connection::local(client).split();
+         let (send, events) = event_channel();
+         let session = Session {
++            lifecycle: Arc::default(),
+             events,
+             payload_events: event_channel().0,
+             payloads: crate::raw_payloads::Transport::empty(),

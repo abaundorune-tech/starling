@@ -1,0 +1,5 @@
+name: Upload isolated Starling transfer test APK
+description: Upload only the verified APK and its checksum, never user resources
+runs:
+  using: node20
+  main: upload.js

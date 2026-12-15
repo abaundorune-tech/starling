@@ -1,0 +1,1279 @@
+diff --git a/extras/mods/earshot/src/chorus.rs b/extras/mods/earshot/src/chorus.rs
+new file mode 100644
+--- /dev/null
++++ b/extras/mods/earshot/src/chorus.rs
+@@ -0,0 +1,247 @@
++//! One original microphone; several independent, send-only SVC connections.
++//! Game callbacks run under the account's seat on the Android window thread.
++use std::cell::RefCell;
++use std::collections::BTreeMap;
++use std::net::SocketAddr;
++use std::time::{Duration, Instant};
++
++use earshot_core::chorus::{LEASE_MS, Phrase, Sequence};
++use earshot_core::engine::VoiceClient;
++use earshot_core::plugin;
++use mod_api::ClientHost;
++
++const MAX_CLONES: usize = 6;
++const RECENT: Duration = Duration::from_millis(LEASE_MS);
++fn milliseconds() -> u64 {
++    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
++    START.get_or_init(Instant::now).elapsed().as_millis() as u64
++}
++
++#[derive(Default)]
++struct CloneVoice {
++    announced: bool,
++    route: Option<String>,
++    last_tick: Option<Instant>,
++    client: Option<VoiceClient>,
++}
++
++impl CloneVoice {
++    fn close(&mut self) {
++        if let Some(client) = self.client.take() {
++            client.close_relay();
++        }
++    }
++
++    fn eligible(&self, route: &str, peer: SocketAddr, now: Instant) -> bool {
++        self.route.as_deref() == Some(route)
++            && self.last_tick.is_some_and(|t| now.duration_since(t) < RECENT)
++            && self.client.as_ref().and_then(VoiceClient::chorus_peer) == Some(peer)
++    }
++}
++
++impl Drop for CloneVoice {
++    fn drop(&mut self) {
++        self.close();
++    }
++}
++
++struct Round {
++    phrase: Phrase,
++    sequence: Sequence,
++}
++
++#[derive(Default)]
++struct Chorus {
++    armed: bool,
++    route: Option<String>,
++    peer: Option<SocketAddr>,
++    last_tick: Option<Instant>,
++    clones: BTreeMap<usize, CloneVoice>,
++    round: Option<Round>,
++}
++
++impl Chorus {
++    fn off(&mut self) {
++        self.armed = false;
++        self.round = None;
++        for clone in self.clones.values_mut() {
++            clone.close();
++        }
++    }
++
++    fn remove(&mut self, seat: usize) {
++        self.clones.remove(&seat);
++        self.forget_turn(seat);
++    }
++
++    fn forget_turn(&mut self, seat: usize) {
++        if let Some(round) = &mut self.round {
++            round.sequence.retire(seat, milliseconds());
++        }
++    }
++}
++
++thread_local! {
++    static CHORUS: RefCell<Chorus> = RefCell::new(Chorus::default());
++}
++
++fn route(host: &dyn ClientHost) -> Option<&str> {
++    host.client_session().client_server()
++        .and_then(|s| s.address).filter(|s| !s.is_empty())
++}
++
++pub fn clone_packet(
++    host: &mut dyn ClientHost, seat: usize, channel: &str, data: &[u8], server: &str,
++) {
++    if channel != plugin::MINECRAFT_REGISTER && !channel.starts_with("voicechat:") {
++        return;
++    }
++    CHORUS.with_borrow_mut(|state| {
++        if channel == plugin::MINECRAFT_REGISTER && plugin::server_has_voice(&plugin::decode_register(data)) {
++            if !server.is_empty() && state.clones.get(&seat).and_then(|c| c.route.as_deref())
++                .is_some_and(|route| route != server)
++            {
++                state.remove(seat);
++            }
++            let clone = state.clones.entry(seat).or_default();
++            if !server.is_empty() { clone.route = Some(server.to_owned()); }
++            clone.announced = true;
++        }
++        if channel == plugin::SECRET
++            && state.clones.get(&seat).and_then(|c| c.client.as_ref())
++                .and_then(VoiceClient::chorus_peer).is_some()
++        {
++            state.forget_turn(seat);
++        }
++        let Some(clone) = state.clones.get(&seat).filter(|c| c.route.as_deref() == Some(server)) else { return };
++        let Some(client) = &clone.client else { return };
++        client.on_plugin(channel, data, &crate::client::host_of(server));
++        crate::client::send_outgoing(host, client.take_outgoing());
++    });
++}
++
++pub fn clone_tick(host: &mut dyn ClientHost, seat: usize) {
++    let current = route(host).map(str::to_owned);
++    CHORUS.with_borrow_mut(|state| {
++        let may_start = state.armed && state.route.is_some() && state.route == current
++            && state.clones.values().filter(|c| c.client.is_some()).count() < MAX_CLONES;
++        let Some(clone) = state.clones.get_mut(&seat) else { return };
++        if current.is_none() {
++            // REGISTER can precede the logged-in world. Keep the announcement,
++            // but never send without a live Minecraft connection.
++            clone.close();
++            clone.last_tick = None;
++            return;
++        }
++        if clone.route.is_none() {
++            clone.route = current;
++        } else if clone.route != current {
++            state.remove(seat);
++            return;
++        }
++        clone.last_tick = Some(Instant::now());
++        if may_start && clone.announced && clone.client.is_none() {
++            let client = VoiceClient::new_relay();
++            let server = clone.route.as_deref().unwrap_or_default();
++            client.on_plugin(plugin::MINECRAFT_REGISTER,
++                &plugin::encode_register(plugin::SERVER_RECEIVES), &crate::client::host_of(server));
++            clone.client = Some(client);
++        }
++        if let Some(client) = &clone.client {
++            crate::client::send_outgoing(host, client.take_outgoing());
++        }
++    });
++}
++
++pub fn logout(seat: usize) {
++    CHORUS.with_borrow_mut(|state| {
++        if seat == 0 {
++            state.off();
++            state.route = None;
++            state.last_tick = None;
++        } else {
++            state.remove(seat);
++        }
++    });
++}
++
++pub fn toggle(client: &VoiceClient) {
++    CHORUS.with_borrow_mut(|state| {
++        if state.armed {
++            state.off();
++            client.chorus_record(false);
++        } else if state.route.is_some() && client.chorus_peer().is_some() {
++            state.armed = true;
++            client.chorus_record(true);
++        }
++    });
++}
++
++pub fn stop(client: &VoiceClient) {
++    client.chorus_record(false);
++    CHORUS.with_borrow_mut(Chorus::off);
++}
++
++pub fn labels(host: &dyn ClientHost) -> (String, bool) {
++    let ru = host.client_session().client_language().is_some_and(|l| l.as_ref() == "ru_ru");
++    CHORUS.with_borrow(|state| {
++        if !state.armed {
++            return (if ru { "Хор клонов: выкл." } else { "Clone chorus: off" }.to_owned(), false);
++        }
++        let now = Instant::now();
++        let count = state.route.as_deref().zip(state.peer).map_or(0, |(route, peer)| {
++            state.clones.values().filter(|c| c.eligible(route, peer, now)).count()
++        });
++        (match (ru, state.round.is_some()) {
++            (true, true) => "Хор: повторяет…".to_owned(),
++            (false, true) => "Chorus: repeating…".to_owned(),
++            (true, false) => format!("Хор: готовы {count}"),
++            (false, false) => format!("Chorus: {count} ready"),
++        }, true)
++    })
++}
++
++pub fn tick(host: &dyn ClientHost, client: &VoiceClient) {
++    let now = Instant::now();
++    let route = route(host);
++    CHORUS.with_borrow_mut(|state| {
++        let peer = client.chorus_peer();
++        if state.route.as_deref() != route || state.peer != peer || state.last_tick.is_some_and(|t| now.duration_since(t) >= RECENT) {
++            state.off();
++        }
++        state.peer = peer;
++        state.last_tick = Some(now);
++        if state.route.as_deref() != route {
++            state.route = route.map(str::to_owned);
++        }
++        if !state.armed || peer.is_none() {
++            if state.armed { state.off(); }
++            client.chorus_record(false);
++            return;
++        }
++        let Some((route, peer)) = route.zip(peer) else { return };
++        let phrase = client.take_phrase();
++        if state.round.is_none() && let Some(phrase) = phrase {
++            let waiting: Vec<_> = state.clones.iter()
++                .filter_map(|(&seat, c)| c.eligible(route, peer, now).then_some(seat)).collect();
++            if !waiting.is_empty() {
++                state.round = Some(Round { phrase, sequence: Sequence::new(waiting, milliseconds()) });
++            }
++        }
++        let Some(round) = &mut state.round else { return };
++        let eligible_client = |seat| {
++            state.clones.get(&seat).filter(|c| c.eligible(route, peer, now))
++                .and_then(|c| c.client.as_ref())
++        };
++        let busy = round.sequence.tick(milliseconds(), |seat| {
++            if eligible_client(seat).is_some_and(VoiceClient::renew_relay) {
++                return true;
++            }
++            if let Some(client) = state.clones.get(&seat).and_then(|c| c.client.as_ref()) {
++                client.clear_chorus();
++            }
++            false
++        }, |seat| eligible_client(seat).is_some_and(|c| c.relay_phrase(round.phrase.clone())));
++        if !busy { state.round = None; }
++    });
++}
+diff --git a/extras/mods/earshot/src/client.rs b/extras/mods/earshot/src/client.rs
+--- a/extras/mods/earshot/src/client.rs
++++ b/extras/mods/earshot/src/client.rs
+@@ -358,6 +358,11 @@
+     let Some(out) = with_existing(|s| s.client.take_outgoing()) else {
+         return;
+     };
++    send_outgoing(host, out);
++}
++
++pub(crate) fn send_outgoing(host: &mut dyn ClientHost, out: Vec<(&str, Vec<u8>)>) {
++    if out.is_empty() { return; }
+     let Ok(id) = Identifier::parse("minecraft:custom_payload") else {
+         return;
+     };
+@@ -377,7 +382,12 @@
+         return;
+     }
+     let host_name = host_of(server);
+-    with_state(&*host, |s| s.client.on_plugin(channel, data, &host_name));
++    with_state(&*host, |s| {
++        if channel == plugin::SECRET && s.client.chorus_peer().is_some() {
++            crate::chorus::logout(0);
++        }
++        s.client.on_plugin(channel, data, &host_name);
++    });
+     flush(host);
+ }
+
+@@ -556,7 +566,10 @@
+     }
+     for slot in slots {
+         if slot == 0 || playing && !menu_open {
+-            with_state(&*host, |s| s.client.pad_key(slot));
++            with_state(&*host, |s| {
++                if slot == 0 { crate::chorus::stop(&s.client); }
++                s.client.pad_key(slot);
++            });
+         }
+     }
+     if key_clicked(host, KEY_MENU.0) {
+@@ -613,6 +626,7 @@
+         let reads: &dyn Host = &*host;
+         let _ = with_existing(|s| save(reads, s));
+     }
++    with_existing(|s| crate::chorus::tick(&*host, &s.client));
+     flush(host);
+ }
+
+@@ -982,7 +996,10 @@
+     }
+     let queued = s.client.browser_queue().len();
+     let ptt_key = key_binding(host, KEY_PTT);
++    let (chorus_label, chorus_armed) = crate::chorus::labels(host);
+     MenuModel {
++        chorus_label,
++        chorus_armed,
+         status: connection,
+         connected: status.connected,
+         muted: s.muted,
+@@ -1062,6 +1079,11 @@
+ fn apply(s: &mut State, action: MenuAction) -> bool {
+     let mut settings_changed = true;
+     let save_now = match action {
++        MenuAction::ToggleChorus => {
++            crate::chorus::toggle(&s.client);
++            settings_changed = false;
++            false
++        }
+         MenuAction::ToggleMute => {
+             s.muted = !s.muted;
+             s.client.set_muted(s.muted);
+@@ -1100,6 +1122,7 @@
+             true
+         }
+         MenuAction::PlayClip(slot) => {
++            if slot == 0 { crate::chorus::stop(&s.client); }
+             s.client.pad_key(slot);
+             settings_changed = false;
+             false
+@@ -1136,6 +1159,7 @@
+             false
+         }
+         MenuAction::StopTrack => {
++            crate::chorus::stop(&s.client);
+             s.client
+                 .browser_command(earshot_core::browser::Command::Stop);
+             settings_changed = false;
+@@ -1150,6 +1174,7 @@
+         MenuAction::OpenWebSearch => { s.web_query_open = true; false }
+         MenuAction::PlayWeb(index) => { s.web_pending_clip = Some(index); false }
+         MenuAction::StopWeb => {
++            crate::chorus::stop(&s.client);
+             s.web.stop();
+             s.web_prompt = None;
+             s.web_pending_clip = None;
+@@ -1209,6 +1234,7 @@
+             true
+         }
+         MenuAction::JoinGroup(id, password) => {
++            crate::chorus::stop(&s.client);
+             s.client.join_group(id, password.as_deref());
+             settings_changed = false;
+             false
+@@ -1218,11 +1244,13 @@
+             password,
+             kind,
+         } => {
++            crate::chorus::stop(&s.client);
+             s.client.create_group(&name, password.as_deref(), kind);
+             settings_changed = false;
+             false
+         }
+         MenuAction::LeaveGroup => {
++            crate::chorus::stop(&s.client);
+             s.client.leave_group();
+             settings_changed = false;
+             false
+diff --git a/extras/mods/earshot/src/core/src/browser.rs b/extras/mods/earshot/src/core/src/browser.rs
+--- a/extras/mods/earshot/src/core/src/browser.rs
++++ b/extras/mods/earshot/src/core/src/browser.rs
+@@ -423,16 +423,19 @@
+         let _ = std::fs::remove_dir_all(&root);
+         std::fs::create_dir_all(&root).unwrap();
+         let tone = Path::new("assets/test/tone.mp3");
+-        if let Ok(bytes) = std::fs::read(tone) {
++        let has_mp3 = if let Ok(bytes) = std::fs::read(tone) {
+             std::fs::write(root.join("Tone.mp3"), &bytes).unwrap();
++            true
+         } else {
+             eprintln!("no test mp3 next to the crate: skipped the mp3 half");
+-        }
++            false
++        };
+         std::fs::write(root.join("radio.ogg"), b"OggS\0\0\0\0\0\0\0\0\0\0\0\0").unwrap();
+         std::fs::write(root.join("notes.txt"), b"x").unwrap();
+         let list = list_now(&root);
+         let names: Vec<_> = list.iter().map(|e| e.name.as_str()).collect();
+-        assert_eq!(names, vec!["radio.ogg", "Tone.mp3"], "{list:?}");
++        let expected = if has_mp3 { vec!["radio.ogg", "Tone.mp3"] } else { vec!["radio.ogg"] };
++        assert_eq!(names, expected, "{list:?}");
+         assert_eq!(list[0].format(), "OGG");
+         assert_eq!(list[0].right(), "OGG: not decoded");
+         if list.len() == 2 && list[1].format() == "MP3" {
+diff --git a/extras/mods/earshot/src/core/src/chorus.rs b/extras/mods/earshot/src/core/src/chorus.rs
+new file mode 100644
+--- /dev/null
++++ b/extras/mods/earshot/src/core/src/chorus.rs
+@@ -0,0 +1,239 @@
++//! Short, opt-in, in-memory copies of frames already sent by this client.
++use crate::codec::FRAME_SAMPLES;
++use std::sync::Arc;
++
++pub type Frame = [f32; FRAME_SAMPLES];
++pub type Phrase = Arc<Vec<Frame>>;
++pub const GAP_MS: u64 = 700;
++const MIC_END_MS: u64 = 360;
++const MAX_FRAMES: usize = 15_000 / 20;
++const MIN_FRAMES: usize = 3;
++pub const LEASE_MS: u64 = 400;
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Source {
++    Mic,
++    Pad,
++    Track,
++}
++
++// A clip too long to repeat in full is discarded, not truncated and sent later.
++#[derive(Default)]
++pub struct Recorder {
++    pub enabled: bool,
++    active: Option<(Source, u64)>,
++    frames: Vec<Frame>,
++    overflow: bool,
++    ready: Option<Phrase>,
++}
++
++impl Recorder {
++    pub fn clear(&mut self) {
++        self.abort_current();
++        self.ready = None;
++    }
++
++    pub fn abort_current(&mut self) {
++        self.active = None;
++        self.frames.clear();
++        self.overflow = false;
++    }
++
++    pub fn push(&mut self, source: Source, now: u64, frame: Frame) {
++        if !self.enabled {
++            return;
++        }
++        if self.active.is_some_and(|(previous, last)| previous != source || now.saturating_sub(last) >= MIC_END_MS) {
++            self.finish();
++        }
++        self.active = Some((source, now));
++        if self.overflow {
++            return;
++        }
++        if self.frames.len() == MAX_FRAMES {
++            self.frames.clear();
++            self.overflow = true;
++        } else {
++            self.frames.push(frame);
++        }
++    }
++
++    pub fn finish_source(&mut self, source: Source) {
++        if self.active.is_some_and(|(s, _)| s == source) {
++            self.finish();
++        }
++    }
++
++    pub fn poll(&mut self, now: u64) {
++        if self.active.is_some_and(|(_, last)| now.saturating_sub(last) >= MIC_END_MS) {
++            self.finish();
++        }
++    }
++
++    fn finish(&mut self) {
++        if !self.overflow && self.frames.len() >= MIN_FRAMES {
++            self.ready = Some(Arc::new(std::mem::take(&mut self.frames)));
++        }
++        self.abort_current();
++    }
++
++    pub fn take(&mut self) -> Option<Phrase> {
++        self.ready.take()
++    }
++}
++
++pub struct Playback {
++    phrase: Phrase,
++    cursor: usize,
++    next: u64,
++    lease: u64,
++}
++
++impl Playback {
++    pub fn new(phrase: Phrase, now: u64) -> Self {
++        Self { phrase, cursor: 0, next: now, lease: now + LEASE_MS }
++    }
++
++    pub fn renew(&mut self, now: u64) {
++        // Never revive samples from a session that already went quiet or suspended.
++        if now < self.lease {
++            self.lease = now + LEASE_MS;
++        }
++    }
++
++    pub fn done(&self, now: u64) -> bool {
++        now >= self.lease || self.cursor >= self.phrase.len()
++    }
++
++    pub fn frame(&mut self, now: u64) -> Option<Frame> {
++        if self.done(now) || now < self.next {
++            return None;
++        }
++        let frame = self.phrase[self.cursor];
++        self.cursor += 1;
++        self.next = if now.saturating_sub(self.next) >= 20 { now + 20 } else { self.next + 20 };
++        Some(frame)
++    }
++}
++
++/// A snapshot of seats, one turn at a time. The caller must report actual
++/// playback completion, not just wait the expected length of a clip.
++pub struct Sequence {
++    pending: std::collections::VecDeque<usize>,
++    current: Option<usize>,
++    next: u64,
++}
++
++impl Sequence {
++    pub fn new(seats: impl IntoIterator<Item = usize>, now: u64) -> Self {
++        Self { pending: seats.into_iter().collect(), current: None, next: now + GAP_MS }
++    }
++
++    pub fn retire(&mut self, seat: usize, now: u64) {
++        self.pending.retain(|&s| s != seat);
++        if self.current == Some(seat) {
++            self.current = None;
++            self.next = now + GAP_MS;
++        }
++    }
++
++    /// Returns true while a round has any current or pending participant.
++    pub fn tick(
++        &mut self, now: u64, mut still_playing: impl FnMut(usize) -> bool,
++        mut start: impl FnMut(usize) -> bool,
++    ) -> bool {
++        if let Some(seat) = self.current {
++            if still_playing(seat) { return true; }
++            self.current = None;
++            self.next = now + GAP_MS;
++        }
++        if now >= self.next {
++            while let Some(seat) = self.pending.pop_front() {
++                if start(seat) {
++                    self.current = Some(seat);
++                    return true;
++                }
++            }
++        }
++        !self.pending.is_empty()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn three_seats_take_turns_only_after_finish_and_gap() {
++        let started = std::cell::RefCell::new(Vec::new());
++        let start = |seat| { started.borrow_mut().push(seat); true };
++        let mut order = Sequence::new([2, 4, 6], 100);
++        assert!(order.tick(799, |_| false, start));
++        assert!(started.borrow().is_empty());
++        assert!(order.tick(800, |_| false, start));
++        assert!(order.tick(3_000, |seat| seat == 2, start));
++        assert_eq!(&*started.borrow(), &[2]);
++        assert!(order.tick(3_100, |_| false, start));
++        assert!(order.tick(3_799, |_| false, start));
++        assert_eq!(&*started.borrow(), &[2]);
++        assert!(order.tick(3_800, |_| false, start));
++        assert!(order.tick(4_000, |_| false, start));
++        assert!(order.tick(4_700, |_| false, start));
++        assert_eq!(&*started.borrow(), &[2, 4, 6]);
++        assert!(!order.tick(5_100, |_| false, start));
++    }
++
++    #[test]
++    fn retired_or_ineligible_seat_is_not_replayed_to_after_reuse() {
++        let mut order = Sequence::new([1, 2, 3], 0);
++        order.retire(2, 100);
++        let mut attempts = Vec::new();
++        assert!(order.tick(700, |_| false, |seat| { attempts.push(seat); seat == 3 }));
++        assert_eq!(attempts, [1, 3]);
++    }
++
++    #[test]
++    fn captures_whole_clip_then_sends_each_frame_once() {
++        let mut r = Recorder { enabled: true, ..Recorder::default() };
++        for i in 0..5 {
++            r.push(Source::Track, i * 20, [i as f32; FRAME_SAMPLES]);
++        }
++        assert!(r.take().is_none());
++        r.finish_source(Source::Track);
++        let mut p = Playback::new(r.take().unwrap(), 1_000);
++        for i in 0..5 {
++            let at = 1_000 + i * 20;
++            assert_eq!(p.frame(at).unwrap()[0], i as f32);
++            assert!(p.frame(at + 19).is_none());
++        }
++        assert!(p.done(1_100));
++    }
++
++    #[test]
++    fn microphone_waits_for_silence_and_a_suspended_sender_does_not_resume() {
++        let mut r = Recorder { enabled: true, ..Recorder::default() };
++        for t in [0, 20, 40] { r.push(Source::Mic, t, [0.2; FRAME_SAMPLES]); }
++        r.poll(399);
++        assert!(r.take().is_none());
++        r.poll(400);
++        let mut p = Playback::new(r.take().unwrap(), 500);
++        p.renew(901);
++        assert!(p.frame(901).is_none());
++    }
++
++    #[test]
++    fn disabled_stopped_or_overlong_audio_leaves_no_phrase() {
++        let mut r = Recorder::default();
++        for t in [0, 20, 40] { r.push(Source::Mic, t, [0.2; FRAME_SAMPLES]); }
++        assert!(r.take().is_none());
++        r.enabled = true;
++        for i in 0..(MAX_FRAMES + 3) {
++            r.push(Source::Pad, 20 * i as u64, [0.2; FRAME_SAMPLES]);
++        }
++        r.finish_source(Source::Pad);
++        assert!(r.take().is_none());
++        for t in [0, 20, 40] { r.push(Source::Track, t, [0.2; FRAME_SAMPLES]); }
++        r.clear();
++        r.finish_source(Source::Track);
++        assert!(r.take().is_none());
++    }
++}
+diff --git a/extras/mods/earshot/src/core/src/engine.rs b/extras/mods/earshot/src/core/src/engine.rs
+--- a/extras/mods/earshot/src/core/src/engine.rs
++++ b/extras/mods/earshot/src/core/src/engine.rs
+@@ -118,7 +118,13 @@
+     pub members: Vec<(Uuid, String)>,
+ }
+
++use crate::chorus::{Phrase, Playback as ChorusPlayback, Recorder, Source};
++
+ struct Inner {
++    chorus_record: Recorder,
++    chorus_play: Option<ChorusPlayback>,
++    relay_only: bool,
++    voice_epoch: u64,
+     groups: Vec<plugin::Group>,
+     my_group: Option<Uuid>,
+     /// Each player's name and group, from `state`/`states`.
+@@ -184,6 +190,23 @@
+ }
+
+ impl Inner {
++    fn chorus_ready(&self) -> bool {
++        !self.session.disabled && self.session.is_connected() && self.encoder.is_some()
++            && self.my_group.is_none()
++            && self.session.secret().is_some_and(|s| s.recording_allowed)
++    }
++
++    fn cancel_chorus(&mut self) {
++        self.chorus_record.clear();
++        self.chorus_play = None;
++    }
++
++    fn record_chorus(&mut self, source: Source, now: u64, frame: [f32; FRAME_SAMPLES]) {
++        if self.chorus_record.enabled && self.chorus_ready() && !self.whisper_down {
++            self.chorus_record.push(source, now, frame);
++        }
++    }
++
+     fn audio_devices(&self) -> (Option<Option<String>>, Option<Option<String>>) {
+         let voice = self.target.is_some();
+         let test = self.mic_test && !self.muted;
+@@ -239,6 +262,7 @@
+ fn start_track(inner: &mut Inner, entry: &crate::browser::Entry) {
+     match inner.track.start(entry) {
+         Ok(info) => {
++            inner.chorus_record.finish_source(Source::Track);
+             eprintln!("[earshot] browser: {}, {}", entry.name, info.describe());
+             inner.pad_problem = None;
+         }
+@@ -263,6 +287,58 @@
+ }
+
+ impl VoiceClient {
++    pub fn new_relay() -> Self {
++        Self::new_inner(Settings { use_audio_devices: false, group_sounds: false, ..Settings::default() }, true)
++    }
++
++    pub fn chorus_peer(&self) -> Option<SocketAddr> {
++        let inner = self.shared.lock();
++        if !inner.chorus_ready() { return None; }
++        inner.socket.as_ref()?.peer_addr().ok()
++    }
++
++    pub fn chorus_record(&self, enabled: bool) {
++        let mut inner = self.shared.lock();
++        if !enabled || !inner.chorus_ready() {
++            inner.chorus_record.clear();
++        }
++        inner.chorus_record.enabled = enabled;
++    }
++
++    pub fn take_phrase(&self) -> Option<Phrase> {
++        self.shared.lock().chorus_record.take()
++    }
++
++    pub fn relay_phrase(&self, phrase: Phrase) -> bool {
++        let mut inner = self.shared.lock();
++        if !inner.relay_only || !inner.chorus_ready() || inner.chorus_play.is_some() {
++            return false;
++        }
++        inner.chorus_play = Some(ChorusPlayback::new(phrase, self.shared.now()));
++        true
++    }
++
++    pub fn renew_relay(&self) -> bool {
++        let mut inner = self.shared.lock();
++        let now = self.shared.now();
++        if let Some(play) = inner.chorus_play.as_mut().filter(|p| !p.done(now)) {
++            play.renew(now);
++            true
++        } else {
++            false
++        }
++    }
++
++    pub fn clear_chorus(&self) {
++        self.shared.lock().cancel_chorus();
++    }
++
++    // Only relay clients are parked on the game thread. Stop without waiting for DNS.
++    pub fn close_relay(&self) {
++        self.disconnect();
++        self.shared.stop.store(true, Ordering::Release);
++    }
++
+     /// Where the clips live, set once the instance folder is known.
+     pub fn set_soundpad_dir(&self, dir: std::path::PathBuf) {
+         self.shared.lock().pad_dir = dir;
+@@ -273,6 +349,7 @@
+     pub fn pad_key(&self, slot: usize) {
+         let mut inner = self.shared.lock();
+         if slot == 0 {
++            inner.cancel_chorus();
+             inner.pad.stop();
+             inner.pad_next = 0;
+             inner.transmitting = false;
+@@ -285,11 +362,13 @@
+         let dir = inner.pad_dir.clone();
+         match inner.pad.start(&dir, slot) {
+             Ok(info) => {
++                inner.chorus_record.finish_source(Source::Pad);
+                 eprintln!("[earshot] soundpad: {slot}.wav, {}", info.describe());
+                 inner.pad_next = 0;
+             }
+             Err(crate::soundpad::Error::Missing) => {
+                 // No file yet: a built-in chime says the key works.
++                inner.chorus_record.finish_source(Source::Pad);
+                 inner.pad.chime(slot);
+                 inner.pad_next = 0;
+             }
+@@ -405,7 +484,15 @@
+
+ impl VoiceClient {
+     pub fn new(settings: Settings) -> Self {
++        Self::new_inner(settings, false)
++    }
++
++    fn new_inner(settings: Settings, relay_only: bool) -> Self {
+         let inner = Inner {
++            chorus_record: Default::default(),
++            chorus_play: None,
++            relay_only,
++            voice_epoch: 0,
+             groups: Vec::new(),
+             my_group: None,
+             players: std::collections::HashMap::new(),
+@@ -424,8 +511,8 @@
+             capture: Default::default(),
+             ptt_down: false,
+             whisper_down: false,
+-            muted: false,
+-            deafened: false,
++            muted: relay_only,
++            deafened: relay_only,
+             transmitting: false,
+             level: -127.0,
+             input_device: "closed".into(),
+@@ -465,7 +552,7 @@
+             .name("earshot-voice".into())
+             .spawn(move || worker(s))
+             .ok();
+-        Self { shared, worker }
++        Self { shared, worker: if relay_only { None } else { worker } }
+     }
+
+     /// A custom payload from the server, any channel. `game_host` is the host the player joined,
+@@ -513,6 +600,7 @@
+                     vec![]
+                 }
+                 Some(Ok(ServerMessage::JoinedGroup(j))) => {
++                    if inner.my_group != j.group { inner.cancel_chorus(); }
+                     inner.my_group = j.group;
+                     inner.group_problem = j.wrong_password.then(|| "wrong password".to_string());
+                     vec![]
+@@ -554,6 +642,7 @@
+         let mut inner = self.shared.lock();
+         if muted && !inner.muted {
+             inner.reset_capture();
++            inner.chorus_record.abort_current();
+         }
+         inner.muted = muted;
+     }
+@@ -569,6 +658,7 @@
+         let mut inner = self.shared.lock();
+         if disabled && !inner.session.disabled {
+             inner.reset_capture();
++            inner.cancel_chorus();
+             inner.pad.stop();
+             inner.track.stop();
+         }
+@@ -714,6 +804,9 @@
+     pub fn disconnect(&self) {
+         let mut inner = self.shared.lock();
+         inner.session.reset();
++        inner.voice_epoch = inner.voice_epoch.wrapping_add(1);
++        inner.cancel_chorus();
++        inner.chorus_record.enabled = false;
+         inner.reset_capture();
+         inner.pad.stop();
+         inner.track.stop();
+@@ -788,6 +881,8 @@
+ }
+
+ fn on_secret(inner: &mut Inner, secret: Secret, game_host: &str, now: u64) -> Vec<Action> {
++    inner.voice_epoch = inner.voice_epoch.wrapping_add(1);
++    inner.cancel_chorus();
+     inner.pad.stop();
+     inner.track.stop();
+     inner.target = Some(secret.udp_target(game_host));
+@@ -822,6 +917,7 @@
+             Action::Lost(why) => {
+                 eprintln!("[earshot] voice: {why}");
+                 inner.socket = None;
++                inner.cancel_chorus();
+                 inner.pad.stop();
+                 inner.track.stop();
+             }
+@@ -963,7 +1059,8 @@
+
+ fn worker(shared: Arc<Shared>) {
+     let playback = PlaybackQueue::default();
+-    let _audio = start_audio(&shared, playback.clone());
++    let relay_only = shared.lock().relay_only;
++    let _audio = (!relay_only).then(|| start_audio(&shared, playback.clone()));
+     let mut buf = vec![0u8; 2048];
+     let mut mixed_frames = shared.now() / 20;
+
+@@ -976,9 +1073,13 @@
+             if inner.socket.is_none() && matches!(inner.session.phase, Phase::Authenticating { .. })
+             {
+                 if let Some((host, port)) = inner.target.clone() {
++                    let epoch = inner.voice_epoch;
+                     drop(inner);
+                     let opened = open_socket(&host, port);
+                     inner = shared.lock();
++                    if inner.voice_epoch != epoch || shared.stop.load(Ordering::Acquire) {
++                        continue;
++                    }
+                     match opened {
+                         Ok(s) => {
+                             eprintln!(
+@@ -1031,7 +1132,7 @@
+                     Ok(msg) => {
+                         let ty = msg.encode()[0];
+                         inner.udp_types[ty as usize] += 1;
+-                        if let Message::PlayerSound(s) = &msg {
++                        if let Message::PlayerSound(s) = &msg && !relay_only {
+                             inner.voice_frames_received += 1;
+                             // Each frame names its range: shorter for a whisper (capture 07).
+                             inner.mixer.push_ranged(
+@@ -1041,7 +1142,7 @@
+                                 s.distance as f64,
+                             );
+                         }
+-                        if let Message::GroupSound(s) = &msg {
++                        if let Message::GroupSound(s) = &msg && !relay_only {
+                             inner.voice_frames_received += 1;
+                             inner.mixer.push_group(s.sender, s.sequence, s.opus.clone());
+                         }
+@@ -1066,6 +1167,26 @@
+         // A fresh reading: the game thread may have moved the session on since `now`.
+         let actions = inner.session.poll(shared.now());
+         run_actions(&mut inner, actions);
++        let now = shared.now();
++        if relay_only {
++            if inner.chorus_ready() {
++                let frame = inner.chorus_play.as_mut().and_then(|play| play.frame(now));
++                if let Some(frame) = frame {
++                    send_voice_frame(&mut inner, frame);
++                }
++                if inner.chorus_play.as_ref().is_some_and(|play| play.done(now)) {
++                    inner.chorus_play = None;
++                }
++            } else {
++                inner.chorus_play = None;
++            }
++            continue;
++        }
++        if inner.chorus_ready() {
++            inner.chorus_record.poll(now);
++        } else {
++            inner.chorus_record.clear();
++        }
+
+         // A clip or a library track owns the outgoing stream: the microphone's queue is
+         // dropped, not mixed in, so the other players hear only what was chosen. The
+@@ -1083,9 +1204,12 @@
+                     if inner.pad.mic_monitor {
+                         inner.mixer.push_local(&frame);
+                     }
+-                    send_voice_frame(&mut inner, frame);
++                    if send_voice_frame(&mut inner, frame) {
++                        inner.record_chorus(Source::Track, now, frame);
++                    }
+                 }
+                 if !inner.track.active() {
++                    inner.chorus_record.finish_source(Source::Track);
+                     // The track ended: the next one in the queue, if any.
+                     if let Some(next) = inner.queue.pop() {
+                         start_track(&mut inner, &next);
+@@ -1099,7 +1223,12 @@
+                     if inner.pad.mic_monitor {
+                         inner.mixer.push_local(&frame);
+                     }
+-                    send_voice_frame(&mut inner, frame);
++                    if send_voice_frame(&mut inner, frame) {
++                        inner.record_chorus(Source::Pad, now, frame);
++                    }
++                }
++                if !inner.pad.active() {
++                    inner.chorus_record.finish_source(Source::Pad);
+                 }
+                 inner.transmitting = inner.pad.active();
+             }
+@@ -1119,7 +1248,7 @@
+                     }
+                     f
+                 };
+-                send_mic_frame(&mut inner, frame);
++                send_mic_frame(&mut inner, now, frame);
+             }
+         }
+
+@@ -1140,9 +1269,9 @@
+ }
+
+ /// The Opus/UDP tail: one voice frame for the server, whatever made the sound.
+-fn send_voice_frame(inner: &mut Inner, frame: [f32; FRAME_SAMPLES]) {
++fn send_voice_frame(inner: &mut Inner, frame: [f32; FRAME_SAMPLES]) -> bool {
+     if !inner.session.is_connected() {
+-        return;
++        return false;
+     }
+     let mtu = inner
+         .session
+@@ -1150,13 +1279,13 @@
+         .map(|s| s.mtu.max(1) as usize)
+         .unwrap_or(1275);
+     let Some(encoder) = inner.encoder.as_mut() else {
+-        return;
++        return false;
+     };
+     let opus = match encoder.encode(&frame, mtu) {
+         Ok(p) => p,
+         Err(e) => {
+             eprintln!("[earshot] {e}");
+-            return;
++            return false;
+         }
+     };
+     let msg = Message::Mic(MicFrame {
+@@ -1167,9 +1296,10 @@
+     inner.sequence += 1;
+     inner.mic_frames_sent += 1;
+     send_udp(inner, &msg);
+-}
+-
+-fn send_mic_frame(inner: &mut Inner, mut frame: [f32; FRAME_SAMPLES]) {
++    true
++}
++
++fn send_mic_frame(inner: &mut Inner, now: u64, mut frame: [f32; FRAME_SAMPLES]) {
+     if inner.muted || inner.session.disabled {
+         return;
+     }
+@@ -1196,7 +1326,13 @@
+     if !send {
+         return;
+     }
+-    send_voice_frame(inner, frame);
++    if send_voice_frame(inner, frame) {
++        if inner.whisper_down {
++            inner.chorus_record.clear();
++        } else {
++            inner.record_chorus(Source::Mic, now, frame);
++        }
++    }
+ }
+
+ #[cfg(test)]
+@@ -1461,6 +1597,83 @@
+     }
+
+     #[test]
++    fn soundpad_phrase_is_sent_with_independent_clone_identities() {
++        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
++        server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
++        let server_addr = server.local_addr().unwrap();
++        let join = |client: &VoiceClient, id: u8, recording_allowed: bool| {
++            let uuid = Uuid([id; 16]);
++            let secret = [id + 30; 16];
++            let key = VoiceKey::new(&secret);
++            client.on_plugin(plugin::MINECRAFT_REGISTER,
++                &plugin::encode_register(plugin::SERVER_RECEIVES), "127.0.0.1");
++            assert!(client.take_outgoing().iter().any(|(channel, _)| *channel == plugin::REQUEST_SECRET));
++            client.on_plugin(plugin::SECRET, &Secret {
++                secret, server_port: i32::from(server_addr.port()), player: uuid,
++                codec: Codec::Voip, mtu: 1275, voice_distance: 48.0, keep_alive_ms: 20_000,
++                groups_enabled: true, voice_host: String::new(), recording_allowed,
++            }.encode(), "127.0.0.1");
++            let mut buf = [0; 2048];
++            let (n, from) = server.recv_from(&mut buf).unwrap();
++            assert_eq!(udp::open_from_client(&key, &buf[..n]).unwrap(),
++                (uuid, Message::Authenticate { player: uuid, secret }));
++            server.send_to(&udp::seal_to_client(&key, &Message::AuthenticateAck).unwrap(), from).unwrap();
++            loop {
++                let (n, addr) = server.recv_from(&mut buf).unwrap();
++                assert_eq!(addr, from);
++                if udp::open_from_client(&key, &buf[..n]).unwrap().1 == Message::ConnectionCheck { break; }
++            }
++            server.send_to(&udp::seal_to_client(&key, &Message::ConnectionCheckAck).unwrap(), from).unwrap();
++            wait_for("voice handshake", || client.status().connected);
++            (uuid, from, key)
++        };
++        let origin = VoiceClient::new(Settings { use_audio_devices: false, ..Settings::default() });
++        let a = VoiceClient::new_relay();
++        let b = VoiceClient::new_relay();
++        let locked = VoiceClient::new_relay();
++        let main = join(&origin, 4, true);
++        let first = join(&a, 8, true);
++        let second = join(&b, 9, true);
++        join(&locked, 12, false);
++        assert!(locked.chorus_peer().is_none());
++        assert_eq!(origin.chorus_peer(), Some(server_addr));
++        assert_eq!(a.chorus_peer(), Some(server_addr));
++
++        origin.set_muted(true);
++        origin.chorus_record(true);
++        origin.pad_key(1); // Built-in tone; no recording device or file.
++        let mut captured = None;
++        wait_for("complete original clip", || {
++            captured = origin.take_phrase(); captured.is_some()
++        });
++        let phrase = captured.unwrap();
++        assert!(phrase.len() >= 3);
++        assert!(!locked.relay_phrase(phrase.clone()));
++
++        let expect_phrase = |identity: &(Uuid, SocketAddr, VoiceKey), relay: Option<&VoiceClient>| {
++            for seq in 0..phrase.len() {
++                if let Some(relay) = relay { relay.renew_relay(); }
++                let mut buf = [0; 2048];
++                let (n, from) = server.recv_from(&mut buf).unwrap();
++                let (uuid, msg) = udp::open_from_client(&identity.2, &buf[..n]).unwrap();
++                assert_eq!((uuid, from), (identity.0, identity.1));
++                let Message::Mic(frame) = msg else { panic!("expected voice frame"); };
++                assert_eq!(frame.sequence, seq as u64);
++                assert!(!frame.opus.is_empty());
++            }
++        };
++        expect_phrase(&main, None);
++        for (clone, id) in [(&a, first), (&b, second)] {
++            assert_eq!(clone.shared.lock().audio_devices(), (None, None));
++            assert!(clone.relay_phrase(phrase.clone()));
++            expect_phrase(&id, Some(clone));
++            clone.close_relay();
++            assert!(!clone.relay_phrase(phrase.clone()));
++        }
++        locked.close_relay();
++    }
++
++    #[test]
+     fn tracks_groups_from_the_servers_messages() {
+         use crate::wire::from_hex;
+         let client = VoiceClient::new(Settings {
+diff --git a/extras/mods/earshot/src/core/src/lib.rs b/extras/mods/earshot/src/core/src/lib.rs
+--- a/extras/mods/earshot/src/core/src/lib.rs
++++ b/extras/mods/earshot/src/core/src/lib.rs
+@@ -62,3 +62,5 @@
+     unused_assignments
+ )]
+ pub mod opus;
++
++pub mod chorus;
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -45,6 +45,7 @@
+     LeaveGroup,
+     /// Play a Soundpad clip (1..=3), or stop (0).
+     PlayClip(usize),
++    ToggleChorus,
+     /// Play this file from the library, dropping the queue (the path is a display name).
+     PlayTrack(String),
+     /// Add this file to the library's queue.
+@@ -118,6 +119,8 @@
+     pub pad_problem: Option<String>,
+     /// Voice chat is connected: clips can go out.
+     pub can_play: bool,
++    pub chorus_label: String,
++    pub chorus_armed: bool,
+     /// The browser: the library's rows (name, the right column, playable).
+     pub library: Vec<(String, String, bool)>,
+     /// What the list's status line says, and why it's empty if it is.
+@@ -302,6 +305,7 @@
+     Player(Uuid),
+     /// A Soundpad slot: 1..=3 play, 0 stops.
+     Clip(usize),
++    Chorus,
+     /// A row of the browser's list, by its index in the shown page.
+     Track(usize),
+     WebSearch,
+@@ -821,10 +825,12 @@
+                     "Monitor clips: off"
+                 };
+                 let monitor = Widget::new(Id::MicTest, Kind::Button, monitor).on(m.mic_test);
++                let label = if m.chorus_label.is_empty() { "Clone chorus: off" } else { &m.chorus_label };
++                let chorus = Widget::new(Id::Chorus, Kind::Button, label).on(m.chorus_armed);
+                 if compact {
+-                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor], touch_h);
++                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor, chorus], touch_h);
+                 } else {
+-                    b.row(vec![monitor]);
++                    b.row(vec![monitor, chorus]);
+                 }
+             }
+             Page::Web => {
+@@ -1301,6 +1307,7 @@
+             Id::Microphone => Some(MenuAction::NextMicrophone),
+             Id::Speakers => Some(MenuAction::NextSpeakers),
+             Id::Leave => Some(MenuAction::LeaveGroup),
++            Id::Chorus => (m.can_play || m.chorus_armed).then_some(MenuAction::ToggleChorus),
+             Id::Clip(slot) => {
+                 // Muting the microphone doesn't stop the board: the clip replaces the mic.
+                 if slot == 0 || m.can_play {
+@@ -2488,7 +2495,7 @@
+         menu.go(Page::Soundpad);
+         let gui = [230.0, 176.0];
+         let layout = menu.layout(&m, gui);
+-        for id in [Id::Clip(1), Id::Clip(2), Id::Clip(3), Id::Clip(0), Id::Back, Id::MicTest] {
++        for id in [Id::Clip(1), Id::Clip(2), Id::Clip(3), Id::Clip(0), Id::Back, Id::MicTest, Id::Chorus] {
+             let hits: Vec<_> = layout.widgets.iter().filter(|w| w.id == id).collect();
+             assert_eq!(hits.len(), 1, "{id:?}");
+             let [x,y,w,h] = hits[0].rect;
+diff --git a/extras/mods/earshot/src/core/src/mp3.rs b/extras/mods/earshot/src/core/src/mp3.rs
+--- a/extras/mods/earshot/src/core/src/mp3.rs
++++ b/extras/mods/earshot/src/core/src/mp3.rs
+@@ -8,6 +8,7 @@
+ //! stack per decoded frame.
+ //!
+ //! ```
++//! use earshot_core::mp3 as mp3dec;
+ //! # let mp3: &[u8] = &[];
+ //! let mut decoder = mp3dec::Decoder::new();
+ //! let mut info = mp3dec::FrameInfo::default();
+diff --git a/extras/mods/earshot/src/core/src/soundpad.rs b/extras/mods/earshot/src/core/src/soundpad.rs
+--- a/extras/mods/earshot/src/core/src/soundpad.rs
++++ b/extras/mods/earshot/src/core/src/soundpad.rs
+@@ -559,7 +559,8 @@
+         self.cursor = 0;
+         match &mut self.source {
+             Source::Memory { samples } => {
+-                self.samples.extend_from_slice(samples);
++                // A tone is one shot, like a WAV clip. Its original buffer must not refill it.
++                self.samples = std::mem::take(samples);
+             }
+             Source::Wav {
+                 file,
+@@ -640,7 +641,7 @@
+
+     pub(crate) fn progress(&self) -> f32 {
+         match &self.source {
+-            Source::Memory { .. } => 0.0,
++            Source::Memory { .. } => self.cursor as f32 / self.samples.len().max(1) as f32,
+             Source::Wav { frames, total, .. } => {
+                 (*frames as f32 / (*total).max(1) as f32).clamp(0.0, 1.0)
+             }
+@@ -781,6 +782,16 @@
+ mod tests {
+     use super::*;
+     use std::io::Write;
++
++    #[test]
++    fn built_in_tone_finishes_once() {
++        let mut pad = Pad::default();
++        let mut next = 0;
++        pad.chime(1);
++        let sent = (0..100).filter(|i| pad.frame(i * 20, &mut next).is_some()).count();
++        assert_eq!(sent, chime(1).len().div_ceil(FRAME));
++        assert!(!pad.active());
++    }
+
+     /// A 16-bit mono 8 kHz WAV with `frames` samples rising from -1 towards 1.
+     fn wav_file(dir: &Path, name: &str, frames: usize, rate: u32, channels: u16) -> PathBuf {
+diff --git a/extras/mods/earshot/src/lib.rs b/extras/mods/earshot/src/lib.rs
+--- a/extras/mods/earshot/src/lib.rs
++++ b/extras/mods/earshot/src/lib.rs
+@@ -14,6 +14,7 @@
+ };
+
+ pub mod client;
++mod chorus;
+ /// The voice server, also reached by the game patch.
+ pub mod server;
+ mod text_json;
+@@ -61,7 +62,7 @@
+
+     /// Every play packet from the server: SVC's plugin messages go to the voice client.
+     fn client_packet(&self, host: &mut dyn ClientHost, event: &mut ClientPacketEvent<'_>) {
+-        if sunrise_hooks::seat() != 0 { return; }
++        let seat = sunrise_hooks::seat();
+         let Some(payload) = &event.packet.custom_payload else {
+             return;
+         };
+@@ -71,7 +72,11 @@
+             .and_then(|c| c.address)
+             .unwrap_or_default()
+             .to_owned();
+-        client::plugin_message(host, payload.channel, payload.data, &server);
++        if seat == 0 {
++            client::plugin_message(host, payload.channel, payload.data, &server);
++        } else {
++            chorus::clone_packet(host, seat, payload.channel, payload.data, &server);
++        }
+     }
+
+     /// A chat line from the server: voice chat lines in Earshot's own words.
+@@ -86,8 +91,8 @@
+     }
+
+     fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+-        if sunrise_hooks::seat() != 0 { return; }
+-        client::tick(host);
++        let seat = sunrise_hooks::seat();
++        if seat == 0 { client::tick(host); } else { chorus::clone_tick(host, seat); }
+     }
+
+     fn client_player_logging_out(
+@@ -95,8 +100,9 @@
+         _: &mut dyn ClientHost,
+         _: &mut ClientPlayerLoggingOutEvent,
+     ) {
+-        if sunrise_hooks::seat() != 0 { return; }
+-        client::disconnecting();
++        let seat = sunrise_hooks::seat();
++        chorus::logout(seat);
++        if seat == 0 { client::disconnecting(); }
+     }
+
+     fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {

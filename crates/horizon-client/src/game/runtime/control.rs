@@ -224,7 +224,9 @@ impl Game<'_> {
         self.narrate_screen();
         self.poll_repro(event_loop);
         self.poll_profile();
+        self.guard_baritone_session();
         self.advance_agent();
+        self.advance_baritone(event_loop);
         for request in self.ui_wait.ready() {
             self.answer(request, event_loop);
         }

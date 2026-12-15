@@ -1,0 +1,43 @@
+--- a/crates/starling-account/src/skins.rs
++++ b/crates/starling-account/src/skins.rs
+@@ -39,10 +39,39 @@
+     png: &[u8],
+     slim: bool,
+ ) -> Result<Account, String> {
++    upload(ep, store, dir, key, png, slim, true)
++}
++
++/// Upload for an explicitly bound background account without changing the selected profile.
++/// Unlike `upload_skin`, this does not adopt the process's currently selected account.
++pub fn upload_skin_for_account(
++    ep: &Endpoints,
++    store: &dyn SecretStore,
++    dir: &Path,
++    key: &str,
++    png: &[u8],
++    slim: bool,
++) -> Result<Account, String> {
++    upload(ep, store, dir, key, png, slim, false)
++}
++
++fn upload(
++    ep: &Endpoints,
++    store: &dyn SecretStore,
++    dir: &Path,
++    key: &str,
++    png: &[u8],
++    slim: bool,
++    selected_only: bool,
++) -> Result<Account, String> {
+     if png.len() > MAX_PNG || !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+         return Err("starling.skin.error.not_png".into());
+     }
+-    let (account, secrets) = session(ep, store, dir)?.ok_or("starling.skin.error.signed_out")?;
++    let (account, secrets) = if selected_only {
++        session(ep, store, dir)?.ok_or("starling.skin.error.signed_out")?
++    } else {
++        session_for_account(ep, store, dir, key)?
++    };
+     if account.key() != key {
+         return Err("starling.account.error.cancelled".into());
+     }

@@ -112,7 +112,9 @@ impl Game<'_> {
         }
         self.save_when_focus_leaves(&event);
         #[cfg(target_os = "android")]
-        self.sync_interface_cursor(self.touch_size());
+        if !self.multiaccount_background && !(self.options.headless && self.options.split_guest) {
+            self.sync_interface_cursor(self.touch_size());
+        }
         if self.touch_event(event_loop, id, &event) {
             return;
         }
@@ -280,24 +282,28 @@ impl Game<'_> {
         if self.pending_save.is_some() {
             return;
         }
-        // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
-        #[cfg(target_os = "android")]
-        self.android_input_frame(event_loop);
-        self.touch_frame(event_loop);
-        self.poll_imports();
+        // A renderer-free guest must not consume the visible player's Android input,
+        // controller events or process-global platform offers.
+        if !self.multiaccount_background && !(self.options.headless && self.options.split_guest) {
+            // The mouse and the keyboard as Android's input hook saw them (game/input_mode.rs).
+            #[cfg(target_os = "android")]
+            self.android_input_frame(event_loop);
+            self.touch_frame(event_loop);
+            self.poll_imports();
+            #[cfg(target_os = "android")]
+            {
+                self.poll_files_offer();
+                self.poll_update_offer();
+                self.poll_native_builds();
+                self.poll_catalog();
+            }
+            horizon_client::spans::time("pads", || self.poll_pads(event_loop));
+        }
         if let Some(folder) = &self.content_record
             && world_content::record(folder, &world_content::running())
         {
             self.content_record = None;
         }
-        #[cfg(target_os = "android")]
-        {
-            self.poll_files_offer();
-            self.poll_update_offer();
-            self.poll_native_builds();
-            self.poll_catalog();
-        }
-        horizon_client::spans::time("pads", || self.poll_pads(event_loop));
         self.settle_after_run(event_loop);
         self.pause_if_inactive();
         if let Some(limit) = self.options.time_limit()

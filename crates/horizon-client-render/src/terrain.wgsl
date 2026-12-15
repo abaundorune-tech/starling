@@ -80,6 +80,10 @@ override HDR_LIGHTING: bool = true;
 // Solid terrain in a frame whose instances are all whole sections, without RGSS
 // (gfx/solid_paths.rs): the same pixels from less work. Off, it takes nothing away.
 override SETTLED_TERRAIN: bool = false;
+// Galaxy A16's experimental Mali path uses reciprocal square root in the nearest
+// texture filter. Unlike SETTLED_TERRAIN this does not assume whole sections,
+// disable fading, RGSS, or alter tiled distant terrain.
+override MALI_TERRAIN: bool = false;
 // A sprite sampled with the given gradients, from whichever array holds its layer.
 fn sprite_grad(uv: vec2<f32>, layer: u32, dx: vec2<f32>, dy: vec2<f32>) -> vec4<f32> {
     let l = i32(layer % SPRITE_SPLIT);
@@ -123,7 +127,7 @@ fn sample_nearest(uv: vec2<f32>, layer: u32, pixel: vec2<f32>, du: vec2<f32>, dv
     let texel_coords = uv / pixel;
     let center = round(texel_coords) - 0.5;
     var offset = texel_coords - center;
-    if SETTLED_TERRAIN {
+    if SETTLED_TERRAIN || MALI_TERRAIN {
         // The same floor on the same value: one inverse square root for a root and a division.
         offset = (offset - 0.5) * (pixel * inverseSqrt(max(du * du + dv * dv, vec2(1e-24)))) + 0.5;
     } else {

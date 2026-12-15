@@ -1,0 +1,745 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2543,8 +2543,12 @@
+ dependencies = [
+  "earshot-core",
+  "serde_json",
++ "sunrise-client-lib",
+  "sunrise-hooks",
+  "sunrise-mod-api",
++ "tempfile",
++ "ureq",
++ "url",
+ ]
+
+ [[package]]
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -570,6 +570,25 @@
+     });
+ }
+
++// Single-shot results are scoped by the game-issued prompt ID.
++static EARSHOT_QUERY: std::sync::Mutex<Option<(i64, Option<String>)>> = std::sync::Mutex::new(None);
++
++pub fn set_earshot_query(token: i64, query: Option<String>) {
++    if let Ok(mut slot) = EARSHOT_QUERY.lock() { *slot = Some((token, query)); }
++}
++
++pub fn take_earshot_query() -> Option<(i64, Option<String>)> {
++    EARSHOT_QUERY.lock().ok()?.take()
++}
++
++pub fn ask_earshot_query(token: i64, current: &str) {
++    with_activity(|env, activity| {
++        let current = env.new_string(current)?;
++        env.call_method(activity, "askEarshotQuery", "(JLjava/lang/String;)V",
++            &[jni::objects::JValue::Long(token), jni::objects::JValue::Object(&current)]).map(drop)
++    });
++}
++
+ /// Put the on-screen keyboard away, however it was shown.
+ pub fn hide_keyboard() {
+     with_activity(|env, activity| {
+diff --git a/crates/sunrise-client/src/android_lib.rs b/crates/sunrise-client/src/android_lib.rs
+--- a/crates/sunrise-client/src/android_lib.rs
++++ b/crates/sunrise-client/src/android_lib.rs
+@@ -240,6 +240,19 @@
+         }
+     }
+     Ok(())
++}
++
++/// Return the text the player explicitly submitted in Earshot's Android dialog.
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onEarshotQuery(
++    mut env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++    token: jni::sys::jlong,
++    value: jni::objects::JString,
++) {
++    let query = if value.is_null() { None }
++       else { env.get_string(&value).ok().map(|text| text.to_string_lossy().chars().take(360).collect()) };
++    sunrise_client::android::set_earshot_query(token, query);
+ }
+
+ /// `StarlingActivity.onStorage`, called on the UI thread before the game's thread starts.
+diff --git a/extras/mods/earshot/Cargo.toml b/extras/mods/earshot/Cargo.toml
+--- a/extras/mods/earshot/Cargo.toml
++++ b/extras/mods/earshot/Cargo.toml
+@@ -15,3 +15,8 @@
+ # Its registry dependencies are pinned in Cargo.lock .
+ earshot-core = { path = "src/core" }
+ serde_json = "1"
++tempfile = "3"
++ureq = { version = "2.12", default-features = false, features = ["tls"] }
++url = "2"
++[target.'cfg(target_os = "android")'.dependencies]
++sunrise-client-lib = { path = "../../../crates/sunrise-client-lib" }
+diff --git a/extras/mods/earshot/src/client.rs b/extras/mods/earshot/src/client.rs
+--- a/extras/mods/earshot/src/client.rs
++++ b/extras/mods/earshot/src/client.rs
+@@ -135,6 +135,12 @@
+     was_playing: bool,
+     /// The browser screen was open last frame: opening it asks for one re-read.
+     browser_seen: bool,
++    web: crate::web::Web,
++    web_prompt: Option<i64>,
++    web_query_open: bool,
++    web_pending_clip: Option<usize>,
++    web_download_server: Option<String>,
++
+     /// The menu key was pressed on the menu: it closes on the next tick (closing a screen
+     /// needs the tick's host).
+     close_menu: bool,
+@@ -242,6 +248,11 @@
+         was_playing: false,
+         close_menu: false,
+         browser_seen: false,
++        web: Default::default(),
++        web_prompt: None,
++        web_query_open: false,
++        web_pending_clip: None,
++        web_download_server: None,
+     }
+ }
+
+@@ -455,8 +466,49 @@
+     set_soundpad_dir(reads);
+     let players = players(reads, &status);
+     let mut joined_muted = false;
++    #[cfg(target_os = "android")]
++    let web_reply = sunrise_client_lib::android::take_earshot_query();
+     let me = status.me;
+     with_state(reads, |s| {
++        let web_open = menu_open && s.menu.web_is_open();
++        #[cfg(target_os = "android")]
++        if let Some((token, query)) = web_reply
++            && web_open && s.web_prompt == Some(token)
++        {
++            s.web_prompt = None;
++            if let Some(query) = query { s.web.search(query); }
++        }
++        if !web_open {
++            s.web_prompt = None;
++            s.web_download_server = None;
++        }
++        let server = reads.client_session().client_server().and_then(|c| c.address);
++        if let Some(job) = s.web.poll() {
++            match job {
++                crate::web::Outcome::Found(results) => {
++                    s.web.status = if results.is_empty() { "No supported public clips found".to_owned() }
++                        else { format!("{} public clips · tap a row to play", results.len()) };
++                    s.web.results = results;
++                }
++                crate::web::Outcome::Ready(entry,file) => {
++                    // A late download must not send into a different session or closed menu.
++                    let expected = s.web_download_server.take();
++                    if web_open && status.connected && !s.disabled
++                        && expected.is_some() && expected.as_deref() == server
++                    {
++                        s.client.browser_command(earshot_core::browser::Command::Play(entry));
++                        if s.client.browser_status().now.is_some() {
++                            s.web.playing = Some(file);
++                            s.web.status = "Sending to voice chat".to_owned();
++                        } else {
++                            s.web.status = "Could not start this clip".to_owned();
++                        }
++                    } else {
++                        s.web.status = "Nothing sent: voice or menu closed".to_owned();
++                    }
++                }
++            }
++        }
+         // Remember the names of players whose volumes we keep.
+         for (id, name) in &status.player_names {
+             if s.volumes.contains_key(id) && s.names.get(id) != Some(name) && Some(*id) != me {
+@@ -592,6 +644,10 @@
+         s.ptt = false;
+         s.whisper = false;
+         let _ = s.menu.release();
++        s.web.stop();
++        s.web_prompt = None;
++        s.web_pending_clip = None;
++        s.web_download_server = None;
+         s.client.disconnect();
+         s.entities.clear();
+     });
+@@ -983,6 +1039,9 @@
+         library_problem: library.problem,
+         track: library.now.map(|n| (n.name, n.progress)),
+         queued,
++        web_rows: s.web.results.iter().map(|c| (c.title.clone(),c.source.clone())).collect(),
++        web_status: if s.web.status.is_empty() { "Search for a sound by name".to_owned() } else { s.web.status.clone() },
++        web_busy: s.web.busy(),
+     }
+ }
+
+@@ -1088,6 +1147,18 @@
+             settings_changed = false;
+             false
+         }
++        MenuAction::OpenWebSearch => { s.web_query_open = true; false }
++        MenuAction::PlayWeb(index) => { s.web_pending_clip = Some(index); false }
++        MenuAction::StopWeb => {
++            s.web.stop();
++            s.web_prompt = None;
++            s.web_pending_clip = None;
++            s.web_download_server = None;
++            s.client.browser_command(earshot_core::browser::Command::ClearQueue);
++            s.client.browser_command(earshot_core::browser::Command::Stop);
++            let _ = s.client.browser_status();
++            false
++        }
+         MenuAction::RescanLibrary => {
+             s.client
+                 .browser_command(earshot_core::browser::Command::Open);
+@@ -1208,6 +1279,20 @@
+             && apply(s, action)
+         {
+             save(host, s);
++        }
++        #[cfg(target_os = "android")]
++        if std::mem::take(&mut s.web_query_open) {
++            static PROMPT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
++            let id = PROMPT.fetch_add(1,std::sync::atomic::Ordering::Relaxed) + 1;
++            s.web_prompt = Some(id);
++            sunrise_client_lib::android::ask_earshot_query(id, &s.web.query);
++        }
++        if let Some(index) = s.web_pending_clip.take()
++            && m.can_play && !s.disabled && !s.web.busy()
++            && let Some(server) = host.client_session().client_server().and_then(|c| c.address)
++        {
++            s.web_download_server = Some(server.to_owned());
++            s.web.play(index, data_dir(host).join("web-cache"));
+         }
+         inside
+     })
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -56,6 +56,9 @@
+     ClearQueue,
+     /// The browser was opened or asked for a re-read.
+     RescanLibrary,
++    OpenWebSearch,
++    PlayWeb(usize),
++    StopWeb,
+     /// An option's slider moved, or its toggle or choice clicked (the number is ignored then).
+     Set(Opt, f32),
+ }
+@@ -124,6 +127,9 @@
+     pub track: Option<(String, f32)>,
+     /// How many files are queued after the playing one.
+     pub queued: usize,
++    pub web_rows: Vec<(String,String)>,
++    pub web_status: String,
++    pub web_busy: bool,
+ }
+
+ /// The menu's screens.
+@@ -135,6 +141,8 @@
+     Soundpad,
+     /// Songs from the Soundpad folder: search, play into voice, queue.
+     Browser,
++    /// Openverse audio search and direct public media links.
++    Web,
+     /// Delays, buffering, 3D audio and what happens on joining.
+     Advanced,
+     /// Which icons show, and their size and layout.
+@@ -161,6 +169,7 @@
+             | Page::Display
+             | Page::Players
+             | Page::Groups => Page::Main,
++            Page::Web => Page::Soundpad,
+             Page::Positions => Page::Display,
+             Page::CreateGroup | Page::Password(_) => Page::Groups,
+         }
+@@ -295,6 +304,10 @@
+     Clip(usize),
+     /// A row of the browser's list, by its index in the shown page.
+     Track(usize),
++    WebSearch,
++    WebClip(usize),
++    WebStop,
++    WebPage(usize),
+     /// Starts the playing track's folder from the top.
+     PlayFolder,
+     /// Adds the playing track's folder to the queue.
+@@ -426,6 +439,7 @@
+ #[derive(Debug)]
+ pub struct Menu {
+     page: Page,
++    web_page: usize,
+     dragging: Option<Id>,
+     edit: Editing,
+ }
+@@ -434,6 +448,7 @@
+     fn default() -> Self {
+         Self {
+             page: Page::Main,
++            web_page: 0,
+             dragging: None,
+             edit: Editing::default(),
+         }
+@@ -533,6 +548,7 @@
+             Page::Settings => "Settings".to_string(),
+             Page::Soundpad => "Soundpad".to_string(),
+             Page::Browser => "Soundpad browser".to_string(),
++            Page::Web => "Online sounds · Openverse".to_string(),
+             Page::Advanced => "Advanced".to_string(),
+             Page::Display => "Icons".to_string(),
+             Page::Positions => "Icon positions".to_string(),
+@@ -793,7 +809,8 @@
+                 }
+                 b.height_row(vec![
+                     Widget::new(Id::Clip(0), Kind::Button, "Stop clips").alert(m.playing.is_some()),
+-                    Widget::new(Id::Go(Page::Browser), Kind::Button, "Clip library"),
++                    Widget::new(Id::Go(Page::Browser), Kind::Button, "Library"),
++                    Widget::new(Id::Go(Page::Web), Kind::Button, "Online").on(true),
+                 ], touch_h);
+                 if !compact {
+                     b.text("Put 1.wav or 1.mp3 in Soundpad to replace clip 1.", GREY);
+@@ -808,6 +825,36 @@
+                     b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor], touch_h);
+                 } else {
+                     b.row(vec![monitor]);
++                }
++            }
++            Page::Web => {
++                let per_page = if gui[1] >= 245.0 {4} else if gui[1] >= 205.0 {3} else {2};
++                let max_page = m.web_rows.len().saturating_sub(1) / per_page;
++                let page = self.web_page.min(max_page);
++                b.height_row(vec![
++                    Widget::new(Id::WebSearch, Kind::Button, "Search / audio link").on(!m.web_busy),
++                    Widget::new(Id::WebStop, Kind::Button, "Stop").alert(true),
++                ], 22.0);
++                if let Some((name, progress)) = &m.track {
++                    b.text(format!("Playing {}  {:.0}%", short(name), progress*100.0), GREEN_TEXT);
++                } else if !m.can_play && !m.web_rows.is_empty() {
++                    b.text("Join a Simple Voice Chat server to send clips", GREY);
++                } else {
++                    b.text(&m.web_status, GREY);
++                }
++                for (i,(name,source)) in m.web_rows.iter().enumerate().skip(page*per_page).take(per_page) {
++                    b.height_row(vec![
++                        Widget::new(Id::WebClip(i), Kind::Button, format!("{source} · {name}")),
++                    ], 22.0);
++                }
++                if max_page > 0 {
++                    b.height_row(vec![
++                        Widget::new(Id::WebPage(page.saturating_sub(1)), Kind::Button, "Previous"),
++                        Widget::new(Id::Back, Kind::Button, "Back"),
++                        Widget::new(Id::WebPage((page+1).min(max_page)), Kind::Button, "Next"),
++                    ], 20.0);
++                } else {
++                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back")],20.0);
+                 }
+             }
+             Page::Browser => {
+@@ -1054,7 +1101,7 @@
+                 ]);
+             }
+         }
+-        if page != Page::Main && !(page == Page::Soundpad && gui[1] < 205.0) {
++        if !matches!(page, Page::Main | Page::Web) && !(page == Page::Soundpad && gui[1] < 205.0) {
+             b.space(2.0);
+             b.row(vec![Widget::new(Id::Back, Kind::Button, "Back")]);
+         }
+@@ -1150,7 +1197,9 @@
+                     continue;
+                 }
+                 Kind::Button => {
+-                    let disabled = matches!(&w.id, Id::Clip(1..=3)) && !m.can_play;
++                    let disabled = (matches!(&w.id, Id::Clip(1..=3)) && !m.can_play)
++                        || (matches!(&w.id, Id::WebClip(_)) && (!m.can_play || m.web_busy))
++                        || (w.id == Id::WebSearch && m.web_busy);
+                     let primary = w.on || matches!(&w.id, Id::Go(Page::Soundpad));
+                     let (surface, ink) = match (disabled, w.alert, primary, hover) {
+                         (true, _, _, _) => (TRACK, GREY),
+@@ -1260,6 +1309,13 @@
+                     None
+                 }
+             }
++            Id::WebSearch => {
++                self.web_page = 0;
++                (!m.web_busy).then_some(MenuAction::OpenWebSearch)
++            }
++            Id::WebClip(i) => (m.can_play && !m.web_busy).then_some(MenuAction::PlayWeb(i)),
++            Id::WebStop => Some(MenuAction::StopWeb),
++            Id::WebPage(i) => { self.web_page = i; None }
+             Id::Track(i) => {
+                 // The list is one page of the filtered rows; the model has the same order.
+                 let name = m.library.get(i).map(|r| r.0.clone())?;
+@@ -1349,6 +1405,8 @@
+     }
+
+     /// Whether a text box has focus: then keys belong to the menu, not to the game.
++    pub fn web_is_open(&self) -> bool { self.page == Page::Web }
++
+     pub fn typing(&self) -> bool {
+         self.edit.focus.is_some()
+     }
+@@ -2440,6 +2498,27 @@
+     }
+
+     #[test]
++    fn online_sound_click_is_explicit_and_compact_back_is_reachable() {
++        let mut m = model(true, true);
++        m.web_rows = (0..5).map(|i| (format!("Clip {i}"), "Freesound".to_owned())).collect();
++        let mut menu = Menu::new();
++        menu.go(Page::Web);
++        let gui = [230.0, 170.0];
++        let layout = menu.layout(&m, gui);
++        let point = |id| {
++            let [x,y,w,h] = layout.widgets.iter().find(|w| w.id == id).unwrap().rect;
++            assert!(y+h <= gui[1]);
++            [x+w/2.0,y+h/2.0]
++        };
++        assert_eq!(menu.press(&m, gui, point(Id::WebClip(0))), Some(MenuAction::PlayWeb(0)));
++        m.can_play = false;
++        assert_eq!(menu.press(&m, gui, point(Id::WebClip(0))), None);
++        assert_eq!(menu.press(&m, gui, point(Id::WebStop)), Some(MenuAction::StopWeb));
++        assert_eq!(menu.press(&m, gui, point(Id::Back)), None);
++        assert_eq!(menu.page(&m), Page::Soundpad);
++    }
++
++    #[test]
+     fn the_main_button_says_what_is_playing() {
+         let mut m = model(true, false);
+         m.playing = Some((1, 0.1));
+diff --git a/extras/mods/earshot/src/core/src/soundpad.rs b/extras/mods/earshot/src/core/src/soundpad.rs
+--- a/extras/mods/earshot/src/core/src/soundpad.rs
++++ b/extras/mods/earshot/src/core/src/soundpad.rs
+@@ -363,7 +363,7 @@
+ /// WAV is read from its header (HZ); MP3, from the first frame's header, by walking the
+ /// file's frames and counting samples (MP3 has no length field of its own, and a scan of
+ /// a few MB is fast enough for a list built once per folder read).
+-pub(crate) fn describe_file(path: &Path) -> Option<ClipInfo> {
++pub fn describe_file(path: &Path) -> Option<ClipInfo> {
+     let mut file = File::open(path).ok()?;
+     let mut magic = [0u8; 4];
+     file.read_exact(&mut magic).ok()?;
+diff --git a/extras/mods/earshot/src/lib.rs b/extras/mods/earshot/src/lib.rs
+--- a/extras/mods/earshot/src/lib.rs
++++ b/extras/mods/earshot/src/lib.rs
+@@ -17,6 +17,7 @@
+ /// The voice server, also reached by the game patch.
+ pub mod server;
+ mod text_json;
++mod web;
+
+ use client::ID;
+
+diff --git a/extras/mods/earshot/src/web.rs b/extras/mods/earshot/src/web.rs
+new file mode 100644
+--- /dev/null
++++ b/extras/mods/earshot/src/web.rs
+@@ -0,0 +1,258 @@
++//! Openverse sound search. Never captures Android audio or opens the microphone.
++use std::io::{Read, Write};
++use std::path::PathBuf;
++use std::sync::mpsc::{self, Receiver, TryRecvError};
++use std::time::Duration;
++
++use earshot_core::browser::Entry;
++use serde_json::Value;
++use tempfile::NamedTempFile;
++use url::Url;
++
++const SEARCH_BYTES: u64 = 512 * 1024;
++const AUDIO_BYTES: u64 = 6 * 1024 * 1024;
++const MAX_SECONDS: f32 = 120.0;
++const USER_AGENT: &str = "Starling-Preview-Earshot/0.9.2";
++
++#[derive(Clone, Debug)]
++pub struct Clip {
++    pub title: String,
++    pub source: String,
++    url: Url,
++}
++
++pub enum Outcome {
++    Found(Vec<Clip>),
++    Ready(Entry, NamedTempFile),
++}
++
++#[derive(Default)]
++pub struct Web {
++    receiver: Option<Receiver<Result<Outcome, String>>>,
++    ignore: bool,
++    pub results: Vec<Clip>,
++    pub query: String,
++    pub status: String,
++    pub playing: Option<NamedTempFile>,
++}
++impl Web {
++    pub fn busy(&self) -> bool { self.receiver.is_some() }
++
++    fn start(&mut self, status: &str, task: impl FnOnce() -> Result<Outcome,String> + Send + 'static) {
++        if self.busy() { return; }
++        let (tx, rx) = mpsc::sync_channel(1);
++        match std::thread::Builder::new().name("earshot-web".into()).spawn(move || {
++            let _ = tx.send(task());
++        }) {
++            Ok(_) => {
++                self.receiver = Some(rx);
++                self.ignore = false;
++                self.status = status.to_owned();
++            }
++            Err(_) => self.status = "Could not start the audio worker".to_owned(),
++        }
++    }
++
++    pub fn search(&mut self, query: String) {
++        if self.busy() { return; }
++        let query = clean(&query, 360);
++        if query.is_empty() {
++            self.status = "Enter a sound name or a supported audio link".to_owned();
++            return;
++        }
++        self.query = query.clone();
++        self.results.clear();
++        // Direct media links are opt-in guesses only from known public CDNs;
++        // the URL itself is not sent to the search provider.
++        if query.contains("://") {
++            match media_url(&query) {
++                Some(url) => {
++                    let source = url.host_str().unwrap_or("").to_owned();
++                    let title = url.path().rsplit('/').next().unwrap_or("Audio").to_owned();
++                    self.results.push(Clip { title, source, url });
++                    self.status = "Direct audio link. Tap the row to send it.".to_owned();
++                }
++                None => self.status = "Use an MP3 or WAV link from a supported public audio CDN".to_owned(),
++            }
++            return;
++        }
++        let query = clean(&query, 100);
++        self.start("Searching Openverse…", move || search(&query).map(Outcome::Found));
++    }
++
++    pub fn play(&mut self, index: usize, root: PathBuf) {
++        let Some(clip) = self.results.get(index).cloned() else { return; };
++        self.start("Downloading clip…", move || download(clip, root));
++    }
++
++    pub fn stop(&mut self) {
++        if self.busy() { self.ignore = true; }
++        self.playing = None;
++        self.status = "Stopped".to_owned();
++    }
++
++    pub fn poll(&mut self) -> Option<Outcome> {
++        let answer = match self.receiver.as_ref()?.try_recv() {
++            Ok(result) => result,
++            Err(TryRecvError::Disconnected) => Err("Audio worker stopped".to_owned()),
++            Err(TryRecvError::Empty) => return None,
++        };
++        self.receiver = None;
++        if std::mem::take(&mut self.ignore) { return None; }
++        match answer {
++            Ok(value) => Some(value),
++            Err(error) => { self.status = error; None }
++        }
++    }
++}
++
++fn clean(s: &str, len: usize) -> String {
++    s.chars().filter(|c| !c.is_control()).take(len).collect::<String>().trim().to_owned()
++}
++
++fn media_url(s: &str) -> Option<Url> {
++    let mut url = Url::parse(s).ok()?;
++    if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some()
++        || url.port_or_known_default() != Some(443)
++    { return None; }
++    match (url.host_str()?, url.path()) {
++        ("cdn.freesound.org", p) if p.starts_with("/previews/") => {}
++        ("upload.wikimedia.org", p) if p.starts_with("/wikipedia/commons/") => {}
++        _ => return None,
++    }
++    let file = url.path().to_ascii_lowercase();
++    if !(file.ends_with(".mp3") || file.ends_with(".wav")) { return None; }
++    url.set_fragment(None);
++    url.set_query(None);
++    Some(url)
++}
++
++fn agent() -> ureq::Agent {
++    ureq::AgentBuilder::new()
++        .redirects(0)
++        .timeout(Duration::from_secs(14))
++        .timeout_connect(Duration::from_secs(5))
++        .user_agent(USER_AGENT)
++        .build()
++}
++
++fn network_error(e: ureq::Error) -> String {
++    match e {
++        ureq::Error::Status(429, _) => "Provider rate limit reached. Try later.".into(),
++        ureq::Error::Status(code, _) => format!("Provider returned HTTP {code}"),
++        ureq::Error::Transport(_) => "Could not reach the audio provider".into(),
++    }
++}
++
++fn response_bytes(res: ureq::Response, limit: u64) -> Result<Vec<u8>, String> {
++    if res.status() != 200 { return Err("Redirect or invalid response refused".into()); }
++    if res.header("Content-Length").and_then(|v| v.parse::<u64>().ok()).is_some_and(|n| n > limit) {
++        return Err("This file is too large".into());
++    }
++    let mut data = Vec::new();
++    res.into_reader().take(limit + 1).read_to_end(&mut data).map_err(|_| "Could not read the file")?;
++    if data.len() as u64 > limit { return Err("This file is too large".into()); }
++    Ok(data)
++}
++
++fn parse_results(payload: &Value) -> Result<Vec<Clip>, String> {
++    let rows = payload.get("results").and_then(Value::as_array).ok_or("Unexpected search response")?;
++    let mut out: Vec<Clip> = Vec::new();
++    for row in rows {
++        if !matches!(row["license"].as_str(), Some("cc0" | "pdm"))
++            || row["mature"].as_bool().unwrap_or(false)
++            || row["duration"].as_u64().is_some_and(|ms| ms > (MAX_SECONDS * 1000.0) as u64)
++            || row["filesize"].as_u64().is_some_and(|n| n > AUDIO_BYTES)
++        { continue; }
++        let Some(url) = row["url"].as_str().and_then(media_url) else { continue; };
++        if out.iter().any(|c| c.url == url) { continue; }
++        let title = clean(row["title"].as_str().unwrap_or("Untitled sound"), 75);
++        let source = match url.host_str() {
++            Some("cdn.freesound.org") => "Freesound",
++            _ => "Wikimedia Commons",
++        };
++        out.push(Clip { title, source: source.to_owned(), url });
++        if out.len() == 12 { break; }
++    }
++    Ok(out)
++}
++
++fn search(query: &str) -> Result<Vec<Clip>, String> {
++    let res = agent().get("https://api.openverse.org/v1/audio/")
++        .query("q", query)
++        .query("license", "cc0,pdm")
++        .query("page_size", "20")
++        .call().map_err(network_error)?;
++    let data = response_bytes(res, SEARCH_BYTES)?;
++    let value = serde_json::from_slice(&data).map_err(|_| "Invalid search response")?;
++    parse_results(&value)
++}
++
++fn download(clip: Clip, root: PathBuf) -> Result<Outcome, String> {
++    let res = agent().get(clip.url.as_str()).call().map_err(network_error)?;
++    let data = response_bytes(res, AUDIO_BYTES)?;
++    let looks_wav = data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE");
++    let looks_mp3 = data.starts_with(b"ID3")
++        || data.get(..2).is_some_and(|b| b[0] == 0xff && b[1] & 0xe0 == 0xe0);
++    if !looks_wav && !looks_mp3 { return Err("File is not WAV or MP3 audio".to_owned()); }
++    std::fs::create_dir_all(&root).map_err(|_| "Could not create the clip cache")?;
++    let suffix = if clip.url.path().to_ascii_lowercase().ends_with(".wav") { ".wav" } else { ".mp3" };
++    let mut file = tempfile::Builder::new().prefix("clip-").suffix(suffix).tempfile_in(root)
++        .map_err(|_| "Could not save this clip temporarily")?;
++    file.write_all(&data).map_err(|_| "Could not write this clip")?;
++    let path = file.path().to_path_buf();
++    let info = earshot_core::soundpad::describe_file(&path).ok_or("Invalid or unsupported audio file")?;
++    if !info.seconds.is_finite() || !(0.0..=MAX_SECONDS).contains(&info.seconds) || info.seconds == 0.0 {
++        return Err("Choose a clip under 2 minutes".to_owned());
++    }
++    let entry = Entry { name: format!("{} · {}",clip.title,clip.source), path, info: Some(info), bytes: data.len() as u64 };
++    Ok(Outcome::Ready(entry,file))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn only_https_direct_audio_on_known_cdn_is_accepted() {
++        for s in ["http://cdn.freesound.org/previews/a.mp3", "https://cdn.freesound.org.evil.test/previews/a.mp3",
++            "https://cdn.freesound.org@127.0.0.1/previews/a.mp3", "https://cdn.freesound.org:444/previews/a.mp3",
++            "https://cdn.freesound.org/login.wav", "https://upload.wikimedia.org/wikipedia/commons/a.html"] {
++            assert!(media_url(s).is_none(), "{s}");
++        }
++        let url = media_url("https://cdn.freesound.org/previews/a.mp3?ads=1#x").unwrap();
++        assert_eq!(url.as_str(), "https://cdn.freesound.org/previews/a.mp3");
++    }
++
++    #[test]
++    fn cancelled_job_cannot_return_a_playable_result() {
++        let mut web = Web::default();
++        let (ready, go) = std::sync::mpsc::channel();
++        web.start("Downloading clip…", move || {
++            go.recv().unwrap();
++            Ok(Outcome::Found(Vec::new()))
++        });
++        web.stop();
++        ready.send(()).unwrap();
++        for _ in 0..100 {
++            assert!(web.poll().is_none());
++            if !web.busy() { break; }
++            std::thread::sleep(Duration::from_millis(5));
++        }
++        assert!(!web.busy());
++        assert_eq!(web.status, "Stopped");
++    }
++
++    #[test]
++    fn search_retains_only_licensed_public_short_audio() {
++        let value = serde_json::json!({"results":[
++            {"title":"door", "license":"cc0", "duration":3000, "url":"https://cdn.freesound.org/previews/a.mp3"},
++            {"title":"private", "license":"by-nc", "url":"https://cdn.freesound.org/previews/b.mp3"},
++            {"title":"long", "license":"pdm", "duration":240000, "url":"https://cdn.freesound.org/previews/c.mp3"},
++            {"title":"untrusted", "license":"pdm", "url":"https://example.test/a.mp3"},
++            {"title":"duplicate", "license":"cc0", "url":"https://cdn.freesound.org/previews/a.mp3"},
++        ]});
++        let rows = parse_results(&value).unwrap();
++        assert_eq!(rows.len(), 1);
++        assert_eq!(rows[0].title, "door");
++    }
++}
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -138,6 +138,43 @@
+
+     /** The keyboard's height in window pixels, 0 when it is hidden (android_lib.rs). */
+     private static native void onImeHeight(int pixels);
++    private static native void onEarshotQuery(long token, String query);
++
++    /** Only explicit submission sends the sound query to Earshot; cancellation sends nothing. */
++    public void askEarshotQuery(final long token, final String current) {
++        runOnUiThread(() -> {
++            if (isFinishing() || isDestroyed()) return;
++            final EditText text = new EditText(this);
++            text.setSingleLine(true);
++            text.setInputType(InputType.TYPE_CLASS_TEXT);
++            text.setHint("Sound name or supported MP3/WAV link");
++            text.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(360) });
++            text.setText(current);
++            text.setSelectAllOnFocus(true);
++            AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++                .setTitle("Online sounds · Openverse")
++                .setMessage("Search public audio, or enter a supported direct audio link.")
++                .setView(text)
++                .setPositiveButton("Search", (d, which) -> onEarshotQuery(token, text.getText().toString()))
++                .setNegativeButton(android.R.string.cancel, (d, which) -> onEarshotQuery(token, null))
++                .setOnCancelListener(d -> onEarshotQuery(token, null))
++                .create();
++            text.setOnEditorActionListener((view, action, event) -> {
++                if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
++                    onEarshotQuery(token, text.getText().toString());
++                    dialog.dismiss();
++                    return true;
++                }
++                return false;
++            });
++            text.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
++            dialog.setOnShowListener(d -> {
++                text.requestFocus();
++                dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
++            });
++            dialog.show();
++        });
++    }
+
+     /** How far the camera cutout reaches into the window from each edge, in window pixels;
+      *  all 0 without one, and before Android 9 (android_lib.rs). */

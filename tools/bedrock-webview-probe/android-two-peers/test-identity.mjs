@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {createSyntheticOperator as createNodeOperator, verifySyntheticAnswer} from '../cross-process/synthetic-identity.mjs';
+const require = createRequire(import.meta.url);
+const web = require('./synthetic-identity.js');
+const digest = Array.from({length:32}, (_,i) => i.toString(16).padStart(2,'0').toUpperCase()).join(':');
+const base = `v=0\r\na=fingerprint:sha-256 ${digest}\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n`;
+const now = 2000000000;
+const operator = await web.createOperator();
+const other = await web.createOperator();
+const nodeOp = createNodeOperator();
+const signed = await operator.issue(base, now, now+60);
+assert.equal(await web.verifyAnswer(signed, operator.pin, now), base);
+// Independently implemented Node crypto <-> browser WebCrypto interoperability.
+assert.equal(verifySyntheticAnswer(signed, operator.pin, now), base);
+assert.equal(await web.verifyAnswer(nodeOp.issue(base, now, now+60), nodeOp.pin, now), base);
+await assert.rejects(web.verifyAnswer(signed, other.pin, now));
+await assert.rejects(web.verifyAnswer(base, operator.pin, now));
+await assert.rejects(web.verifyAnswer(signed, operator.pin, now+60));
+await assert.rejects(web.verifyAnswer(signed, operator.pin, NaN));
+await assert.rejects(web.verifyAnswer(signed.replace('00:01:', '01:01:'), operator.pin, now));
+const identity = signed.match(/a=identity:([^\r\n]+)\r\n/)[1];
+const change = fn => {
+  const obj = JSON.parse(Buffer.from(identity, 'base64').toString('utf8'));
+  const assertion = JSON.parse(obj.assertion); fn(obj, assertion); obj.assertion = JSON.stringify(assertion);
+  return signed.replace(identity, Buffer.from(JSON.stringify(obj)).toString('base64'));
+};
+const alter = s => (s[0] === 'A' ? 'B' : 'A') + s.slice(1);
+await assert.rejects(web.verifyAnswer(change((_, a) => { let p=a.token.split('.'); p[2]=alter(p[2]); a.token=p.join('.'); }), operator.pin, now));
+await assert.rejects(web.verifyAnswer(change((_, a) => { let p=a.fingerprints.split('.'); p[2]=alter(p[2]); a.fingerprints=p.join('.'); }), operator.pin, now));
+await assert.rejects(web.verifyAnswer(change((_, a) => { let p=a.token.split('.'); p[0]=Buffer.from('{"alg":"none"}').toString('base64url'); a.token=p.join('.'); }), operator.pin, now));
+await assert.rejects(web.verifyAnswer(signed.replace(identity, '!!!'), operator.pin, now));
+await assert.rejects(web.verifyAnswer(signed.replace(`a=identity:${identity}\r\n`, `a=identity:${identity}\r\na=identity:${identity}\r\n`), operator.pin, now));
+await assert.rejects(web.verifyAnswer(signed.replace(/\r\n/g, '\n'), operator.pin, now));
+await assert.rejects(web.verifyAnswer(signed + 'x'.repeat(65536), operator.pin, now));
+console.log('WebCrypto/Node synthetic identity interoperability and rejection tests passed');

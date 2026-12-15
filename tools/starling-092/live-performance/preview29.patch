@@ -1,0 +1,2101 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/client_side.rs b/crates/sunrise-client-gameplay/src/game/client_side.rs
+index fcba7d1..fc1fa1d 100644
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1286,6 +1286,9 @@ pub(in crate::game) mod own_skin;
+ #[path = "starling/pad.rs"]
+ pub(in crate::game) mod pad;
+ #[cfg(feature = "client")]
++#[path = "starling/live_profiles.rs"]
++pub(in crate::game) mod live_profiles;
++#[cfg(feature = "client")]
+ #[path = "starling/perf.rs"]
+ pub(in crate::game) mod perf;
+ #[cfg(feature = "client")]
+@@ -1390,6 +1393,7 @@ pub struct ClientState {
+     /// Client-ticked block-entity animation state.
+     pub be_anims: sunrise_client_render::block_entity_anim::BlockEntityAnims,
+     pub settings: sunrise_client_render::settings::Settings,
++    pub(in crate::game) live_performance: live_profiles::LivePerformanceState,
+     /// This play session's frame and tick times, for opt-in performance statistics.
+     pub(in crate::game) perf: sunrise_client::telemetry::Session,
+     /// The health history and client captures.
+@@ -2300,6 +2304,7 @@ impl ClientState {
+             streaming,
+             be_anims,
+             settings,
++            live_performance: Default::default(),
+             perf: Default::default(),
+             profile,
+             debug_density: RefCell::default(),
+diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
+index 82b69e8..61eeadf 100644
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -916,7 +916,7 @@ impl crate::game::ClientGame<'_> {
+             self.client.renderer.0.as_ref().is_some_and(|r| {
+                 r.pack_entity_shadows() || (overworld_skybox && r.native_shadow())
+             });
+-        let shadows = self.client.settings.entity_shadows
++        let shadows = self.live_performance_values().entity_shadows
+             && self.client.client_pack.polytone_colors.entity_shadows();
+         let shadow_sprite = (shadows && !pack_shadows)
+             .then(|| self.client.gui.atlas.sprites.get("misc/shadow").copied())
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/debug_keys.rs b/crates/sunrise-client-gameplay/src/game/interface/debug_keys.rs
+index 3ed12fe..71189d5 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/debug_keys.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/debug_keys.rs
+@@ -456,7 +456,7 @@ impl crate::game::ClientGame<'_> {
+                 &atlas.font,
+                 width,
+                 height,
+-                self.client.settings.max_fps,
++                self.live_performance_values().max_fps,
+                 &self.common.clock,
+                 !self.has_singleplayer_server(),
+             );
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/level_particles_client.rs b/crates/sunrise-client-gameplay/src/game/interface/level_particles_client.rs
+index 4aad1c6..f595776 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/level_particles_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/level_particles_client.rs
+@@ -254,10 +254,11 @@ impl ClientGame<'_> {
+     }
+     /// Event 2018: an enderman's portal trail.
+     pub(in crate::game) fn enderman_teleport_particles(&mut self, pos: [i32; 3], data: i32) {
++        let particle_level = self.live_performance_values().particles;
+         self.client
+             .particles
+             .0
+-            .enderman_teleportation(pos, data, self.client.settings.particles);
++            .enderman_teleportation(pos, data, particle_level);
+     }
+     /// `LevelEventHandler.globalLevelEvent`: the sound two blocks from the
+     /// camera towards the event, so it is heard from anywhere.
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/options.rs b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+index d0d9984..4abde2e 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -2,6 +2,9 @@
+ //! (video, sound, chat, font, language) and the F11 fullscreen toggle.
+ #[path = "options/starling.rs"]
+ mod starling;
++#[cfg(target_os = "android")]
++#[path = "options/live_performance.rs"]
++mod live_performance;
+ #[allow(unused_imports)]
+ pub use self::starling::*;
+ #[cfg(feature = "client")]
+@@ -284,7 +287,7 @@ impl crate::game::ClientGame<'_> {
+         ui.minecart_improvements = minecart_improvements;
+         ui.languages = lang::available(&[&self.common.pack.source]);
+         self.set_screen(Screen::Options);
+-        self.refresh_pack_lists();
++        if page != Page::LivePerformance { self.refresh_pack_lists(); }
+         if let Page::NativeMod(index) = page {
+             self.native_settings_refresh(index);
+         }
+@@ -360,6 +363,8 @@ impl crate::game::ClientGame<'_> {
+         }
+         self.poll_diagnostics();
+         self.perf_calibrate_page();
++        #[cfg(target_os = "android")]
++        self.refresh_live_performance();
+         self.show_skin_cloud();
+         let mut ui = std::mem::take(&mut self.client.chat_ui.options);
+         let cursor = self.options_pointer(&mut ui);
+@@ -624,6 +629,10 @@ impl crate::game::ClientGame<'_> {
+                 Event::DiagnosticsRecord => self.toggle_diagnostic_recording(),
+                 Event::DiagnosticsGpu => self.toggle_diagnostic_gpu(),
+                 Event::PerfLab(i) => self.perf_lab_next(i),
++                #[cfg(target_os = "android")]
++                Event::LivePerf(action) => self.dispatch_live_performance(action),
++                #[cfg(not(target_os = "android"))]
++                Event::LivePerf(_) => {},
+                 Event::Calibrate(i) => self.perf_calibrate_button(i),
+                 Event::ButtonClick => self.play_audio_button_click(),
+                 Event::DebugEntriesChanged => self.client.debug_entries.0.invalidate(),
+@@ -667,6 +676,7 @@ impl crate::game::ClientGame<'_> {
+                     self.client.chat_ui.options.music_groups = self.music_groups()
+                 }
+                 Event::PlayMusicTrack(event, track) => self.play_music_track(&event, &track),
++                Event::CloseLivePerf => self.leave_options(),
+                 Event::Close if self.client.chat_ui.options.resource_error.is_some() => {}
+                 Event::Close => {
+                     // A drag that ended without a release (`Changed`) still has its touch settings
+@@ -1165,7 +1175,7 @@ impl crate::game::ClientGame<'_> {
+         // menu limit does (`menu_frame_cap`). No `cfg` here: dynamic_fps_for_rust hooks this
+         // function, and horizon-mixins refuses a target body with one.
+         let vanilla = menu_frame_cap(
+-            framerate_limit(self.client.settings.max_fps as i32, context),
++            framerate_limit(self.live_performance_values().max_fps as i32, context),
+             context.has_screen,
+         );
+         let limit = self.client.settings.sunrise.battery_limit(
+@@ -1185,6 +1195,7 @@ impl crate::game::ClientGame<'_> {
+         } else {
+             limit
+         };
++        let hooked = self.live_performance_limit(hooked);
+         (hooked, frame_cap(vanilla, limit, hooked))
+     }
+     /// `Minecraft.runTick`'s frame limiter: `FramerateLimiter.limitDisplayFPS`
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/options/live_performance.rs b/crates/sunrise-client-gameplay/src/game/interface/options/live_performance.rs
+new file mode 100644
+index 0000000..4f936e2
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/interface/options/live_performance.rs
+@@ -0,0 +1,57 @@
++//! Main-client-only bridge from the live performance Options page to typed session settings.
++use super::{Page, Screen};
++use crate::game::client_side::live_profiles::{LivePerformanceProfile, LivePerformanceValues};
++use sunrise_client::options_ui::{LivePerfAction, LivePerfFeedback, LivePerfPreset, LivePerfValues, LivePerfView};
++
++fn profile(p: LivePerfPreset) -> LivePerformanceProfile {
++    match p {
++        LivePerfPreset::Battery => LivePerformanceProfile::Battery,
++        LivePerfPreset::Balanced => LivePerformanceProfile::Balanced,
++        LivePerfPreset::Smooth => LivePerformanceProfile::Smooth,
++    }
++}
++fn values(v: LivePerformanceValues) -> LivePerfValues {
++    LivePerfValues { max_fps: v.max_fps, particles: v.particles, entity_shadows: v.entity_shadows }
++}
++impl crate::game::ClientGame<'_> {
++    pub(in crate::game) fn live_performance_available(&self) -> bool {
++        self.client.multiaccount_identity.is_none() && !self.client.multiaccount_background
++            && self.client.title.0.is_none() && self.common.player.is_some()
++    }
++    fn live_performance_view(&self) -> LivePerfView {
++        LivePerfView {
++            current: values(self.live_performance_values()),
++            presets: LivePerfPreset::ALL.map(|p| values(profile(p).values())),
++            can_undo: self.can_undo_live_performance_profile(),
++            can_restore: self.has_live_performance_profile(),
++        }
++    }
++    pub(in crate::game) fn open_live_performance(&mut self) {
++        if self.client.screen != Screen::Paused || !self.live_performance_available() { return; }
++        let view = self.live_performance_view();
++        self.open_options_at(false, Page::LivePerformance);
++        if self.client.screen == Screen::Options {
++            self.client.chat_ui.options.begin_live_performance(view);
++        }
++    }
++    pub(super) fn refresh_live_performance(&mut self) {
++        if self.client.chat_ui.options.page() == Page::LivePerformance && self.live_performance_available() {
++            let view = self.live_performance_view();
++            self.client.chat_ui.options.set_live_performance_view(view, None);
++        }
++    }
++    pub(super) fn dispatch_live_performance(&mut self, action: LivePerfAction) {
++        if self.client.screen != Screen::Options || self.client.chat_ui.options.page() != Page::LivePerformance
++            || !self.live_performance_available() { return; }
++        let (changed, feedback) = match action {
++            LivePerfAction::Apply(p) => (self.apply_live_performance_profile(profile(p)), LivePerfFeedback::Applied),
++            LivePerfAction::Undo => (self.undo_live_performance_profile(), LivePerfFeedback::Undone),
++            LivePerfAction::Restore => (self.clear_live_performance_profile(), LivePerfFeedback::Restored),
++        };
++        let view = self.live_performance_view();
++        self.client.chat_ui.options.set_live_performance_view(view, Some(if changed {
++            feedback
++        } else { LivePerfFeedback::Unchanged }));
++        self.client.ui_wait.0.clicked();
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
+index bf3642f..c754232 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/render_tick.rs
+@@ -808,7 +808,7 @@ impl crate::game::ClientGame<'_> {
+             update_rain_fog(&mut self.client.fog, rain, sky_light, rains, 1.0);
+         }
+         laps.lap("tp_fx");
+-        self.client.particles.0.particle_level = self.client.settings.particles;
++        self.client.particles.0.particle_level = self.live_performance_values().particles;
+         self.client.particles.0.camera = cam_pos;
+     }
+ 
+@@ -1215,8 +1215,9 @@ pub(in crate::game::client_side) fn tick_client_weather_effects(
+     let mut random = LegacyRandom::new(game.common.world.game_time.wrapping_mul(312_987_231));
+     let radius = game.client.settings.weather_radius;
+     let diameter = 2 * radius + 1;
++    let particle_level = game.live_performance_values().particles;
+     let count = (0.225 * (diameter * diameter) as f32 * rain * rain) as i32
+-        / if game.client.settings.particles == 1 {
++        / if particle_level == 1 {
+             2
+         } else {
+             1
+@@ -1246,7 +1247,7 @@ pub(in crate::game::client_side) fn tick_client_weather_effects(
+         rain_position = Some([x, below, z]);
+         // The Minimal option stops at the first spot that rains (the
+         // rain sound still plays there).
+-        if game.client.settings.particles >= 2 {
++        if particle_level >= 2 {
+             break;
+         }
+         let (bx, bz) = (random.next_double(), random.next_double());
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens.rs b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+index 6040c86..15558a4 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -221,6 +221,8 @@ fn pause_icon_focus_ids(friends: bool) -> Vec<u8> {
+ /// The pause menu's first id for the pages crates registered there: id `ADDED_PAGES + i` opens
+ /// registered page `i`.
+ const ADDED_PAGES: u8 = 40;
++#[cfg(target_os = "android")]
++const LIVE_PERFORMANCE_PAUSE: u8 = 34;
+ fn pause_icons(
+     w: f32,
+     h: f32,
+@@ -518,6 +520,8 @@ impl crate::game::ClientGame<'_> {
+             15 => self.open_social(true),
+             #[cfg(target_os = "android")]
+             33 if self.external_server() => self.show_multiaccount_dialog(0),
++            #[cfg(target_os = "android")]
++            LIVE_PERFORMANCE_PAUSE => self.open_live_performance(),
+             id @ ADDED_PAGES.. => {
+                 let page = usize::from(id - ADDED_PAGES);
+                 self.open_options_at(false, sunrise_client::options_ui::Page::Added(page));
+@@ -543,6 +547,10 @@ impl crate::game::ClientGame<'_> {
+         let multiaccount = self.external_server().then_some(("starling.multiaccount.title", 33));
+         #[cfg(not(target_os = "android"))]
+         let multiaccount = None;
++        #[cfg(target_os = "android")]
++        let live_perf = self.live_performance_available().then_some(("starling.live_perf.title", LIVE_PERFORMANCE_PAUSE));
++        #[cfg(not(target_os = "android"))]
++        let live_perf = None;
+         sunrise_hooks::pages::engine::all()
+             .iter()
+             .enumerate()
+@@ -552,6 +560,7 @@ impl crate::game::ClientGame<'_> {
+             })
+             .map(|(i, page)| (page.title(), ADDED_PAGES + i as u8))
+             .chain(multiaccount)
++            .chain(live_perf)
+     }
+     pub fn pause_click(&mut self) -> Result<bool> {
+         self.with_screen_input_overrides(|game| game.pause_click_inner())
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+index 209724c..5f0c456 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/startup_menu.rs
+@@ -705,7 +705,7 @@ impl Loading {
+                     &sunrise_client::logging::private_home(),
+                 ),
+                 // No world debug list exists before Game construction, nor a renderer to test.
+-                Event::DebugEntriesChanged | Event::PerfLab(_) | Event::Calibrate(_) => {}
++                Event::DebugEntriesChanged | Event::PerfLab(_) | Event::Calibrate(_) | Event::LivePerf(_) | Event::CloseLivePerf => {}
+                 Event::Changed => {
+                     self.save_menu_settings();
+                     // Starling: the touch options (vibration, ...) live in sunrise-touch.json,
+diff --git a/crates/sunrise-client-gameplay/src/game/modding/native_scene_live.rs b/crates/sunrise-client-gameplay/src/game/modding/native_scene_live.rs
+index 882898e..e879b62 100644
+--- a/crates/sunrise-client-gameplay/src/game/modding/native_scene_live.rs
++++ b/crates/sunrise-client-gameplay/src/game/modding/native_scene_live.rs
+@@ -482,7 +482,7 @@ impl crate::game::ClientGame<'_> {
+         if restart {
+             engine.clear();
+         }
+-        engine.particle_level = self.client.settings.particles;
++        engine.particle_level = self.live_performance_values().particles;
+         let facts = self.common.res.facts();
+         let tables = &self.client.client_pack.context.mesh.tables;
+         let model_offset = |state, x, z| tables.offset(state, x, z);
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/live_profiles.rs b/crates/sunrise-client-gameplay/src/game/starling/live_profiles.rs
+new file mode 100644
+index 0000000..ad81ab0
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/starling/live_profiles.rs
+@@ -0,0 +1,143 @@
++//! Local, session-only overrides. Stored game settings and server state stay untouched.
++use crate::game::ClientGame;
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(in crate::game) enum LivePerformanceProfile {
++    Battery,
++    Balanced,
++    Smooth,
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(in crate::game) struct LivePerformanceValues {
++    pub max_fps: u32,
++    /// Vanilla values: 0 all / 1 decreased / 2 minimal.
++    pub particles: u8,
++    pub entity_shadows: bool,
++}
++
++impl LivePerformanceProfile {
++    pub(in crate::game) const fn values(self) -> LivePerformanceValues {
++        let (max_fps, particles) = match self {
++            Self::Battery => (30, 2),
++            Self::Balanced => (45, 1),
++            Self::Smooth => (90, 2),
++        };
++        LivePerformanceValues { max_fps, particles, entity_shadows: false }
++    }
++}
++
++#[derive(Default)]
++pub(in crate::game) struct LivePerformanceState {
++    active: Option<LivePerformanceValues>,
++    // Some(None) is a valid snapshot of unmodified settings.
++    previous: Option<Option<LivePerformanceValues>>,
++}
++
++impl LivePerformanceState {
++    fn set(&mut self, next: Option<LivePerformanceValues>) -> bool {
++        if next.is_some_and(|v| !(20..=120).contains(&v.max_fps) || v.particles > 2)
++            || self.active == next
++        {
++            return false;
++        }
++        self.previous = Some(std::mem::replace(&mut self.active, next));
++        true
++    }
++
++    fn undo(&mut self) -> bool {
++        let Some(previous) = self.previous.take() else { return false };
++        self.active = previous;
++        true
++    }
++
++    fn effective(&self, baseline: LivePerformanceValues) -> LivePerformanceValues {
++        self.active.unwrap_or(baseline)
++    }
++}
++
++impl ClientGame<'_> {
++    pub(in crate::game) fn apply_live_performance_profile(
++        &mut self, profile: LivePerformanceProfile,
++    ) -> bool {
++        self.client.live_performance.set(Some(profile.values()))
++    }
++
++    pub(in crate::game) fn undo_live_performance_profile(&mut self) -> bool {
++        self.client.live_performance.undo()
++    }
++
++    pub(in crate::game) fn can_undo_live_performance_profile(&self) -> bool {
++        self.client.live_performance.previous.is_some()
++    }
++
++    pub(in crate::game) fn has_live_performance_profile(&self) -> bool {
++        self.client.live_performance.active.is_some()
++    }
++
++    pub(in crate::game) fn clear_live_performance_profile(&mut self) -> bool {
++        self.client.live_performance.set(None)
++    }
++
++    pub(in crate::game) fn live_performance_values(&self) -> LivePerformanceValues {
++        let base = &self.client.settings;
++        self.client.live_performance.effective(LivePerformanceValues {
++            max_fps: base.max_fps,
++            particles: base.particles,
++            entity_shadows: base.entity_shadows,
++        })
++    }
++
++    pub(in crate::game) fn live_performance_limit(&self, fps: i32) -> i32 {
++        self.client.live_performance.active.map_or(fps, |v| fps.min(v.max_fps as i32))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    const DEFAULTS: LivePerformanceValues = LivePerformanceValues {
++        max_fps: 260, particles: 0, entity_shadows: true,
++    };
++
++    #[test]
++    fn builtins_are_valid_and_previous_values_restore() {
++        for profile in [LivePerformanceProfile::Battery, LivePerformanceProfile::Balanced, LivePerformanceProfile::Smooth] {
++            let mut state = LivePerformanceState::default();
++            assert_eq!(state.effective(DEFAULTS), DEFAULTS);
++            assert!(state.set(Some(profile.values())));
++            assert_eq!(state.effective(DEFAULTS), profile.values());
++            assert!(!state.set(Some(profile.values())));
++            assert!(state.undo());
++            assert_eq!(state.effective(DEFAULTS), DEFAULTS);
++            assert!(!state.undo());
++        }
++    }
++
++    #[test]
++    fn reject_invalid_profile_without_losing_rollback() {
++        let mut state = LivePerformanceState::default();
++        let good = LivePerformanceProfile::Balanced.values();
++        assert!(state.set(Some(good)));
++        assert!(!state.set(Some(LivePerformanceValues { max_fps: 0, ..good })));
++        assert!(!state.set(Some(LivePerformanceValues { particles: 3, ..good })));
++        assert_eq!(state.effective(DEFAULTS), good);
++        assert!(state.undo());
++        assert_eq!(state.effective(DEFAULTS), DEFAULTS);
++    }
++
++    #[test]
++    fn successive_apply_and_reset_preserve_only_the_previous_override() {
++        let mut state = LivePerformanceState::default();
++        let first = LivePerformanceProfile::Battery.values();
++        let second = LivePerformanceProfile::Smooth.values();
++        assert!(state.set(Some(first)));
++        assert!(state.set(Some(second)));
++        assert!(state.undo());
++        assert_eq!(state.effective(DEFAULTS), first);
++        assert!(state.set(None));
++        assert_eq!(state.effective(DEFAULTS), DEFAULTS);
++        assert!(state.undo());
++        assert_eq!(state.effective(DEFAULTS), first);
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/perf.rs b/crates/sunrise-client-gameplay/src/game/starling/perf.rs
+index 385c27e..935e418 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/perf.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/perf.rs
+@@ -116,7 +116,11 @@ impl crate::game::ClientGame<'_> {
+ 
+     /// The three-finger tap: the Stats overlay on, or the overlay off.
+     pub(super) fn toggle_stats_overlay(&mut self) {
+-        self.client.stats_overlay.shown = !self.client.stats_overlay.shown;
++        let overlay = &mut self.client.stats_overlay;
++        overlay.shown = !overlay.shown;
++        if overlay.shown {
++            overlay.frames.clear();
++        }
+     }
+ 
+     pub(super) fn perf_command(&mut self, words: &[&str]) -> Result<Option<Value>> {
+diff --git a/crates/sunrise-client-gameplay/src/game/world/world_update.rs b/crates/sunrise-client-gameplay/src/game/world/world_update.rs
+index 2a03faf..860dbd7 100644
+--- a/crates/sunrise-client-gameplay/src/game/world/world_update.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/world_update.rs
+@@ -191,10 +191,13 @@ impl crate::game::ClientGame<'_> {
+             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
+             let mut raw_flight = self.client.flight.0.as_mut().filter(|flight| flight.raw);
+             // The meshes, once copied, are freed by a worker (`MeshStreamer::free`).
+-            if !budgeted
+-                && self.client.pending_uploads.0.is_empty()
+-                && uploads.len() <= AUTO_UPLOADS_AT_ONCE
+-            {
++            if crate::upload_pace::can_upload_directly(
++                cfg!(target_os = "android"),
++                budgeted,
++                !self.client.pending_uploads.0.is_empty(),
++                uploads.len(),
++                AUTO_UPLOADS_AT_ONCE,
++            ) {
+                 sunrise_level::spans::time("upload", || {
+                     for upload in &uploads {
+                         if self
+@@ -218,8 +221,13 @@ impl crate::game::ClientGame<'_> {
+                 // chunks no longer loaded are dropped.
+                 let pending = &mut self.client.pending_uploads.0;
+                 let order_span = sunrise_level::spans::guard("order_uploads");
+-                let fresh: sunrise_level::fast_hash::FxHashSet<(i32, i32, i32)> =
+-                    uploads.iter().map(|upload| upload.key).collect();
++                // No replacement keys are needed if either run is empty.
++                let fresh = (!pending.is_empty() && !uploads.is_empty()).then(|| {
++                    uploads
++                        .iter()
++                        .map(|upload| upload.key)
++                        .collect::<sunrise_level::fast_hash::FxHashSet<_>>()
++                });
+                 let current = |upload: &sunrise_client_render::streaming::MeshUpload| {
+                     self.common
+                         .world
+@@ -232,7 +240,10 @@ impl crate::game::ClientGame<'_> {
+                 };
+                 // Filtering leaves the surviving waiting run in the same order.
+                 let mut spent: Vec<_> = pending
+-                    .extract_if(.., |upload| fresh.contains(&upload.key) || !current(upload))
++                    .extract_if(.., |upload| {
++                        fresh.as_ref().is_some_and(|keys| keys.contains(&upload.key))
++                            || !current(upload)
++                    })
+                     .collect();
+                 spent.extend(uploads.extract_if(.., |upload| !current(upload)));
+                 let centre = self.client.streaming.center;
+@@ -272,7 +283,7 @@ impl crate::game::ClientGame<'_> {
+                 let upload_span = sunrise_level::spans::guard("upload_queue");
+                 while let Some(upload) = pending.last() {
+                     let mesh = &upload.mesh;
+-                    if auto.is_some_and(|time| count > 0 && started.elapsed() >= time) {
++                    if crate::upload_pace::auto_budget_spent(auto, count, || started.elapsed()) {
+                         break;
+                     }
+                     let size = renderer.mesh_upload_bytes(mesh);
+diff --git a/crates/sunrise-client-gameplay/src/upload_pace.rs b/crates/sunrise-client-gameplay/src/upload_pace.rs
+index 8af9061..78972f9 100644
+--- a/crates/sunrise-client-gameplay/src/upload_pace.rs
++++ b/crates/sunrise-client-gameplay/src/upload_pace.rs
+@@ -22,6 +22,28 @@ pub const AUTO_UPLOAD_MIN: Duration = Duration::from_micros(250);
+ /// takes the whole `AUTO_UPLOAD_TIME`.
+ const BACKLOG_STEP: usize = 256;
+ 
++/// A single ready upload cannot be spread over frames. Android multi-mesh bursts
++/// use the timed queue; desktop keeps the small-batch path. Manual budgets and
++/// queued work always use the queue.
++pub(crate) const fn can_upload_directly(
++    android: bool,
++    budgeted: bool,
++    waiting: bool,
++    ready: usize,
++    desktop_limit: usize,
++) -> bool {
++    !budgeted && !waiting && ready <= if android { 1 } else { desktop_limit }
++}
++
++/// Always allow the first upload: even an expensive mesh must make progress.
++pub(crate) fn auto_budget_spent(
++    budget: Option<Duration>,
++    completed: usize,
++    elapsed: impl FnOnce() -> Duration,
++) -> bool {
++    budget.is_some_and(|budget| completed > 0 && elapsed() >= budget)
++}
++
+ /// The recent frame time, smoothed so one slow frame doesn't change the
+ /// budget of the next ones much.
+ #[derive(Default)]
+@@ -68,6 +90,48 @@ mod tests {
+         pace
+     }
+ 
++    #[test]
++    fn only_automatic_empty_queue_uploads_take_the_platform_fast_path() {
++        let desktop = 8;
++        assert!(can_upload_directly(true, false, false, 0, desktop));
++        assert!(can_upload_directly(true, false, false, 1, desktop));
++        assert!(!can_upload_directly(true, false, false, 2, desktop));
++        assert!(can_upload_directly(false, false, false, 8, desktop));
++        assert!(!can_upload_directly(false, false, false, 9, desktop));
++        for android in [false, true] {
++            assert!(!can_upload_directly(android, true, false, 1, desktop));
++            assert!(!can_upload_directly(android, false, true, 1, desktop));
++        }
++    }
++
++    #[test]
++    fn synthetic_burst_is_spread_without_dropping_meshes() {
++        use std::collections::VecDeque;
++        let mut meshes: VecDeque<_> = (0..8).collect();
++        let budget = Some(paced(16_667).budget(meshes.len(), false));
++        let copy = Duration::from_micros(900);
++        let mut played = Vec::new();
++        let mut turns = Vec::new();
++        while !meshes.is_empty() {
++            let mut uploads = 0;
++            while !meshes.is_empty() && !auto_budget_spent(budget, uploads, || copy * uploads as u32) {
++                played.push(meshes.pop_front().unwrap());
++                uploads += 1;
++            }
++            turns.push(copy * uploads as u32);
++        }
++        assert_eq!(played, (0..8).collect::<Vec<_>>());
++        assert_eq!(copy * 8, Duration::from_micros(7_200));
++        assert_eq!(turns, [2_700, 2_700, 1_800].map(Duration::from_micros));
++    }
++
++    #[test]
++    fn manual_and_first_upload_do_not_read_the_auto_clock() {
++        assert!(!auto_budget_spent(None, 1, || panic!("manual budget")));
++        assert!(!auto_budget_spent(Some(AUTO_UPLOAD_TIME), 0, || panic!("first upload")));
++        assert!(auto_budget_spent(Some(AUTO_UPLOAD_TIME), 1, || AUTO_UPLOAD_TIME));
++    }
++
+     #[test]
+     fn slow_frame_rates_keep_the_fixed_budget() {
+         // 60 FPS: a quarter of the frame is past the 2 ms cap.
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index d018b22..dc16317 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -3,6 +3,8 @@
+ //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
+ //! OptionsList screens and drawn with the shared widgets.
+ mod draw;
++mod live_performance;
++pub use live_performance::{LivePerfAction, LivePerfFeedback, LivePerfPreset, LivePerfValues, LivePerfView};
+ mod input_resolver;
+ mod starling;
+ #[allow(unused_imports)]
+@@ -1714,6 +1716,7 @@ pub enum Page {
+     /// Starling's performance calibration, from the graphics screen's Calibrate...: what it
+     /// found, and its buttons (`calibrate`, set by game/starling/perf_lab.rs).
+     PerfCalibration,
++    LivePerformance,
+     /// Custom GPU drivers (Android arm64, `gpu_drivers`, #470): the system's or one installed,
+     /// from the graphics screen's GPU Drivers...; the pick loads at the next start.
+     GpuDrivers,
+@@ -1785,6 +1788,7 @@ impl Page {
+             | Self::CustomPick(..)
+             | Self::CustomDraw(_)
+             | Self::PerfCalibration
++            | Self::LivePerformance
+             | Self::GpuDrivers
+             | Self::KeyPick => "options",
+         }
+@@ -1808,6 +1812,8 @@ pub(crate) enum Act {
+     DiagnosticsGpu,
+     PerfLab(u8),
+     Calibrate(u8),
++    LivePerfSelect(LivePerfPreset),
++    LivePerf(LivePerfAction),
+     None,
+     Push(Page),
+     Done,
+@@ -1994,6 +2000,8 @@ pub enum Event {
+     PerfLab(u8),
+     /// One of the calibration page's buttons (`calibrate`), by index.
+     Calibrate(u8),
++    LivePerf(LivePerfAction),
++    CloseLivePerf,
+     /// The GPU Drivers page's Import...: a driver package (.adpkg, .zip) through the system's
+     /// picker, which arrives through the import inbox (#470).
+     ImportGpuDriver,
+@@ -2207,6 +2215,7 @@ pub struct OptionsUi {
+     /// buttons' labels (`Event::Calibrate` with its index), set by the game while it shows.
+     pub calibrate_notes: Vec<String>,
+     pub calibrate: Vec<String>,
++    live_perf: live_performance::LivePerfPage,
+     /// A repro recording is running: the AI Agent page's button says stop.
+     pub agent_recording: bool,
+     /// The Music page's groups (set by the game when it opens the page).
+@@ -2331,6 +2340,7 @@ impl Default for OptionsUi {
+             perf_lab_notes: Vec::new(),
+             calibrate_notes: Vec::new(),
+             calibrate: Vec::new(),
++            live_perf: Default::default(),
+             agent_recording: false,
+             music_groups: Vec::new(),
+             video_atlas_snapshot: None,
+@@ -3108,6 +3118,7 @@ impl OptionsUi {
+             Page::PackOptions => "sunrise.pack.options.title",
+             Page::HdrCalibration => "options.videoTitle",
+             Page::PerfCalibration => "starling.calibrate.title",
++            Page::LivePerformance => "starling.live_perf.title",
+             Page::GpuDrivers => "sunrise.pages.gpu_drivers",
+             Page::Credits => "credits_and_attribution.screen.title",
+             // `sunrise-ctl options` names some of its pages by what they were before.
+@@ -3123,6 +3134,9 @@ impl OptionsUi {
+         }
+     }
+     fn scrollbar_x(&self, width: f32) -> f32 {
++        if self.page() == Page::LivePerformance {
++            return (width * 0.5).floor() + (width - 20.0).clamp(0.0, 310.0) * 0.5 + 3.0;
++        }
+         if let Some((left, preview, list)) = self.wardrobe_columns(width) {
+             return left + preview + 12.0 + list + 4.0;
+         }
+@@ -3323,6 +3337,7 @@ impl OptionsUi {
+             }
+             Page::GpuDrivers => gpu_driver_rows(),
+             Page::KeyPick => key_pick_rows(),
++            Page::LivePerformance => self.live_performance_rows(),
+             Page::PerfCalibration => {
+                 let mut rows = vec![Row::Paragraph(lang::get("starling.calibrate.about"))];
+                 if self.calibrate.is_empty() && self.calibrate_notes.is_empty() {
+@@ -4826,6 +4841,8 @@ impl OptionsUi {
+                         Act::DiagnosticsGpu => events.push(Event::DiagnosticsGpu),
+                         Act::PerfLab(i) => events.push(Event::PerfLab(*i)),
+                         Act::Calibrate(i) => events.push(Event::Calibrate(*i)),
++                        Act::LivePerfSelect(p) => self.choose_live_performance(*p),
++                        Act::LivePerf(action) => events.push(Event::LivePerf(*action)),
+                         Act::PickGpuDriver(id) => pick_gpu_driver(id),
+                         Act::DeleteGpuDriver(id) => crate::gpu_drivers::remove(id),
+                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
+@@ -5416,6 +5433,11 @@ impl OptionsUi {
+             }
+             _ => {}
+         }
++        if page == Page::LivePerformance {
++            self.live_perf = Default::default();
++            if self.stack.is_empty() { events.push(Event::CloseLivePerf); }
++            return events;
++        }
+         if Self::is_video_page(page)
+             && !self.stack.iter().any(|&p| Self::is_video_page(p))
+             && let Some(before) = self.video_atlas_snapshot.take()
+@@ -6201,6 +6223,8 @@ impl OptionsUi {
+                         Act::DiagnosticsGpu => events.push(Event::DiagnosticsGpu),
+                         Act::PerfLab(i) => events.push(Event::PerfLab(i)),
+                         Act::Calibrate(i) => events.push(Event::Calibrate(i)),
++                        Act::LivePerfSelect(p) => self.choose_live_performance(p),
++                        Act::LivePerf(action) => events.push(Event::LivePerf(action)),
+                         Act::PickGpuDriver(id) => pick_gpu_driver(&id),
+                         Act::DeleteGpuDriver(id) => crate::gpu_drivers::remove(&id),
+                         Act::ImportGpuDriver => events.push(Event::ImportGpuDriver),
+diff --git a/crates/sunrise-client-render/src/options_ui/draw.rs b/crates/sunrise-client-render/src/options_ui/draw.rs
+index 55403e1..5a5f61d 100644
+--- a/crates/sunrise-client-render/src/options_ui/draw.rs
++++ b/crates/sunrise-client-render/src/options_ui/draw.rs
+@@ -373,6 +373,12 @@ impl OptionsUi {
+                         Some(icon) => {
+                             ui::sprite_sized(batch, atlas, icon, wd.x, wd.y, wd.w, wd.h, u32::MAX)
+                         }
++                        None if let Some(material) = self.live_perf_style(act) => ui::button_decorated(
++                            batch, atlas, [wd.x, wd.y, wd.w, wd.h], label,
++                            ui::ButtonVisualState { active: *active, hovered: pointer_over, focused: is_focused },
++                            ui::ButtonStyle { material: Some(material), ..ui::ButtonStyle::default() },
++                            |rect| crate::widgets::Narratable::button(label.plain(), rect, *active),
++                        ),
+                         None if let Some(on) = match act {
+                             Act::ToggleMod(i) => Some(s.mods.is_on(*i)),
+                             Act::NativeSetting(i, j) => s.mods.installed.get(*i)
+diff --git a/crates/sunrise-client-render/src/options_ui/layout.rs b/crates/sunrise-client-render/src/options_ui/layout.rs
+index 01aba4b..bd975f6 100644
+--- a/crates/sunrise-client-render/src/options_ui/layout.rs
++++ b/crates/sunrise-client-render/src/options_ui/layout.rs
+@@ -691,10 +691,13 @@ impl OptionsUi {
+             Page::Packs | Page::Mods => {}
+             _ => {
+                 let wardrobe = self.wardrobe_columns(w);
+-                let (list_left, list_w) = wardrobe
+-                    .map_or((cx - 155.0, 310.0), |(x, preview, list)| {
+-                        (x + preview + 12.0, list)
+-                    });
++                let live_perf = page == Page::LivePerformance;
++                let (list_left, list_w) = if live_perf {
++                    let width = (w - 20.0).clamp(0.0, 310.0);
++                    (cx - width * 0.5, width)
++                } else {
++                    wardrobe.map_or((cx - 155.0, 310.0), |(x, preview, list)| { (x + preview + 12.0, list) })
++                };
+                 let pair_w = (list_w - 10.0) / 2.0;
+                 if matches!(page, Page::Video | Page::Controls) {
+                     top = 38.0;
+@@ -859,7 +862,10 @@ impl OptionsUi {
+                         Row::Buttons(mut a, b) => {
+                             a.x = list_left;
+                             a.y = y + 2.0;
+-                            if wardrobe.is_some() {
++                            if live_perf {
++                                a.w = if b.is_some() { pair_w } else { list_w };
++                                a.h = 24.0;
++                            } else if wardrobe.is_some() {
+                                 a.w = if b.is_none() && a.w > 150.0 {
+                                     list_w
+                                 } else {
+@@ -871,12 +877,13 @@ impl OptionsUi {
+                             if let Some(mut b) = b {
+                                 b.x = after;
+                                 b.y = y + 2.0;
+-                                if wardrobe.is_some() {
++                                if live_perf { b.h = 24.0; }
++                                if live_perf || wardrobe.is_some() {
+                                     b.w = pair_w;
+                                 }
+                                 out.push(b);
+                             }
+-                            y += 25.0;
++                            y += if live_perf { 29.0 } else { 25.0 };
+                         }
+                         Row::Field => {
+                             out.push(Widget {
+@@ -1015,6 +1022,8 @@ impl OptionsUi {
+                     };
+                     out.push(button(cx - 154.0, h - 27.0, open_w, tr(label), act));
+                     out.push(button(cx + 4.0, h - 27.0, 150.0, tr(done_label), Act::Done));
++                } else if live_perf {
++                    out.extend(self.live_performance_footer(cx, h, list_w));
+                 } else {
+                     out.push(done(h - 27.0));
+                 }
+diff --git a/crates/sunrise-client-render/src/options_ui/live_performance.rs b/crates/sunrise-client-render/src/options_ui/live_performance.rs
+new file mode 100644
+index 0000000..279e43b
+--- /dev/null
++++ b/crates/sunrise-client-render/src/options_ui/live_performance.rs
+@@ -0,0 +1,127 @@
++//! Typed requests for temporary performance profiles; no code or settings-file changes.
++use super::{Act, OptionsUi, Row, Text, Widget, button, inactive, tr, ui};
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LivePerfPreset { Battery, Balanced, Smooth }
++impl LivePerfPreset {
++    pub const ALL: [Self; 3] = [Self::Battery, Self::Balanced, Self::Smooth];
++    pub const fn index(self) -> usize {
++        match self { Self::Battery => 0, Self::Balanced => 1, Self::Smooth => 2 }
++    }
++    fn label(self) -> Text {
++        tr(match self {
++            Self::Battery => "starling.live_perf.battery",
++            Self::Balanced => "starling.live_perf.balanced",
++            Self::Smooth => "starling.live_perf.smooth",
++        })
++    }
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LivePerfAction { Apply(LivePerfPreset), Undo, Restore }
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum LivePerfFeedback { Applied, Undone, Restored, Unchanged }
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct LivePerfValues { pub max_fps: u32, pub particles: u8, pub entity_shadows: bool }
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct LivePerfView {
++    pub current: LivePerfValues,
++    pub presets: [LivePerfValues; 3],
++    pub can_undo: bool,
++    pub can_restore: bool,
++}
++#[derive(Default)]
++pub(super) struct LivePerfPage {
++    view: Option<LivePerfView>,
++    selected: Option<LivePerfPreset>,
++    feedback: Option<LivePerfFeedback>,
++}
++fn values(v: LivePerfValues) -> Text {
++    let fps = if v.max_fps >= 260 { tr("starling.live_perf.unlimited") }
++        else { Text::literal(v.max_fps.to_string()) };
++    Text::translate("starling.live_perf.values", &[
++        fps,
++        tr(match v.particles {
++            2 => "options.particles.minimal",
++            1 => "options.particles.decreased",
++            _ => "options.particles.all",
++        }),
++        tr(if v.entity_shadows { "options.on" } else { "options.off" }),
++    ])
++}
++impl OptionsUi {
++    pub fn begin_live_performance(&mut self, view: LivePerfView) {
++        self.live_perf = LivePerfPage { view: Some(view), ..LivePerfPage::default() };
++        self.relayout();
++    }
++    pub fn set_live_performance_view(&mut self, view: LivePerfView, feedback: Option<LivePerfFeedback>) {
++        let changed = self.live_perf.view != Some(view)
++            || feedback.is_some_and(|f| self.live_perf.feedback != Some(f));
++        if changed {
++            self.live_perf.view = Some(view);
++            if feedback.is_some() { self.live_perf.feedback = feedback; }
++            self.relayout();
++        }
++    }
++    pub(super) fn choose_live_performance(&mut self, preset: LivePerfPreset) {
++        if self.live_perf.view.is_some() {
++            self.live_perf.selected = Some(preset);
++            self.live_perf.feedback = None;
++            self.relayout();
++        }
++    }
++    pub(super) fn live_performance_rows(&self) -> Vec<Row> {
++        let Some(view) = self.live_perf.view else { return Vec::new(); };
++        let choice = |p: LivePerfPreset| button(0.0, 0.0, 150.0, p.label(), Act::LivePerfSelect(p));
++        let action = |key, a, active| {
++            let b = button(0.0, 0.0, 150.0, tr(key), Act::LivePerf(a));
++            if active { b } else { inactive(b) }
++        };
++        let mut rows = vec![
++            Row::Heading("starling.live_perf.current".into()),
++            Row::Paragraph(values(view.current).plain()),
++            Row::Heading("starling.live_perf.choose".into()),
++            Row::Buttons(choice(LivePerfPreset::Battery), Some(choice(LivePerfPreset::Balanced))),
++            Row::Buttons(choice(LivePerfPreset::Smooth), None),
++        ];
++        if let Some(p) = self.live_perf.selected {
++            rows.push(Row::Paragraph(Text::translate("starling.live_perf.preview", &[
++                p.label(), values(view.presets[p.index()]),
++            ]).plain()));
++        } else {
++            rows.push(Row::Paragraph(tr("starling.live_perf.choose_hint").plain()));
++        }
++        rows.push(Row::Buttons(action("starling.live_perf.undo", LivePerfAction::Undo, view.can_undo),
++            Some(action("starling.live_perf.restore", LivePerfAction::Restore, view.can_restore))));
++        if let Some(f) = self.live_perf.feedback {
++            rows.push(Row::Paragraph(tr(match f {
++                LivePerfFeedback::Applied => "starling.live_perf.applied",
++                LivePerfFeedback::Undone => "starling.live_perf.undone",
++                LivePerfFeedback::Restored => "starling.live_perf.restored",
++                LivePerfFeedback::Unchanged => "starling.live_perf.unchanged",
++            }).plain()));
++        }
++        rows.push(Row::Paragraph(tr("starling.live_perf.scope").plain()));
++        rows.push(Row::Paragraph(tr("starling.live_perf.restart").plain()));
++        rows
++    }
++    pub(super) fn live_performance_footer(&self, cx: f32, h: f32, width: f32) -> [Widget; 2] {
++        let w = ((width - 8.0) * 0.5).max(0.0);
++        let selected = self.live_perf.selected.filter(|_| self.live_perf.view.is_some());
++        let mut apply = button(cx - width * 0.5, h - 28.0, w, tr("starling.live_perf.apply"),
++            selected.map_or(Act::None, |p| Act::LivePerf(LivePerfAction::Apply(p))));
++        if selected.is_none() { apply = inactive(apply); }
++        apply.h = 24.0;
++        let mut done = button(cx + 4.0, h - 28.0, w, tr("gui.done"), Act::Done);
++        done.h = 24.0;
++        [apply, done]
++    }
++    pub(super) fn live_perf_style(&self, act: &Act) -> Option<ui::material::Button> {
++        use ui::material::Button;
++        match act {
++            Act::LivePerfSelect(p) => Some(if self.live_perf.selected == Some(*p) { Button::Tonal } else { Button::Outlined }),
++            Act::LivePerf(LivePerfAction::Apply(_)) => Some(Button::Filled),
++            Act::LivePerf(LivePerfAction::Undo | LivePerfAction::Restore) => Some(Button::Outlined),
++            _ => None,
++        }
++    }
++}
+diff --git a/crates/sunrise-client-render/src/options_ui/tests/starling.rs b/crates/sunrise-client-render/src/options_ui/tests/starling.rs
+index bf97ee9..7ae8a95 100644
+--- a/crates/sunrise-client-render/src/options_ui/tests/starling.rs
++++ b/crates/sunrise-client-render/src/options_ui/tests/starling.rs
+@@ -1009,3 +1009,53 @@ fn an_account_profile_sends_its_skin_where_its_account_keeps_it() {
+     let acts: Vec<Act> = buttons(&mut ui).into_iter().map(|b| b.0).collect();
+     assert!(!acts.contains(&Act::UploadSkin) && !acts.contains(&Act::ElySkinSite));
+ }
++
++#[test]
++fn live_perf_select_is_only_a_preview_then_apply_is_typed() {
++    let atlas = atlas();
++    let mut settings = Settings::default();
++    let baseline = settings.max_fps;
++    let mut ui = OptionsUi::default();
++    let size = (340.0, 250.0);
++    ui.open_at(true, Page::LivePerformance);
++    let original = LivePerfValues { max_fps: 60, particles: 0, entity_shadows: true };
++    let edited = LivePerfValues { max_fps: 90, particles: 2, entity_shadows: false };
++    ui.begin_live_performance(LivePerfView {
++        current: original, presets: [edited; 3], can_undo: false, can_restore: false,
++    });
++    let tap = |ui: &mut OptionsUi, settings: &mut Settings, act: Act| {
++        let layout = ui.built_layout(settings, size.0, size.1);
++        let (widgets, ..) = layout.parts();
++        let b = widgets.iter().find(|w| matches!(&w.kind, WKind::Button { act: a, .. } if a == &act)).unwrap();
++        ui.click(settings, &atlas, b.x + b.w * 0.5, b.y + b.h * 0.5, size, [1020, 750], false, false)
++    };
++    let events = tap(&mut ui, &mut settings, Act::LivePerfSelect(LivePerfPreset::Smooth));
++    assert_eq!(events, vec![Event::ButtonClick]);
++    let req = LivePerfAction::Apply(LivePerfPreset::Smooth);
++    let events = tap(&mut ui, &mut settings, Act::LivePerf(req));
++    assert_eq!(events, vec![Event::ButtonClick, Event::LivePerf(req)]);
++    assert_eq!(settings.max_fps, baseline, "presentation cannot modify saved game settings");
++    assert_eq!(ui.page(), Page::LivePerformance);
++    assert_eq!(ui.back(&mut settings), vec![Event::CloseLivePerf]);
++}
++
++#[test]
++fn live_perf_small_screen_keeps_footer_and_choice_buttons_inside() {
++    let settings = Settings::default();
++    let mut ui = OptionsUi::default();
++    ui.open_at(true, Page::LivePerformance);
++    let current = LivePerfValues { max_fps: 30, particles: 2, entity_shadows: false };
++    ui.begin_live_performance(LivePerfView {
++        current, presets: [current; 3], can_undo: true, can_restore: true,
++    });
++    ui.choose_live_performance(LivePerfPreset::Battery);
++    for (width, height) in [(160.0, 106.0), (240.0, 135.0), (427.0, 240.0)] {
++        let layout = ui.built_layout(&settings, width, height);
++        let (widgets, _, bottom, _) = layout.parts();
++        for b in widgets.iter().filter(|w| matches!(&w.kind, WKind::Button { .. })) {
++            assert!(b.x >= 0.0 && b.x + b.w <= width, "button clipped at {width}");
++            if !b.list { assert!(b.y >= bottom && b.y + b.h <= height, "footer overlaps list"); }
++        }
++        assert_eq!(widgets.iter().filter(|w| matches!(&w.kind, WKind::Button { act: Act::LivePerfSelect(_), .. })).count(), 3);
++    }
++}
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index e8585ec..848d074 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -736,5 +736,46 @@
+   "starling.launcher.background.disabled": "Background sessions are off.",
+   "starling.launcher.background.blocked": "Allow Starling notifications to enable background sessions.",
+   "starling.launcher.background.request": "Allow the notification to turn on background sessions.",
+-  "starling.launcher.background.minimize": "Minimize"
++  "starling.launcher.background.minimize": "Minimize",
++  "starling.live_perf.title": "Live performance",
++  "starling.live_perf.current": "Current settings",
++  "starling.live_perf.choose": "Choose a profile",
++  "starling.live_perf.battery": "Battery",
++  "starling.live_perf.balanced": "Balanced",
++  "starling.live_perf.smooth": "High FPS",
++  "starling.live_perf.unlimited": "unlimited",
++  "starling.live_perf.values": "FPS limit: %s · particles: %s · shadows: %s",
++  "starling.live_perf.preview": "%s: %s",
++  "starling.live_perf.choose_hint": "Select a profile to see its settings.",
++  "starling.live_perf.apply": "Apply",
++  "starling.live_perf.undo": "Undo",
++  "starling.live_perf.restore": "Reset",
++  "starling.live_perf.applied": "Applied in this game.",
++  "starling.live_perf.undone": "Previous settings restored.",
++  "starling.live_perf.restored": "Back to your saved settings.",
++  "starling.live_perf.unchanged": "Nothing changed.",
++  "starling.live_perf.scope": "Only until the game exits. A higher limit does not guarantee higher FPS.",
++  "starling.live_perf.restart": "Changing the renderer, GPU driver or native mods requires a restart.",
++  "starling.launcher.deck.files_ready": "Game files ready",
++  "starling.launcher.deck.first_run": "First run",
++  "starling.launcher.deck.tune": "Quick tune",
++  "starling.launcher.deck.background": "In background",
++  "starling.launcher.deck.on": "On",
++  "starling.launcher.deck.off": "Off",
++  "starling.launcher.deck.performance": "Performance",
++  "starling.launcher.deck.help": "Graphics for the next launch",
++  "starling.launcher.deck.boost": "GPU boost · 67%",
++  "starling.launcher.deck.boost_hint": "Less GPU load, softer image. Applies on Play.",
++  "starling.launcher.deck.undo": "Restore previous scale",
++  "starling.launcher.deck.undo_hint": "Only the render scale changes.",
++  "starling.launcher.deck.current": "Saved scale",
++  "starling.launcher.deck.scale": "Other scales",
++  "starling.launcher.deck.scale_hint": "Choose a 3D resolution for this profile",
++  "starling.launcher.deck.renderer_hint": "Choose Vulkan or OpenGL ES before Play",
++  "starling.launcher.deck.restored": "Previous resolution restored",
++  "starling.launcher.deck.applied": "67% rendering scale set for the next Play",
++  "starling.launcher.deck.unchanged": "Nothing changed; check the current resolution",
++  "starling.launcher.deck.failed": "Could not read or save this profile's resolution",
++  "starling.launcher.deck.compat": "Vulkan · safe",
++  "starling.launcher.deck.graphics": "GPU"
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index fdd9640..3f7c4ab 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -570,5 +570,46 @@
+   "starling.launcher.background.disabled": "Фоновый режим выключен.",
+   "starling.launcher.background.blocked": "Разрешите уведомления Starling, чтобы включить фоновый режим.",
+   "starling.launcher.background.request": "Разрешите уведомления, чтобы включить фоновый режим.",
+-  "starling.launcher.background.minimize": "Свернуть"
++  "starling.launcher.background.minimize": "Свернуть",
++  "starling.live_perf.title": "Быстрая настройка",
++  "starling.live_perf.current": "Сейчас",
++  "starling.live_perf.choose": "Профили",
++  "starling.live_perf.battery": "Экономия",
++  "starling.live_perf.balanced": "Баланс",
++  "starling.live_perf.smooth": "Макс FPS",
++  "starling.live_perf.unlimited": "без лимита",
++  "starling.live_perf.values": "Лимит FPS: %s · частицы: %s · тени: %s",
++  "starling.live_perf.preview": "%s: %s",
++  "starling.live_perf.choose_hint": "Выбери профиль, чтобы увидеть настройки.",
++  "starling.live_perf.apply": "Применить",
++  "starling.live_perf.undo": "Отмена",
++  "starling.live_perf.restore": "Сброс",
++  "starling.live_perf.applied": "Применено в игре.",
++  "starling.live_perf.undone": "Возвращены предыдущие настройки.",
++  "starling.live_perf.restored": "Возвращены сохранённые настройки.",
++  "starling.live_perf.unchanged": "Ничего не изменилось.",
++  "starling.live_perf.scope": "До выхода из игры. Лимит не гарантирует такой FPS.",
++  "starling.live_perf.restart": "Для смены рендера, драйвера или модов с нативным кодом нужен перезапуск.",
++  "starling.launcher.deck.files_ready": "Файлы игры готовы",
++  "starling.launcher.deck.first_run": "Первый запуск",
++  "starling.launcher.deck.tune": "Меню",
++  "starling.launcher.deck.background": "Фон",
++  "starling.launcher.deck.on": "Вкл.",
++  "starling.launcher.deck.off": "Выкл.",
++  "starling.launcher.deck.performance": "Производительность",
++  "starling.launcher.deck.help": "Графика для следующего запуска",
++  "starling.launcher.deck.boost": "Режим FPS · 67%",
++  "starling.launcher.deck.boost_hint": "Меньше нагрузка, мягче картинка. После «Играть».",
++  "starling.launcher.deck.undo": "Вернуть прежний масштаб",
++  "starling.launcher.deck.undo_hint": "Меняется только масштаб 3D.",
++  "starling.launcher.deck.current": "Масштаб 3D",
++  "starling.launcher.deck.scale": "Другой масштаб",
++  "starling.launcher.deck.scale_hint": "Выбрать разрешение 3D для профиля",
++  "starling.launcher.deck.renderer_hint": "Выбрать Vulkan или OpenGL ES перед запуском",
++  "starling.launcher.deck.restored": "Прежний масштаб восстановлен",
++  "starling.launcher.deck.applied": "Масштаб 67% применится после «Играть»",
++  "starling.launcher.deck.unchanged": "Без изменений. Проверь текущий масштаб.",
++  "starling.launcher.deck.failed": "Не удалось прочитать или сохранить масштаб профиля.",
++  "starling.launcher.deck.compat": "Vulkan · совм.",
++  "starling.launcher.deck.graphics": "GPU"
+ }
+diff --git a/crates/sunrise-client/src/ha_launcher/chooser.rs b/crates/sunrise-client/src/ha_launcher/chooser.rs
+index 367ea61..9070ce5 100644
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -21,8 +21,8 @@ pub(super) enum Kind {
+     ControlProfile,
+ }
+ pub(super) struct Chooser {
+-    title: &'static str,
+-    help: &'static str,
++    title: String,
++    help: String,
+     device: Option<String>,
+     choices: Vec<(String, String, Action, bool)>,
+     /// Starling: a Delete at the right of a choice (a profile's), by its index.
+@@ -30,6 +30,49 @@ pub(super) struct Chooser {
+     pub scroll: f32,
+ }
+ impl Launcher {
++    pub(super) fn open_performance_deck(&mut self) {
++        use super::play_deck::{BOOST_SCALE, scale_state};
++        use sunrise_client::lang::get_or;
++        crate::ha_launcher::platform::hide();
++        self.catalog.editing = None;
++        let dir = self.catalog.config.game_home(&self.home);
++        let mut choices = Vec::new();
++        let device = match scale_state(&dir) {
++            Ok((current, before)) => {
++                if current > BOOST_SCALE {
++                    choices.push((
++                        get_or("starling.launcher.deck.boost", "GPU boost · 67%"),
++                        get_or("starling.launcher.deck.boost_hint", "Less GPU load, softer image. Applies on Play."),
++                        Action::QuickScale(false), false,
++                    ));
++                }
++                if let Some(old) = before {
++                    choices.push((
++                        format!("{} · {old}%", get_or("starling.launcher.deck.undo", "Restore previous scale")),
++                        get_or("starling.launcher.deck.undo_hint", "Only the render scale changes."),
++                        Action::QuickScale(true), false,
++                    ));
++                }
++                Some(format!("{}: {current}%", get_or("starling.launcher.deck.current", "Saved scale")))
++            }
++            Err(error) => {
++                log::warn!("Launcher could not read render scale: {error}");
++                Some(get_or("starling.launcher.deck.failed", "Could not read this profile's resolution"))
++            }
++        };
++        choices.extend([
++            (get_or("starling.launcher.deck.scale", "Other scales"),
++             get_or("starling.launcher.deck.scale_hint", "Choose a 3D resolution for this profile"), Action::RenderScale, false),
++            (get_or("starling.launcher.renderer", "Renderer"),
++             get_or("starling.launcher.deck.renderer_hint", "Choose Vulkan or OpenGL ES before Play"), Action::Renderer, false),
++        ]);
++        self.chooser = Some(Chooser {
++            title: get_or("starling.launcher.deck.performance", "Performance"),
++            help: get_or("starling.launcher.deck.help", "Graphics for the next launch"),
++            device, choices, deletes: Vec::new(), scroll: 0.0,
++        });
++    }
++
+     pub(super) fn open_chooser(&mut self, kind: Kind) {
+         crate::ha_launcher::platform::hide();
+         self.catalog.editing = None;
+@@ -179,7 +222,7 @@ impl Launcher {
+                     .map(|id| {
+                         (
+                             // As the Play page counts them: Profile 1 is the game folder (0).
+-                            format!("Profile {}", id + 1),
++                            format!("Profile {}", u64::from(id) + 1),
+                             if id == 0 {
+                                 "Default profile".into()
+                             } else {
+@@ -278,8 +321,8 @@ impl Launcher {
+             }
+         };
+         self.chooser = Some(Chooser {
+-            title,
+-            help,
++            title: title.into(),
++            help: help.into(),
+             choices,
+             deletes,
+             device,
+@@ -290,8 +333,8 @@ impl Launcher {
+ impl Chooser {
+     pub(super) fn confirm_delete(name: String) -> Self {
+         Self {
+-            title: "Remove add-on?",
+-            help: "Deletes only the selected file from this profile. This cannot be undone.",
++            title: "Remove add-on?".into(),
++            help: "Deletes only the selected file from this profile. This cannot be undone.".into(),
+             device: Some(name),
+             choices: vec![
+                 (
+@@ -310,13 +353,13 @@ impl Chooser {
+     /// Cancel goes back to the profiles.
+     pub(super) fn confirm_delete_profile(id: u32) -> Self {
+         Self {
+-            title: "Delete profile?",
+-            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.",
+-            device: Some(format!("Profile {}", id + 1)),
++            title: "Delete profile?".into(),
++            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.".into(),
++            device: Some(format!("Profile {}", u64::from(id) + 1)),
+             choices: vec![
+                 (
+                     "Delete".into(),
+-                    format!("Delete Profile {} for good", id + 1),
++                    format!("Delete Profile {} for good", u64::from(id) + 1),
+                     Action::ConfirmDeleteProfile(id),
+                     false,
+                 ),
+@@ -352,30 +395,33 @@ impl Chooser {
+     ) -> [f32; 3] {
+         let (w, h) = (ui.w, ui.h);
+         let theme = crate::ha_launcher::client::ui_theme::active_theme();
+-        let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * 16.0;
++        let compact = h < 284.0;
++        let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * if compact { 6.0 } else { 16.0 };
+         targets.clear();
+         ui.draw_theme_background(0.0, 0.0, w, h, &theme);
+-        ui.text(
++        ui.text_clipped(
+             Face::SemiBold,
+             24.0,
+             32.0,
+-            32.0 + slide,
++            (if compact { 10.0 } else { 32.0 }) + slide,
++            (w - 64.0).max(0.0),
+             theme.text_primary,
+-            self.title,
++            &self.title,
+         );
+-        ui.text(
++        ui.text_clipped(
+             Face::Regular,
+             14.0,
+             32.0,
+-            74.0 + slide,
++            (if compact { 43.0 } else { 74.0 }) + slide,
++            (w - 64.0).max(0.0),
+             theme.text_muted,
+-            self.help,
++            &self.help,
+         );
+         if let Some(device) = &self.device {
+-            ui.hint_line(32.0, 100.0 + slide, w - 64.0, device, theme.accent);
++            ui.hint_line(32.0, (if compact { 64.0 } else { 100.0 }) + slide, (w - 64.0).max(0.0), device, theme.accent);
+         }
+-        let top = 132.0 + slide;
+-        let bottom = h - 94.0;
++        let top = (if compact { 88.0 } else { 132.0 }) + slide;
++        let bottom = (h - if compact { 56.0 } else { 94.0 }).max(top);
+         let maximum = (self.choices.len() as f32 * ROW_STEP - (bottom - top)).max(0.0);
+         self.scroll = self.scroll.clamp(0.0, maximum);
+         ui.set_clip(Some([0.0, top, w, (bottom - top).max(1.0)]));
+@@ -425,19 +471,21 @@ impl Chooser {
+             if *selected {
+                 ui.rounded(53.0, y + 31.0, 12.0, 12.0, 6.0, theme.accent);
+             }
+-            ui.text(
++            ui.text_clipped(
+                 Face::SemiBold,
+                 17.0,
+                 84.0,
+                 y + 11.0,
++                (w - 132.0 - if self.deletes.get(i).copied().flatten().is_some() {100.0} else {0.0}).max(0.0),
+                 theme.text_primary,
+                 label,
+             );
+-            ui.text(
++            ui.text_clipped(
+                 Face::Regular,
+                 13.0,
+                 84.0,
+                 y + 40.0,
++                (w - 132.0 - if self.deletes.get(i).copied().flatten().is_some() {100.0} else {0.0}).max(0.0),
+                 theme.text_muted,
+                 detail,
+             );
+@@ -459,8 +507,8 @@ impl Chooser {
+         button_rounded(
+             ui,
+             targets,
+-            [32.0, h - 74.0, 160.0, 44.0],
+-            "Cancel",
++            [32.0, h - if compact { 50.0 } else { 74.0 }, 160.0_f32.min((w - 64.0).max(0.0)), 44.0],
++            &sunrise_client::lang::get_or("starling.launcher.progress.cancel", "Cancel"),
+             Action::Dismiss,
+             false,
+             10.0,
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+index 173d46a..edaa4c7 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -12,6 +12,8 @@ mod login;
+ mod motion_runtime;
+ #[path = "launcher_pages.rs"]
+ mod pages;
++#[path = "play_deck.rs"]
++mod play_deck;
+ #[path = "wardrobe.rs"]
+ mod wardrobe;
+ use crate::ha_launcher::client::{
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index a4529be..aecdafe 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -95,13 +95,11 @@ pub(super) struct AnimState {
+     theme: motion_runtime::Tween,
+     progress: motion_runtime::Tween,
+     progress_kind: Option<ProgressKind>,
+-    shimmer_started: Option<Instant>,
+     now: Instant,
+     pub nav_pill_y: f32,
+     pub page_slide: f32,
+     pub modal_anim: f32,
+     pub theme_pulse: f32,
+-    pub shimmer_phase: f32,
+ }
+ 
+ #[derive(Clone, Copy, PartialEq)]
+@@ -123,13 +121,11 @@ impl Default for AnimState {
+             theme: motion_runtime::Tween::new(1.0, 144),
+             progress: motion_runtime::Tween::new(0.0, 126),
+             progress_kind: None,
+-            shimmer_started: None,
+             now: Instant::now(),
+             nav_pill_y: 0.0,
+             page_slide: 0.0,
+             modal_anim: 0.0,
+             theme_pulse: 1.0,
+-            shimmer_phase: -1.0,
+         }
+     }
+ }
+@@ -141,7 +137,6 @@ impl AnimState {
+         category: SettingsCategory,
+         target_nav_y: f32,
+         modal: Option<MotionModal>,
+-        shimmer: bool,
+     ) {
+         let now = Instant::now();
+         self.now = now;
+@@ -187,15 +182,6 @@ impl AnimState {
+         self.modal_anim = self.modal.sample(now);
+         self.theme_pulse = self.theme.sample(now);
+ 
+-        self.shimmer_phase = if shimmer && !reduced {
+-            let since = *self.shimmer_started.get_or_insert(now);
+-            let phase = (now.saturating_duration_since(since).as_secs_f32() / 1.8).fract();
+-            let t = 1.0 - (phase * 2.0 - 1.0).abs();
+-            t * t * (3.0 - 2.0 * t)
+-        } else {
+-            self.shimmer_started = None;
+-            -1.0
+-        };
+     }
+ 
+     fn set_progress(&mut self, kind: ProgressKind, fraction: f32, snap: bool) -> f32 {
+@@ -299,6 +285,8 @@ pub(super) enum Action {
+     LoginLink,
+     CloseLogin,
+     Renderer,
++    OpenPerformance,
++    QuickScale(bool),
+     RenderScale,
+     ChooseRenderScale(crate::ha_launcher::display::RenderScale),
+     UiScale,
+@@ -1408,8 +1396,6 @@ impl Launcher {
+         };
+         let catalog_transfer = self.catalog.downloading.is_some() && self.catalog.busy();
+         let install_transfer = self.catalog.page == Page::Play && self.worker.is_some();
+-        let shimmer = !catalog_transfer && !install_transfer
+-            && self.catalog.page == Page::Play && self.launching;
+         if !catalog_transfer && !install_transfer {
+             self.anim.progress_kind = None;
+         }
+@@ -1418,7 +1404,6 @@ impl Launcher {
+             self.catalog.settings_category,
+             target_nav_y,
+             modal,
+-            shimmer,
+         );
+ 
+         let rail_y = 56.0;
+@@ -2310,262 +2295,119 @@ impl Launcher {
+     }
+ 
+     /// Play's idle surface. Everything uses the existing HUD batch and its cached vector masks.
+-    fn draw_play_home(
+-        &mut self,
+-        ui: &mut Ui,
+-        x: f32,
+-        w: f32,
+-        h: f32,
+-        slide_y: f32,
+-        installed: bool,
+-    ) {
++    fn draw_play_home(&mut self, ui: &mut Ui, x: f32, w: f32, h: f32, slide_y: f32, installed: bool) {
+         use crate::ha_launcher::catalog::RendererMode;
+-        use crate::ha_launcher::client::ui_theme::{lerp_color, motion};
+-        use sunrise_client::lang;
+-
+-        const TOP: f32 = 64.0;
+-        const FOOTER: f32 = 46.0;
+-
+-        let w = w.min(ui.w - x - 8.0);
+-        let available = (h - FOOTER - TOP).max(0.0);
+-        if w < 60.0 || available < 48.0 {
+-            return;
+-        }
+-
++        use crate::ha_launcher::client::ui_theme::{active_theme, lerp_color};
++        use sunrise_client::lang::get_or;
++        let width = w.min(ui.w - x - 8.0);
++        let available = (h - 110.0).max(0.0);
++        let Some(deck) = super::play_deck::layout(width, available) else { return; };
++        let y = 64.0 + slide_y.clamp(0.0, (available - deck.height).max(0.0));
++        let [_, _, hw, hh] = deck.hero;
+         let launching = self.launching;
+         let failed = self.error.is_some();
+-        let launch_label = if launching && installed {
+-            lang::get_or("starling.restart.play", "Starting Starling…")
++        let cta = if launching && installed {
++            get_or("starling.restart.play", "Starting Starling…")
+         } else if launching {
+-            lang::get_or("starling.restart.setup", "Opening setup…")
++            get_or("starling.restart.setup", "Opening setup…")
+         } else if failed {
+-            lang::get_or("starling.launcher.retry", "Try again")
++            get_or("starling.launcher.retry", "Try again")
+         } else if installed {
+-            lang::get_or("starling.launcher.cta_play", "Play")
++            get_or("starling.launcher.cta_play", "Play")
+         } else {
+-            lang::get_or("starling.launcher.setup", "Set up Starling")
++            get_or("starling.launcher.setup", "Set up Starling")
+         };
+-
+-        // Keep Play usable even on a constrained, unusually short viewport.
+-        if available < 148.0 {
++        let th = active_theme();
++        let mint = color::hex(0xB4EECB, 255);
++        let pine = color::hex(0x112A22, 255);
++        let secondary = color::hex(0x37594A, 255);
++        let hero = color::hex(0xD5F5E3, 255);
++        if hh < 105.0 {
+             if launching {
+-                ui.centered_fit(
+-                    Face::Medium, 14.0, [x, TOP, w, 48.0], my3_text(), &launch_label,
+-                );
++                ui.centered_fit(Face::Medium, 14.0, [x, y, hw, 48.0], th.text_primary, &cta);
+             } else {
+-                button(
+-                    ui, &mut self.targets, [x, TOP, w, 48.0], &launch_label, Action::Play, true,
+-                );
+-            }
+-            return;
+-        }
+-
+-        let stacked = w < 324.0 && available >= 294.0;
+-        let card_h = if stacked { 60.0 } else { 68.0 };
+-        let row_h = if stacked { card_h * 2.0 + 8.0 } else { card_h };
+-        let show_cards = available - row_h - 10.0 >= 148.0;
+-        let cards_space = if show_cards { row_h + 10.0 } else { 0.0 };
+-        let wide = w >= 388.0;
+-        let hero_h = (available - cards_space).min(if wide { 244.0 } else { 218.0 });
+-        let y = TOP + slide_y.clamp(0.0, (available - hero_h - cards_space).max(0.0));
+-        let pad = if hero_h < 190.0 || w < 200.0 {
+-            12.0
+-        } else if wide {
+-            26.0
+-        } else {
+-            20.0
+-        };
+-
+-        // The mint launch surface is a brand role, not the user-selected system accent.
+-        // Fixed on-container values keep the Play controls legible across custom palettes.
+-        let mint = color::hex(0xB4EECB, 255);
+-        let ink = color::hex(0x102E23, 255);
+-        let supporting_ink = color::hex(0x305646, 255);
+-        let cta_bg = color::hex(0x143C2E, 255);
+-        let cta_ink = color::hex(0xECFFF2, 255);
+-        let lx = x + pad;
+-        let inner_w = w - pad * 2.0;
+-        ui.rounded(x, y, w, hero_h, 26.0, mint);
+-
+-        let status = if failed {
+-            lang::get_or("starling.launcher.launch_failed", "Launch failed")
+-        } else if installed {
+-            lang::get_or("starling.launcher.ready", "Ready to play")
+-        } else {
+-            lang::get_or("starling.launcher.not_installed", "Not installed")
+-        };
+-        let art_w = if w >= 512.0 {
+-            180.0
+-        } else if wide {
+-            128.0
+-        } else {
+-            0.0
+-        };
+-        let text_w = inner_w - art_w;
+-        let status_x = lx + 28.0;
+-        let status_cap = (text_w - if !wide && w >= 214.0 { 40.0 } else { 0.0 }).max(29.0);
+-        let status = ui.fit_text(Face::Medium, 11.5, &status, status_cap - 37.0);
+-        let status_w = (ui.measure(Face::Medium, 11.5, &status) + 37.0).min(status_cap);
+-        let sy = y + pad;
+-        let (status_fill, status_ink) = if failed {
+-            (color::hex(0xFFE2C1, 255), color::hex(0x663913, 255))
+-        } else {
+-            (color::hex(0xD5F9E4, 255), supporting_ink)
+-        };
+-        ui.rounded(lx, sy, status_w, 25.0, 12.5, status_fill);
+-        let status_icon = if failed {
+-            Icon::Close
+-        } else if installed {
+-            Icon::Check
+-        } else {
+-            Icon::Installed
+-        };
+-        ui.icon(status_icon, lx + 8.0, sy + 5.0, 15.0, status_ink);
+-        ui.text(Face::Medium, 11.5, status_x, sy + 4.0, status_ink, &status);
+-
+-        // A static orbital emblem uses only a handful of cached rounded shapes. It
+-        // moves with the page transition; it does not allocate textures or keep idle frames alive.
+-        if wide {
+-            let d = if w >= 512.0 && hero_h >= 190.0 { 152.0 } else { 108.0 };
+-            let ox = x + w - pad - d - 2.0;
+-            let oy = y + (hero_h - d) * 0.5;
+-            let c = d * 0.5;
+-            ui.border(ox, oy, d, d, c, color::hex(0x76B699, 255));
+-            for (inset, tone) in [(12.0, 0x9CDCB9), (24.0, 0xCAF5DD)] {
+-                ui.rounded(
+-                    ox + inset, oy + inset, d - 2.0 * inset, d - 2.0 * inset,
+-                    c - inset, color::hex(tone, 255),
+-                );
++                button(ui, &mut self.targets, [x, y, hw, 48.0], &cta, Action::Play, true);
+             }
+-            ui.icon(Icon::SunriseLogo, ox + c - 23.0, oy + c - 23.0, 46.0, ink);
+-            ui.rounded(ox + d - 20.0, oy + 7.0, 12.0, 12.0, 4.0, cta_bg);
+-            ui.rounded(ox + 9.0, oy + d - 25.0, 7.0, 7.0, 2.0, supporting_ink);
+-        } else if w >= 214.0 {
+-            let mx = x + w - pad - 28.0;
+-            ui.rounded(mx, sy - 1.0, 28.0, 28.0, 9.0, color::hex(0x9CDCB9, 255));
+-            ui.icon(Icon::SunriseLogo, mx + 5.0, sy + 4.0, 18.0, ink);
+-        }
+-
+-        let title_size = if wide && hero_h >= 190.0 {
+-            36.0
+-        } else if w >= 190.0 && hero_h >= 176.0 {
+-            29.0
+-        } else if w >= 190.0 {
+-            25.0
+         } else {
+-            23.0
+-        };
+-        let title_y = sy + 29.0;
+-        ui.text_clipped(Face::SemiBold, title_size, lx, title_y, text_w, ink, "Minecraft");
+-        let edition = lang::get_or("starling.launcher.java_edition", "Java Edition");
+-        let edition = format!("{edition} · {}", sunrise_core::VANILLA_VERSION);
+-        ui.text_clipped(
+-            Face::Medium, 12.5, lx, title_y + title_size * 1.22, text_w,
+-            supporting_ink, &edition,
+-        );
+-
+-        let play_w = if wide { text_w.min(208.0) } else { text_w };
+-        let play = [lx, y + hero_h - pad - 48.0, play_w, 48.0];
+-        let play_label_x = if play_w < 156.0 { lx + 29.0 } else { lx + 42.0 };
+-        let play_label_w = (lx + play_w - play_label_x - 9.0).max(0.0);
+-        ui.rounded(play[0], play[1], play[2], play[3], 22.0, cta_bg);
+-        if launching {
+-            ui.centered_fit(
+-                Face::Medium, 13.0, [lx + 6.0, play[1] + 1.0, play_w - 12.0, 38.0],
+-                cta_ink, &launch_label,
+-            );
+-            let track = (play_w - 34.0).max(0.0);
+-            let track_y = play[1] + 36.0;
+-            let mark = track * 0.32;
+-            let phase = if motion::reduced_motion() {
+-                0.5
+-            } else {
+-                self.anim.shimmer_phase.clamp(0.0, 1.0)
+-            };
+-            ui.rounded(lx + 17.0, track_y, track, 3.0, 1.5, color::hex(0x4B715E, 255));
+-            ui.rounded(lx + 17.0 + (track - mark) * phase, track_y, mark, 3.0, 1.5, mint);
+-        } else {
+-            let icon_x = if play_w < 156.0 { lx + 8.0 } else { lx + 16.0 };
+-            ui.icon(
+-                if installed { Icon::Play } else { Icon::ArrowRight },
+-                icon_x, play[1] + 15.0, 18.0, cta_ink,
+-            );
+-            ui.text_clipped(
+-                Face::SemiBold, 14.0, play_label_x, play[1] + 14.0, play_label_w,
+-                cta_ink, &launch_label,
+-            );
+-            self.targets.push((play, Action::Play));
+-        }
+-
+-        if show_cards {
+-            let th = crate::ha_launcher::client::ui_theme::active_theme();
+-            let lavender = color::hex(0xCDBAF6, 255);
+-            let lavender_surface =
+-                lerp_color(th.surface, lavender, if th.is_light { 0.30 } else { 0.16 });
+-            let lavender_icon = if th.is_light {
+-                color::hex(0x513E79, 255)
+-            } else {
+-                lavender
+-            };
+-            let cw = if stacked { w } else { (w - 8.0) * 0.5 };
+-            let cy = y + hero_h + 10.0;
+-            let profile = lang::get_or("sunrise.shader_options.profile", "Profile");
+-            let profile_number = (u64::from(self.catalog.config.profile) + 1).to_string();
+-            let renderer = lang::get_or("starling.launcher.renderer", "Renderer");
+-            let mode = match self.catalog.config.renderer {
+-                RendererMode::Vulkan | RendererMode::VulkanCompatibility => "Vulkan",
+-                RendererMode::OpenGl => "OpenGL ES",
+-            };
+-            let compat = lang::get_or("starling.launcher.renderer_compatibility", "Compatibility");
+-            let mode = if self.catalog.config.renderer == RendererMode::VulkanCompatibility {
+-                format!("{mode} · {compat}")
+-            } else {
+-                mode.to_owned()
+-            };
+-            for (i, (icon, label, value, bg, tint, action)) in [
+-                (
+-                    Icon::Folder, profile, profile_number, lavender_surface, lavender_icon,
+-                    Action::Profile,
+-                ),
+-                (Icon::Monitor, renderer, mode, th.surface, th.text_primary, Action::Renderer),
+-            ]
+-            .into_iter()
+-            .enumerate()
+-            {
+-                let (cx, cy) = if stacked {
+-                    (x, cy + i as f32 * (card_h + 8.0))
++            let pad = if hw < 245.0 { 14.0 } else { 22.0 };
++            let lx = x + pad;
++            let rich = hh >= 156.0;
++            let art = if hw >= 352.0 && rich { (hw * 0.26).min(hh - 34.0).min(146.0) } else { 0.0 };
++            let text_w = hw - pad * 2.0 - if art > 0.0 { art + 12.0 } else { 0.0 };
++            ui.rounded(x, y, hw, hh, 26.0, hero);
++            if art > 0.0 {
++                let ax = x + hw - pad - art;
++                let ay = y + (hh - art) * 0.5;
++                let center = art * 0.5;
++                ui.rounded(ax, ay, art, art, center, mint);
++                ui.border(ax + 6.0, ay + 6.0, art - 12.0, art - 12.0, center - 6.0, color::hex(0x88BC9F, 255));
++                ui.border(ax + 16.0, ay + 16.0, art - 32.0, art - 32.0, center - 16.0, color::hex(0x9CCBAD, 255));
++                ui.icon(Icon::SunriseLogo, ax + center - 20.0, ay + center - 20.0, 40.0, pine);
++                ui.rounded(ax + art - 18.0, ay + 8.0, 11.0, 11.0, 4.0, pine);
++            }
++            let title_y = y + if rich { pad + 25.0 } else { 8.0 };
++            let title_size = if rich && hw >= 280.0 && hh >= 181.0 { 38.0 } else if rich { 29.0 } else { 22.0 };
++            let play = [lx, y + hh - pad - 48.0, text_w.min(214.0), 48.0];
++            if rich {
++                let status = if failed {
++                    get_or("starling.launcher.launch_failed", "Launch failed")
++                } else if installed {
++                    get_or("starling.launcher.deck.files_ready", "Game files ready")
+                 } else {
+-                    (x + i as f32 * (cw + 8.0), cy)
++                    get_or("starling.launcher.deck.first_run", "First run")
+                 };
+-                ui.rounded(cx, cy, cw, card_h, 20.0, bg);
+-                ui.border(cx, cy, cw, card_h, 20.0, th.border);
+-                let label_x = cx + if cw >= 174.0 { 58.0 } else { 12.0 };
+-                if cw >= 174.0 {
+-                    let icon_y = cy + (card_h - 36.0) * 0.5;
+-                    ui.rounded(
+-                        cx + 12.0, icon_y, 36.0, 36.0, 12.0, color::with_alpha(tint, 0.14),
+-                    );
+-                    ui.icon(icon, cx + 21.0, icon_y + 9.0, 18.0, tint);
+-                }
+-                let chevron = !launching && cw >= 94.0;
+-                let label_w = cx + cw - label_x - if chevron { 31.0 } else { 10.0 };
+-                let label_y = cy + (card_h - 36.0) * 0.5;
+-                ui.text_clipped(
+-                    Face::Medium, 11.5, label_x, label_y, label_w, th.text_muted, &label,
+-                );
+-                ui.text_clipped(
+-                    Face::SemiBold, 15.0, label_x, label_y + 16.0, label_w, th.text_primary, &value,
+-                );
+-                if chevron {
+-                    ui.icon(
+-                        Icon::ChevronDown, cx + cw - 23.0, cy + (card_h - 13.0) * 0.5, 13.0, tint,
+-                    );
+-                }
+-                if !launching {
+-                    self.targets.push(([cx, cy, cw, card_h], action));
+-                }
++                let status_icon = if failed { Icon::Close } else if installed { Icon::Check } else { Icon::Installed };
++                let sy = y + pad;
++                ui.icon(status_icon, lx, sy, 16.0, secondary);
++                ui.text_clipped(Face::Medium, 12.0, lx + 21.0, sy - 1.0, text_w - 21.0, secondary, &status);
++            }
++            ui.text_clipped(Face::SemiBold, title_size, lx, title_y, text_w, pine, "Minecraft");
++            let edition_y = title_y + title_size * 1.14;
++            if edition_y + 16.0 <= play[1] {
++                let edition = get_or("starling.launcher.java_edition", "Java Edition");
++                let edition = format!("{edition} · {}", sunrise_core::VANILLA_VERSION);
++                ui.text_clipped(Face::Medium, 12.0, lx, edition_y, text_w, secondary, &edition);
++            }
++            ui.rounded(play[0], play[1], play[2], play[3], 20.0, pine);
++            if launching {
++                ui.centered_fit(Face::Medium, 13.0, play, mint, &cta);
++            } else {
++                ui.icon(if installed { Icon::Play } else { Icon::Installed }, lx + 10.0, play[1] + 15.0, 18.0, mint);
++                ui.text_clipped(Face::SemiBold, 14.0, lx + 35.0, play[1] + 14.0, (play[2] - 43.0).max(0.0), mint, &cta);
++                self.targets.push((play, Action::Play));
+             }
+         }
++        let mode = match self.catalog.config.renderer {
++            RendererMode::Vulkan => "Vulkan".to_owned(),
++            RendererMode::OpenGl => "OpenGL ES".to_owned(),
++            RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
++        };
++        let on = self.background_session_enabled;
++        let quick = [
++            (Icon::Settings, "FPS".to_owned(), get_or("starling.launcher.deck.tune", "Tune"), Action::OpenPerformance, true),
++            (Icon::Pause, get_or("starling.launcher.deck.background", "In background"), if on { get_or("starling.launcher.deck.on", "On") } else { get_or("starling.launcher.deck.off", "Off") }, Action::ToggleBackgroundSession, on),
++            (Icon::Folder, get_or("sunrise.shader_options.profile", "Profile"), (u64::from(self.catalog.config.profile) + 1).to_string(), Action::Profile, false),
++            (Icon::Monitor, get_or("starling.launcher.deck.graphics", "GPU"), mode, Action::Renderer, false),
++        ];
++        for (rect, (icon, label, value, action, standout)) in deck.cards.into_iter().zip(quick) {
++            let Some([dx, dy, cw, ch]) = rect else { continue; };
++            let (cx, cy) = (x + dx, y + dy);
++            let bg = if standout { lerp_color(th.surface, th.accent, if th.is_light { 0.18 } else { 0.14 }) } else { th.surface };
++            let fg = if standout { th.accent } else { th.text_muted };
++            ui.rounded(cx, cy, cw, ch, 18.0, bg);
++            ui.border(cx, cy, cw, ch, 18.0, th.border);
++            let icon_space = if cw >= 130.0 { 39.0 } else { 0.0 };
++            let ly = cy + (ch - 38.0) * 0.5;
++            if icon_space > 0.0 {
++                ui.rounded(cx + 10.0, cy + (ch - 30.0) * 0.5, 30.0, 30.0, 10.0, color::with_alpha(fg, 0.14));
++                ui.icon(icon, cx + 17.0, cy + (ch - 16.0) * 0.5, 16.0, fg);
++            }
++            let tx = cx + 9.0 + icon_space;
++            let tw = (cw - 18.0 - icon_space).max(0.0);
++            ui.text_clipped(Face::Medium, if cw < 90.0 { 10.0 } else { 11.0 }, tx, ly, tw, th.text_muted, &label);
++            ui.text_clipped(Face::SemiBold, 14.0, tx, ly + 16.0, tw, th.text_primary, &value);
++            if !launching { self.targets.push(([cx, cy, cw, ch], action)); }
++        }
+     }
+ 
+     /// Material Design 3 Library & Content Manager with two top sub-views:
+@@ -4493,7 +4335,7 @@ impl Launcher {
+                     ),
+                     (
+                         "Disable Launcher Animations",
+-                        "Turn off page transitions, nav rail slides, shimmer & modal animations in launcher",
++                        "Turn off page transitions, nav rail slides & modal animations in launcher",
+                         SettingControl::Toggle(
+                             c.disable_launcher_animations,
+                             Action::ToggleLauncherAnimations,
+@@ -6363,6 +6205,21 @@ impl Launcher {
+             }
+             Some(Action::Profile) => self.open_chooser(chooser::Kind::Profile),
+             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
++            Some(Action::OpenPerformance) => self.open_performance_deck(),
++            Some(Action::QuickScale(undo)) => {
++                use sunrise_client::lang::get_or;
++                let dir = self.catalog.config.game_home(&self.home);
++                self.catalog.status = match super::play_deck::apply_scale(&dir, undo) {
++                    Ok(true) if undo => get_or("starling.launcher.deck.restored", "Previous resolution restored"),
++                    Ok(true) => get_or("starling.launcher.deck.applied", "67% rendering scale set for the next Play"),
++                    Ok(false) => get_or("starling.launcher.deck.unchanged", "Nothing changed; check the current resolution"),
++                    Err(error) => {
++                        log::warn!("Launcher could not set quick render scale: {error}");
++                        get_or("starling.launcher.deck.failed", "Could not save this profile's resolution")
++                    }
++                };
++                self.chooser = None;
++            }
+             Some(Action::RenderScale) => self.open_chooser(chooser::Kind::RenderScale),
+             Some(Action::ChooseRenderScale(scale)) => {
+                 self.catalog.config.set_game_render_scale(&self.home, scale);
+diff --git a/crates/sunrise-client/src/ha_launcher/play_deck.rs b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+new file mode 100644
+index 0000000..c4505ba
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+@@ -0,0 +1,140 @@
++//! Play deck geometry and its reversible graphics preset.
++use std::{io, path::Path};
++
++pub(super) const BOOST_SCALE: u32 = 67;
++const SCALE_KEY: &str = "resolutionScale";
++const UNDO_KEY: &str = "starlingLauncherScaleBefore";
++const GAP: f32 = 8.0;
++const CARD: f32 = 56.0;
++
++pub(super) struct Layout {
++    pub hero: [f32; 4],
++    pub cards: [Option<[f32; 4]>; 4],
++    pub height: f32,
++}
++
++pub(super) fn layout(w: f32, available: f32) -> Option<Layout> {
++    if w < 60.0 || available < 48.0 { return None; }
++    let mut cards = [None; 4];
++    if w >= 460.0 && available >= 166.0 {
++        let hero_w = (w * 0.60).min(w - 188.0);
++        let main_h = available.min(240.0);
++        let cw = (w - hero_w - GAP * 2.0) * 0.5;
++        let ch = (main_h - GAP) * 0.5;
++        for (i, slot) in cards.iter_mut().enumerate() {
++            *slot = Some([hero_w + GAP + (i % 2) as f32 * (cw + GAP), (i / 2) as f32 * (ch + GAP), cw, ch]);
++        }
++        return Some(Layout { hero: [0.0, 0.0, hero_w, main_h], cards, height: main_h });
++    }
++    let columns = if w >= 328.0 { 4 } else if w >= 136.0 { 2 } else { 0 };
++    let row_space = CARD + GAP;
++    let rows = if columns == 0 { 0 } else { ((available - 48.0) / row_space).floor().min((4 / columns) as f32) as usize };
++    let room = available - rows as f32 * row_space;
++    let hero_h = if room >= 166.0 { room.min(234.0) } else { 48.0 };
++    for (i, slot) in cards.iter_mut().enumerate().take(rows * columns) {
++        let cw = (w - (columns - 1) as f32 * GAP) / columns as f32;
++        *slot = Some([(i % columns) as f32 * (cw + GAP), hero_h + GAP + (i / columns) as f32 * row_space, cw, CARD]);
++    }
++    Some(Layout { hero: [0.0, 0.0, w, hero_h], cards, height: hero_h + rows as f32 * row_space })
++}
++
++fn backup(text: &str) -> Option<u32> {
++    text.lines().filter_map(|line| {
++        let (key, value) = line.split_once(':')?;
++        (key.trim() == UNDO_KEY).then_some(value.trim().parse::<u32>().ok()?).filter(|v| (BOOST_SCALE + 1..=200).contains(v))
++    }).last()
++}
++
++pub(super) fn planned_scale(current: u32, before: Option<u32>, undo: bool) -> Option<(u32, Option<u32>)> {
++    if undo {
++        return (current == BOOST_SCALE).then_some(before?)
++            .filter(|v| (BOOST_SCALE + 1..=200).contains(v)).map(|old| (old, None));
++    }
++    (current > BOOST_SCALE && current <= 200).then_some((BOOST_SCALE, Some(current)))
++}
++
++fn rewrite(text: &str, scale: u32, before: Option<u32>) -> String {
++    use std::fmt::Write as _;
++    let mut out = String::with_capacity(text.len() + 70);
++    for line in text.split_inclusive('\n') {
++        if line.split_once(':').is_some_and(|(key, _)| matches!(key.trim(), SCALE_KEY | UNDO_KEY)) { continue; }
++        out.push_str(line);
++    }
++    if !out.is_empty() && !out.ends_with('\n') { out.push('\n'); }
++    let _ = writeln!(out, "{SCALE_KEY}:{scale}");
++    if let Some(old) = before { let _ = writeln!(out, "{UNDO_KEY}:{old}"); }
++    out
++}
++
++fn read(dir: &Path) -> io::Result<String> {
++    use sunrise_hooks::settings::engine;
++    use crate::ha_launcher::client::graphics::FILE;
++    let file = match engine::read(&dir.join(FILE))? {
++        some @ Some(_) => some,
++        None => engine::read(&dir.join("horizon-graphics.txt"))?,
++    };
++    match file {
++        Some(f) if f.lossy => Err(io::Error::other("graphics options contain invalid UTF-8")),
++        Some(f) => Ok(f.text),
++        None => Ok(String::new()),
++    }
++}
++
++pub(super) fn scale_state(dir: &Path) -> io::Result<(u32, Option<u32>)> {
++    use crate::ha_launcher::client::graphics::Graphics;
++    let text = read(dir)?;
++    let current = Graphics::parse(&text).resolution_scale;
++    Ok((current, if current == BOOST_SCALE { backup(&text) } else { None }))
++}
++
++/// Preserve unknown options and record the scale and its undo in one atomic write.
++pub(super) fn apply_scale(dir: &Path, undo: bool) -> io::Result<bool> {
++    use crate::ha_launcher::client::graphics::{FILE, Graphics};
++    let text = read(dir)?;
++    let current = Graphics::parse(&text).resolution_scale;
++    let Some((scale, before)) = planned_scale(current, backup(&text), undo) else { return Ok(false); };
++    std::fs::create_dir_all(dir)?;
++    sunrise_hooks::settings::engine::replace(&dir.join(FILE), &rewrite(&text, scale, before))?;
++    Ok(true)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn bounds_and_touch_targets_on_compact_and_wide_displays() {
++        for w in [60.0, 136.0, 160.0, 328.0, 459.0, 460.0, 760.0, 1120.0] {
++            for h in [48.0, 111.0, 112.0, 165.0, 166.0, 240.0, 300.0, 520.0] {
++                let a = layout(w, h).unwrap();
++                assert!(a.height <= h);
++                let rs: Vec<_> = std::iter::once(a.hero).chain(a.cards.into_iter().flatten()).collect();
++                for (i, [x, y, width, height]) in rs.iter().copied().enumerate() {
++                    assert!(width >= 48.0 && height >= 48.0);
++                    assert!(x >= 0.0 && y >= 0.0 && x + width <= w + 0.01 && y + height <= h + 0.01);
++                    for &[ox, oy, ow, oh] in &rs[..i] {
++                        assert!(x >= ox + ow || ox >= x + width || y >= oy + oh || oy >= y + height);
++                    }
++                }
++            }
++        }
++        assert_eq!(layout(160.0, 112.0).unwrap().cards.iter().flatten().count(), 2);
++        assert_eq!(layout(460.0, 166.0).unwrap().cards.iter().flatten().count(), 4);
++    }
++    #[test]
++    fn boost_never_increases_cost_and_undo_declines_live_edits() {
++        assert_eq!(planned_scale(100, None, false), Some((67, Some(100))));
++        assert_eq!(planned_scale(50, None, false), None);
++        assert_eq!(planned_scale(67, Some(100), false), None);
++        assert_eq!(planned_scale(80, Some(100), true), None);
++        assert_eq!(planned_scale(67, Some(100), true), Some((100, None)));
++        assert_eq!(planned_scale(67, Some(400), true), None);
++    }
++    #[test]
++    fn rewriting_preserves_other_graphics_and_mod_options() {
++        let start = "# title\r\n resolutionScale :75\r\ntaa:true\nresolutionScale:93\nmodCustom:abc";
++        let changed = rewrite(start, 67, Some(93));
++        assert_eq!(changed, "# title\r\ntaa:true\nmodCustom:abc\nresolutionScale:67\nstarlingLauncherScaleBefore:93\n");
++        assert_eq!(backup(&changed), Some(93));
++        assert_eq!(backup(&rewrite(&changed, 93, None)), None);
++    }
++}
+diff --git a/crates/sunrise-client/src/stats_overlay.rs b/crates/sunrise-client/src/stats_overlay.rs
+index 4aa7444..7cfb026 100644
+--- a/crates/sunrise-client/src/stats_overlay.rs
++++ b/crates/sunrise-client/src/stats_overlay.rs
+@@ -7,11 +7,16 @@ use crate::{
+     ui_theme::{Face, Ui, color},
+ };
+ use serde_json::{Value, json};
+-use std::collections::VecDeque;
++use std::{
++    collections::VecDeque,
++    time::{Duration, Instant},
++};
+ 
+ const HISTORY: usize = 160;
+ /// Frames the 1% low is taken over (about 20 s at 60 fps).
+ const LOW_WINDOW: usize = 1200;
++/// Re-evaluate the diagnostic frame summary at most four times per second.
++const SUMMARY_EVERY: Duration = Duration::from_millis(250);
+ 
+ /// Recent frames in numbers (the Stats overlay, `sunrise-ctl perf`).
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -19,6 +24,9 @@ pub struct FrameSummary {
+     pub fps: f32,
+     pub frame_ms: f32,
+     pub worst_ms: f32,
++    pub p50_ms: f32,
++    pub p95_ms: f32,
++    pub window_frames: usize,
+     /// The average frame time of the slowest 1% of the last `LOW_WINDOW` frames, as frames
+     /// per second (FrameStats' `low_1pct_fps`).
+     pub low_1pct_fps: f32,
+@@ -34,10 +42,16 @@ pub struct Frames {
+     frames: VecDeque<(f32, f32, f32)>,
+     /// Frame milliseconds over a longer window, for the 1% low.
+     window: VecDeque<f32>,
++    /// Scratch reused to avoid allocating/sorting once per rendered frame.
++    ordered: Vec<f32>,
++    cached: Option<(Instant, FrameSummary)>,
+ }
+ 
+ impl Frames {
+     pub fn record(&mut self, frame_ms: f32, cpu_ms: f32, gpu_ms: Option<f32>) {
++        if !frame_ms.is_finite() || frame_ms <= 0.0 {
++            return;
++        }
+         let gpu = gpu_ms.unwrap_or_else(|| self.frames.back().map_or(0.0, |f| f.2));
+         if self.frames.len() == HISTORY {
+             self.frames.pop_front();
+@@ -48,25 +62,50 @@ impl Frames {
+         }
+         self.window.push_back(frame_ms);
+     }
+-    pub fn summary(&self) -> Option<FrameSummary> {
++    /// Starts a fresh screenshot window, keeping the already allocated buffers.
++    pub fn clear(&mut self) {
++        self.frames.clear();
++        self.window.clear();
++        self.cached = None;
++    }
++
++    pub fn summary(&mut self) -> Option<FrameSummary> {
++        self.summary_at(Instant::now())
++    }
++
++    fn summary_at(&mut self, now: Instant) -> Option<FrameSummary> {
++        if let Some((at, cached)) = self.cached
++            && now.saturating_duration_since(at) < SUMMARY_EVERY
++        {
++            return Some(cached);
++        }
+         if self.frames.is_empty() {
+             return None;
+         }
+         let n = self.frames.len() as f32;
+         let avg = |f: fn(&(f32, f32, f32)) -> f32| self.frames.iter().map(f).sum::<f32>() / n;
+         let frame_ms = avg(|f| f.0);
+-        let mut sorted: Vec<f32> = self.window.iter().copied().collect();
+-        sorted.sort_by(f32::total_cmp);
+-        let slowest = sorted.len().div_ceil(100);
+-        let slow = sorted[sorted.len() - slowest..].iter().sum::<f32>() / slowest as f32;
+-        Some(FrameSummary {
++        self.ordered.clear();
++        self.ordered.extend(self.window.iter().copied());
++        self.ordered.sort_unstable_by(f32::total_cmp);
++        let sorted = &self.ordered;
++        let window_frames = sorted.len();
++        let rank = |percent: usize| sorted[(window_frames * percent).div_ceil(100) - 1];
++        let slowest = window_frames.div_ceil(100);
++        let slow = sorted[window_frames - slowest..].iter().sum::<f32>() / slowest as f32;
++        let summary = FrameSummary {
+             fps: 1000.0 / frame_ms.max(0.001),
+             frame_ms,
+             worst_ms: self.frames.iter().map(|f| f.0).fold(0.0f32, f32::max),
++            p50_ms: rank(50),
++            p95_ms: rank(95),
++            window_frames,
+             low_1pct_fps: 1000.0 / slow.max(0.001),
+             cpu_ms: avg(|f| f.1),
+             gpu_ms: avg(|f| f.2),
+-        })
++        };
++        self.cached = Some((now, summary));
++        Some(summary)
+     }
+ }
+ 
+@@ -124,6 +163,13 @@ impl StatsView {
+                     ),
+                     tint,
+                 ));
++                lines.push((
++                    format!(
++                        "p50 {:.1} ms   p95 {:.1} ms   n {}",
++                        f.p50_ms, f.p95_ms, f.window_frames
++                    ),
++                    color::text(),
++                ));
+                 lines.push((
+                     format!(
+                         "cpu {:.1} ms   gpu {:.1} ms   worst {:.1} ms",
+@@ -243,6 +289,9 @@ impl StatsView {
+             "fps": self.frames.map(|f| f.fps),
+             "frame_ms": self.frames.map(|f| f.frame_ms),
+             "worst_ms": self.frames.map(|f| f.worst_ms),
++            "p50_ms": self.frames.map(|f| f.p50_ms),
++            "p95_ms": self.frames.map(|f| f.p95_ms),
++            "window_frames": self.frames.map(|f| f.window_frames),
+             "low_1pct_fps": self.frames.map(|f| f.low_1pct_fps),
+             "cpu_ms": self.frames.map(|f| f.cpu_ms),
+             "gpu_ms": self.frames.map(|f| f.gpu_ms),
+@@ -281,6 +330,33 @@ impl StatsView {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn quantiles_filter_invalid_frames_and_reuse_a_short_lived_summary() {
++        let start = Instant::now();
++        let mut frames = Frames::default();
++        for value in [f32::NAN, 0.0, -1.0, f32::INFINITY] {
++            frames.record(value, 0.0, None);
++        }
++        assert!(frames.summary_at(start).is_none());
++        for (rate, count) in [(10.0, 95), (30.0, 4), (100.0, 1)] {
++            for _ in 0..count {
++                frames.record(rate, 6.0, None);
++            }
++        }
++        let first = frames.summary_at(start).unwrap();
++        assert_eq!((first.p50_ms, first.p95_ms, first.window_frames), (10.0, 10.0, 100));
++        assert_eq!(first.low_1pct_fps, 10.0);
++        frames.record(40.0, 6.0, None);
++        assert_eq!(frames.summary_at(start + Duration::from_millis(249)), Some(first));
++        let next = frames.summary_at(start + SUMMARY_EVERY).unwrap();
++        assert_eq!((next.p95_ms, next.window_frames), (30.0, 101));
++        assert!((next.low_1pct_fps - 1000.0 / 70.0).abs() < 0.001);
++        frames.clear();
++        assert!(frames.summary_at(start + SUMMARY_EVERY).is_none());
++        frames.record(15.0, 6.0, None);
++        assert_eq!(frames.summary_at(start + SUMMARY_EVERY).unwrap().window_frames, 1);
++    }
++
+     #[test]
+     fn unknown_numbers_read_as_dashes_and_known_ones_in_units() {
+         let mut view = StatsView {
+@@ -301,6 +377,9 @@ mod tests {
+             fps: 59.6,
+             frame_ms: 16.8,
+             worst_ms: 40.2,
++            p50_ms: 16.7,
++            p95_ms: 22.4,
++            window_frames: 500,
+             low_1pct_fps: 31.0,
+             cpu_ms: 4.9,
+             gpu_ms: 11.7,

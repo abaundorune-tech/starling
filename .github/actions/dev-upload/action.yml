@@ -1,0 +1,5 @@
+name: Upload experimental Starling dev APK
+description: Upload the separate debug-signed renderer-only development APK
+runs:
+  using: node20
+  main: upload.js

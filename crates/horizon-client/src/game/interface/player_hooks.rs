@@ -10,7 +10,8 @@ use horizon_client::join_seq::JoinList;
 use horizon_client::mesher::Vertex;
 use horizon_client::mobs::anim::{self, BodyPose, PooledPoses, Poses};
 use horizon_client::mobs::{Mob, Part, Polygon, render};
-use horizon_hooks::engine;
+#[path = "player_hooks/dispatch.rs"]
+pub(in crate::game) mod dispatch;
 use horizon_hooks::players::{
     Bone, CameraView, Frame, Gear, Kind, Light, Look, Mesh, Motion, PartPoses, Particle, Pass,
     PlayerDraw, PlayerModel, PlayerModels, SpriteStore, Sprites, View,
@@ -398,6 +399,14 @@ impl PlayerDraw for DrawPlayer<'_, '_> {
 }
 
 impl Game<'_> {
+    pub(in crate::game) fn player_hook_mode(&self) -> dispatch::Mode {
+        dispatch::mode(
+            self.multiaccount_background,
+            self.split_account_key.is_some(),
+            self.options.headless,
+        )
+    }
+
     /// What crates draw on player model `m` in the world pass (`creatures.rs`): see
     /// [`DrawPlayer`]. The bounds of what went to the GPU.
     #[allow(clippy::too_many_arguments)]
@@ -415,7 +424,7 @@ impl Game<'_> {
             self.serving.is_none(),
             "a server thread calls no client hook"
         );
-        let kind = kind(m).filter(|_| engine::any())?;
+        let kind = kind(m).filter(|_| dispatch::any(self.player_hook_mode()))?;
         let model = model(m, kind, self.remote_player_uuid(m.id));
         let mut draw = DrawPlayer {
             game: self,
@@ -431,7 +440,7 @@ impl Game<'_> {
             body: None,
             poses: Poses::pooled(),
         };
-        engine::player_layers(&model, &mut draw);
+        dispatch::player_layers(self.player_hook_mode(), &model, &mut draw);
         draw.bounds
     }
 
@@ -451,7 +460,7 @@ impl Game<'_> {
             self.serving.is_none(),
             "a server thread calls no client hook"
         );
-        if !engine::any() {
+        if !dispatch::any(self.player_hook_mode()) {
             return;
         }
         let model = model(m, Kind::Own, self.remote.as_ref().map(|r| r.profile()));
@@ -469,7 +478,7 @@ impl Game<'_> {
             body: None,
             poses: Poses::pooled(),
         };
-        engine::player_layers(&model, &mut draw);
+        dispatch::player_layers(self.player_hook_mode(), &model, &mut draw);
     }
 
     /// After every player (`game.rs`): what crates draw around the window's own model in first
@@ -480,7 +489,11 @@ impl Game<'_> {
         alpha: f64,
         out: &mut Vec<Vertex>,
     ) {
-        if engine::any()
+        if !dispatch::any(self.player_hook_mode()) {
+            let _ = SEE_THROUGH.try_with(|v| v.borrow_mut().clear());
+            return;
+        }
+        if dispatch::any(self.player_hook_mode())
             && !self.own_body_in_view()
             && let Some(m) = self.player_model.as_ref()
         {
@@ -501,7 +514,7 @@ impl Game<'_> {
                 body: None,
                 poses: Poses::pooled(),
             };
-            engine::first_person(&own, &mut draw);
+            dispatch::first_person(self.player_hook_mode(), &own, &mut draw);
         }
         let _ = SEE_THROUGH.try_with(|v| {
             let mut v = v.borrow_mut();
@@ -519,13 +532,13 @@ impl Game<'_> {
             self.serving.is_none(),
             "a server thread calls no client hook"
         );
-        if !engine::any() {
+        if !dispatch::any(self.player_hook_mode()) {
             return;
         }
         self.cosmetics_say();
         let connection = self.remote.as_ref().map_or(0, |r| r.session.serial());
         let frame = Frame::new(connection, self.integrated.is_some());
-        engine::frame(&frame, &mut HookStore(self));
+        dispatch::frame(self.player_hook_mode(), &frame, &mut HookStore(self));
         forget_meshes();
         let _ = SEE_THROUGH.try_with(|v| v.borrow_mut().clear());
         self.cosmetics_frame();
@@ -533,23 +546,34 @@ impl Game<'_> {
 
     /// Once a client tick in a world: the player's own emote, then the hooks.
     pub(super) fn client_hooks_tick(&mut self) {
+        if self.split_account_key.is_some() && self.options.headless {
+            // A helper has no sprite store while hidden. Progress only its own emote and
+            // built-in account service, not the process-wide hook registry or renderer.
+            self.cosmetics_say();
+            self.tick_emotes();
+            self.cosmetics_background_tick();
+            return;
+        }
+        if !dispatch::any(self.player_hook_mode()) {
+            return;
+        }
         debug_assert!(
             self.serving.is_none(),
             "a server thread calls no client hook"
         );
-        self.tick_emotes();
-        if !engine::any() {
-            return;
-        }
         self.cosmetics_say();
+        self.tick_emotes();
         let Some(remote) = self.remote.as_ref() else {
             return;
         };
-        engine::tick(&mut Models {
-            own: self.player_model.as_mut(),
-            mobs: &mut self.mobs,
-            remote,
-        });
+        dispatch::tick(
+            self.player_hook_mode(),
+            &mut Models {
+                own: self.player_model.as_mut(),
+                mobs: &mut self.mobs,
+                remote,
+            },
+        );
     }
 
     /// What goes by `m`'s name (`own`: the window's own player), from the hooks.
@@ -559,7 +583,7 @@ impl Game<'_> {
             "a server thread calls no client hook"
         );
         let mut marks = super::names::Marks::default();
-        if !engine::any() {
+        if !dispatch::any(self.player_hook_mode()) {
             return marks;
         }
         let model = match (own, kind(m)) {
@@ -567,7 +591,9 @@ impl Game<'_> {
             (false, Some(kind)) => model(m, kind, self.remote_player_uuid(m.id)),
             (false, None) => return marks,
         };
-        if let Some(d) = engine::name_decoration(&model, &HookSprites(self)) {
+        if let Some(d) =
+            dispatch::name_decoration(self.player_hook_mode(), &model, &HookSprites(self))
+        {
             marks.mark = d.mark;
             marks.top = d.top;
             marks.style = d.badge.map(|b| {
@@ -596,9 +622,11 @@ impl Game<'_> {
             "a server thread calls no client hook"
         );
         match &self.player_model {
-            Some(m) if engine::any() => {
-                engine::camera(&CameraView::new(m.age as f32 + partial)).map_or(1.0, |c| c.distance)
-            }
+            Some(m) if dispatch::any(self.player_hook_mode()) => dispatch::camera(
+                self.player_hook_mode(),
+                &CameraView::new(m.age as f32 + partial),
+            )
+            .map_or(1.0, |c| c.distance),
             _ => 1.0,
         }
     }

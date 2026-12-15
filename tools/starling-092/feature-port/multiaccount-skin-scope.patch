@@ -1,0 +1,29 @@
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/status_client.rs
+@@ -185,12 +185,14 @@
+         }
+         // Starling, Options > Skin Customization: the player's own skin, in this game only (others
+         // get what the server sends of the profile).
+-        if let Some((own, own_slim)) = self.own_skin_sprite() {
++        if self.client.multiaccount_identity.is_none()
++            && let Some((own, own_slim)) = self.own_skin_sprite() {
+             skins.entry(local).or_default().custom_body = Some((own, own_slim));
+         }
+         // An offline name's skin from the launcher, where neither the server
+         // nor an account gives the local player textures.
+-        if !skins.contains_key(&local)
++        if self.client.multiaccount_identity.is_none()
++            && !skins.contains_key(&local)
+             && let Some((rgba, is_slim)) = skins::offline_skin()
+         {
+             const OFFLINE: &str = "sunrise/offline_skin";
+@@ -202,7 +204,8 @@
+             skins.entry(local).or_default().custom_body = Some((OFFLINE.into(), *is_slim));
+         }
+         // An offline name's cape from the launcher, where the profile has none.
+-        if skins.get(&local).is_none_or(|s| s.cape.is_none())
++        if self.client.multiaccount_identity.is_none()
++            && skins.get(&local).is_none_or(|s| s.cape.is_none())
+             && let Some(rgba) = skins::offline_cape()
+         {
+             const OFFLINE: &str = "capes/offline";

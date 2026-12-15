@@ -19,9 +19,54 @@ use std::thread::JoinHandle;
 const CAPACITY: usize = 16 * 1024 * 1024;
 // Covers the pending transaction journal record as well as the queue's own node.
 const PUBLICATION_OVERHEAD: usize = 512;
+
+fn inspect_verification(
+    verification: &super::verification_queue::VerificationControl,
+    generation: u64,
+    phase: Phase,
+    body: &[u8],
+    prepared: bool,
+    gate: bool,
+) -> Result<bool> {
+    use super::verification_queue::Disposition;
+    let state = match phase {
+        Phase::Configuration => horizon_protocol::State::Configuration,
+        Phase::Play => horizon_protocol::State::Play,
+    };
+    let id = horizon_protocol::buf::Reader::new(body).varint()?;
+    let decision = verification.queue.lock().unwrap().inspect(
+        generation,
+        state,
+        id,
+        body,
+        prepared,
+        gate,
+        verification.gate_movement,
+        verification.record_history,
+    );
+    match decision {
+        Disposition::Pass => Ok(true),
+        Disposition::Held(_) => Ok(false),
+        Disposition::Refused => Err(Error::new("outbound verification queue is full")),
+    }
+}
+
 enum WriteJob {
     Packet(Vec<u8>),
     Contents(Vec<u8>),
+    InspectedContents {
+        body: Vec<u8>,
+        contents: Vec<u8>,
+    },
+    Approved {
+        body: Vec<u8>,
+        prepared: bool,
+    },
+    Transition {
+        body: Vec<u8>,
+        phase: Phase,
+        generation: u64,
+    },
     Disconnect(Vec<u8>),
 }
 
@@ -35,7 +80,11 @@ pub(crate) struct Inner {
     sender: Mutex<Option<Sender<WriteJob>>>,
     worker: Mutex<Option<JoinHandle<ConnWriter>>>,
     framing: Framing,
+    // The worker owns the writer for its lifetime; its interceptor cannot change
+    // while this queue is active. Preserve raw bodies only when it needs them.
+    inspect_prepared: bool,
     closer: Arc<Closer>,
+    verification: Option<Arc<super::verification_queue::VerificationControl>>,
     alive: Arc<AtomicBool>,
     retired: AtomicBool,
     terminal: AtomicBool,
@@ -115,7 +164,33 @@ impl QueuedWriter {
             .0
             .checked_add(1)
             .ok_or_else(|| Error::new("network phase incarnation exhausted"))?;
-        self.send(ack)?;
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(Error::new("client writer disconnected"));
+        }
+        let body = ack.to_vec();
+        let capacity = body.capacity();
+        let sender = self.sender.lock().unwrap();
+        let queue = sender
+            .as_ref()
+            .ok_or_else(|| Error::new("writer retired"))?;
+        match queue.try_send(
+            WriteJob::Transition {
+                body,
+                phase: protocol,
+                generation,
+            },
+            capacity,
+        ) {
+            Ok(()) => {}
+            Err(TrySendError::Full(_)) => {
+                self.alive.store(false, Ordering::Release);
+                self.closer.close();
+                return Err(Error::new("client writer backpressure"));
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                return Err(Error::new("client writer disconnected"));
+            }
+        }
         *phase = (generation, protocol);
         Ok(())
     }
@@ -153,8 +228,15 @@ impl QueuedWriter {
             payload,
         })
     }
-    pub(crate) fn new(mut writer: ConnWriter) -> Result<Self> {
+    pub(crate) fn new(writer: ConnWriter) -> Result<Self> {
+        Self::new_with_verification(writer, None)
+    }
+    pub(crate) fn new_with_verification(
+        mut writer: ConnWriter,
+        verification: Option<Arc<super::verification_queue::VerificationControl>>,
+    ) -> Result<Self> {
         let framing = writer.framing();
+        let inspect_prepared = writer.has_outbound_interceptor() || verification.is_some();
         let closer = Arc::new(writer.closer()?);
         let alive = Arc::new(AtomicBool::new(true));
         let version = writer.server_version();
@@ -167,9 +249,14 @@ impl QueuedWriter {
         #[cfg(any(test, feature = "test-payload-probe"))]
         let writing = probe.clone();
         let running = alive.clone();
+        let worker_verification = verification.clone();
         let worker = std::thread::Builder::new()
             .name("horizon-net-write".into())
             .spawn(move || {
+                let verification = worker_verification;
+                // The phase marker travels in the same FIFO as writes. Reading
+                // the producer-side phase here would mislabel queued packets.
+                let mut worker_phase = (0, Phase::Configuration);
                 while let Ok(job) = receiver.recv() {
                     let disconnect = matches!(&job, WriteJob::Disconnect(_));
                     #[cfg(any(test, feature = "test-payload-probe"))]
@@ -178,14 +265,155 @@ impl QueuedWriter {
                             WriteJob::Packet(b)
                             | WriteJob::Contents(b)
                             | WriteJob::Disconnect(b) => b.len(),
+                            WriteJob::InspectedContents { body, contents } => {
+                                body.len().saturating_add(contents.len())
+                            }
+                            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => {
+                                body.len()
+                            }
                         };
                         writing[0].fetch_add(1, Ordering::Relaxed);
                         writing[2].store(bytes, Ordering::Relaxed);
                         writing[3].store(1, Ordering::Relaxed);
                     }
+                    // The adapter may produce additional packets while translating a
+                    // send. Install a per-job hook so their generation and phase are
+                    // captured on the writer thread, not from a later producer state.
+                    if let Some(gate) = &verification {
+                        let gate = gate.clone();
+                        let (generation, phase) = worker_phase;
+                        let state = match phase {
+                            Phase::Configuration => horizon_protocol::State::Configuration,
+                            Phase::Play => horizon_protocol::State::Play,
+                        };
+                        let source = match &job {
+                            WriteJob::Packet(body)
+                            | WriteJob::Approved {
+                                body,
+                                prepared: false,
+                            }
+                            | WriteJob::Transition { body, .. }
+                            | WriteJob::Disconnect(body) => {
+                                horizon_protocol::buf::Reader::new(body).varint().ok()
+                            }
+                            _ => None,
+                        };
+                        let enabled = !matches!(&job, WriteJob::Transition { .. });
+                        writer.set_adapter_extra_interceptor(Box::new(move |wire_id, body| {
+                            use super::verification_queue::Disposition;
+                            use horizon_protocol::connection::OutboundAction;
+                            // Legacy sneak commands accompany PLAYER_INPUT; treat them
+                            // as movement rather than prompting on every input tick.
+                            let classification_id = if state == horizon_protocol::State::Play
+                                && source
+                                    == Some(horizon_protocol::ids::play::serverbound::PLAYER_INPUT)
+                            {
+                                source.unwrap()
+                            } else {
+                                version.serverbound_id_up(state, wire_id).unwrap_or(-1)
+                            };
+                            let decision = gate.queue.lock().unwrap().inspect_with_wire(
+                                generation,
+                                state,
+                                wire_id,
+                                body,
+                                true,
+                                enabled,
+                                gate.gate_movement,
+                                gate.record_history,
+                                Some(version),
+                                classification_id,
+                            );
+                            match decision {
+                                Disposition::Pass => OutboundAction::Send,
+                                Disposition::Held(_) => OutboundAction::Drop,
+                                Disposition::Refused => OutboundAction::Fail(
+                                    "outbound verification queue is full".into(),
+                                ),
+                            }
+                        }));
+                    }
                     let result = match job {
-                        WriteJob::Packet(body) | WriteJob::Disconnect(body) => writer.send(&body),
+                        WriteJob::Packet(body) => {
+                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
+                                inspect_verification(
+                                    gate,
+                                    worker_phase.0,
+                                    worker_phase.1,
+                                    &body,
+                                    false,
+                                    true,
+                                )
+                            });
+                            pass.and_then(|pass| if pass { writer.send(&body) } else { Ok(()) })
+                        }
+                        WriteJob::Disconnect(body) => writer.send(&body),
                         WriteJob::Contents(contents) => writer.send_contents(&contents),
+                        WriteJob::InspectedContents { body, contents } => {
+                            let pass = verification.as_ref().map_or(Ok(true), |gate| {
+                                inspect_verification(
+                                    gate,
+                                    worker_phase.0,
+                                    worker_phase.1,
+                                    &body,
+                                    true,
+                                    true,
+                                )
+                            });
+                            pass.and_then(|pass| {
+                                if pass {
+                                    writer.send_prepared(&body, &contents)
+                                } else {
+                                    Ok(())
+                                }
+                            })
+                        }
+                        WriteJob::Transition {
+                            body,
+                            phase,
+                            generation,
+                        } => {
+                            // Invalidate old-phase decisions before displaying the ACK:
+                            // none can safely be released in the next incarnation. The
+                            // writer waits here, keeping all new-phase jobs behind the ACK.
+                            let action = if let Some(gate) = &verification {
+                                gate.queue.lock().unwrap().invalidate();
+                                let state = match worker_phase.1 {
+                                    Phase::Configuration => horizon_protocol::State::Configuration,
+                                    Phase::Play => horizon_protocol::State::Play,
+                                };
+                                match horizon_protocol::buf::Reader::new(&body).varint() {
+                                    Ok(id) => gate.inspect_early(state, id, &body, None),
+                                    Err(error) => {
+                                        horizon_protocol::connection::OutboundAction::Fail(
+                                            error.to_string(),
+                                        )
+                                    }
+                                }
+                            } else {
+                                horizon_protocol::connection::OutboundAction::Send
+                            };
+                            use horizon_protocol::connection::OutboundAction;
+                            let sent = match action {
+                                OutboundAction::Send => writer.send(&body),
+                                OutboundAction::Modify(replacement) => writer.send(&replacement),
+                                OutboundAction::Drop => {
+                                    Err(Error::new("transition acknowledgement rejected"))
+                                }
+                                OutboundAction::Fail(message) => Err(Error::new(message)),
+                            };
+                            if sent.is_ok() {
+                                worker_phase = (generation, phase);
+                            }
+                            sent
+                        }
+                        WriteJob::Approved { body, prepared } => {
+                            if prepared {
+                                writer.send_prepared_approved(&body)
+                            } else {
+                                writer.send_approved(&body)
+                            }
+                        }
                     };
                     #[cfg(any(test, feature = "test-payload-probe"))]
                     {
@@ -201,6 +429,9 @@ impl QueuedWriter {
                         break;
                     }
                 }
+                if let Some(gate) = &verification {
+                    gate.queue.lock().unwrap().invalidate();
+                }
                 writer
             })
             .map_err(|error| Error::new(format!("cannot start client writer: {error}")))?;
@@ -212,7 +443,9 @@ impl QueuedWriter {
             retired: AtomicBool::new(false),
             terminal: AtomicBool::new(false),
             framing,
+            inspect_prepared,
             closer,
+            verification,
             alive,
             version,
             secure_chat,
@@ -257,6 +490,9 @@ impl QueuedWriter {
             return;
         }
         self.alive.store(false, Ordering::Release);
+        if let Some(gate) = &self.verification {
+            gate.cancel();
+        }
         if !self.retired.load(Ordering::Acquire) {
             self.closer.close();
         }
@@ -282,6 +518,44 @@ impl QueuedWriter {
             Err(TrySendError::Disconnected(_)) => Err(Error::new("client writer disconnected")),
         }
     }
+    /// Enqueue a user-approved packet on this exact writer, only while the
+    /// protocol incarnation in which it was captured remains active. The phase
+    /// lock orders this publication against transition ACKs. `prepared` retains
+    /// the original payload path's adapter-bypass semantics.
+    pub(crate) fn release_approved(
+        &self,
+        generation: u64,
+        protocol: Phase,
+        body: Vec<u8>,
+        prepared: bool,
+    ) -> Result<()> {
+        let phase = self.phase.lock().unwrap();
+        if *phase != (generation, protocol) {
+            return Err(Error::new(
+                "verification packet belongs to a stale protocol phase",
+            ));
+        }
+        if body.is_empty() {
+            return Err(Error::new("verification packet body is empty"));
+        }
+        // Reject malformed oversized edits before they can terminate the writer.
+        self.framing.contents(&body)?;
+        let sender = self.sender.lock().unwrap();
+        if !self.alive.load(Ordering::Acquire) {
+            return Err(Error::new("client writer disconnected"));
+        }
+        let queue = sender
+            .as_ref()
+            .ok_or_else(|| Error::new("writer retired"))?;
+        let capacity = body.capacity();
+        queue
+            .try_send(WriteJob::Approved { body, prepared }, capacity)
+            .map_err(|error| match error {
+                TrySendError::Full(_) => Error::new("client writer backpressure"),
+                TrySendError::Disconnected(_) => Error::new("client writer disconnected"),
+            })
+    }
+
     pub(crate) fn disconnect(&self, body: Vec<u8>) {
         let mut sender = self.sender.lock().unwrap();
         self.terminal.store(true, Ordering::Release);
@@ -326,11 +600,20 @@ impl QueuedWriter {
         if !self.alive.load(Ordering::Acquire) {
             return Err(PrepareFailure::Closed);
         }
-        let contents = self
-            .framing
-            .contents_owned(body)
-            .map_err(PrepareFailure::Encode)?;
-        self.prepare_job(WriteJob::Contents(contents))
+        let job = if self.inspect_prepared {
+            let contents = self
+                .framing
+                .contents(&body)
+                .map_err(PrepareFailure::Encode)?;
+            WriteJob::InspectedContents { body, contents }
+        } else {
+            let contents = self
+                .framing
+                .contents_owned(body)
+                .map_err(PrepareFailure::Encode)?;
+            WriteJob::Contents(contents)
+        };
+        self.prepare_job(job)
     }
     fn prepare_job(&self, job: WriteJob) -> std::result::Result<PreparedPayload, PrepareFailure> {
         if !self.alive.load(Ordering::Acquire) {
@@ -340,6 +623,10 @@ impl QueuedWriter {
             WriteJob::Packet(bytes) | WriteJob::Contents(bytes) | WriteJob::Disconnect(bytes) => {
                 bytes.capacity()
             }
+            WriteJob::InspectedContents { body, contents } => {
+                body.capacity().saturating_add(contents.capacity())
+            }
+            WriteJob::Approved { body, .. } | WriteJob::Transition { body, .. } => body.capacity(),
         };
         let sender = self.sender.lock().unwrap();
         let permit = sender
@@ -363,6 +650,9 @@ mod tests;
 impl Drop for Inner {
     fn drop(&mut self) {
         if !self.retired.load(Ordering::Acquire) && !self.terminal.load(Ordering::Acquire) {
+            if let Some(gate) = &self.verification {
+                gate.cancel();
+            }
             self.closer.close();
         }
     }

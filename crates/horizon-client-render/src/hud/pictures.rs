@@ -6,12 +6,49 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 
+// Pack pictures and GPU pictures share one ID space so their ordered HUD runs never collide.
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
 pub struct Picture {
     pub(super) id: u64,
     pub(super) width: u32,
     pub(super) height: u32,
     pub(super) pixels: Vec<u8>,
     pub(super) flags: TextureFlags,
+    // None for a decoded pack image; otherwise the caller owns the frame contents.
+    pub(super) texture: Option<wgpu::Texture>,
+}
+
+impl Picture {
+    /// Wrap a live, sampleable GPU image without reading it back or uploading it each frame.
+    /// The texture must belong to the device that renders this HUD. The producer must submit
+    /// its writes before the HUD submission and create a new Picture if the texture is replaced
+    /// (for example on resize or device recovery). Keeping this object alive keeps the texture
+    /// alive; dropping the last batch and preparing the next HUD releases the renderer's cache.
+    pub fn from_texture(texture: &wgpu::Texture) -> Option<Arc<Self>> {
+        if !texture.usage().contains(wgpu::TextureUsages::TEXTURE_BINDING)
+            || texture.dimension() != wgpu::TextureDimension::D2
+            || texture.depth_or_array_layers() != 1
+            || texture.sample_count() != 1
+            || !matches!(
+                texture.format(),
+                wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
+            )
+        {
+            return None;
+        }
+        Some(Arc::new(Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            width: texture.width(),
+            height: texture.height(),
+            pixels: Vec::new(),
+            flags: TextureFlags {
+                blur: true,
+                clamp: true,
+            },
+            texture: Some(texture.clone()),
+        }))
+    }
 }
 
 #[derive(Default)]
@@ -52,13 +89,13 @@ impl Cache {
                 Some((image, flags))
             })
             .map(|((width, height, pixels), flags)| {
-                static NEXT: AtomicU64 = AtomicU64::new(1);
                 Arc::new(Picture {
                     id: NEXT.fetch_add(1, Ordering::Relaxed),
                     width,
                     height,
                     pixels,
                     flags,
+                    texture: None,
                 })
             });
         self.entries
@@ -82,6 +119,19 @@ impl HudBatch {
         let Some(picture) = atlas.pictures.lock().unwrap().get(name) else {
             return;
         };
+        self.picture_handle(picture, x, y, w, h, tint);
+    }
+
+    /// Draw a previously created picture (including a live GPU picture) in HUD order.
+    pub fn picture_handle(
+        &mut self,
+        picture: Arc<Picture>,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        tint: u32,
+    ) {
         let start = self.vertices.len();
         self.rect_uv(
             x,
@@ -137,27 +187,32 @@ impl HudRenderer {
                 continue;
             }
             self.pictures.entry(picture.id).or_insert_with(|| {
-                let texture = device.create_texture(&wgpu::TextureDescriptor {
-                    label: Some("GUI picture"),
-                    size: wgpu::Extent3d {
-                        width: picture.width,
-                        height: picture.height,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: wgpu::TextureFormat::Rgba8Unorm,
-                    usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-                    view_formats: &[],
-                });
-                uploads.texture(
-                    encoder,
-                    texture.as_image_copy(),
-                    picture.width,
-                    picture.height,
-                    &picture.pixels,
-                );
+                let texture = if let Some(texture) = &picture.texture {
+                    texture.clone()
+                } else {
+                    let texture = device.create_texture(&wgpu::TextureDescriptor {
+                        label: Some("GUI picture"),
+                        size: wgpu::Extent3d {
+                            width: picture.width,
+                            height: picture.height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    });
+                    uploads.texture(
+                        encoder,
+                        texture.as_image_copy(),
+                        picture.width,
+                        picture.height,
+                        &picture.pixels,
+                    );
+                    texture
+                };
                 let view = texture.create_view(&Default::default());
                 let filter = if picture.flags.blur {
                     wgpu::FilterMode::Linear

@@ -424,3 +424,49 @@ fn screen_effect_quads_draw_over_the_level_and_under_the_gui() {
         });
     });
 }
+
+#[test]
+#[ignore = "needs prepared resources in HORIZON_TEST_RESOURCES and a display"]
+fn account_preview_builds_a_world_frame_without_ui_and_preserves_the_screen() {
+    let name = "game::block_screen_effect_draw_tests::account_preview_builds_a_world_frame_without_ui_and_preserves_the_screen";
+    if run_fresh_cases(name, "HORIZON_PREVIEW_FRAME_CHILD", &["frame"]) {
+        return;
+    }
+    with_client_game(|game| {
+        let mut builder = winit::event_loop::EventLoop::builder();
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::x11::EventLoopBuilderExtX11;
+            builder.with_x11().with_any_thread(true);
+        }
+        let event_loop = builder.build().unwrap();
+        #[allow(deprecated)]
+        let window = Arc::new(event_loop.create_window(
+            winit::window::Window::default_attributes()
+                .with_visible(false)
+                .with_inner_size(winit::dpi::PhysicalSize::new(320, 240)),
+        ).unwrap());
+        game.options.offscreen = true;
+        game.renderer = Some(game.new_renderer(window).unwrap());
+        game.title = None;
+        burning_player(game);
+        game.previous_position = game.player.as_ref().unwrap().position;
+        game.set_screen(super::Screen::Paused);
+        game.render_with(|_, frame| {
+            assert!(!frame.hud.vertices.is_empty(), "normal paused screen remains visible");
+            Ok(true)
+        }).unwrap();
+        game.preview_next = Some(std::time::Instant::now());
+        game.render_with(|_, frame| {
+            assert!(!frame.title, "render the world, not the title panorama");
+            assert!(frame.hud.vertices.is_empty());
+            assert!(frame.hud.pictures.is_empty());
+            assert!(frame.debug_crosshair.is_empty());
+            assert!(frame.screen.is_empty());
+            assert!(frame.menu_blur.is_none());
+            assert!(!frame.menu_blur_cache);
+            Ok(true)
+        }).unwrap();
+        assert_eq!(game.screen, super::Screen::Paused, "preview must not close the screen");
+    });
+}

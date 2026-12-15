@@ -1,0 +1,90 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1296,6 +1296,10 @@
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount: multiaccount_state::State,
+     #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_runtime: Option<Box<multiaccount_runtime::Runtime<'static>>>,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_suspended: bool,
++    #[cfg(target_os = "android")]
+     pub(in crate::game) split_account_key: Option<String>,
+     #[cfg(target_os = "android")]
+     pub(in crate::game) multiaccount_transfer_serial: Option<u64>,
+@@ -2206,6 +2210,10 @@
+             #[cfg(target_os = "android")]
+             multiaccount: multiaccount_state::State::default(),
+             #[cfg(target_os = "android")]
++            multiaccount_runtime: None,
++            #[cfg(target_os = "android")]
++            multiaccount_suspended: false,
++            #[cfg(target_os = "android")]
+             split_account_key: None,
+             #[cfg(target_os = "android")]
+             multiaccount_transfer_serial: None,
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -912,6 +912,14 @@
+         else {
+             return Ok(None);
+         };
++        #[cfg(target_os = "android")]
++        {
++            // Reuse the process-lifetime reference already owned by this loading
++            // path. No additional leaked resource allocation per helper.
++            game.client.multiaccount_runtime = Some(Box::new(
++                super::multiaccount_runtime::Runtime::new(res)
++            ));
++        }
+         drop(game_step);
+         let game_ms = game_at.elapsed().as_millis();
+         game.client.fullscreen = self.fullscreen;
+@@ -953,7 +961,11 @@
+     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+         match self {
+             App::Loading(loading) => loading.resumed(event_loop),
+-            App::Ready(game) => game.resumed(event_loop),
++            App::Ready(game) => {
++                #[cfg(target_os = "android")]
++                game.resume_multiaccount();
++                game.resumed(event_loop)
++            },
+         }
+     }
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+@@ -977,6 +989,16 @@
+         let step = match self {
+             App::Ready(game) => {
+                 game.about_to_wait(event_loop);
++                #[cfg(target_os = "android")]
++                if let Some(at) = game.tick_multiaccount(Instant::now()) {
++                    use winit::event_loop::ControlFlow;
++                    match event_loop.control_flow() {
++                        ControlFlow::Poll => {},
++                        ControlFlow::Wait => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
++                        ControlFlow::WaitUntil(current) if at < current => event_loop.set_control_flow(ControlFlow::WaitUntil(at)),
++                        _ => {},
++                    }
++                }
+                 return;
+             }
+             App::Loading(loading) => {
+@@ -1023,11 +1045,17 @@
+     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+         match self {
+             App::Loading(loading) => loading.suspended(),
+-            App::Ready(game) => game.suspended(event_loop),
++            App::Ready(game) => {
++                #[cfg(target_os = "android")]
++                game.suspend_multiaccount();
++                game.suspended(event_loop)
++            },
+         }
+     }
+     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
+         if let App::Ready(game) = self {
++            #[cfg(target_os = "android")]
++            game.suspend_multiaccount();
+             game.exiting(event_loop);
+         }
+     }

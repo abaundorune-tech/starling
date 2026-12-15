@@ -1,0 +1,348 @@
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -187,22 +187,47 @@
+ const TITLE_H: f32 = 18.0;
+ const TEXT_H: f32 = 8.0;
+
+-const BG: u32 = 0xF016_161D;
+-const TITLE_BG: u32 = 0xFF24_2430;
+-const BUTTON: u32 = 0xFF33_3340;
+-const BUTTON_HOVER: u32 = 0xFF4A_4A5C;
+-const ON: u32 = 0xFF2F_7D46;
+-const ON_HOVER: u32 = 0xFF3C_9A57;
+-const OFF_RED: u32 = 0xFF8A_2E2E;
+-const TRACK: u32 = 0xFF22_2229;
+-const FILL: u32 = 0xFF4A_6FD0;
+-const KNOB: u32 = 0xFFE6_E6F0;
+-const LEVEL: u32 = 0xC046_C86A;
+-const WHITE: u32 = 0xFFFFFF;
+-const GREY: u32 = 0xA0A0A8;
+-const TITLE: u32 = 0xFFE7A8;
+-const GREEN_TEXT: u32 = 0x7CE38B;
+-const RED_TEXT: u32 = 0xFF7777;
++// Material 3 roles match the Starling dashboard; opaque surfaces avoid
++// fabricating GPU effects behind in-world menus.
++const BG: u32 = 0xFF1C2420;
++const TITLE_BG: u32 = 0xFF28342D;
++const BUTTON: u32 = 0xFF28342D;
++const BUTTON_HOVER: u32 = 0xFF364B3F;
++const ON: u32 = 0xFFA6F3C3;
++const ON_HOVER: u32 = 0xFFC6FFD8;
++const ON_INK: u32 = 0x073822;
++const OFF_RED: u32 = 0xFF663B37;
++const TRACK: u32 = 0xFF101513;
++const FILL: u32 = 0xFF466957;
++const KNOB: u32 = 0xFFA6F3C3;
++const LEVEL: u32 = 0xFF466957;
++const WHITE: u32 = 0xE2E9E3;
++const GREY: u32 = 0xBFCBC2;
++const TITLE: u32 = 0xA6F3C3;
++const GREEN_TEXT: u32 = 0xA6F3C3;
++const RED_TEXT: u32 = 0xFFDAD5;
++
++// Upper/lower corner strips and one centre: bounded batches, no new textures.
++fn shape(out: &mut Vec<Draw>, rect: [f32;4], radius: f32, ink: u32) {
++    let [x,y,w,h] = rect;
++    if w <= 0.0 || h <= 0.0 { return; }
++    let r = radius.min(w*0.5).min(h*0.5).max(0.0);
++    if r < 1.0 {
++        out.push(Draw::Fill { rect, argb: ink });
++        return;
++    }
++    let dy=r/5.0;
++    for i in 0..5 {
++        let f=(i as f32+0.5)/5.0;
++        let inset=r*(1.0-(1.0-(1.0-f).powi(2)).sqrt());
++        for top in [y+i as f32*dy,y+h-(i+1) as f32*dy] {
++            out.push(Draw::Fill { rect:[x+inset,top,w-inset*2.0,dy],argb:ink });
++        }
++    }
++    if h > r*2.0 {
++        out.push(Draw::Fill { rect:[x,y+r,w,h-r*2.0],argb:ink });
++    }
++}
+
+ /// Which text box has focus.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -350,13 +375,17 @@
+
+ impl Builder {
+     fn row(&mut self, cells: Vec<Widget>) {
++        self.height_row(cells, ROW_H);
++    }
++
++    fn height_row(&mut self, cells: Vec<Widget>, height: f32) {
+         let n = cells.len() as f32;
+         let cw = (self.w - GAP * (n - 1.0)) / n;
+         for (i, mut c) in cells.into_iter().enumerate() {
+-            c.rect = [self.x + i as f32 * (cw + GAP), self.y, cw, ROW_H];
++            c.rect = [self.x + i as f32 * (cw + GAP), self.y, cw, height];
+             self.widgets.push(c);
+         }
+-        self.y += ROW_H + GAP;
++        self.y += height + GAP;
+     }
+
+     fn text(&mut self, text: impl Into<String>, rgb: u32) {
+@@ -489,7 +518,7 @@
+     }
+
+     fn layout(&self, m: &MenuModel, gui: [f32; 2]) -> Layout {
+-        let w = PANEL_W.min(gui[0] - 8.0);
++        let w = PANEL_W.min((gui[0] - 8.0).max(1.0));
+         let x0 = ((gui[0] - w) / 2.0).floor();
+         let mut b = Builder {
+             x: x0 + PAD,
+@@ -734,7 +763,7 @@
+             Page::Soundpad => {
+                 if let Some((slot, progress)) = m.playing {
+                     let line = format!(
+-                        "Playing {}  {:>3}%   (KP0 stops)",
++                        "Playing {}  {:>3}%",
+                         clip_name(m, slot),
+                         (progress * 100.0) as u32
+                     );
+@@ -748,51 +777,38 @@
+                 } else {
+                     b.text("Mic stays off: only the clip is sent", GREY);
+                 }
+-                let cells = (1..=3)
+-                    .map(|slot| {
+-                        let on = m.playing.is_some_and(|(s, _)| s == slot);
+-                        Widget::new(
+-                            Id::Clip(slot),
+-                            Kind::Button,
+-                            format!("{} {slot}", clip_name(m, slot)),
+-                        )
+-                        .on(on)
+-                    })
+-                    .collect();
+-                b.row(cells);
+-                b.row(vec![
+-                    Widget::new(Id::Clip(0), Kind::Button, "Stop").alert(m.playing.is_some()),
+-                ]);
+-                b.space(2.0);
+-                b.text(
+-                    "Files: 1.wav 1.mp3 2.wav 3.wav in the Soundpad folder",
+-                    GREY,
+-                );
+-                b.text("WAV or MP3 (8-48 kHz, mono or stereo), up to 30 min", GREY);
+-                b.text("No file: a built-in chime plays", GREY);
+-                b.text("1.mp3: the same slot with any MP3 instead", GREY);
++                let compact = gui[1] < 205.0;
++                let touch_h = if compact { 20.0 } else { 28.0 };
+                 for slot in 1..=3 {
+-                    let (label, secs, mine) = m
+-                        .clips
+-                        .iter()
+-                        .find(|c| c.0 == slot)
+-                        .map(|c| (c.1.clone(), c.2, c.3))
+-                        .unwrap_or_else(|| (format!("Clip {slot}"), 0.0, false));
+-                    let note = if mine {
+-                        format!("{label}: {secs:.1} s")
+-                    } else {
+-                        format!("{label}: built-in chime")
++                    let playing = m.playing.is_some_and(|(active, _)| active == slot);
++                    let clip = m.clips.iter().find(|c| c.0 == slot);
++                    let label = clip_name(m, slot);
++                    let detail = match clip {
++                        Some((_, _, secs, true)) => format!("{secs:.1} s"),
++                        _ => "Test tone".to_string(),
+                     };
+-                    b.row(vec![Widget::new(Id::Clip(slot), Kind::Button, note)]);
++                    b.height_row(vec![
++                        Widget::new(Id::Clip(slot), Kind::Button, format!("{slot:02}   {label}   ·   {detail}")).on(playing),
++                    ], touch_h);
++                }
++                b.height_row(vec![
++                    Widget::new(Id::Clip(0), Kind::Button, "Stop clips").alert(m.playing.is_some()),
++                    Widget::new(Id::Go(Page::Browser), Kind::Button, "Clip library"),
++                ], touch_h);
++                if !compact {
++                    b.text("Put 1.wav or 1.mp3 in Soundpad to replace clip 1.", GREY);
+                 }
+                 let monitor = if m.mic_test {
+                     "Monitor: on"
+                 } else {
+                     "Monitor clips: off"
+                 };
+-                b.row(vec![
+-                    Widget::new(Id::MicTest, Kind::Button, monitor).on(m.mic_test),
+-                ]);
++                let monitor = Widget::new(Id::MicTest, Kind::Button, monitor).on(m.mic_test);
++                if compact {
++                    b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor], touch_h);
++                } else {
++                    b.row(vec![monitor]);
++                }
+             }
+             Page::Browser => {
+                 // Where the list stands, or what went wrong reading the folder.
+@@ -1038,7 +1054,7 @@
+                 ]);
+             }
+         }
+-        if page != Page::Main {
++        if page != Page::Main && !(page == Page::Soundpad && gui[1] < 205.0) {
+             b.space(2.0);
+             b.row(vec![Widget::new(Id::Back, Kind::Button, "Back")]);
+         }
+@@ -1070,21 +1086,14 @@
+     ) -> Vec<Draw> {
+         let l = self.layout(m, gui);
+         let p = l.panel;
+-        let mut out = vec![
+-            Draw::Fill { rect: p, argb: BG },
+-            Draw::Fill {
+-                rect: [p[0], p[1], p[2], TITLE_H],
+-                argb: TITLE_BG,
+-            },
+-            Draw::Label {
+-                text: l.title.clone(),
+-                at: [
+-                    p[0] + ((p[2] - text_width(&l.title)) / 2.0).max(4.0),
+-                    p[1] + (TITLE_H - TEXT_H) / 2.0,
+-                ],
+-                rgb: TITLE,
+-            },
+-        ];
++        let mut out = Vec::with_capacity(l.widgets.len()*14+24);
++        shape(&mut out, p, 10.0, BG);
++        shape(&mut out, [p[0]+4.0,p[1]+4.0,p[2]-8.0,TITLE_H], 7.0, TITLE_BG);
++        out.push(Draw::Label {
++            text: fit(&l.title, p[2]-2.0*PAD, text_width),
++            at: [p[0]+PAD, p[1]+(TITLE_H+4.0-TEXT_H)*0.5],
++            rgb: TITLE,
++        });
+         for (text, at, rgb) in &l.texts {
+             out.push(Draw::Label {
+                 text: fit(text, p[2] - 2.0 * PAD, text_width),
+@@ -1103,7 +1112,7 @@
+                     let focused = self.edit.focus == Some(field);
+                     out.push(Draw::Fill {
+                         rect: w.rect,
+-                        argb: if focused { 0xFF70_7088 } else { 0xFF3A_3A44 },
++                        argb: if focused { ON } else { 0xFF84998C },
+                     });
+                     out.push(Draw::Fill {
+                         rect: [
+@@ -1112,7 +1121,7 @@
+                             w.rect[2] - 2.0,
+                             w.rect[3] - 2.0,
+                         ],
+-                        argb: 0xFF0E_0E12,
++                        argb: TRACK,
+                     });
+                     push_field_text(&mut out, w, placeholder, secret, focused, text_width);
+                     continue;
+@@ -1120,7 +1129,7 @@
+                 Kind::Label => {
+                     out.push(Draw::Fill {
+                         rect: w.rect,
+-                        argb: if w.on { 0xFF24_4A30 } else { 0xFF22_222A },
++                        argb: if w.on { BUTTON_HOVER } else { BUTTON },
+                     });
+                     let mut text_x = w.rect[0] + 5.0;
+                     if let Some(id) = w.avatar {
+@@ -1141,24 +1150,37 @@
+                     continue;
+                 }
+                 Kind::Button => {
+-                    let argb = match (w.alert, w.on, hover) {
+-                        (true, _, true) => 0xFFA0_3A3A,
+-                        (true, _, false) => OFF_RED,
+-                        (_, true, true) => ON_HOVER,
+-                        (_, true, false) => ON,
+-                        (_, false, true) => BUTTON_HOVER,
+-                        _ => BUTTON,
++                    let disabled = matches!(&w.id, Id::Clip(1..=3)) && !m.can_play;
++                    let primary = w.on || matches!(&w.id, Id::Go(Page::Soundpad));
++                    let (surface, ink) = match (disabled, w.alert, primary, hover) {
++                        (true, _, _, _) => (TRACK, GREY),
++                        (_, true, _, true) => (0xFF80504B, RED_TEXT),
++                        (_, true, _, false) => (OFF_RED, RED_TEXT),
++                        (_, _, true, true) => (ON_HOVER, ON_INK),
++                        (_, _, true, false) => (ON, ON_INK),
++                        (_, _, _, true) => (BUTTON_HOVER, WHITE),
++                        _ => (BUTTON, WHITE),
+                     };
+-                    out.push(Draw::Fill { rect: w.rect, argb });
++                    shape(&mut out, w.rect, w.rect[3]*0.5, surface);
++                    if let Id::Clip(slot) = &w.id
++                        && let Some((active, progress)) = m.playing
++                        && active == *slot && !disabled
++                    {
++                        let [x,y,w,h] = w.rect;
++                        shape(&mut out, [x+9.0,y+h-5.0,(w-18.0)*progress.clamp(0.0,1.0),2.0],
++                              1.0, 0xFF466957);
++                    }
+                     if w.lock {
+                         out.extend(lock_icon(
+                             [
+                                 w.rect[0] + w.rect[2] - 12.0,
+                                 w.rect[1] + (ROW_H - 9.0) / 2.0,
+                             ],
+-                            0xFFE0C060,
++                            0xFFE2E9E3,
+                         ));
+                     }
++                    push_label_ink(&mut out, w, text_width, ink);
++                    continue;
+                 }
+                 Kind::Slider { min, max, value } => {
+                     out.push(Draw::Fill {
+@@ -1496,6 +1518,10 @@
+
+ /// A button's or slider's label, centred and shortened to fit.
+ fn push_label(out: &mut Vec<Draw>, w: &Widget, text_width: &dyn Fn(&str) -> f32) {
++    push_label_ink(out, w, text_width, WHITE);
++}
++
++fn push_label_ink(out: &mut Vec<Draw>, w: &Widget, text_width: &dyn Fn(&str) -> f32, ink: u32) {
+     let room = if w.lock {
+         w.rect[2] - 24.0
+     } else {
+@@ -1510,7 +1536,7 @@
+     out.push(Draw::Label {
+         text: label,
+         at,
+-        rgb: WHITE,
++        rgb: ink,
+     });
+ }
+
+@@ -2387,14 +2413,30 @@
+             "{labels:?}"
+         );
+         assert!(
+-            labels.iter().any(|l| l.contains("Clip 3: 12.5 s")),
++            labels.iter().any(|l| l.contains("Clip 3") && l.contains("12.5 s")),
+             "a readable length"
+         );
+         assert!(
+-            labels.iter().any(|l| l.contains("built-in chime")),
++            labels.iter().any(|l| l.contains("Test tone")),
+             "a slot without a file says so"
+         );
+-        assert!(labels.iter().any(|l| l == "Stop"));
++        assert!(labels.iter().any(|l| l == "Stop clips"));
++    }
++
++    #[test]
++    fn compact_soundpad_keeps_each_clip_stop_and_back_reachable() {
++        let m = model(true, true);
++        let mut menu = Menu::new();
++        menu.go(Page::Soundpad);
++        let gui = [230.0, 176.0];
++        let layout = menu.layout(&m, gui);
++        for id in [Id::Clip(1), Id::Clip(2), Id::Clip(3), Id::Clip(0), Id::Back, Id::MicTest] {
++            let hits: Vec<_> = layout.widgets.iter().filter(|w| w.id == id).collect();
++            assert_eq!(hits.len(), 1, "{id:?}");
++            let [x,y,w,h] = hits[0].rect;
++            assert!(x >= 0.0 && y >= 0.0 && x+w <= gui[0] && y+h <= gui[1], "{id:?}");
++            assert!(h >= 20.0, "{id:?}");
++        }
+     }
+
+     #[test]

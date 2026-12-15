@@ -1,0 +1,63 @@
+name: Experimental Bedrock WebRTC check
+on:
+  push:
+    branches: [arena/27bbe82a-starling]
+    paths:
+      - 'tools/bedrock-webrtc/**'
+      - 'tools/bedrock-transport/check-licenses.py'
+      - 'tools/bedrock-transport/test-license-gate.py'
+      - '.github/workflows/bedrock-webrtc-check.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - name: Check out prototype
+        run: |
+          set -eu
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+      - name: Test metadata gate
+        run: python3 tools/bedrock-transport/test-license-gate.py
+      - name: Install project Rust and Android target
+        run: bash tools/ci/rustup_install.sh --profile minimal --target aarch64-linux-android
+      - name: Audit dependency metadata before building
+        working-directory: tools/bedrock-webrtc
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu aarch64-linux-android; do
+            if ! (cargo metadata --locked --quiet --format-version 1 --filter-platform "$target" | python3 ../bedrock-transport/check-licenses.py) 2> "$RUNNER_TEMP/license-errors"; then
+              echo "::error::$(tail -c 6000 "$RUNNER_TEMP/license-errors" | tr "\n" " ")"
+              exit 1
+            fi
+          done
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          echo "CC_aarch64_linux_android=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar" >> "$GITHUB_ENV"
+      - name: Check Android arm64 compilation
+        working-directory: tools/bedrock-webrtc
+        run: |
+          if ! cargo check --locked --target aarch64-linux-android --lib > "$RUNNER_TEMP/android.log" 2>&1; then
+            cat "$RUNNER_TEMP/android.log"
+            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/android.log" | tr '\n' ' ')"
+            exit 1
+          fi
+      - name: Test WebRTC prototype
+        working-directory: tools/bedrock-webrtc
+        run: |
+          if ! cargo test --locked > "$RUNNER_TEMP/test.log" 2>&1; then
+            cat "$RUNNER_TEMP/test.log"
+            echo "::error::$(tail -c 6000 "$RUNNER_TEMP/test.log" | tr '\n' ' ')"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/test.log"

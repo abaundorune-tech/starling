@@ -1,0 +1,22 @@
+# Starling Android launcher QA
+
+**What ran here:** read-only code audit, Wardrobe patch dry run, two extracted Rust geometry / gesture tests, synthetic presentation parser tests. No Android device, ADB, or Android emulator was available in this environment. No FPS, input latency, battery, or jank results were measured.
+
+## Native-surface device smoke test (read-only)
+
+Use a known-good 16:9 phone and a 90/120 Hz phone if available. Compare Preview 24 and the candidate on the same device, settings, backend, and launcher page. Start in the native launcher (not the Java relay, not in the game) and allow startup/assets/audio to settle. Use a disposable test install; don't erase or replace someone else's live data.
+
+1. Run `python3 measure_present.py layers` while Starling is visible. Copy the exact layer name of its native GameActivity SurfaceView/BLAST buffer layer, not the Java decor, splash or parent counter. OEM names differ.
+2. Run `python3 measure_present.py active --layer 'EXACT LAYER NAME' --seconds 1.5`. When prompted, use a real touch to switch a page or scroll. Check that the selected layer actually receives presents. A zero count is inconclusive, not proof of good idle behavior.
+3. Return to fully settled Play. Run `python3 measure_present.py idle --layer 'EXACT LAYER NAME' --seconds 10`. The target is zero new native presents; the default CLI tolerance is two for fence or OS-boundary noise. Repeat on Skins, an idle open modal, and with animations disabled; validate the layer is still live. If the history wrapped or the device only produces zeros, treat it as incomplete and use Perfetto with launcher instrumentation and SurfaceFlinger tracks instead.
+4. Repeat the active flow with page switch, modal open/close, list swipe, and Wardrobe orbit. Record device, panel mode, renderer (Vulkan or OpenGL ES), build, and the p50/p95/max present intervals for repeated runs. A gap during stop/start is not a GPU stall or a classified jank event. For attributed jank, use app-side input/build/render/present trace spans and SurfaceFlinger tracing. Do not rely on Java-only `gfxinfo`; Perfetto's official FrameTimeline docs also warn that SurfaceViews are not universally represented there.
+
+## Manual acceptance checks
+
+- **Rendering:** cold/warm start, Home and back, transient bars, keyboard show/dismiss, rotation and surface recreation; never require a second tap to recover. With a paused download, no constant redraw loop. Receive first/last catalog/network results, icon and asset updates, system file picker results, and visible progress while no one touches the display.
+- **Small landscape:** at 1280×720 and at high launcher scale, test Skins/Capes with ≥3 items. Both rotate arrows work by touch; center gesture still orbits; two fingers can pinch; the gallery never overlaps the preview or status and can reach its final row. Tab/South selection, crosshair/focus outline and Back work without a mouse. Also test a longer translated name, cutout margins, and portrait if enabled.
+- **Controller:** hold D-pad, rapidly tap, unplug while holding, reconnect, open/close a dialog, and suspend/resume. Do not activate stale targets or lose focus as asynchronous rows change. Check keyboard arrows, Tab, Enter, and Escape independently; an operating-system D-pad key is not a substitute for testing the gamepad source path.
+- **Motion/accessibility:** test system animator duration scale 0, launcher Disable animations on/off without restarting, and reopening the app with it persisted. Verify geometry immediately settles, no reintroduced shimmer or progress easing, and input, toggle, clear focus indicators and busy/complete text remain visible. Spot-check actual Android 48 dp hit areas, not launcher logical units. Run TalkBack separately; native target lists do not automatically become accessibility nodes.
+- **First-frame caution:** launcher UI can be shown via a Rust native surface inside GameActivity; measure actual changed buffers, not Java transition frames. A benchmark run at a lower software render resolution or emulator throughput is not a substitute for the physical device acceptance check.
+
+Sources: [AOSP SurfaceFlinger FrameTracker format](https://android.googlesource.com/platform/frameworks/native/+/refs/heads/main/services/surfaceflinger/FrameTracker.cpp), [Perfetto FrameTimeline](https://perfetto.dev/docs/data-sources/frametimeline), [Android touch target guidance](https://developer.android.com/guide/topics/ui/accessibility/views/apps-views).

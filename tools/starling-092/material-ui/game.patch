@@ -1,0 +1,402 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -1141,7 +1141,8 @@
+         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
+         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
+
+-        // ---- Top Header Bar (brand lockup ... account pill) ----
++        // A tonal top app bar, reusing the selected launcher palette.
++        ui.rounded(6.0, 4.0, (w - 12.0).max(0.0), 49.0, 19.0, my3_surface());
+         ui.sunrise_logo(18.0, 12.0, 28.0);
+         let account_name = self
+             .login
+@@ -1150,11 +1151,12 @@
+             .unwrap_or_else(|| self.catalog.config.name.clone());
+         let account_text_w = ui.measure(Face::Medium, 13.5, &account_name).min(136.0);
+         let pill_w = (account_text_w + 64.0).clamp(114.0, 204.0);
+-        let pill_x = (w - 18.0 - pill_w).max(190.0);
++        let pill_w = pill_w.min((w - 144.0).max(72.0));
++        let pill_x = (w - 18.0 - pill_w).max(0.0);
+         let pill_y = 11.0;
+         let pill_h = 36.0;
+
+-        let eq_btn_rect = [pill_x - 44.0, pill_y, 36.0, pill_h];
++        let eq_btn_rect = [pill_x - 48.0, pill_y - 4.0, 44.0, pill_h + 8.0];
+         ui.rounded(
+             eq_btn_rect[0],
+             eq_btn_rect[1],
+@@ -1173,8 +1175,8 @@
+         );
+         ui.icon(
+             Icon::MenuEquals,
+-            eq_btn_rect[0] + 9.0,
+-            eq_btn_rect[1] + 9.0,
++            eq_btn_rect[0] + 13.0,
++            eq_btn_rect[1] + 13.0,
+             18.0,
+             my3_accent(),
+         );
+@@ -1193,7 +1195,7 @@
+         );
+
+         // Top-right Account Selector Pill with circular avatar head, username, and chevron.
+-        ui.rounded(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_surface());
++        ui.rounded(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_surface_high());
+         ui.border(pill_x, pill_y, pill_w, pill_h, pill_h * 0.5, my3_border());
+         ui.avatar_head_2d(pill_x + 6.0, pill_y + 4.0, 28.0, &account_name);
+         if self.login.signed_in {
+@@ -1258,6 +1260,9 @@
+             self.catalog.sections,
+         );
+
++        // A freestanding navigation rail with a tonal selected destination.
++        ui.rounded(6.0, 56.0, (sidebar_w - 12.0).max(0.0), (h - 62.0).max(10.0),
++                   20.0, my3_surface());
+         // Draw gliding MY3 active indicator pill
+         ui.rounded(
+             10.0,
+@@ -1265,7 +1270,7 @@
+             sidebar_w - 20.0,
+             nav_h,
+             nav_h * 0.5,
+-            my3_nav_active(),
++            my3_accent_soft(),
+         );
+
+         for (i, page) in Page::ALL.iter().enumerate() {
+diff --git a/crates/sunrise-client/src/title/draw.rs b/crates/sunrise-client/src/title/draw.rs
+--- a/crates/sunrise-client/src/title/draw.rs
++++ b/crates/sunrise-client/src/title/draw.rs
+@@ -99,6 +99,19 @@
+         match &self.mode {
+             Mode::Main => {
+                 phases(crate::screen_draw::RenderPhase::Background, batch);
++                #[cfg(target_os = "android")]
++                {
++                    use crate::ui::material as m;
++                    batch.fill(atlas, 0.0, 0.0, w, h, rgba(6, 14, 10, 112));
++                    // Keep the panorama; a single tonal plate makes the action group legible.
++                    let buttons = self.buttons(w,h);
++                    if let (Some(first), Some(last)) = (buttons.first(), buttons.last()) {
++                        let x = (first.x - 8.0).max(0.0);
++                        let y = (first.y - 8.0).max(0.0);
++                        m::shape(batch, atlas, [x, y, (first.w+16.0).min(w-x),
++                            (last.y+28.0-y).max(0.0).min(h-y)], 14.0, m::color(m::CONTAINER));
++                    }
++                }
+                 draw_logo(atlas, batch, w);
+                 if !hide_splash && let Some(splash) = self.splash.as_deref() {
+                     let tw = HudBatch::text_width(atlas, splash);
+@@ -962,6 +975,11 @@
+                 },
+                 crate::ui::ButtonStyle {
+                     icon,
++                    material: cfg!(target_os = "android").then(|| match b.id {
++                            1 if matches!(self.mode, Mode::Main) => crate::ui::material::Button::Filled,
++                            2 | 3 if matches!(self.mode, Mode::Main) => crate::ui::material::Button::Outlined,
++                            _ => crate::ui::material::Button::Tonal,
++                        }),
+                     ..crate::ui::ButtonStyle::default()
+                 },
+                 |_| self.button_narration(&b),
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -64,7 +64,7 @@
+     let mut left_y = 8.0;
+     let mut y = 8.0;
+     let gap = 6.0;
+-    let row_h = 30.0;
++    let row_h = if h >= 250.0 { 34.0 } else { 30.0 };
+     let stride = row_h + gap;
+
+     // Landscape: a persistent list at the side. Portrait card: use Back to
+@@ -106,6 +106,13 @@
+             y += 6.0;
+         }
+     }
++
++    let camera = first_item.map(|_| {
++        let width = (right_w - 16.0).min(320.0);
++        let rect = [right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0];
++        y += rect[3] + 10.0;
++        rect
++    });
+
+     let inline_send = actions.iter().position(|button| id(button) == Some("starling:multiaccount_send_inline"));
+     let primary = |button: &sunrise_sim::dialog::Button| matches!(id(button), Some(
+@@ -131,12 +138,6 @@
+         body.push(Part::Button { index, rect: [right_x + 10.0 + width, y, send_w, row_h] });
+         y += stride + 4.0;
+     }
+-    let camera = first_item.map(|_| {
+-        let width = (right_w - 16.0).min(320.0);
+-        let rect = [right_x + (right_w - width) / 2.0, y, width, width * 9.0 / 16.0];
+-        y += rect[3] + 10.0;
+-        rect
+-    });
+     if let Some(index) = inventory_caption && let Body::Message { contents, .. } = &dialog.body[index] {
+         for (line, _) in font.split_lines(contents, right_w - 16.0) {
+             body.push(Part::Line(line, right_x + 8.0, y));
+@@ -177,6 +178,8 @@
+     y += n.div_ceil(columns) as f32 * stride + 8.0;
+     let mut layout = Layout::new(dialog, font, (w, h));
+     layout.area = [x, 33.0, panel_w, (h - 66.0).max(0.0)];
++    let title_w = font.width_text(&dialog.title);
++    layout.title = (((w-title_w)*0.5).max(8.0), 15.0);
+     layout.content = left_y.max(y);
+     layout.body = body;
+     Some((layout, camera))
+@@ -864,13 +867,27 @@
+         let [ax, ay, aw, ah] = layout.area;
+         open.scroll.clamp(ay, ay + ah, layout.content);
+         #[cfg(target_os = "android")]
++        let material = open.local && w >= 200.0 && matches!(&open.dialog.kind,
++            Kind::MultiAction { actions, exit: Some(_), .. } if actions.iter().any(|b| matches!(
++                multiaccount_action_id(b), Some("starling:multiaccount_select" | "starling:multiaccount_add")
++            )));
++        #[cfg(not(target_os = "android"))]
++        let material = false;
++        use ui::material as m;
++        if material {
++            m::shape(batch, atlas, [ax, ay-23.0, aw, ah+25.0], 15.0, m::color(m::CONTAINER));
++            // The hairline separates the pinned title from the scrollable actions.
++            batch.fill(atlas, ax+10.0, ay-2.0, aw-20.0, 1.0, m::color(m::HIGH));
++        }
++        #[cfg(target_os = "android")]
+         if let Some([x, top, width, height]) = open.local
+             .then(|| multiaccount_dashboard_layout(&open.dialog, &atlas.font, (w, h)))
+             .flatten().and_then(|(_, camera)| camera)
+         {
+             let y = ay + top - open.scroll.amount;
+             let start = batch.vertices.len();
+-            batch.fill(atlas, x, y, width, height, rgba(4, 8, 14, 255));
++            m::shape(batch, atlas, [x-3.0,y-3.0,width+6.0,height+6.0], 7.0, m::color(m::TINT));
++            m::shape(batch, atlas, [x,y,width,height], 5.0, m::color(m::SURFACE));
+             let camera = self.client.multiaccount.camera.as_ref().filter(|(key, _)|
+                 self.client.multiaccount.dashboard_key.as_deref() == Some(key.as_str()));
+             if let Some((_, picture)) = camera {
+@@ -880,7 +897,7 @@
+                 let key = if failed { "starling.multiaccount.camera_failed" } else { "starling.multiaccount.camera_waiting" };
+                 let label = Text::translate(key, &[]).plain();
+                 let text_x = x + (width - atlas.font.width(&label)) / 2.0;
+-                batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, rgba(190, 198, 210, 255), true);
++                batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, m::color(m::MUTED), false);
+             }
+             batch.clip_since(start, ax, ay, ax + aw, ay + ah);
+         }
+@@ -894,8 +911,8 @@
+             &open.dialog.title,
+             layout.title.0,
+             layout.title.1,
+-            u32::MAX,
+-            true,
++            if material { m::color(m::PRIMARY) } else { u32::MAX },
++            !material,
+         );
+         let [wx, wy, ww, wh] = layout.warning;
+         // The game's own dialogs have no warning button.
+@@ -1017,7 +1034,8 @@
+             }
+             match part {
+                 Part::Line(text, x, y) => {
+-                    batch.text_styled(atlas, &text, x, y, u32::MAX, true);
++                    batch.text_styled(atlas, &text, x, y,
++                        if material { m::color(m::ON_SURFACE) } else { u32::MAX }, !material);
+                     // AbstractStringWidget: only the styled glyph under the
+                     // pointer requests a hand, not the whole message widget.
+                     let under = |wanted: fn(&sunrise_game_data::text::Style) -> bool| {
+@@ -1242,6 +1260,9 @@
+                     else {
+                         continue;
+                     };
++                    if material {
++                        m::shape(batch, atlas, [x,y,iw-1.0,ih-1.0], 3.0, m::color(m::HIGH));
++                    }
+                     let Some(stack) = sunrise_items::item_nbt::item_from_nbt(item) else {
+                         continue;
+                     };
+@@ -1260,6 +1281,22 @@
+                         (!clipped || in_area(cursor.1)) && ui::hovered(cursor, x, y, bw, bh);
+                     let b = buttons[index];
+                     widgets::with_native_action((7 << 32) | (index as u64), || {
++                        #[cfg(target_os = "android")]
++                        if material {
++                            let variant = match multiaccount_action_id(b) {
++                                Some("starling:multiaccount_start" | "starling:multiaccount_view"
++                                    | "starling:multiaccount_add" | "starling:multiaccount_send_inline") => m::Button::Filled,
++                                Some("starling:multiaccount_stop" | "starling:multiaccount_follow_stop"
++                                    | "starling:multiaccount_stop_all") => m::Button::Error,
++                                Some("starling:multiaccount_page") => m::Button::Outlined,
++                                _ => m::Button::Tonal,
++                            };
++                            ui::button_decorated(batch, atlas, rect, &b.label,
++                                ui::ButtonVisualState { active: true, hovered: hover, focused: false },
++                                ui::ButtonStyle { material: Some(variant), ..ui::ButtonStyle::default() },
++                                |r| widgets::Narratable::button(b.label.plain(), r, true).hovered(hover));
++                            return;
++                        }
+                         ui::button(batch, atlas, x, y, bw, bh, &b.label, true, hover);
+                     });
+                     if let Some(t) = &b.tooltip {
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -971,6 +971,98 @@
+     batch.clip_since(start, clip[0], clip[1], clip[2], clip[3]);
+ }
+
++/// Material 3 color roles and shape adapted to the game's batched renderer.
++pub mod material {
++    use super::{HudAtlas, HudBatch, rgba};
++    pub const SURFACE: u32 = 0x101513;
++    pub const CONTAINER: u32 = 0x1C2420;
++    pub const HIGH: u32 = 0x28342D;
++    pub const TINT: u32 = 0x364B3F;
++    pub const ON_SURFACE: u32 = 0xE2E9E3;
++    pub const MUTED: u32 = 0xBFCBC2;
++    pub const OUTLINE: u32 = 0x84998C;
++    pub const PRIMARY: u32 = 0xA6F3C3;
++    pub const ON_PRIMARY: u32 = 0x073822;
++    pub const ERROR_CONTAINER: u32 = 0x663B37;
++    pub const ON_ERROR: u32 = 0xFFDAD5;
++
++    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
++    pub enum Button { Filled, Tonal, Outlined, Error }
++
++    pub const fn color(rgb: u32) -> u32 {
++        rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
++    }
++
++    /// One centre and six pairs of edge strips; no extra texture, pass or blur.
++    pub fn shape(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], radius: f32, ink: u32) {
++        let [x, y, w, h] = rect;
++        if w <= 0.0 || h <= 0.0 { return; }
++        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
++        if r < 1.0 {
++            batch.fill(atlas, x, y, w, h, ink);
++            return;
++        }
++        let n = 6;
++        let dy = r / n as f32;
++        for i in 0..n {
++            let fy = (i as f32 + 0.5) / n as f32;
++            let inset = r * (1.0 - (1.0 - (1.0 - fy).powi(2)).sqrt());
++            let top = i as f32 * dy;
++            batch.fill(atlas, x + inset, y + top, w - inset * 2.0, dy, ink);
++            batch.fill(atlas, x + inset, y + h - top - dy, w - inset * 2.0, dy, ink);
++        }
++        if h > r * 2.0 { batch.fill(atlas, x, y + r, w, h - r * 2.0, ink); }
++    }
++
++    fn colors(kind: Button, active: bool, hover: bool) -> (u32, u32) {
++        if !active { return (CONTAINER, OUTLINE); }
++        match kind {
++            Button::Filled => (if hover { 0xC6FFD8 } else { PRIMARY }, ON_PRIMARY),
++            Button::Tonal => (if hover { TINT } else { HIGH }, ON_SURFACE),
++            Button::Outlined => (if hover { HIGH } else { SURFACE }, MUTED),
++            Button::Error => (if hover { 0x80504B } else { ERROR_CONTAINER }, ON_ERROR),
++        }
++    }
++
++    pub(super) fn button(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
++                         kind: Button, state: super::ButtonVisualState, alpha: f32) -> u32 {
++        let (bg, label) = colors(kind, state.active, state.hovered || state.focused);
++        let [x, y, w, h] = rect;
++        let fade = |rgb| crate::widgets::scale_abgr_alpha(color(rgb), alpha);
++        if state.focused || kind == Button::Outlined {
++            shape(batch, atlas, rect, h * 0.5,
++                  fade(if state.focused { PRIMARY } else { OUTLINE }));
++            shape(batch, atlas, [x+1.0,y+1.0,w-2.0,h-2.0], h*0.5-1.0, fade(bg));
++        } else {
++            shape(batch, atlas, rect, h * 0.5, fade(bg));
++        }
++        label
++    }
++
++    #[cfg(test)]
++    mod tests {
++        use super::*;
++        fn lum(rgb: u32) -> f64 {
++            let c = |shift: u32| {
++                let v = f64::from((rgb >> shift) & 255) / 255.0;
++                if v <= 0.04045 { v/12.92 } else { ((v+0.055)/1.055).powf(2.4) }
++            };
++            0.2126*c(16) + 0.7152*c(8) + 0.0722*c(0)
++        }
++
++        #[test]
++        fn material_button_roles_keep_text_contrast() {
++            for kind in [Button::Filled, Button::Tonal, Button::Outlined, Button::Error] {
++                for hover in [false, true] {
++                    let (bg, fg) = colors(kind, true, hover);
++                    let (a,b) = (lum(bg),lum(fg));
++                    assert!((a.max(b)+0.05)/(a.min(b)+0.05) >= 4.5, "{kind:?} {hover}");
++                }
++            }
++        }
++    }
++}
++
+ /// Extra visual/narration parameters for a styled or mounted button (`ButtonState` /
+ /// `EngineWidgetOverride`).
+ #[derive(Clone, Copy, Debug)]
+@@ -982,6 +1074,7 @@
+     pub tab_order_group: i32,
+     pub tooltip_narration: Option<&'a str>,
+     pub icon: Option<ButtonIcon>,
++    pub material: Option<material::Button>,
+     /// `UnicodeGlyphButton`'s `glyphScale`: the label's scale, 1.0 for plain buttons.
+     pub glyph_scale: f32,
+ }
+@@ -996,6 +1089,7 @@
+             tab_order_group: 0,
+             tooltip_narration: None,
+             icon: None,
++            material: None,
+             glyph_scale: 1.0,
+         }
+     }
+@@ -1145,6 +1239,7 @@
+                 tab_order_group,
+                 tooltip_narration: props.tooltip_narration.as_deref(),
+                 icon: style.icon,
++                material: style.material,
+                 glyph_scale: style.glyph_scale,
+             };
+             button_draw_resolved(
+@@ -1219,8 +1314,12 @@
+                 _ => None,
+             })
+     });
++    let mut material_label = None;
+     if let Some(sprite) = custom {
+         batch.rect_uv(x, y, w, h, sprite, sprite_tint);
++    } else if let Some(kind) = style.material {
++        material_label = Some(material::button(batch, atlas, [x,y,w,h], kind,
++            ButtonVisualState { active, hovered, focused }, style.alpha));
+     } else {
+         let vanilla = if !active {
+             "widget/button_disabled"
+@@ -1232,13 +1331,18 @@
+         let vanilla = button_take(vanilla, x.round() as i32, y.round() as i32);
+         nine_slice(batch, atlas, &vanilla, x, y, w, h, sprite_tint);
+     }
+-    let color = match pressed_label() {
++    let color = if let Some(rgb) = material_label {
++        crate::widgets::scale_abgr_alpha(
++            style.label_text_color.map(crate::hud_layout::abgr).unwrap_or_else(|| material::color(rgb)),
++            style.alpha,
++        )
++    } else { match pressed_label() {
+         // A skin whose pressed buttons turn whiter writes on them in its dark ink.
+         Some(rgb) if active && highlighted && style.label_text_color.is_none() => {
+             crate::widgets::label_abgr_color(active, Some(0xFF00_0000 | rgb), style.alpha)
+         }
+         _ => crate::widgets::label_abgr_color(active, style.label_text_color, style.alpha),
+-    };
++    }};
+     if let Some(ButtonIcon::Centered { sprite, size }) = style.icon {
+         // CenteredIcon divides the button and sprite sizes separately:
+         // a 15px icon in a 20px button starts at 10 - 7 = 3, not 2.

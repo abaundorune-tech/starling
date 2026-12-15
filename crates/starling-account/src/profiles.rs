@@ -107,6 +107,23 @@ pub fn add_offline_if(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> R
     list.selected = None;
     list.save(dir)
 }
+/// Save an offline profile without changing the account currently playing.
+pub fn save_offline_if(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if !valid_offline_name(name) {
+        return Err("starling.account.error.name_error".into());
+    }
+    let _lock = account_lock();
+    if cancelled() {
+        return Err("starling.account.error.cancelled".into());
+    }
+    let mut list = Accounts::load(dir);
+    if list.players().iter().any(|player| player.name().eq_ignore_ascii_case(name)) {
+        return Err("starling.account.error.duplicate".into());
+    }
+    list.offline.push(name.to_owned());
+    list.save(dir)
+}
+
 pub fn select_profile(dir: &Path, key: &str) -> Result<(), String> {
     select_profile_if(dir, key, &|| false)
 }
@@ -280,6 +297,26 @@ mod tests {
         let mut list = list;
         assert!(list.add(&store, ms, &esec).is_err());
     }
+    #[test]
+    fn a_separate_session_never_switches_the_active_profile() {
+        let dir = Scratch::new();
+        let store = MemoryStore::default();
+        let (account, secrets) = entry(Provider::Ely);
+        let mut list = Accounts::default();
+        list.add(&store, account.clone(), &secrets).unwrap();
+        list.save(&dir.0).unwrap();
+        add_offline(&dir.0, "Leader").unwrap();
+
+        let (helper, secret) =
+            session_for_account(&Endpoints::live(), &store, &dir.0, &account.key()).unwrap();
+        assert_eq!(helper, account);
+        assert_eq!(secret.access_token(), "private-Ely");
+        assert_eq!(Accounts::load(&dir.0).player().unwrap().name(), "Leader");
+        assert!(session_for_account(&Endpoints::live(), &store, &dir.0, "offline:Leader").is_err());
+        assert!(session_for_account(&Endpoints::live(), &store, &dir.0, "missing").is_err());
+        assert_eq!(Accounts::load(&dir.0).player().unwrap().name(), "Leader");
+    }
+
     #[test]
     fn a_cancelled_selection_waiting_for_storage_cannot_overwrite_a_later_choice() {
         let dir = Scratch::new();

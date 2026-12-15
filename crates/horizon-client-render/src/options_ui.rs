@@ -229,6 +229,8 @@ impl Opt {
             Opt::HideMatchedNames => "hideMatchedNames",
             Opt::OnlySecureChat => "onlyShowSecureChat",
             Opt::SaveChatDrafts => "saveChatDrafts",
+            Opt::VerificationMode => "verificationMode",
+            Opt::GateMovement => "gateMovement",
             Opt::DistortionEffects => "screenEffectScale",
             Opt::FovEffects => "fovEffectScale",
             Opt::DarknessPulsing => "darknessEffectScale",
@@ -350,6 +352,8 @@ impl Opt {
             Opt::ChatColors => "options.chat.color",
             Opt::ChatLinks => "options.chat.links",
             Opt::ChatLinksPrompt => "options.chat.links.prompt",
+            Opt::VerificationMode => "Verification (experimental, reconnect)",
+            Opt::GateMovement => "Verify movement (reconnect)",
             Opt::ChatOpacity => "options.chat.opacity",
             Opt::TextBackgroundOpacity => "options.accessibility.text_background_opacity",
             Opt::ChatScale => "options.chat.scale",
@@ -626,6 +630,16 @@ impl Opt {
             return mod_setting(s, i, j).map_or_else(|| Text::literal(""), mod_setting_label);
         }
         let c = self.caption();
+        if matches!(self, Opt::VerificationMode | Opt::GateMovement) {
+            return Text::literal(format!(
+                "{c}: {}",
+                if s.file.bool(self.file_key().unwrap()) {
+                    "ON"
+                } else {
+                    "OFF"
+                }
+            ));
+        }
         let touch_value = match self {
             Opt::TouchMode => Some(
                 crate::android_controls::Mode::SCHEMES
@@ -976,6 +990,8 @@ impl Opt {
             Opt::HideSplashTexts => on_off(s.file.bool("hideSplashTexts")),
             Opt::HideMatchedNames
             | Opt::OnlySecureChat
+            | Opt::VerificationMode
+            | Opt::GateMovement
             | Opt::SaveChatDrafts
             | Opt::ModelPart(_)
             | Opt::AllowServerListing
@@ -1347,6 +1363,8 @@ impl Opt {
             | Opt::MonochromeLogo
             | Opt::HideMatchedNames
             | Opt::OnlySecureChat
+            | Opt::VerificationMode
+            | Opt::GateMovement
             | Opt::SaveChatDrafts
             | Opt::ModelPart(_)
             | Opt::AllowServerListing
@@ -4901,6 +4919,8 @@ impl OptionsUi {
                 Opt::ReducedDebugInfo,
                 Opt::OnlySecureChat,
                 Opt::SaveChatDrafts,
+                Opt::VerificationMode,
+                Opt::GateMovement,
             ]),
             Page::Accessibility => {
                 let mut rows = vec![Row::Buttons(
@@ -7185,6 +7205,19 @@ mod tests {
 
     /// A renderer whose destination offers nothing and whose display reports nothing.
     const NONE: EffectiveOutput = EffectiveOutput::NONE;
+
+    #[test]
+    fn verification_options_toggle_and_survive_settings_serialization() {
+        let mut settings = Settings::default();
+        assert!(!settings.file.bool("verificationMode"));
+        assert!(!settings.file.bool("gateMovement"));
+        Opt::VerificationMode.cycle(&mut settings, false, [800, 600]);
+        Opt::GateMovement.cycle(&mut settings, false, [800, 600]);
+        assert!(settings.to_file().bool("verificationMode"));
+        assert!(settings.to_file().bool("gateMovement"));
+        assert!(settings.serialize().contains("verificationMode:true"));
+        assert!(settings.serialize().contains("gateMovement:true"));
+    }
 
     #[test]
     fn pack_options_leave_with_a_change_and_with_nothing_after_its_undo() {

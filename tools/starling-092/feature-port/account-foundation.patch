@@ -1,0 +1,102 @@
+--- a/crates/starling-account/src/lib.rs
++++ b/crates/starling-account/src/lib.rs
+@@ -21,7 +21,7 @@
+ pub mod skins;
+ pub use profiles::{
+     Player, activate_profile, add_offline, add_offline_if, keep_ely, remove_profile,
+-    remove_profile_if, select_profile, select_profile_if, valid_offline_name,
++    remove_profile_if, save_offline_if, select_profile, select_profile_if, valid_offline_name,
+ };
+ 
+ /// Whether this build lets a player in without a Microsoft account that owns the game: offline
+@@ -773,6 +773,34 @@
+     let Some(account) = accounts.selected().cloned() else {
+         return Ok(None);
+     };
++    renew_account(ep, store, dir, &mut accounts, account).map(Some)
++}
++
++/// Renew a permitted saved profile without changing the selected profile.
++/// This may block on the network and must run on a worker, not the UI thread.
++pub fn session_for_account(
++    ep: &Endpoints,
++    store: &dyn SecretStore,
++    dir: &Path,
++    key: &str,
++) -> Result<(Account, Secrets), String> {
++    let _lock = account_lock();
++    let mut accounts = Accounts::load(dir);
++    let account = accounts.accounts.iter()
++        .find(|a| a.key() == key && allowed(a))
++        .cloned()
++        .ok_or("starling.account.error.missing")?;
++    renew_account(ep, store, dir, &mut accounts, account)
++}
++
++// Caller holds the account lock; restore the selected profile after renewal.
++fn renew_account(
++    ep: &Endpoints,
++    store: &dyn SecretStore,
++    dir: &Path,
++    accounts: &mut Accounts,
++    account: Account,
++) -> Result<(Account, Secrets), String> {
+     let secrets: Secrets = store
+         .get(&account.key())?
+         .and_then(|s| serde_json::from_str(&s).ok())
+@@ -787,13 +815,22 @@
+     } else {
+         String::new()
+     };
+-    let before = secrets.minecraft_token.clone();
++    let before = secrets.clone();
+     let (renewed, secrets) = fresh(ep, &client_id, &account, secrets)?;
+-    if renewed != account || secrets.minecraft_token != before {
++    if renewed != account
++        || secrets.minecraft_token != before.minecraft_token
++        || secrets.refresh_token != before.refresh_token
++        || secrets.minecraft_expires_at != before.minecraft_expires_at
++        || secrets.xuid != before.xuid
++    {
++        let selected = accounts.selected.clone();
++        let offline_selected = accounts.offline_selected.clone();
+         accounts.add(store, renewed.clone(), &secrets)?;
++        accounts.selected = selected;
++        accounts.offline_selected = offline_selected;
+         accounts.save(dir)?;
+     }
+-    Ok(Some((renewed, secrets)))
++    Ok((renewed, secrets))
+ }
+ 
+ /// Sign out the selected account (its secrets leave the store): the game plays offline.
+--- a/crates/starling-account/src/profiles.rs
++++ b/crates/starling-account/src/profiles.rs
+@@ -119,6 +119,27 @@
+     list.selected = None;
+     list.save(dir)
+ }
++/// Save an offline helper without selecting it; honor the online-only build policy.
++pub fn save_offline_if(dir: &Path, name: &str, cancelled: &dyn Fn() -> bool) -> Result<(), String> {
++    if !crate::OFFLINE {
++        return Err(crate::ONLINE_ONLY.into());
++    }
++    let name = name.trim();
++    if !valid_offline_name(name) {
++        return Err("starling.account.error.name_error".into());
++    }
++    let _lock = account_lock();
++    if cancelled() {
++        return Err("starling.account.error.cancelled".into());
++    }
++    let mut list = Accounts::load(dir);
++    if list.players().iter().any(|player| player.name().eq_ignore_ascii_case(name)) {
++        return Err("starling.account.error.duplicate".into());
++    }
++    list.offline.push(name.to_owned());
++    list.save(dir)
++}
++
+ pub fn select_profile(dir: &Path, key: &str) -> Result<(), String> {
+     select_profile_if(dir, key, &|| false)
+ }

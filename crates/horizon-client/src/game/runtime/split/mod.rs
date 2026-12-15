@@ -49,12 +49,29 @@ use winit::{
     window::WindowId,
 };
 
+mod auth_worker;
+mod camera;
+pub(super) mod chat_commands;
+mod display;
 mod frames;
+mod helper;
+mod helpers;
 mod hud;
 pub(super) mod launcher;
+mod leader;
+mod leader_selection;
+pub(super) mod movement_mirror;
+pub(super) mod movement_toggle;
+mod pack_compat;
 mod pads;
 mod players;
+mod preparation;
+mod promotion;
+mod renderer_handoff;
 mod setup;
+mod shared_turn;
+mod surface_lifecycle;
+mod turn;
 mod windows;
 
 pub(super) use hud::Hud;
@@ -107,6 +124,12 @@ struct Guest<'a> {
 pub(super) struct Split<'a> {
     pub(super) host: Game<'a>,
     guests: Vec<Guest<'a>>,
+    helpers: helpers::Helpers,
+    /// The helper owning the native window, or the leader when None.
+    visible: Option<String>,
+    host_clock: super::headless::HeadlessLoop,
+    /// The platform has taken the native window away; do not switch or present until resume.
+    suspended: bool,
     /// The run's `--offscreen`: no window is shown, splitscreen's included, and P1 draws
     /// offscreen again when it is alone (`options.offscreen` is set while others play).
     offscreen: bool,
@@ -182,6 +205,10 @@ impl<'a> Split<'a> {
         Self {
             host,
             guests: Vec::new(),
+            helpers: helpers::Helpers::default(),
+            visible: None,
+            host_clock: super::headless::HeadlessLoop::new(Instant::now()),
+            suspended: false,
             offscreen,
             test_players,
             forced: split.is_some(),
@@ -361,44 +388,46 @@ impl<'a> Split<'a> {
     fn enable(&mut self) -> Result<()> {
         let window = self.host.window.clone().ok_or("no window")?;
         let mut old = self.host.renderer.take().ok_or("no renderer")?;
-        old.release_surface();
         let api = self.host.settings.horizon.api;
         let batching = self.host.settings.horizon.translucent_batching;
         let shader_pack = super::shader_packs::picked_pack_shape(&self.host.settings);
-        let built = build_renderer(
-            window.clone(),
-            true,
-            &self.host.pack,
-            &self.host.gui,
-            Some(&old),
-            None,
-            api,
-            batching,
-            self.host.settings.vsync,
-            &self.host.settings.horizon,
-            shader_pack,
-            old.display_reading(),
-            (
-                self.host.settings.file.int("textureFiltering"),
-                self.host.settings.file.int("maxAnisotropyBit"),
-            ),
+        let prepared = renderer_handoff::prepare(
+            &mut old,
+            |old| old.release_surface(),
+            |old| {
+                let renderer = build_renderer(
+                    window.clone(),
+                    true,
+                    &self.host.pack,
+                    &self.host.gui,
+                    Some(old),
+                    None,
+                    api,
+                    batching,
+                    self.host.settings.vsync,
+                    &self.host.settings.horizon,
+                    shader_pack,
+                    old.display_reading(),
+                    (
+                        self.host.settings.file.int("textureFiltering"),
+                        self.host.settings.file.int("maxAnisotropyBit"),
+                    ),
+                )?;
+                let compositor = old.compositor(window.clone())?;
+                Ok((renderer, compositor))
+            },
+            |old| old.recreate_surface(),
         );
-        let renderer = match built {
-            Ok(r) => r,
-            Err(e) => {
-                old.recreate_surface()?;
+        let (renderer, compositor) = match prepared {
+            Ok(prepared) => prepared,
+            Err(failure) => {
+                // Keep the old renderer in the game even if restoring its surface failed.
                 self.host.renderer = Some(old);
-                return Err(e);
-            }
-        };
-        // A window it can't present on: P1 keeps drawing on it as before.
-        let compositor = match old.compositor(window.clone()) {
-            Ok(c) => c,
-            Err(e) => {
-                drop(renderer);
-                old.recreate_surface()?;
-                self.host.renderer = Some(old);
-                return Err(e);
+                if let Some(restore) = failure.restore {
+                    log::warn!("Horizon: renderer preparation failed: {}", failure.prepare);
+                    return Err(restore);
+                }
+                return Err(failure.prepare);
             }
         };
         self.host.renderer = Some(renderer);
@@ -415,7 +444,7 @@ impl<'a> Split<'a> {
             placement: Placement::Free(None),
             size: window.inner_size(),
             window,
-            compositor,
+            compositor: Some(compositor),
             focused: true,
             title: String::new(),
         }];
@@ -446,7 +475,9 @@ impl<'a> Split<'a> {
         self.window1_shown = true;
         self.host.window = Some(window.clone());
         let old = self.host.renderer.take().ok_or("no renderer")?;
-        old.take_back(main.compositor);
+        if let Some(compositor) = main.compositor {
+            old.take_back(compositor);
+        }
         let api = self.host.settings.horizon.api;
         let batching = self.host.settings.horizon.translucent_batching;
         let shader_pack = super::shader_packs::picked_pack_shape(&self.host.settings);
@@ -473,7 +504,10 @@ impl<'a> Split<'a> {
             Err(e) => {
                 // P1 stays offscreen, presented as before (alone now).
                 let compositor = old.compositor(window)?;
-                self.surfaces.push(Surface { compositor, ..main });
+                self.surfaces.push(Surface {
+                    compositor: Some(compositor),
+                    ..main
+                });
                 self.host.renderer = Some(old);
                 return Err(e);
             }
@@ -569,10 +603,12 @@ impl<'a> Split<'a> {
                 .filter(|(_, v)| v.0 == k)
                 .filter_map(|(r, v)| Some((r.as_ref()?.offscreen_frame()?, v.1)))
                 .collect();
-            surface.compositor.set_vsync(vsync && k == paced);
-            // Wayland shows a window once something is presented on it.
-            if windows::presents(self.offscreen) {
-                surface.compositor.present(&frames);
+            if let Some(compositor) = &mut surface.compositor {
+                compositor.set_vsync(vsync && k == paced);
+                // Wayland shows a window once something is presented on it.
+                if windows::presents(self.offscreen) {
+                    compositor.present(&frames);
+                }
             }
         }
         let presented = Instant::now();
@@ -599,15 +635,111 @@ impl<'a> Split<'a> {
 
 impl ApplicationHandler for Split<'_> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.suspended = false;
+        if self.visible.is_some() {
+            self.with_visible(|game| game.resumed(event_loop));
+            return;
+        }
         self.host.resumed(event_loop);
         if !self.surfaces.is_empty() {
+            // Android destroyed the old native surfaces. Recreate the compositors on the
+            // offscreen renderer's device before any layout or presentation can use them.
+            let Some(renderer) = self.host.renderer.as_ref() else {
+                log::error!("Horizon: no renderer to restore splitscreen surfaces");
+                event_loop.exit();
+                return;
+            };
+            for surface in &mut self.surfaces {
+                let window = surface.window.clone();
+                if let Err(error) = surface_lifecycle::resume(&mut surface.compositor, || {
+                    renderer.compositor(window)
+                }) {
+                    log::error!("Horizon: could not restore splitscreen surface: {error}");
+                    event_loop.exit();
+                    return;
+                }
+            }
             self.relayout(event_loop);
         }
     }
 
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.helpers.stop_all_mirrors();
+        self.helpers.stop_camera();
+        self.host.multiaccount.camera = None;
+        self.suspended = true;
+        if self.visible.is_some() {
+            self.with_visible(|game| {
+                game.release_keyboard_mouse();
+                game.suspended(event_loop);
+            });
+        } else {
+            // A compositor owns the actual native surface, not the offscreen renderer.
+            // Drop it before returning to Android, then let the host save and suspend audio.
+            for surface in &mut self.surfaces {
+                surface_lifecycle::suspend(&mut surface.compositor);
+            }
+            for i in 1..self.players() {
+                self.turn(i);
+                if let Some(game) = self.game_mut(i) {
+                    game.release_keyboard_mouse();
+                }
+            }
+            self.turn(0);
+            self.host.release_keyboard_mouse();
+            self.host.suspended(event_loop);
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Drop the camera before the visible game tries to recreate a lost device. Keeping
+        // the extra renderer alive could retain the old Android device through recovery.
+        if matches!(event, WindowEvent::RedrawRequested) && self.helpers.camera.is_some() {
+            let lost = if let Some(key) = self.visible.clone() {
+                self.helpers.with_game(&key, |game| {
+                    game.renderer.as_ref().is_some_and(|renderer| renderer.device_lost())
+                }).unwrap_or(false)
+            } else {
+                self.host.renderer.as_ref().is_some_and(|renderer| renderer.device_lost())
+            };
+            if lost {
+                self.helpers.stop_camera();
+                self.host.multiaccount.camera = None;
+            }
+        }
+        if self.suspended {
+            if matches!(event, WindowEvent::CloseRequested) {
+                self.helpers.disconnect_all();
+                event_loop.exit();
+            }
+            return;
+        }
+        if self.visible.is_some() {
+            if matches!(event, WindowEvent::CloseRequested) {
+                if let Err(error) = self.show_host(event_loop) {
+                    self.helpers.disconnect_all();
+                    log::error!("Starling: could not return the window to the leader: {error}");
+                    event_loop.exit();
+                    return;
+                }
+                self.host.window_event(event_loop, id, event);
+            } else if self
+                .with_visible(|game| game.window_event(event_loop, id, event))
+                .is_none()
+            {
+                self.helpers.disconnect_all();
+                event_loop.exit();
+            }
+            return;
+        }
         if self.surfaces.is_empty() {
-            return self.host.window_event(event_loop, id, event);
+            self.host.window_event(event_loop, id, event);
+            let leader = self.group_leader_serial();
+            if self.helpers.guard_serial(leader) && self.host.multiaccount.commands.is_empty() {
+                self.host.multiaccount.status.clear();
+                self.host.multiaccount.snapshots.clear();
+            }
+            return;
         }
         let Some(surface) = self.surfaces.iter().position(|s| s.window.id() == id) else {
             return;
@@ -616,7 +748,9 @@ impl ApplicationHandler for Split<'_> {
             WindowEvent::Resized(size) => {
                 let s = &mut self.surfaces[surface];
                 s.size = size;
-                s.compositor.resize(size.width, size.height);
+                if let Some(compositor) = &mut s.compositor {
+                    compositor.resize(size.width, size.height);
+                }
                 self.relayout(event_loop);
             }
             // The views draw themselves offscreen; the compositors present in about_to_wait.
@@ -722,7 +856,14 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn device_event(&mut self, event_loop: &ActiveEventLoop, id: DeviceId, event: DeviceEvent) {
+        if self.suspended {
+            return;
+        }
         // Alone: exactly P1's path, as in window_event (no GUI-scale store per mouse motion).
+        if self.visible.is_some() {
+            self.with_visible(|game| game.device_event(event_loop, id, event));
+            return;
+        }
         if self.surfaces.is_empty() {
             return self.host.device_event(event_loop, id, event);
         }
@@ -733,7 +874,387 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.suspended {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+            return;
+        }
         let on = self.host.settings.extras.splitscreen || self.forced;
+        let mut leader = self.group_leader_serial();
+        if self.host.multiaccount.leader != leader {
+            if self.visible.is_some() {
+                // Leader loss must close helpers before a potentially slow renderer rebuild.
+                self.helpers.disconnect_all();
+                if let Err(error) = self.show_host(event_loop) {
+                    log::error!("Starling: could not restore the leader's window: {error}");
+                    event_loop.exit();
+                    return;
+                }
+            }
+            self.helpers.stop_all();
+            self.host.multiaccount.status.clear();
+            self.host.multiaccount.snapshots.clear();
+            self.host.multiaccount.switch_failed = false;
+            self.host.multiaccount.promote_failed = false;
+            // A lost designated helper leaves the original host as the fallback, if it
+            // is still connected. It is not a promotion of a replacement connection.
+            self.host.multiaccount.leader_key = None;
+            leader = helper::Helper::leader_serial(&self.host);
+            self.host.multiaccount.leader = leader;
+        }
+        self.host.multiaccount.host_serial = helper::Helper::leader_serial(&self.host);
+        if on {
+            // Split seats and background seats share hook/widget infrastructure. Close every
+            // background connection before rebuilding the window or admitting a split player.
+            let had_helpers = self.helpers.active();
+            if had_helpers {
+                self.helpers.disconnect_all();
+            }
+            if self.visible.is_some()
+                && let Err(error) = self.show_host(event_loop)
+            {
+                self.helpers.disconnect_all();
+                log::error!("Starling: could not restore the leader's window: {error}");
+                event_loop.exit();
+                return;
+            }
+            if had_helpers {
+                self.host.multiaccount.snapshots.clear();
+                for status in self.host.multiaccount.status.values_mut() {
+                    *status = super::multiaccount::Status::SplitActive;
+                }
+                self.helpers.stop_all();
+                self.host.multiaccount.leader_key = None;
+                leader = helper::Helper::leader_serial(&self.host);
+                self.host.multiaccount.leader = leader;
+            }
+        }
+        while let Some(command) = self.host.multiaccount.commands.pop_front() {
+            // A click queued by a previous connection never affects its replacement.
+            if !command.belongs_to(leader) {
+                continue;
+            }
+            match command {
+                super::multiaccount::Command::Start {
+                    key,
+                    leader: selected,
+                    address,
+                } if !on => {
+                    self.helpers.request(key, selected, address, false);
+                }
+                super::multiaccount::Command::Start { key, .. } => {
+                    self.host
+                        .multiaccount
+                        .status
+                        .insert(key, super::multiaccount::Status::SplitActive);
+                }
+                super::multiaccount::Command::Create { name, leader: selected, address } => {
+                    let key = format!("offline:{name}");
+                    if on {
+                        self.host.multiaccount.status.insert(key, super::multiaccount::Status::SplitActive);
+                    } else {
+                        self.helpers.request(key, selected, address, true);
+                    }
+                }
+                super::multiaccount::Command::SelectFollowTarget { key, target, .. } => {
+                    if self.visible.as_deref() == Some(key.as_str()) { continue; }
+                    let valid = self.helpers.with_game(&key, |game|
+                        game.valid_follow_candidate(target.clone_session, target.uuid, &target.name)).unwrap_or(false);
+                    if !valid {
+                        self.helpers.with_game(&key, |game| game.baritone_report(
+                            horizon_client::text::Text::translate("starling.baritone.target_gone", &[])));
+                        continue;
+                    }
+                    let following = self.helpers.movement_mode(&key) == movement_toggle::Mode::Follow;
+                    self.host.multiaccount.follow_targets.insert(key.clone(), target.clone());
+                    if following {
+                        self.helpers.with_game(&key, |game| {
+                            game.baritone_stop_follow();
+                            game.baritone_queue(super::baritone_commands::Command::FollowTarget {
+                                uuid: target.uuid, name: target.name,
+                            });
+                        });
+                    }
+                }
+                super::multiaccount::Command::ToggleMovement { key, requested, uuid, name, target_session, .. } => {
+                    if self.visible.as_deref() == Some(key.as_str()) { continue; }
+                    let current = self.helpers.movement_mode(&key);
+                    let next = movement_toggle::toggled(current, requested);
+                    if next == movement_toggle::Mode::Off {
+                        if current == movement_toggle::Mode::Mirror { self.helpers.stop_mirror(&key); }
+                        if current == movement_toggle::Mode::Follow {
+                            self.helpers.with_game(&key, |game| game.baritone_stop_follow());
+                        }
+                        continue;
+                    }
+                    let source = if self.visible.is_some() {
+                        self.with_visible(|game| game.movement_source()).flatten()
+                    } else { self.host.movement_source() };
+                    match next {
+                        movement_toggle::Mode::Follow => {
+                            let valid = if let Some(session) = target_session {
+                                self.helpers.with_game(&key, |game|
+                                    game.valid_follow_candidate(session, uuid, &name)).unwrap_or(false)
+                            } else { source.is_some_and(|source| source.uuid == uuid) };
+                            if !valid {
+                                self.helpers.with_game(&key, |game| game.baritone_report(
+                                    horizon_client::text::Text::translate("starling.baritone.target_gone", &[])));
+                                continue;
+                            }
+                            self.helpers.stop_mirror(&key);
+                            self.helpers.with_game(&key, |game| game.baritone_queue(
+                                super::baritone_commands::Command::FollowTarget { uuid, name }));
+                        }
+                        movement_toggle::Mode::Mirror => {
+                            let Some(source) = source.filter(|source| source.uuid == uuid) else { continue };
+                            self.helpers.with_game(&key, |game| game.baritone_stop_follow());
+                            self.helpers.start_mirror(&key, source, uuid);
+                        }
+                        movement_toggle::Mode::Off => unreachable!(),
+                    }
+                }
+                super::multiaccount::Command::Bot { key, command, .. } => {
+                    if self.visible.as_deref() != Some(key.as_str()) {
+                        match command {
+                            super::baritone_commands::Command::MirrorTarget { uuid } => {
+                                let source = if self.visible.is_some() {
+                                    self.with_visible(|game| game.movement_source()).flatten()
+                                } else { self.host.movement_source() };
+                                if let Some(source) = source {
+                                    self.helpers.start_mirror(&key, source, uuid);
+                                }
+                            }
+                            super::baritone_commands::Command::Stop => {
+                                self.helpers.stop_mirror(&key);
+                                self.helpers.with_game(&key, |game| game.baritone_stop_now());
+                            }
+                            super::baritone_commands::Command::Status => {
+                                if self.helpers.mirroring(&key) {
+                                    self.helpers.with_game(&key, |game| game.baritone_report(horizon_client::text::Text::translate("starling.baritone.mirror_started", &[])));
+                                } else { self.helpers.with_game(&key, |game| game.baritone_queue(command)); }
+                            }
+                            other => {
+                                if !matches!(other, super::baritone_commands::Command::Help | super::baritone_commands::Command::Invalid) {
+                                    self.helpers.stop_mirror(&key);
+                                }
+                                self.helpers.with_game(&key, |game| game.baritone_queue(other));
+                            }
+                        }
+                    }
+                }
+                super::multiaccount::Command::Send { key, message, .. } => {
+                    if self.visible.as_deref() != Some(key.as_str()) {
+                        self.helpers.with_game(&key, |game| {
+                            if game.player.is_some() && game.remote.is_some() {
+                                let normalized = horizon_client::chat::normalize_chat_message(&message);
+                                if !normalized.is_empty() && game.chat_abilities().allows(&normalized) {
+                                    game.send_chat_from_screen(&normalized);
+                                }
+                            }
+                        });
+                    }
+                }
+                super::multiaccount::Command::Promote {
+                    key,
+                    leader: expected,
+                } => {
+                    if on {
+                        self.host.multiaccount.promote_failed = true;
+                        continue;
+                    }
+                    match self.promote_leader(expected, key.as_deref()) {
+                        Ok(next) => {
+                            leader = Some(next);
+                            self.host.multiaccount.promote_failed = false;
+                            // A newly designated owner deserves its own window-recovery attempt.
+                            self.host.multiaccount.switch_failed = false;
+                        }
+                        Err(error) => {
+                            self.host.multiaccount.promote_failed = true;
+                            log::warn!("Starling: could not transfer group leadership: {error}");
+                        }
+                    }
+                }
+                super::multiaccount::Command::ViewInventory { key, .. } => {
+                    if on { self.host.multiaccount.switch_failed = true; continue; }
+                    match self.show_account(Some(&key), event_loop) {
+                        Ok(()) => {
+                            self.helpers.with_game(&key, |game| {
+                                if let Err(error) = game.remote_key(winit::keyboard::KeyCode::KeyE) {
+                                    log::warn!("Starling: could not open the helper inventory: {error}");
+                                }
+                            });
+                            self.host.multiaccount.switch_failed = false;
+                        }
+                        Err(error) => {
+                            self.host.multiaccount.switch_failed = true;
+                            log::warn!("Starling: could not show the helper inventory: {error}");
+                        }
+                    }
+                }
+                super::multiaccount::Command::View { key, .. } => {
+                    if on {
+                        self.host.multiaccount.switch_failed = true;
+                        continue;
+                    }
+                    let result = self.show_account(key.as_deref(), event_loop);
+                    self.host.multiaccount.switch_failed = result.is_err();
+                    if let Err(error) = result {
+                        log::warn!("Starling: could not switch the visible account: {error}");
+                    }
+                }
+                super::multiaccount::Command::Stop { key, .. } => {
+                    if self.host.multiaccount.leader_key.as_deref() == Some(key.as_str()) {
+                        continue;
+                    }
+                    if self.visible.as_deref() == Some(key.as_str())
+                        && let Err(error) = self.show_host(event_loop)
+                    {
+                        self.helpers.disconnect_all();
+                        log::error!("Starling: could not restore the leader's window: {error}");
+                        event_loop.exit();
+                        return;
+                    }
+                    self.helpers.stop(&key);
+                    self.host.multiaccount.status.remove(&key);
+                    self.host.multiaccount.snapshots.remove(&key);
+                }
+                super::multiaccount::Command::StopAll { .. } => {
+                    if self.visible.is_some()
+                        && let Err(error) = self.show_host(event_loop)
+                    {
+                        self.helpers.disconnect_all();
+                        log::error!("Starling: could not restore the leader's window: {error}");
+                        event_loop.exit();
+                        return;
+                    }
+                    self.helpers.stop_all();
+                    self.host.multiaccount.status.clear();
+                    self.host.multiaccount.snapshots.clear();
+                    self.host.multiaccount.leader_key = None;
+                    leader = helper::Helper::leader_serial(&self.host);
+                    self.host.multiaccount.leader = leader;
+                }
+            }
+        }
+        // If the original host leaves while another account owns the group, the host's
+        // title screen cannot open the multi-account dialog. Move the window to the actual
+        // owner once, without treating the host's departure as the group's departure.
+        let recovery = leader::Recovery {
+            designated_helper: self.host.multiaccount.leader_key.is_some(),
+            host_connected: helper::Helper::leader_serial(&self.host).is_some(),
+            host_failed: self.host.error.is_some(),
+            helper_visible: self.visible.is_some(),
+            switch_failed: self.host.multiaccount.switch_failed,
+            split_active: on,
+        };
+        if recovery.should_show_owner() {
+            let key = self.host.multiaccount.leader_key.clone();
+            if let Err(error) = self.show_account(key.as_deref(), event_loop) {
+                self.host.multiaccount.switch_failed = true;
+                log::warn!("Starling: could not show the designated leader: {error}");
+            }
+        }
+        if let Some(key) = self.visible.clone() {
+            let next_host = self
+                .host_clock
+                .step(Instant::now(), |ctl| self.host.idle(ctl));
+            if next_host.is_none() || self.group_leader_serial() != leader {
+                self.helpers.disconnect_all();
+                if let Err(error) = self.show_host(event_loop) {
+                    log::error!("Starling: could not restore the leader's window: {error}");
+                    event_loop.exit();
+                    return;
+                }
+                self.helpers.stop_all();
+                self.host.multiaccount.status.clear();
+                self.host.multiaccount.snapshots.clear();
+                self.host.multiaccount.leader_key = None;
+                self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
+                return;
+            }
+            self.host.multiaccount.host_serial = helper::Helper::leader_serial(&self.host);
+            let still_online = self
+                .with_visible(|game| {
+                    game.about_to_wait(event_loop);
+                    leader::session_alive(
+                        game.remote.is_some(),
+                        game.pending_entry.is_some(),
+                        game.error.is_some(),
+                        false,
+                        true,
+                    )
+                })
+                .unwrap_or(false);
+            if !still_online {
+                let leader_lost = self.group_leader_serial() != leader;
+                if leader_lost {
+                    // Do not leave followers connected while the window is rebuilt.
+                    self.helpers.disconnect_all();
+                }
+                if let Err(error) = self.show_host(event_loop) {
+                    self.helpers.disconnect_all();
+                    log::error!("Starling: could not restore the leader's window: {error}");
+                    event_loop.exit();
+                    return;
+                }
+                if leader_lost {
+                    self.helpers.stop_all();
+                    self.host.multiaccount.status.clear();
+                    self.host.multiaccount.snapshots.clear();
+                    self.host.multiaccount.leader_key = None;
+                    self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
+                } else {
+                    self.helpers.stop(&key);
+                    self.host.multiaccount.status.insert(
+                        key,
+                        super::multiaccount::Status::Failed(
+                            super::multiaccount::Failure::Connection,
+                        ),
+                    );
+                }
+                return;
+            }
+            let source = self.with_visible(|game| game.movement_source()).flatten();
+            self.helpers.sync_mirrors(source, Some(&key));
+            self.sync_dashboard_camera();
+            let snapshot = self.group_leader_snapshot(true);
+            let owner_key = self.host.multiaccount.leader_key.clone();
+            let next_helpers = self.helpers.update(
+                &mut self.host,
+                &mut self.res,
+                Some(&key),
+                snapshot.as_ref(),
+                owner_key.as_deref(),
+            );
+            if self.group_leader_serial() != leader {
+                self.helpers.disconnect_all();
+                if let Err(error) = self.show_host(event_loop) {
+                    log::error!("Starling: could not restore the host's window: {error}");
+                    event_loop.exit();
+                    return;
+                }
+                self.helpers.stop_all();
+                self.host.multiaccount.status.clear();
+                self.host.multiaccount.snapshots.clear();
+                self.host.multiaccount.leader_key = None;
+                self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
+                return;
+            }
+            self.helpers.sync_status(&mut self.host.multiaccount);
+            self.with_visible(|game| game.refresh_multiaccount_dashboard());
+            self.flush_baritone_reports();
+            self.sync_dashboard_camera();
+            let next = next_helpers.into_iter().chain(next_host).min();
+            if let Some(next) = next {
+                use winit::event_loop::ControlFlow;
+                match event_loop.control_flow() {
+                    ControlFlow::Poll => {}
+                    ControlFlow::WaitUntil(current) if current <= next => {}
+                    _ => event_loop.set_control_flow(ControlFlow::WaitUntil(next)),
+                }
+            }
+            return;
+        }
         // Only splitscreen places windows on monitors. Listing them is a round trip to the
         // window server (macOS: 0.1-0.3 ms, more on a busy machine), so not every frame.
         if (on || !self.surfaces.is_empty())
@@ -756,8 +1277,62 @@ impl ApplicationHandler for Split<'_> {
             self.sync_setup();
             if !on {
                 self.stop_routing();
-                return self.host.about_to_wait(event_loop);
+                self.host.about_to_wait(event_loop);
+                // Close the group as soon as its owner disconnects, before stepping any
+                // follower or waiting for another event-loop turn.
+                if self.group_leader_serial() != leader {
+                    self.helpers.disconnect_all();
+                    self.helpers.stop_all();
+                    self.host.multiaccount.status.clear();
+                    self.host.multiaccount.snapshots.clear();
+                    self.host.multiaccount.leader_key = None;
+                    self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
+                    return;
+                }
+                let source = self.host.movement_source();
+                self.helpers.sync_mirrors(source, None);
+                self.sync_dashboard_camera();
+                let snapshot = self.group_leader_snapshot(true);
+                let owner_key = self.host.multiaccount.leader_key.clone();
+                let next = self.helpers.update(
+                    &mut self.host,
+                    &mut self.res,
+                    None,
+                    snapshot.as_ref(),
+                    owner_key.as_deref(),
+                );
+                if self.group_leader_serial() != leader {
+                    self.helpers.disconnect_all();
+                    self.helpers.stop_all();
+                    self.host.multiaccount.status.clear();
+                    self.host.multiaccount.snapshots.clear();
+                    self.host.multiaccount.leader_key = None;
+                    self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
+                    return;
+                }
+                self.helpers.sync_status(&mut self.host.multiaccount);
+                self.host.refresh_multiaccount_dashboard();
+                self.flush_baritone_reports();
+                self.sync_dashboard_camera();
+                if let Some(next) = next {
+                    use winit::event_loop::ControlFlow;
+                    match event_loop.control_flow() {
+                        ControlFlow::Poll => {}
+                        ControlFlow::WaitUntil(current) if current <= next => {}
+                        _ => event_loop.set_control_flow(ControlFlow::WaitUntil(next)),
+                    }
+                }
+                return;
             }
+            // Splitscreen uses the same per-seat global hook state.
+            if self.helpers.active() {
+                for status in self.host.multiaccount.status.values_mut() {
+                    *status = super::multiaccount::Status::SplitActive;
+                }
+            }
+            self.helpers.stop_all();
+            self.host.multiaccount.leader_key = None;
+            self.host.multiaccount.leader = helper::Helper::leader_serial(&self.host);
             // Alone, the controllers watched for someone joining; P1's own drives P1, its
             // output (rumble, triggers) through the split's reader for P1's turn.
             let pad_joins = self.route_pads(true);
@@ -872,18 +1447,27 @@ impl ApplicationHandler for Split<'_> {
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
-        for i in (0..self.players()).rev() {
+        self.helpers.disconnect_all();
+        if self.visible.is_some() {
+            self.with_visible(|game| game.exiting(event_loop));
+        }
+        self.helpers.stop_all();
+        for i in (1..self.players()).rev() {
             if let Some((player, _)) = self.player(i) {
                 player.exiting(event_loop);
             }
         }
         self.turn(0);
+        self.host.exiting(event_loop);
     }
 }
 
 impl Game<'_> {
     /// Keyboard and mouse go to another player: release everything they held here.
     pub(super) fn release_keyboard_mouse(&mut self) {
+        // Touch controls and the Android input bridge can hold movement as well as the
+        // keyboard: release them before the next game receives this window's input.
+        self.touch_release_all();
         // A routing handoff is not a real window key event (`InputEvent.Key`).
         self.physical_keys.clear();
         // Only what the keyboard held, and a script acting as it: this player's pad keeps its

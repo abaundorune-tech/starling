@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Preview 28: apply after the Preview 27 overlay.
+set -euo pipefail
+tree=${1:?pass a prepared Preview tree}
+here=$(cd "$(dirname "$0")" && pwd)
+build="$tree/packaging/android/build_apk.py"
+grep -qx 'VERSION_CODE = 27' "$build"
+patch --directory "$tree" --strip 1 --fuzz 0 --dry-run --batch < "$here/preview28.patch"
+patch --directory "$tree" --strip 1 --fuzz 0 --batch < "$here/preview28.patch"
+sed -i 's/^VERSION_CODE = 27$/VERSION_CODE = 28/' "$build"

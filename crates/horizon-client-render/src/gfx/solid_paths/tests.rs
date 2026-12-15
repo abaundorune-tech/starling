@@ -658,6 +658,63 @@ fn assert_drawn(pixels: &[u8], scene: &Scene) {
 }
 
 #[test]
+fn galaxy_a16_pipeline_preserves_terrain_pixels() {
+    let Some(gpu) = Gpu::new() else {
+        eprintln!("no GPU adapter: skipped");
+        return;
+    };
+    let pipelines = Pipelines::new(&gpu);
+    let kept = gpu.reuse.on(&gpu.device);
+    let attributes = crate::gfx::TERRAIN_ATTRIBUTES;
+    let instance = wgpu::vertex_attr_array![5=>Float32x4];
+    let buffers = [
+        Some(wgpu::VertexBufferLayout {
+            array_stride: 24, step_mode: wgpu::VertexStepMode::Vertex, attributes: &attributes,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: 16, step_mode: wgpu::VertexStepMode::Instance, attributes: &instance,
+        }),
+    ];
+    let terrain = TerrainModule {
+        kept: &kept, shader: &gpu.shader, format: FORMAT,
+        constants: &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0),
+            ("HDR_LIGHTING", 0.0), ("MALI_TERRAIN", 1.0)],
+    };
+    let regular = terrain.pipeline(&gpu.layout, "Galaxy test", "vs_terrain", "fs_solid",
+        &buffers, Some(wgpu::Face::Back), true, None).expect("Galaxy pipeline");
+    let page_layout = gpu.page_bindings.as_ref().map(|pages| {
+        gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: None, bind_group_layouts: &[Some(&gpu.bindings), Some(pages)],
+            ..Default::default()
+        })
+    });
+    let origins = [None, buffers[1].clone()];
+    let pulled = page_layout.as_ref().map(|layout| {
+        terrain.pipeline(layout, "Galaxy pulled test", "vs_section", "fs_solid",
+            &origins, Some(wgpu::Face::Back), true, None).expect("Galaxy pulled pipeline")
+    });
+    for w in [WHOLE, FADING_IN] {
+        let mut cases = scenes(w);
+        cases.push(Scene { w, textured: true, filtering: 1.0, ..PLAIN });
+        for scene in cases {
+            for (usual, optimized, source) in std::iter::once((&pipelines.solid, &regular, Source::Buffers))
+                .chain(pipelines.pulled.as_ref().zip(pulled.as_ref())
+                    .map(|(p, opt)| (&p.solid, opt, Source::Page)))
+            {
+                let before = gpu.render_from(&[usual], &scene, source);
+                let after = gpu.render_from(&[optimized], &scene, source);
+                assert_drawn(&before, &scene);
+                for (i, (a, b)) in before.iter().zip(&after).enumerate() {
+                    // Reciprocal-root rounding can differ by a byte, but coverage must not.
+                    assert!(a.abs_diff(*b) <= 1, "{scene:?} {source:?}, byte {i}: {a} != {b}");
+                    if i % 4 == 3 { assert_eq!(a, b, "alpha/coverage: {scene:?} {source:?}"); }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn static_cutout_draws_the_usual_pixels() {
     let Some(gpu) = Gpu::new() else {
         eprintln!("no GPU adapter: skipped");

@@ -1,0 +1,128 @@
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -1409,6 +1409,11 @@
+     /// A server's Code of Conduct to accept (game/interface/code_of_conduct.rs).
+     pub(in crate::game) code_of_conduct: Option<code_of_conduct::Prompt>,
+     pub(in crate::game::client_side) world_renderer_ready: bool,
++    /// A helper camera renders at most eight world-only frames a second.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_preview_next: Option<Instant>,
++    #[cfg(target_os = "android")]
++    pub(in crate::game) multiaccount_preview_frame_ready: bool,
+     pub(in crate::game::client_side) instance_groups:
+         std::cell::RefCell<native_instance_groups::InstanceGroupStorage>,
+     pub(in crate::game) prepared_items:
+@@ -2290,6 +2295,10 @@
+             link_prompt: None,
+             code_of_conduct: None,
+             world_renderer_ready: false,
++            #[cfg(target_os = "android")]
++            multiaccount_preview_next: None,
++            #[cfg(target_os = "android")]
++            multiaccount_preview_frame_ready: false,
+             instance_groups: Default::default(),
+             prepared_items: Default::default(),
+             text_meshes: Default::default(),
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -2063,7 +2063,17 @@
+                     self.tick_world_icon();
+                     let ticked = Instant::now();
+                     let limit = self.framerate_limit();
+-                    let rendered = limit != 0 && self.render_and_flip(elapsed)?;
++                    #[cfg(target_os = "android")]
++                    let preview_draw = if let Some(deadline) = &mut self.client.multiaccount_preview_next {
++                        if now >= *deadline { *deadline = now + Duration::from_millis(125); true } else { false }
++                    } else { true };
++                    #[cfg(not(target_os = "android"))]
++                    let preview_draw = true;
++                    let rendered = preview_draw && limit != 0 && self.render_and_flip(elapsed)?;
++                    #[cfg(target_os = "android")]
++                    if self.client.multiaccount_preview_next.is_some() && rendered {
++                        self.client.multiaccount_preview_frame_ready = true;
++                    }
+                     self.native_frame_end()?;
+                     // Drain once for both the raw flight and the slow-frame/capture route.
+                     let frame_spans = if sunrise_level::spans::recording_here() {
+@@ -4161,6 +4171,17 @@
+             Option<&mut dyn sunrise_client::gfx::world_primitives::FrameHooks>,
+         ) -> Result<bool>,
+     ) -> Result<bool> {
++        #[cfg(target_os = "android")]
++        let preview = self.client.multiaccount_preview_next.is_some();
++        #[cfg(not(target_os = "android"))]
++        let preview = false;
++        // Never capture a server prompt, loading screen, or a frame from an
++        // account which has not completed joining its world.
++        if preview && (self.client.pending_entry.0.is_some()
++            || self.client.integrated_starting.is_some() || self.client.pack_reload.0.is_some()
++            || self.client.pending_pack_reload || self.client.title.0.is_some()
++            || self.common.player.is_none() || self.remote_loading())
++        { return Ok(false); }
+         self.begin_frame_draws();
+         self.extract_arm_poses();
+         let prepare = spans::guard("prepare");
+@@ -4390,7 +4411,10 @@
+                     .facts()
+                     .get(self.common.world.block(block[0], block[1], block[2]))
+                     .solid_render);
+-        let (menu_blur_cache, kept_menu) = self.menu_blur_cache();
++        let (menu_blur_cache, kept_menu) = if preview {
++            self.client.menu_blur_kept = false;
++            (false, false)
++        } else { self.menu_blur_cache() };
+         // The bounded section graph runs on its worker while the frame is prepared, even when
+         // smart culling is off (`SectionOcclusionGraph.runUpdates`).
+         let effective_render_distance = self.effective_render_distance();
+@@ -4576,7 +4600,7 @@
+         let at = camera.to_array();
+         // GameRenderer.render3dHud: the debug crosshair, first person with the HUD shown.
+         let mut crosshair = sunrise_client::gizmos::Gizmos::default();
+-        if debug_crosshair_drawn(
++        if !preview && debug_crosshair_drawn(
+             self.debug_crosshair(),
+             self.client.camera_type.is_first_person(),
+             self.client.chat_ui.hide_gui,
+@@ -4730,21 +4754,18 @@
+         // drew with in this frame.
+         self.client.map_slots.next_frame();
+         // GUI hooks project against this frame's camera, including its bob/spin and FOV.
+-        let mut hud = sunrise_level::spans::time("hud", || {
+-            self.extract_frame_hud(
+-                size,
+-                reload_overlay,
+-                title,
+-                camera.to_array(),
+-                view_yaw,
+-                view_pitch,
+-                fov_degrees,
+-            )
+-        });
+-        if reload_overlay.is_none() {
+-            self.flush_ime(&mut hud);
+-        }
+-        self.resolve_inline_profiles(&hud.inline_profiles);
++        let mut hud = if preview {
++            // Do not leak chat, dialogs, touch controls, or mod GUI into the world preview.
++            HudBatch::new(size, self.client.settings.gui_scale_inputs())
++        } else {
++            let mut hud = sunrise_level::spans::time("hud", || {
++                self.extract_frame_hud(size, reload_overlay, title, camera.to_array(),
++                    view_yaw, view_pitch, fov_degrees)
++            });
++            if reload_overlay.is_none() { self.flush_ime(&mut hud); }
++            self.resolve_inline_profiles(&hud.inline_profiles);
++            hud
++        };
+         pr.lap("pr_hud");
+         // The packs' Polytone post chains, after vanilla's (#11486).
+         let game_ticks = self.common.world.game_time as f64 + alpha;
+@@ -5174,7 +5195,7 @@
+                 .client
+                 .boss_overlay
+                 .darken_amount(self.common.clock.fraction() as f32),
+-            menu_blur: self.menu_blur(),
++            menu_blur: if preview { None } else { self.menu_blur() },
+             menu_blur_cache,
+             post_effects: sunrise_client::post_chain::Request {
+                 effects: &requested_post_effects,

@@ -56,10 +56,20 @@ macro_rules! packet_enum {
             pub fn decode_with_payload_codecs(id: i32, payload: &[u8], codecs: &$crate::packets::custom_payload::PayloadCodecs) -> $crate::Result<Self> {
                 Self::decode_reader(id, $crate::buf::Reader::with_payload_codecs(payload, codecs))
             }
+            /// Decode with bounded field offsets for packet inspection.
+            pub fn trace_fields(id: i32, payload: &[u8]) -> $crate::Result<$crate::buf::FieldTrace> {
+                let mut reader = $crate::buf::Reader::new(payload);
+                reader.enable_field_trace();
+                Self::decode_from_reader(id, &mut reader)?;
+                Ok(reader.take_field_trace().expect("trace enabled"))
+            }
             fn decode_reader(id: i32, mut r: $crate::buf::Reader<'_>) -> $crate::Result<Self> {
+                Self::decode_from_reader(id, &mut r)
+            }
+            fn decode_from_reader(id: i32, r: &mut $crate::buf::Reader<'_>) -> $crate::Result<Self> {
                 use $ids as ids;
                 let packet = match id {
-                    $(ids::$id => Self::$variant(<$crate::packet_codec!($ty $(, $codec)?) as $crate::buf::Codec<$ty>>::read(&mut r)?),)*
+                    $(ids::$id => Self::$variant(r.trace_field(stringify!($variant), stringify!($crate::packet_codec!($ty $(, $codec)?)), |r| <$crate::packet_codec!($ty $(, $codec)?) as $crate::buf::Codec<$ty>>::read(r))?),)*
                     _ => return Ok(Self::Unknown(id, r.rest().to_vec())),
                 };
                 if r.remaining() != 0 {

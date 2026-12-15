@@ -1,0 +1,1265 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -479,6 +479,15 @@
+         open.dialog = dialog;
+         true
+     }
++    /// A parked session cannot dismiss client-owned account UI. Keep any
++    /// server-authored dialog intact so automation will still respect it.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) fn close_local_multiaccount_dialog(&mut self) {
++        if self.client.dialogs.0.open.as_ref().is_some_and(|open| open.local) {
++            self.clear_dialog();
++        }
++    }
++
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn local_multiaccount_list_open(&self) -> bool {
+         self.local_multiaccount_action_open("starling:multiaccount_add")
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/headless.rs b/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/headless.rs
+@@ -69,7 +69,14 @@
+         if now < self.next { return Some(self.next); }
+         self.ctl.flow.set(ControlFlow::Poll);
+         #[cfg(target_os = "android")]
+-        if game.client.multiaccount_background { game.guard_baritone_session(); }
++        if game.client.multiaccount_background {
++            game.guard_baritone_session();
++            // The helper deliberately does not poll the shared control socket.
++            // Advance its own input executor separately, before the game tick.
++            if game.baritone_busy() {
++                game.advance_agent();
++            }
++        }
+         game.idle(&self.ctl);
+         #[cfg(target_os = "android")]
+         if game.client.multiaccount_background { game.advance_baritone(&self.ctl); }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_baritone.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_baritone.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_baritone.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_baritone.rs
+@@ -13,6 +13,14 @@
+     Goto([i32; 3]),
+     Mine { block: String, count: u8 },
+     Invalid,
++}
++
++impl Command {
++    /// Informational commands must not evict an active mirror lease.
++    pub(in crate::game) fn changes_movement(&self) -> bool {
++        matches!(self, Self::Stop | Self::Follow(_) | Self::FollowTarget { .. }
++            | Self::MirrorTarget { .. } | Self::Goto(_) | Self::Mine { .. })
++    }
+ }
+
+ /// All `#` lines are local, including misspellings; they must never leak into server chat.
+@@ -54,3 +62,19 @@
+ fn canonical(id: &str) -> String {
+     if id.contains(':') { id.to_owned() } else { format!("minecraft:{id}") }
+ }
++
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn chat_status_and_help_cannot_cancel_mirror() {
++        for line in ["#", "#status", "#help", "#unknown"] {
++            assert!(!parse(line).unwrap().changes_movement(), "{line}");
++        }
++        for line in ["#stop", "#follow Alex", "#goto 5 64 10", "#mine stone"] {
++            assert!(parse(line).unwrap().changes_movement(), "{line}");
++        }
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+@@ -21,7 +21,8 @@
+ struct Follow {
+     uuid: u128,
+     name: String,
+-    session: Option<u64>,
++    session: u64,
++    level: mod_api::DimensionKey,
+     policy: Policy,
+     failures: u8,
+     waiting_for_chunks: bool,
+@@ -88,7 +89,8 @@
+
+     pub(in crate::game) fn baritone_busy(&self) -> bool {
+         self.client.multiaccount_bot.job.is_some() || self.client.multiaccount_bot.follow.is_some()
+-            || !self.client.multiaccount_bot.pending.is_empty() || self.agent_busy()
++            || self.client.multiaccount_bot.pending.iter().any(|(_, command)| command.changes_movement())
++            || self.agent_busy()
+     }
+
+     pub(in crate::game) fn take_baritone_reports(&mut self) -> Vec<Text> {
+@@ -99,7 +101,7 @@
+     pub(in crate::game) fn guard_baritone_session(&mut self) {
+         let session = self.client.remote.as_ref().map(|remote| remote.session.serial());
+         if self.client.multiaccount_bot.job.as_ref().is_some_and(|job| job.session != session)
+-            || self.client.multiaccount_bot.follow.as_ref().is_some_and(|follow| follow.session != session)
++            || self.client.multiaccount_bot.follow.as_ref().is_some_and(|follow| Some(follow.session) != session)
+         {
+             if let Some(job) = self.client.multiaccount_bot.job.take() {
+                 if matches!(job.work, Work::Follow) { self.agent_cancel_navigation(); }
+@@ -120,7 +122,10 @@
+                     match job.work {
+                         Work::Follow => {
+                             if let Some(follow) = &mut self.client.multiaccount_bot.follow {
+-                                if success { follow.failures = 0; } else { follow.failures = follow.failures.saturating_add(1); }
++                                if success { follow.failures = 0; }
++                                else if self.client.screen == Screen::Playing && self.client.book.is_none()
++                                    && self.client.sign_edit.is_none()
++                                { follow.failures = follow.failures.saturating_add(1); }
+                             }
+                         }
+                         Work::Mine { block, left } if success && left > 1 => self.start_baritone_mine(block, left - 1, event_loop),
+@@ -213,12 +218,13 @@
+             self.baritone_report(line("starling.baritone.busy", None));
+             return;
+         }
+-        if self.client.remote.as_ref().is_none_or(|remote| remote.profile == uuid) {
++        let Some(remote) = self.client.remote.as_ref().filter(|remote| remote.profile != uuid) else {
+             self.baritone_report(line("starling.baritone.follow_unknown", Some(name)));
+             return;
+-        }
+-        let session = self.client.remote.as_ref().map(|remote| remote.session.serial());
+-        self.client.multiaccount_bot.follow = Some(Follow { uuid, name: name.clone(), session, policy: Policy::new(Instant::now()), failures: 0, waiting_for_chunks: false });
++        };
++        self.client.multiaccount_bot.follow = Some(Follow { uuid, name: name.clone(),
++            session: remote.session.serial(), level: remote.level_key,
++            policy: Policy::new(Instant::now()), failures: 0, waiting_for_chunks: false });
+         self.baritone_report(line("starling.baritone.follow_started", Some(name)));
+     }
+
+@@ -234,11 +240,11 @@
+         let remote = self.client.remote.as_ref()?;
+         // A UUID, not a display name or another account's coordinates: only this
+         // session's own loaded entity proves the player is in the same world.
+-        let mut ids = remote.level_players.iter().filter_map(|(id, player)| (*player == uuid).then_some(*id as u32));
+-        let id = ids.next()?;
+-        if ids.next().is_some() { return None; }
+-        let mob = self.common.entities.mobs.iter().find(|mob| mob.core.id == id && !mob.removed && &*mob.kind.id == "minecraft:player")?;
+-        Some([mob.core.position.x, mob.core.position.y, mob.core.position.z])
++        super::multiaccount_follow::tracked_player_position(
++            uuid,
++            remote.level_players.iter().map(|(&id, &player)| (id, player)),
++            |id| remote.tracked(id),
++        )
+     }
+
+     /// Only players whose entities this clone currently tracks can be selected.
+@@ -259,22 +265,34 @@
+             && self.follow_candidates().iter().any(|(id, other)| *id == uuid && other == name)
+     }
+
+-    /// A connection is ready only after the load handshake and lit local chunk.
++    /// Network load handshake plus collision data. A headless clone does not
++    /// need render lighting/meshing to walk on a loaded collision column.
+     pub(in crate::game) fn remote_movement_ready(&self) -> bool {
+         let Some(remote) = self.client.remote.as_ref() else { return false; };
+         let Some(player) = self.common.player.as_ref() else { return false; };
+         remote.loaded_sent && !remote.level_load.is_active()
+-            && self.client.streaming.is_lit((player.position.x.floor() as i32) >> 4,
+-                                            (player.position.z.floor() as i32) >> 4)
++            && self.common.world.chunks.contains_key(&((player.position.x.floor() as i32) >> 4,
++                                                       (player.position.z.floor() as i32) >> 4))
+     }
+
+     fn advance_follow(&mut self, event_loop: &dyn EventLoopCtl) {
+         let Some(mut follow) = self.client.multiaccount_bot.follow.take() else { return };
+-        if self.client.title.0.is_some() || self.common.player.is_none() || self.client.screen != Screen::Playing
+-            || self.dialog_open() || self.client.book.is_some() || self.client.sign_edit.is_some()
++        if self.client.title.0.is_some() || self.client.screen == Screen::Dead
++            || self.client.remote.as_ref().is_none_or(|remote|
++                remote.level_key != follow.level || remote.session.serial() != follow.session)
+         {
+             self.stop_follow_motion();
+             self.baritone_report(line("starling.baritone.follow_interrupted", Some(follow.name)));
++            return;
++        }
++        // Menus, chat and the account dashboard are temporary; never count
++        // their idle time as loss of the target or leave movement held.
++        if self.client.screen != Screen::Playing || self.dialog_open()
++            || self.client.book.is_some() || self.client.sign_edit.is_some()
++        {
++            self.stop_follow_motion();
++            follow.policy = Policy::new(Instant::now());
++            self.client.multiaccount_bot.follow = Some(follow);
+             return;
+         }
+         // A spawned player is shown as online before the loading handshake and
+@@ -328,7 +346,7 @@
+                 let words: Vec<_> = command.split_whitespace().collect();
+                 let (sender, receiver) = mpsc::channel();
+                 match self.agent_command(&words, &command, &sender, event_loop) {
+-                    Ok(agent::Handled::Deferred) => self.client.multiaccount_bot.job = Some(Job { reply: receiver, work: Work::Follow, session: follow.session }),
++                    Ok(agent::Handled::Deferred) => self.client.multiaccount_bot.job = Some(Job { reply: receiver, work: Work::Follow, session: Some(follow.session) }),
+                     _ => {
+                         follow.failures = follow.failures.saturating_add(1);
+                         if follow.failures == 1 { self.baritone_report(line("starling.baritone.follow_retry", Some(follow.name.clone()))); }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+@@ -17,6 +17,18 @@
+     game.client.streaming.mesh = true;
+     game.adopt_renderer(renderer);
+     game.client.world_renderer_ready = true;
++}
++
++/// The user no longer controls a parked session's menus. Resume gameplay
++/// from the local pause/dashboard without dismissing any server dialog.
++fn park_for_background(game: &mut ClientGame<'_>) {
++    game.close_local_multiaccount_dialog();
++    if game.client.screen == super::Screen::Paused && !game.dialog_open() {
++        game.set_screen(super::Screen::Playing);
++    }
++    game.client.focus_lost = None;
++    game.clear_device_keys();
++    game.capture(false);
+ }
+
+ pub(in crate::game) struct Display {
+@@ -85,8 +97,7 @@
+             }
+             None => { host.client.renderer.0 = Some(old); return Err("helper not ready".into()); }
+         };
+-        host.clear_device_keys();
+-        host.capture(false);
++        park_for_background(host);
+         host.client.window.0 = None;
+         host.client.multiaccount_background = true;
+         host.common.options.headless = true;
+@@ -149,8 +160,7 @@
+         let detached = manager.with_session(&key, |session| {
+             let detached = session.with_game(|game| {
+                 host.client.focused = game.client.focused;
+-                game.clear_device_keys();
+-                game.capture(false);
++                park_for_background(game);
+                 game.client.window.0 = None;
+                 game.client.multiaccount_background = true;
+                 game.common.options.headless = true;
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_follow.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_follow.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_follow.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_follow.rs
+@@ -82,3 +82,67 @@
+         }
+     }
+ }
++
++
++/// A picked player must still be tracked by the same clone session. The default
++/// visible-player target can start before tracking catches up; the follow policy
++/// waits without moving until that UUID is actually observed by the clone.
++pub(in crate::game) fn can_start(
++    selected_session: Option<u64>,
++    uuid: u128,
++    visible: Option<(u128, u64)>,
++    valid_tracked: impl FnOnce() -> bool,
++) -> bool {
++    match selected_session {
++        Some(_) => valid_tracked(),
++        None => visible.is_some_and(|(visible_uuid, _)| visible_uuid == uuid),
++    }
++}
++
++/// Read this connection's server entity table, not a render/model cache.
++/// Player removals and dimension transitions clear the identity mapping.
++pub(in crate::game) fn tracked_player_position<'a>(
++    uuid: u128,
++    players: impl IntoIterator<Item = (i32, u128)>,
++    tracked: impl FnOnce(i32) -> Option<(&'a str, [f64; 3])>,
++) -> Option<[f64; 3]> {
++    let mut ids = players.into_iter().filter_map(|(id, player)| (player == uuid).then_some(id));
++    let id = ids.next()?;
++    if ids.next().is_some() { return None; }
++    let (kind, position) = tracked(id)?;
++    (kind == "minecraft:player" && position.iter().all(|v| v.is_finite())).then_some(position)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn default_visible_target_can_wait_for_tracking() {
++        assert!(can_start(None, 42, Some((42, 3)), || panic!("tracking not yet ready")));
++        assert!(!can_start(None, 7, Some((42, 3)), || true));
++        assert!(!can_start(None, 42, None, || true));
++        let now = Instant::now();
++        let mut policy = Policy::new(now);
++        assert_eq!(policy.step(now, [0.0; 3], None, false), Decision::Pause { announce: true });
++        let tracked = [7.0, 0.0, 0.0];
++        assert_eq!(policy.step(now, [0.0; 3], Some(tracked), false), Decision::Repath(tracked));
++    }
++
++    #[test]
++    fn selected_target_still_requires_current_clone_tracking() {
++        assert!(!can_start(Some(9), 42, Some((42, 3)), || false));
++        assert!(can_start(Some(9), 7, Some((42, 3)), || true));
++    }
++
++    #[test]
++    fn headless_follow_uses_local_server_tracking_without_a_rendered_body() {
++        let pos = [8.0, 64.0, -3.0];
++        let tracked = |id| (id == 7).then_some(("minecraft:player", pos));
++        assert_eq!(tracked_player_position(42, [(7, 42)], tracked), Some(pos));
++        assert_eq!(tracked_player_position(42, [(7, 15)], tracked), None);
++        assert_eq!(tracked_player_position(42, [(7, 42), (8, 42)], tracked), None);
++        assert_eq!(tracked_player_position(42, [], tracked), None);
++        assert_eq!(tracked_player_position(42, [(7, 42)], |_| Some(("minecraft:pig", pos))), None);
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -283,7 +283,10 @@
+                         && session.online()
+                     {
+                         if session.following() { session.follow(None); }
+-                        else if session.valid_target(target_session, uuid, &name) { session.follow(Some((uuid, name))); }
++                        else if super::multiaccount_follow::can_start(
++                            target_session, uuid, ctx.source_uuid.zip(ctx.source_serial),
++                            || session.valid_target(target_session, uuid, &name),
++                        ) { session.follow(Some((uuid, name))); }
+                     }
+                 }
+                 other => remaining.push_back(other),
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -2114,6 +2114,7 @@
+     frame_draw: Option<draw::FrameDraw>,
+     active_pointer: Option<input_resolver::ActivePointerTarget>,
+     pub stack: Vec<Page>,
++    inline_mod_settings: Option<usize>,
+     scroll: f32,
+     pub(crate) dragging: Option<Opt>,
+     /// Shift is held during the click (it resets a shader pack option to its default).
+@@ -2282,6 +2283,7 @@
+             frame_draw: None,
+             active_pointer: None,
+             stack: vec![Page::Main],
++            inline_mod_settings: None,
+             scroll: 0.0,
+             dragging: None,
+             shift: false,
+@@ -3812,7 +3814,7 @@
+             }
+             Page::Font => pairs(&[Opt::ForceUnicode, Opt::JapaneseGlyphs]),
+             Page::NativeMod(i) => self.native_rows(s, i),
+-            Page::NativeGame => native_game_page_rows(s),
++            Page::NativeGame => self.native_game_rows_with_inline(s),
+             Page::CustomButtons => {
+                 let mut rows = vec![Row::Note(
+                     "Buttons of your own: place them in Touch Controls".into(),
+@@ -4667,10 +4669,7 @@
+                             events.push(Event::Changed);
+                             events.push(Event::ModToggled(*i));
+                         }
+-                        Act::ModSettings(i) => {
+-                            self.push(Page::NativeMod(*i));
+-                            events.push(Event::NativeSettings(*i));
+-                        }
++                        Act::ModSettings(i) => self.toggle_native_quick(s, *i, &mut events),
+                         Act::OpenModFolder => events.push(Event::OpenModFolder),
+                         Act::ModKey(i, k) => {
+                             self.selected_key = Some(MOD_KEY);
+@@ -6164,10 +6163,7 @@
+                             events.push(Event::Changed);
+                             events.push(Event::ModToggled(i));
+                         }
+-                        Act::ModSettings(i) => {
+-                            self.push(Page::NativeMod(i));
+-                            events.push(Event::NativeSettings(i));
+-                        }
++                        Act::ModSettings(i) => self.toggle_native_quick(s, i, &mut events),
+                         Act::OpenModFolder => events.push(Event::OpenModFolder),
+                         Act::ModKey(i, k) => {
+                             self.selected_key = Some(MOD_KEY);
+@@ -7933,9 +7929,16 @@
+         let events = ui.click(&mut s, &atlas, x, y, size, [480, 240], false, false);
+         // Its labels were made with the list, maybe in another language.
+         assert_eq!(events.last(), Some(&Event::NativeSettings(0)));
+-        assert_eq!(ui.page(), Page::NativeMod(0));
+-        ui.back(&mut s);
+         assert_eq!(ui.page(), Page::NativeGame);
++        let (widgets, ..) = ui.layout(&s, size.0, size.1);
++        let toggle = widgets.iter().find(|w| matches!(w.kind,
++            WKind::Button { act: Act::NativeSetting(0, 0), .. })).expect("inline toggle");
++        let events = ui.click(&mut s, &atlas, toggle.x + 1.0, toggle.y + 1.0,
++            size, [480, 240], false, false);
++        assert!(events.contains(&Event::NativeSetting(0, 0)));
++        assert_eq!(ui.page(), Page::NativeGame);
++        assert_eq!(s.mods.installed[0].native.as_ref().unwrap().settings[0].value,
++            crate::mod_list::NativeSettingValue::Toggle(false));
+     }
+
+     #[test]
+diff --git a/crates/sunrise-client-render/src/options_ui/draw.rs b/crates/sunrise-client-render/src/options_ui/draw.rs
+--- a/crates/sunrise-client-render/src/options_ui/draw.rs
++++ b/crates/sunrise-client-render/src/options_ui/draw.rs
+@@ -373,6 +373,22 @@
+                         Some(icon) => {
+                             ui::sprite_sized(batch, atlas, icon, wd.x, wd.y, wd.w, wd.h, u32::MAX)
+                         }
++                        None if let Some(on) = match act {
++                            Act::ToggleMod(i) => Some(s.mods.is_on(*i)),
++                            Act::NativeSetting(i, j) => s.mods.installed.get(*i)
++                                .and_then(|m| m.native.as_ref())
++                                .and_then(|p| p.settings.get(*j))
++                                .and_then(|setting| match setting.value {
++                                    crate::mod_list::NativeSettingValue::Toggle(on) => Some(on),
++                                    _ => None,
++                                }),
++                            _ => None,
++                        } => ui::button_decorated(
++                            batch, atlas, [wd.x, wd.y, wd.w, wd.h], label,
++                            ui::ButtonVisualState { active: *active, hovered: pointer_over, focused: is_focused },
++                            ui::ButtonStyle { material: Some(ui::material::Button::Switch(on)), ..ui::ButtonStyle::default() },
++                            |rect| crate::widgets::Narratable::button(label.plain(), rect, *active),
++                        ),
+                         None => ui::focused_button_padded(
+                             batch,
+                             atlas,
+diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
+--- a/crates/sunrise-client-render/src/options_ui/starling.rs
++++ b/crates/sunrise-client-render/src/options_ui/starling.rs
+@@ -489,6 +489,56 @@
+     });
+     rows.extend(mods);
+     rows
++}
++
++impl OptionsUi {
++    fn quick_native_rows(&self, s: &Settings, i: usize) -> Vec<Row> {
++        self.native_rows(s, i).into_iter().filter(|row| matches!(row,
++            Row::Buttons(Widget { kind: WKind::Button { act: Act::NativeSetting(_, j), .. }, .. }, None)
++            if s.mods.installed.get(i).and_then(|m| m.native.as_ref())
++                .and_then(|p| p.settings.get(*j))
++                .is_some_and(|setting| matches!(setting.value, crate::mod_list::NativeSettingValue::Toggle(_)))
++        )).collect()
++    }
++
++    pub(super) fn toggle_native_quick(&mut self, s: &Settings, i: usize, events: &mut Vec<Event>) {
++        if self.page() == Page::NativeGame && !self.quick_native_rows(s, i).is_empty() {
++            if self.inline_mod_settings == Some(i) {
++                self.inline_mod_settings = None;
++            } else {
++                self.inline_mod_settings = Some(i);
++                events.push(Event::NativeSettings(i));
++            }
++        } else {
++            self.push(Page::NativeMod(i));
++            events.push(Event::NativeSettings(i));
++        }
++    }
++
++    pub(super) fn native_game_rows_with_inline(&self, s: &Settings) -> Vec<Row> {
++        let mut rows = native_game_page_rows(s);
++        if let Some(i) = self.inline_mod_settings
++            && let Some(at) = rows.iter().position(|row| matches!(row,
++                Row::Buttons(Widget { kind: WKind::Button { act: Act::ToggleMod(index), .. }, .. }, _)
++                if *index == i))
++        {
++            let mut quick = self.quick_native_rows(s, i);
++            if self.native_rows(s, i).iter().any(|row| match row {
++                Row::Buttons(Widget { kind: WKind::Button { act: Act::NativeSetting(_, j), .. }, .. }, None) => {
++                    s.mods.installed.get(i).and_then(|m| m.native.as_ref())
++                        .and_then(|p| p.settings.get(*j))
++                        .is_some_and(|setting| !matches!(setting.value, crate::mod_list::NativeSettingValue::Toggle(_)))
++                }
++                Row::Buttons(..) => true,
++                _ => false,
++            }) {
++                quick.push(Row::Buttons(button(0.0, 0.0, 310.0, tr("options.title"),
++                    Act::Push(Page::NativeMod(i))), None));
++            }
++            rows.splice(at+1..at+1, quick);
++        }
++        rows
++    }
+ }
+
+ /// The GPU Drivers page (Android arm64, #470): the system driver or one installed driver,
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -987,7 +987,7 @@
+     pub const ON_ERROR: u32 = 0xFFDAD5;
+
+     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-    pub enum Button { Filled, Tonal, Outlined, Error }
++    pub enum Button { Filled, Tonal, Outlined, Error, Switch(bool) }
+
+     pub const fn color(rgb: u32) -> u32 {
+         rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+@@ -1018,7 +1018,7 @@
+         if !active { return (CONTAINER, OUTLINE); }
+         match kind {
+             Button::Filled => (if hover { 0xC6FFD8 } else { PRIMARY }, ON_PRIMARY),
+-            Button::Tonal => (if hover { TINT } else { HIGH }, ON_SURFACE),
++            Button::Tonal | Button::Switch(_) => (if hover { TINT } else { HIGH }, ON_SURFACE),
+             Button::Outlined => (if hover { HIGH } else { SURFACE }, MUTED),
+             Button::Error => (if hover { 0x80504B } else { ERROR_CONTAINER }, ON_ERROR),
+         }
+@@ -1035,6 +1035,23 @@
+             shape(batch, atlas, [x+1.0,y+1.0,w-2.0,h-2.0], h*0.5-1.0, fade(bg));
+         } else {
+             shape(batch, atlas, rect, h * 0.5, fade(bg));
++        }
++        if let Button::Switch(on) = kind {
++            let tw = (w * 0.38).min(26.0);
++            let th = (h - 4.0).clamp(0.0, 14.0);
++            if tw >= 14.0 && th >= 8.0 {
++                let tx = x + w - tw - 5.0;
++                let ty = y + (h - th) * 0.5;
++                shape(batch, atlas, [tx, ty, tw, th], th * 0.5,
++                      fade(if on && state.active { PRIMARY } else { OUTLINE }));
++                if !on || !state.active {
++                    shape(batch, atlas, [tx+1.0,ty+1.0,tw-2.0,th-2.0], th*0.5-1.0, fade(SURFACE));
++                }
++                let thumb = if on { th - 4.0 } else { th - 6.0 };
++                let kx = if on { tx + tw - thumb - 2.0 } else { tx + 3.0 };
++                shape(batch, atlas, [kx, y+(h-thumb)*0.5, thumb, thumb], thumb*0.5,
++                      fade(if on && state.active { ON_PRIMARY } else { OUTLINE }));
++            }
+         }
+         label
+     }
+@@ -1315,9 +1332,12 @@
+             })
+     });
+     let mut material_label = None;
++    let material = style.material.or(if cfg!(target_os = "android") {
++        Some(material::Button::Tonal)
++    } else { None });
+     if let Some(sprite) = custom {
+         batch.rect_uv(x, y, w, h, sprite, sprite_tint);
+-    } else if let Some(kind) = style.material {
++    } else if let Some(kind) = material {
+         material_label = Some(material::button(batch, atlas, [x,y,w,h], kind,
+             ButtonVisualState { active, hovered, focused }, style.alpha));
+     } else {
+@@ -1359,6 +1379,9 @@
+     }
+     let trailing_width = match style.icon {
+         Some(ButtonIcon::Trailing { size, .. }) => Some(size),
++        _ if custom.is_none() && matches!(material, Some(material::Button::Switch(_))) => {
++            Some((w * 0.38).min(26.0) + 5.0)
++        }
+         _ => None,
+     };
+     // Centre the label (keeping it out from under a glyph), then apply the mod's offset.
+@@ -1484,6 +1507,25 @@
+     if active {
+         // A controller's D-pad can focus it (Sunrise's controller support).
+         crate::widgets::target_as([x, y, w, h], kind);
++    }
++    if cfg!(target_os = "android") && w >= 22.0 && h >= 16.0 {
++        let color = |rgb| crate::widgets::scale_abgr_alpha(material::color(rgb), alpha);
++        let edge = if active && focused && !can_change_value && !dragging {
++            material::PRIMARY
++        } else { material::HIGH };
++        material::shape(batch, atlas, [x, y, w, h], 6.0, color(edge));
++        material::shape(batch, atlas, [x+1.0, y+1.0, w-2.0, h-2.0], 5.0, color(material::CONTAINER));
++        let ty = y + h - 4.0;
++        let fill = value.clamp(0.0, 1.0) * (w - 8.0);
++        material::shape(batch, atlas, [x+4.0,ty,w-8.0,2.0], 1.0, color(material::TINT));
++        let accent = if active { material::PRIMARY } else { material::OUTLINE };
++        material::shape(batch, atlas, [x+4.0,ty,fill,2.0], 1.0, color(accent));
++        material::shape(batch, atlas, [x+2.0+fill,ty-1.0,4.0,4.0], 2.0, color(accent));
++        let label_color = label_text_color.map(crate::hud_layout::abgr)
++            .map(|rgba| crate::widgets::scale_abgr_alpha(rgba, alpha))
++            .unwrap_or_else(|| color(if active { material::ON_SURFACE } else { material::MUTED }));
++        scrolling_text(batch, atlas, label, x+4.0, x+w-4.0, y, y+h-4.0, label_color);
++        return;
+     }
+     let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
+     let (track, handle) = slider_sprites_ext(hover, active, focused, can_change_value, dragging);
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -655,7 +655,7 @@
+   "starling.baritone.choose_target_help": "Choose a player currently visible to this clone. While following, choosing another player changes the target.",
+   "starling.baritone.done": "Baritone: task complete.",
+   "starling.baritone.failed": "Baritone stopped: %s",
+-  "starling.baritone.follow_interrupted": "Baritone: following %s stopped because the world or a screen changed.",
++  "starling.baritone.follow_interrupted": "Baritone: stopped following %s because the world changed or the player died.",
+   "starling.baritone.follow_lost": "Baritone: lost sight of %s; following stopped.",
+   "starling.baritone.follow_need_name": "Use #follow PLAYER or /starclone CLONE follow.",
+   "starling.baritone.follow_off": "Follow: OFF",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -489,7 +489,7 @@
+   "starling.baritone.choose_target_help": "Выберите игрока, которого сейчас видит клон. Если следование включено, цель сменится сразу.",
+   "starling.baritone.done": "Баритон: задача выполнена.",
+   "starling.baritone.failed": "Баритон остановлен: %s",
+-  "starling.baritone.follow_interrupted": "Баритон: следование за %s остановлено из-за смены мира или экрана.",
++  "starling.baritone.follow_interrupted": "Баритон: следование за %s остановлено из-за смены мира или гибели игрока.",
+   "starling.baritone.follow_lost": "Баритон: потерял игрока %s; следование остановлено.",
+   "starling.baritone.follow_need_name": "Используйте #follow ИГРОК или /starclone КЛОН follow.",
+   "starling.baritone.follow_off": "Следовать: ВЫКЛ",
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -581,6 +581,12 @@
+     EARSHOT_QUERY.lock().ok()?.take()
+ }
+
++pub fn open_soundpad_browser() {
++    with_activity(|env, activity| {
++        env.call_method(activity, "openSoundpadBrowser", "()V", &[]).map(drop)
++    });
++}
++
+ pub fn ask_earshot_query(token: i64, current: &str) {
+     with_activity(|env, activity| {
+         let current = env.new_string(current)?;
+diff --git a/extras/mods/earshot/src/client.rs b/extras/mods/earshot/src/client.rs
+--- a/extras/mods/earshot/src/client.rs
++++ b/extras/mods/earshot/src/client.rs
+@@ -1171,6 +1171,11 @@
+             settings_changed = false;
+             false
+         }
++        MenuAction::OpenBrowser => {
++            #[cfg(target_os = "android")]
++            sunrise_client_lib::android::open_soundpad_browser();
++            false
++        }
+         MenuAction::OpenWebSearch => { s.web_query_open = true; false }
+         MenuAction::PlayWeb(index) => { s.web_pending_clip = Some(index); false }
+         MenuAction::StopWeb => {
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -58,6 +58,7 @@
+     /// The browser was opened or asked for a re-read.
+     RescanLibrary,
+     OpenWebSearch,
++    OpenBrowser,
+     PlayWeb(usize),
+     StopWeb,
+     /// An option's slider moved, or its toggle or choice clicked (the number is ignored then).
+@@ -266,6 +267,7 @@
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ enum Kind {
+     Button,
++    Switch,
+     /// A slider from `min` to `max` showing `value`.
+     Slider {
+         min: f32,
+@@ -286,6 +288,7 @@
+ #[derive(Debug, Clone, PartialEq)]
+ enum Id {
+     Go(Page),
++    QuickSettings,
+     Back,
+     Mute,
+     Deafen,
+@@ -309,6 +312,7 @@
+     /// A row of the browser's list, by its index in the shown page.
+     Track(usize),
+     WebSearch,
++    OpenBrowser,
+     WebClip(usize),
+     WebStop,
+     WebPage(usize),
+@@ -444,6 +448,7 @@
+ pub struct Menu {
+     page: Page,
+     web_page: usize,
++    quick_settings: bool,
+     dragging: Option<Id>,
+     edit: Editing,
+ }
+@@ -453,6 +458,7 @@
+         Self {
+             page: Page::Main,
+             web_page: 0,
++            quick_settings: false,
+             dragging: None,
+             edit: Editing::default(),
+         }
+@@ -472,6 +478,7 @@
+     /// The menu was opened on `page` (a key that goes straight to settings or groups).
+     pub fn open_at(&mut self, page: Page) {
+         self.page = page;
++        self.quick_settings = false;
+         self.dragging = None;
+         self.edit.focus = None;
+     }
+@@ -505,8 +512,8 @@
+                 let on = o.on(opt);
+                 Widget::new(
+                     Id::Opt(opt),
+-                    Kind::Button,
+-                    format!("{name}: {}", if on { "on" } else { "off" }),
++                    Kind::Switch,
++                    name,
+                 )
+                 .on(on)
+             }
+@@ -575,10 +582,25 @@
+         };
+
+         match page {
++            Page::Main if self.quick_settings => {
++                b.text(&m.status, if m.connected { GREEN_TEXT } else { 0xFFAA55 });
++                for (id, label, on) in [
++                    (Id::VoiceChat, "Voice chat", !m.disabled),
++                    (Id::Mute, "Microphone", !m.muted),
++                    (Id::Deafen, "Voice playback", !m.deafened),
++                    (Id::Noise, "Noise reduction", m.noise_suppression),
++                ] {
++                    b.height_row(vec![Widget::new(id, Kind::Switch, label).on(on)], 20.0);
++                }
++                b.height_row(vec![
++                    Widget::new(Id::QuickSettings, Kind::Button, "Close settings"),
++                    Widget::new(Id::Go(Page::Settings), Kind::Button, "Audio controls"),
++                ], 20.0);
++            }
+             Page::Main => {
+                 b.text(&m.status, if m.connected { GREEN_TEXT } else { 0xFFAA55 });
+                 b.row(vec![
+-                    Widget::new(Id::Go(Page::Settings), Kind::Button, "Settings"),
++                    Widget::new(Id::QuickSettings, Kind::Button, "Settings"),
+                     Widget::new(Id::Go(Page::Advanced), Kind::Button, "Advanced"),
+                     Widget::new(Id::Go(Page::Display), Kind::Button, "Icons"),
+                 ]);
+@@ -614,22 +636,22 @@
+                 b.row(vec![
+                     Widget::new(
+                         Id::Mute,
+-                        Kind::Button,
+-                        if m.muted { "Muted" } else { "Mic on" },
++                        Kind::Switch,
++                        "Mic",
+                     )
+-                    .alert(m.muted),
++                    .on(!m.muted),
+                     Widget::new(
+                         Id::Deafen,
+-                        Kind::Button,
+-                        if m.deafened { "Deafened" } else { "Sound on" },
++                        Kind::Switch,
++                        "Sound",
+                     )
+-                    .alert(m.deafened),
++                    .on(!m.deafened),
+                     Widget::new(
+                         Id::VoiceChat,
+-                        Kind::Button,
+-                        if m.disabled { "Voice off" } else { "Voice on" },
++                        Kind::Switch,
++                        "Voice",
+                     )
+-                    .alert(m.disabled),
++                    .on(!m.disabled),
+                 ]);
+             }
+             Page::Settings => {
+@@ -681,7 +703,7 @@
+                     "Mic test"
+                 };
+                 row.push(
+-                    Widget::new(Id::MicTest, Kind::Button, mic_test)
++                    Widget::new(Id::MicTest, Kind::Switch, mic_test)
+                         .on(m.mic_test && !m.muted && !m.disabled),
+                 );
+                 b.row(row);
+@@ -705,11 +727,8 @@
+                 b.row(vec![
+                     Widget::new(
+                         Id::Noise,
+-                        Kind::Button,
+-                        format!(
+-                            "Noise reduction: {}",
+-                            if m.noise_suppression { "on" } else { "off" }
+-                        ),
++                        Kind::Switch,
++                        "Noise reduction",
+                     )
+                     .on(m.noise_suppression),
+                 ]);
+@@ -812,9 +831,10 @@
+                     ], touch_h);
+                 }
+                 b.height_row(vec![
+-                    Widget::new(Id::Clip(0), Kind::Button, "Stop clips").alert(m.playing.is_some()),
++                    Widget::new(Id::Clip(0), Kind::Button, "Stop").alert(m.playing.is_some()),
+                     Widget::new(Id::Go(Page::Browser), Kind::Button, "Library"),
+                     Widget::new(Id::Go(Page::Web), Kind::Button, "Online").on(true),
++                    Widget::new(Id::OpenBrowser, Kind::Button, if compact { "Web" } else { "Web browser" }),
+                 ], touch_h);
+                 if !compact {
+                     b.text("Put 1.wav or 1.mp3 in Soundpad to replace clip 1.", GREY);
+@@ -824,9 +844,9 @@
+                 } else {
+                     "Monitor clips: off"
+                 };
+-                let monitor = Widget::new(Id::MicTest, Kind::Button, monitor).on(m.mic_test);
++                let monitor = Widget::new(Id::MicTest, Kind::Switch, monitor).on(m.mic_test);
+                 let label = if m.chorus_label.is_empty() { "Clone chorus: off" } else { &m.chorus_label };
+-                let chorus = Widget::new(Id::Chorus, Kind::Button, label).on(m.chorus_armed);
++                let chorus = Widget::new(Id::Chorus, Kind::Switch, label).on(m.chorus_armed);
+                 if compact {
+                     b.height_row(vec![Widget::new(Id::Back, Kind::Button, "Back"), monitor, chorus], touch_h);
+                 } else {
+@@ -997,11 +1017,8 @@
+                 b.row(vec![
+                     Widget::new(
+                         Id::GroupSounds,
+-                        Kind::Button,
+-                        format!(
+-                            "Join and leave sounds: {}",
+-                            if m.group_sounds { "on" } else { "off" }
+-                        ),
++                        Kind::Switch,
++                        "Join and leave sounds",
+                     )
+                     .on(m.group_sounds),
+                 ]);
+@@ -1202,6 +1219,27 @@
+                     });
+                     continue;
+                 }
++                Kind::Switch => {
++                    let [x, y, width, h] = w.rect;
++                    let disabled = (w.id == Id::MicTest && m.disabled)
++                        || (w.id == Id::Chorus && !m.can_play && !m.chorus_armed);
++                    let tw = 24.0_f32.min(width * 0.48);
++                    let tx = x + width - tw - 4.0;
++                    let ty = y + (h - 14.0) / 2.0;
++                    shape(&mut out, w.rect, 5.0, if hover && !disabled { BUTTON_HOVER } else { BUTTON });
++                    shape(&mut out, [tx, ty, tw, 14.0], 7.0,
++                          if w.on && !disabled { ON } else { 0xFF84998C });
++                    if !w.on || disabled {
++                        shape(&mut out, [tx+1.0, ty+1.0, tw-2.0, 12.0], 6.0, TRACK);
++                    }
++                    let (at, diameter, ink) = if w.on && !disabled {
++                        (tx + tw - 12.0, 10.0, 0xFF073822)
++                    } else { (tx + 3.0, 8.0, 0xFF84998C) };
++                    shape(&mut out, [at, y+(h-diameter)/2.0, diameter, diameter], diameter/2.0, ink);
++                    let label = fit(&w.label, (tx-x-10.0).max(0.0), text_width);
++                    out.push(Draw::Label { text: label, at: [x+5.0, y+(h-TEXT_H)/2.0], rgb: if disabled { GREY } else { WHITE } });
++                    continue;
++                }
+                 Kind::Button => {
+                     let disabled = (matches!(&w.id, Id::Clip(1..=3)) && !m.can_play)
+                         || (matches!(&w.id, Id::WebClip(_)) && (!m.can_play || m.web_busy))
+@@ -1288,6 +1326,10 @@
+         self.edit.focus = None;
+         let page = self.page(m);
+         match w.id {
++            Id::QuickSettings => {
++                self.quick_settings = !self.quick_settings;
++                None
++            }
+             Id::Go(target) => {
+                 self.go(target);
+                 None
+@@ -1316,6 +1358,7 @@
+                     None
+                 }
+             }
++            Id::OpenBrowser => Some(MenuAction::OpenBrowser),
+             Id::WebSearch => {
+                 self.web_page = 0;
+                 (!m.web_busy).then_some(MenuAction::OpenWebSearch)
+@@ -1372,6 +1415,7 @@
+     }
+
+     fn go(&mut self, page: Page) {
++        self.quick_settings = false;
+         self.page = page;
+         self.dragging = None;
+         self.edit.focus = match page {
+@@ -1819,12 +1863,30 @@
+     }
+
+     #[test]
++    fn quick_settings_switches_stay_on_main() {
++        let mut menu = Menu::new();
++        let m = model();
++        let gui = [230.0, 176.0];
++        let layout = menu.layout(&m, gui);
++        let at = |w: &Widget| [w.rect[0]+w.rect[2]*0.5, w.rect[1]+w.rect[3]*0.5];
++        let entry = layout.widgets.iter().find(|w| w.id == Id::QuickSettings).unwrap();
++        assert_eq!(menu.press(&m, gui, at(entry)), None);
++        assert!(menu.quick_settings);
++        assert_eq!(menu.page(&m), Page::Main);
++        let layout = menu.layout(&m, gui);
++        let mic = layout.widgets.iter().find(|w| w.id == Id::Mute).unwrap();
++        assert!(matches!(mic.kind, Kind::Switch));
++        assert_eq!(menu.press(&m, gui, at(mic)), Some(MenuAction::ToggleMute));
++        assert_eq!(menu.page(&m), Page::Main);
++        assert!(menu.quick_settings);
++    }
++
++    #[test]
+     fn opens_on_the_main_screen_and_navigates() {
+         let m = model();
+         let mut menu = Menu::new();
+         assert_eq!(menu.page(&m), Page::Main);
+         for (target, title) in [
+-            (Page::Settings, "Settings"),
+             (Page::Players, "Players nearby"),
+             (Page::Groups, "Groups"),
+         ] {
+@@ -1841,6 +1903,7 @@
+                 .iter()
+                 .all(|w| w.id != Id::Back)
+         );
++        click(&mut menu, &m, Id::QuickSettings);
+         click(&mut menu, &m, Id::Go(Page::Settings));
+         menu.open();
+         assert_eq!(menu.page(&m), Page::Main);
+@@ -1860,14 +1923,17 @@
+             Some(MenuAction::ToggleVoiceChat)
+         );
+         m.muted = true;
+-        let d = menu.draw(&m, GUI, [0.0; 2], &width);
+-        assert!(texts(&d).contains(&"Muted".to_string()));
++        let layout = menu.layout(&m, GUI);
++        let mic = layout.widgets.iter().find(|w| w.id == Id::Mute).unwrap();
++        assert_eq!(mic.kind, Kind::Switch);
++        assert!(!mic.on);
+     }
+
+     #[test]
+     fn settings_buttons_and_sliders() {
+         let m = model();
+         let mut menu = Menu::new();
++        click(&mut menu, &m, Id::QuickSettings);
+         click(&mut menu, &m, Id::Go(Page::Settings));
+         assert_eq!(click(&mut menu, &m, Id::Mode), Some(MenuAction::ToggleMode));
+         assert_eq!(
+@@ -1911,6 +1977,7 @@
+     fn push_to_talk_style_and_mic_test() {
+         let mut m = model();
+         let mut menu = Menu::new();
++        click(&mut menu, &m, Id::QuickSettings);
+         click(&mut menu, &m, Id::Go(Page::Settings));
+         assert!(
+             menu.layout(&m, GUI)
+@@ -1935,10 +2002,8 @@
+         m.ptt_toggle = true;
+         m.mic_test = true;
+         let shown = texts(&menu.draw(&m, GUI, [0.0; 2], &width));
+-        assert!(
+-            shown.contains(&"Press to switch".to_string())
+-                && shown.contains(&"Mic test: on".to_string())
+-        );
++        assert!(shown.contains(&"Press to switch".to_string()));
++        assert!(menu.layout(&m, GUI).widgets.iter().any(|w| w.id == Id::MicTest && w.on));
+     }
+
+     #[test]
+@@ -1961,10 +2026,7 @@
+             click(&mut menu, &m, Id::GroupSounds),
+             Some(MenuAction::ToggleGroupSounds)
+         );
+-        assert!(
+-            texts(&menu.draw(&m, GUI, [0.0; 2], &width))
+-                .contains(&"Join and leave sounds: on".to_string())
+-        );
++        assert!(menu.layout(&m, GUI).widgets.iter().any(|w| w.id == Id::GroupSounds && w.on));
+         // Not in a group: the group list has neither.
+         let mut menu = Menu::new();
+         let out = model();
+@@ -1981,6 +2043,7 @@
+     fn the_threshold_slider_shows_the_live_level() {
+         let m = model();
+         let mut menu = Menu::new();
++        click(&mut menu, &m, Id::QuickSettings);
+         click(&mut menu, &m, Id::Go(Page::Settings));
+         let r = menu
+             .layout(&m, GUI)
+@@ -2250,6 +2313,7 @@
+         let mut m = model();
+         m.microphone = "A very long ALSA device name that goes on and on and on".into();
+         let mut menu = Menu::new();
++        click(&mut menu, &m, Id::QuickSettings);
+         click(&mut menu, &m, Id::Go(Page::Settings));
+         let r = menu
+             .layout(&m, GUI)
+@@ -2306,8 +2370,8 @@
+         );
+         menu.release();
+         m.options.mute_on_join = true;
+-        let on = texts(&menu.draw(&m, GUI, [0.0; 2], &width));
+-        assert!(on.iter().any(|t| t == "Mute on join: on"), "{on:?}");
++        assert!(menu.layout(&m, GUI).widgets.iter()
++            .any(|w| w.id == Id::Opt(Opt::MuteOnJoin) && w.kind == Kind::Switch && w.on));
+         // Positions are two pages in, and Back goes one page out.
+         let mut menu = Menu::new();
+         click(&mut menu, &m, Id::Go(Page::Display));
+@@ -2485,7 +2549,7 @@
+             labels.iter().any(|l| l.contains("Test tone")),
+             "a slot without a file says so"
+         );
+-        assert!(labels.iter().any(|l| l == "Stop clips"));
++        assert!(labels.iter().any(|l| l == "Stop"));
+     }
+
+     #[test]
+@@ -2495,7 +2559,7 @@
+         menu.go(Page::Soundpad);
+         let gui = [230.0, 176.0];
+         let layout = menu.layout(&m, gui);
+-        for id in [Id::Clip(1), Id::Clip(2), Id::Clip(3), Id::Clip(0), Id::Back, Id::MicTest, Id::Chorus] {
++        for id in [Id::Clip(1), Id::Clip(2), Id::Clip(3), Id::Clip(0), Id::Back, Id::MicTest, Id::Chorus, Id::OpenBrowser] {
+             let hits: Vec<_> = layout.widgets.iter().filter(|w| w.id == id).collect();
+             assert_eq!(hits.len(), 1, "{id:?}");
+             let [x,y,w,h] = hits[0].rect;
+diff --git a/packaging/android/AndroidManifest.xml b/packaging/android/AndroidManifest.xml
+--- a/packaging/android/AndroidManifest.xml
++++ b/packaging/android/AndroidManifest.xml
+@@ -124,6 +124,8 @@
+             <meta-data android:name="android.app.func_name" android:value="starling_on_create" />
+
+         </activity>
++        <activity android:name="io.github.juanluci.starling.SoundpadBrowserActivity"
++                  android:exported="false" />
+         <activity android:name="io.github.juanluci.starling.DiagnosticsActivity"
+             android:exported="true" android:process=":diagnostics"
+             android:theme="@style/Starling.Game" android:hardwareAccelerated="false" />
+diff --git a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+new file mode 100644
+--- /dev/null
++++ b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+@@ -0,0 +1,207 @@
++package io.github.juanluci.starling;
++
++import android.app.Activity;
++import android.graphics.drawable.GradientDrawable;
++import android.net.Uri;
++import android.os.Bundle;
++import android.text.InputType;
++import android.view.View;
++import android.view.inputmethod.EditorInfo;
++import android.view.inputmethod.InputMethodManager;
++import android.webkit.PermissionRequest;
++import android.webkit.WebChromeClient;
++import android.webkit.WebResourceRequest;
++import android.webkit.WebView;
++import android.webkit.WebViewClient;
++import android.widget.Button;
++import android.widget.EditText;
++import android.widget.LinearLayout;
++import android.widget.ProgressBar;
++import android.widget.TextView;
++
++/** Web audio stays local. The separate Online sounds screen sends supported clips to Earshot. */
++public final class SoundpadBrowserActivity extends Activity {
++    private static final int SURFACE = 0xff101513, CONTAINER = 0xff28342d;
++    private static final int INK = 0xffe2e9e3, PRIMARY = 0xffa6f3c3;
++    private WebView web;
++    private EditText address;
++    private Button back, forward, copyAudio;
++    private ProgressBar progress;
++
++    private int dp(float value) {
++        return Math.round(value * getResources().getDisplayMetrics().density);
++    }
++
++    private GradientDrawable shape(int color, int radius) {
++        GradientDrawable d = new GradientDrawable();
++        d.setColor(color);
++        d.setCornerRadius(dp(radius));
++        return d;
++    }
++
++    private Button button(LinearLayout row, String title, String label, Runnable click) {
++        Button b = new Button(this);
++        b.setAllCaps(false);
++        b.setText(title);
++        b.setContentDescription(label);
++        b.setTextColor(INK);
++        b.setPadding(dp(6), 0, dp(6), 0);
++        b.setMinWidth(0);
++        b.setBackground(new android.graphics.drawable.RippleDrawable(
++                android.content.res.ColorStateList.valueOf(0x33a6f3c3), shape(CONTAINER, 22), null));
++        row.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
++        b.setOnClickListener(v -> click.run());
++        return b;
++    }
++
++    static boolean webUrl(Uri uri) {
++        return uri != null && ("https".equalsIgnoreCase(uri.getScheme()) ||
++            "http".equalsIgnoreCase(uri.getScheme())) && uri.getHost() != null
++            && uri.getUserInfo() == null;
++    }
++
++    private void navigate() {
++        String text = address.getText().toString().trim();
++        if (text.isEmpty()) return;
++        Uri uri = Uri.parse(text);
++        if (!webUrl(uri)) {
++            if (uri.getScheme() == null && text.contains(".") && !text.matches(".*\\s.*")) {
++                uri = Uri.parse("https://" + text);
++            }
++            if (!webUrl(uri)) uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(text));
++        }
++        address.clearFocus();
++        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
++                .hideSoftInputFromWindow(address.getWindowToken(), 0);
++        web.loadUrl(uri.toString());
++    }
++
++    private static Uri supportedClip(String page) {
++        if (page == null) return null;
++        Uri uri = Uri.parse(page);
++        if (!webUrl(uri) || !"https".equalsIgnoreCase(uri.getScheme())
++                || (uri.getPort() != -1 && uri.getPort() != 443)) return null;
++        String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
++        String path = uri.getEncodedPath();
++        if (path == null || !(("cdn.freesound.org".equals(host) && path.startsWith("/previews/"))
++                || ("upload.wikimedia.org".equals(host) && path.startsWith("/wikipedia/commons/")))) return null;
++        String lower = path.toLowerCase(java.util.Locale.ROOT);
++        if (!lower.endsWith(".mp3") && !lower.endsWith(".wav")) return null;
++        return uri.buildUpon().clearQuery().fragment(null).build();
++    }
++
++    private void copyAudioLink() {
++        Uri clip = supportedClip(web.getUrl());
++        if (clip == null) return;
++        android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
++        if (clipboard == null) return;
++        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Soundpad audio link", clip.toString()));
++        android.widget.Toast.makeText(this, "Copied. Paste into Soundpad → Online to send.", android.widget.Toast.LENGTH_LONG).show();
++    }
++
++    private void state() {
++        if (web == null) return;
++        back.setEnabled(web.canGoBack());
++        back.setAlpha(back.isEnabled() ? 1f : .45f);
++        forward.setEnabled(web.canGoForward());
++        forward.setAlpha(forward.isEnabled() ? 1f : .45f);
++        copyAudio.setEnabled(supportedClip(web.getUrl()) != null);
++        copyAudio.setAlpha(copyAudio.isEnabled() ? 1f : .45f);
++        if (!address.hasFocus() && web.getUrl() != null) address.setText(web.getUrl());
++    }
++
++    @Override public void onCreate(Bundle saved) {
++        super.onCreate(saved);
++        LinearLayout root = new LinearLayout(this);
++        root.setOrientation(LinearLayout.VERTICAL);
++        root.setBackgroundColor(SURFACE);
++        LinearLayout nav = new LinearLayout(this);
++        nav.setPadding(dp(4), dp(4), dp(4), dp(4));
++        root.addView(nav);
++        back = button(nav, "‹", "Back", () -> web.goBack());
++        forward = button(nav, "›", "Forward", () -> web.goForward());
++        button(nav, "↻", "Reload", () -> web.reload());
++        button(nav, "×", "Close browser", this::finish);
++        address = new EditText(this);
++        address.setSingleLine(true);
++        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
++        address.setImeOptions(EditorInfo.IME_ACTION_GO);
++        address.setHint("Search or enter an address");
++        address.setTextColor(INK);
++        address.setHintTextColor(0xffafbeb2);
++        address.setPadding(dp(16), 0, dp(16), 0);
++        address.setBackground(shape(CONTAINER, 24));
++        root.addView(address, new LinearLayout.LayoutParams(-1, dp(48)));
++        address.setOnEditorActionListener((v, action, event) -> {
++            if (action != EditorInfo.IME_ACTION_GO) return false;
++            navigate();
++            return true;
++        });
++        TextView info = new TextView(this);
++        info.setPadding(dp(12), dp(4), dp(12), dp(4));
++        info.setTextColor(PRIMARY);
++        info.setText("Soundpad browser · audio plays on this device only");
++        LinearLayout media = new LinearLayout(this);
++        media.addView(info, new LinearLayout.LayoutParams(0, -2, 2));
++        copyAudio = button(media, "Copy audio link", "Copy supported audio link for Soundpad Online", this::copyAudioLink);
++        root.addView(media);
++        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
++        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
++        root.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
++        web = new WebView(this);
++        web.getSettings().setJavaScriptEnabled(true);
++        web.getSettings().setDomStorageEnabled(true);
++        web.getSettings().setAllowFileAccess(false);
++        web.getSettings().setAllowContentAccess(false);
++        web.getSettings().setMediaPlaybackRequiresUserGesture(true);
++        web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
++        web.setWebViewClient(new WebViewClient() {
++            @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest request) {
++                return !webUrl(request.getUrl());
++            }
++
++            @Override public void doUpdateVisitedHistory(WebView w, String url, boolean reload) {
++                state();
++            }
++
++            @Override public void onPageFinished(WebView w, String url) { state(); }
++        });
++        web.setWebChromeClient(new WebChromeClient() {
++            @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
++            @Override public void onProgressChanged(WebView w, int value) {
++                progress.setProgress(value);
++                progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
++            }
++        });
++        root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
++        setContentView(root);
++        root.setFocusableInTouchMode(true);
++        root.requestFocus();
++        web.loadUrl("https://www.google.com/");
++        state();
++    }
++
++    @Override public void onBackPressed() {
++        if (web != null && web.canGoBack()) web.goBack(); else finish();
++    }
++
++    @Override protected void onPause() {
++        if (web != null) web.onPause();
++        super.onPause();
++    }
++
++    @Override protected void onResume() {
++        super.onResume();
++        if (web != null) web.onResume();
++    }
++
++    @Override protected void onDestroy() {
++        if (web != null) {
++            web.stopLoading();
++            ((android.view.ViewGroup) web.getParent()).removeView(web);
++            web.destroy();
++            web = null;
++        }
++        super.onDestroy();
++    }
++}
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -140,6 +140,15 @@
+     private static native void onImeHeight(int pixels);
+     private static native void onEarshotQuery(long token, String query);
+
++    /** Open the isolated browser only on explicit Soundpad action. */
++    public void openSoundpadBrowser() {
++        runOnUiThread(() -> {
++            if (!isFinishing() && !isDestroyed()) {
++                startActivity(new android.content.Intent(this, SoundpadBrowserActivity.class));
++            }
++        });
++    }
++
+     /** Only explicit submission sends the sound query to Earshot; cancellation sends nothing. */
+     public void askEarshotQuery(final long token, final String current) {
+         runOnUiThread(() -> {

@@ -11,6 +11,7 @@ fn standalone_picture_draw_order_and_screen_exit_release() {
         height: 1,
         pixels: vec![255, 0, 0, 255],
         flags: TextureFlags::default(),
+        texture: None,
     });
     let weak = Arc::downgrade(&image);
     let mut batch = HudBatch::scratch([4, 2]);
@@ -65,6 +66,156 @@ fn standalone_picture_draw_order_and_screen_exit_release() {
         "closing the screen releases pixels and the GPU bind group"
     );
     eprintln!("standalone picture GPU rendering and release exercised");
+}
+
+#[test]
+fn live_gpu_picture_updates_clips_and_releases() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(mut gpu) = Gpu::new() else { return };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("live HUD picture test"),
+        size: wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let unsupported = gpu.texture(wgpu::TextureFormat::Rgba8Unorm);
+    assert!(pictures::Picture::from_texture(&unsupported).is_none());
+    let image = pictures::Picture::from_texture(&texture).unwrap();
+    let other = pictures::Picture::from_texture(&texture).unwrap();
+    assert_ne!(image.id, other.id);
+    let weak = Arc::downgrade(&image);
+    let mut batch = HudBatch::scratch([4, 2]);
+    batch.picture_handle(image.clone(), 0.0, 0.0, 4.0, 2.0, u32::MAX);
+    batch.clip_since(0, 1.0, 0.0, 3.0, 2.0);
+    let mut uploads = crate::gfx::upload::Uploads::new(&gpu.device);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    gpu.hud
+        .prepare_pictures(&gpu.device, &mut uploads, &mut encoder, &batch);
+    uploads.finish(&encoder);
+    gpu.queue.submit([encoder.finish()]);
+    let write = |color: &[u8; 4]| {
+        gpu.queue.write_texture(
+            texture.as_image_copy(),
+            color,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            texture.size(),
+        );
+    };
+    write(&[255, 0, 0, 255]);
+    let (red, _) = gpu.draw(&batch, 0.0, 0.0, true);
+    assert_eq!(&red[4..12], &[255, 0, 0, 255, 255, 0, 0, 255]);
+    assert_eq!(&red[..4], &[0, 0, 0, 0]);
+    assert_eq!(&red[12..16], &[0, 0, 0, 0]);
+    // The bind group is retained: changing the source is visible without another upload.
+    write(&[0, 255, 0, 255]);
+    let (green, _) = gpu.draw(&batch, 0.0, 0.0, true);
+    assert_eq!(&green[4..12], &[0, 255, 0, 255, 0, 255, 0, 255]);
+    drop(image);
+    drop(batch);
+    assert!(weak.upgrade().is_some());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    gpu.hud.prepare_pictures(
+        &gpu.device,
+        &mut uploads,
+        &mut encoder,
+        &HudBatch::scratch([4, 2]),
+    );
+    assert!(gpu.hud.pictures.is_empty());
+    assert!(weak.upgrade().is_none());
+    eprintln!("live picture GPU test exercised");
+}
+
+#[test]
+fn offscreen_preview_copies_on_gpu_and_tracks_resize() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let Some(mut gpu) = Gpu::new() else { return };
+    let source = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("preview source"),
+        size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let write = |color: &[u8; 4]| gpu.queue.write_texture(
+        source.as_image_copy(), color,
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(4), rows_per_image: Some(1) },
+        source.size(),
+    );
+    let mut preview = crate::gfx::compositor::OffscreenPreview::default();
+    assert!(preview.picture_on(&gpu.device).is_none());
+    write(&[255, 0, 0, 255]);
+    assert!(preview.copy_frame(&gpu.device, &gpu.queue, &source));
+    let image = preview.picture_on(&gpu.device).unwrap();
+    let mut batch = HudBatch::scratch([4, 2]);
+    batch.picture_handle(image.clone(), 0.0, 0.0, 4.0, 2.0, u32::MAX);
+    let mut uploads = crate::gfx::upload::Uploads::new(&gpu.device);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    gpu.hud.prepare_pictures(&gpu.device, &mut uploads, &mut encoder, &batch);
+    uploads.finish(&encoder);
+    gpu.queue.submit([encoder.finish()]);
+    assert_eq!(&gpu.draw(&batch, 0.0, 0.0, true).0[..4], &[255, 0, 0, 255]);
+    write(&[0, 0, 255, 255]);
+    assert!(preview.copy_frame(&gpu.device, &gpu.queue, &source));
+    assert!(Arc::ptr_eq(&image, &preview.picture_on(&gpu.device).unwrap()));
+    assert_eq!(&gpu.draw(&batch, 0.0, 0.0, true).0[..4], &[0, 0, 255, 255]);
+    // A resized target must not reuse the old picture's cached bind group.
+    let resized = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("resized preview source"),
+        size: wgpu::Extent3d { width: 2, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    gpu.queue.write_texture(
+        resized.as_image_copy(), &[0, 255, 0, 255, 0, 255, 0, 255],
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: Some(1) },
+        resized.size(),
+    );
+    assert!(preview.copy_frame(&gpu.device, &gpu.queue, &resized));
+    let resized_image = preview.picture_on(&gpu.device).unwrap();
+    assert!(!Arc::ptr_eq(&image, &resized_image));
+    let mut resized_batch = HudBatch::scratch([4, 2]);
+    resized_batch.picture_handle(resized_image.clone(), 0.0, 0.0, 4.0, 2.0, u32::MAX);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    gpu.hud.prepare_pictures(&gpu.device, &mut uploads, &mut encoder, &resized_batch);
+    uploads.finish(&encoder);
+    gpu.queue.submit([encoder.finish()]);
+    assert_eq!(&gpu.draw(&resized_batch, 0.0, 0.0, true).0[..4], &[0, 255, 0, 255]);
+    let oversized = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("oversized preview source"),
+        size: wgpu::Extent3d { width: 385, height: 1, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    assert!(!preview.copy_frame(&gpu.device, &gpu.queue, &oversized));
+    assert!(preview.picture_on(&gpu.device).is_none());
+    assert!(preview.copy_frame(&gpu.device, &gpu.queue, &source));
+    assert!(!Arc::ptr_eq(&image, &preview.picture_on(&gpu.device).unwrap()));
+    preview.clear();
+    assert!(preview.picture_on(&gpu.device).is_none());
+    eprintln!("offscreen preview GPU test exercised");
 }
 
 struct Gpu {

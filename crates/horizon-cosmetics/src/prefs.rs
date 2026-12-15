@@ -10,7 +10,11 @@
 //! signed-in account owns a cosmetic (`effective`), as the service last said (`cosmetics-owned.txt`
 //! per account). A player who owns none sees a vanilla game, as CONTRIBUTING.md asks of Horizon-only
 //! features that change the look (Ludovic, 2026-11-04).
-use std::{fs, io, path::Path};
+use std::{fs, io, path::Path, sync::Mutex};
+
+// Account workers run concurrently. Protect the read-modify-write files from losing other
+// accounts' lines, and keep readers from seeing an in-process write's truncated contents.
+static ACCOUNT_FILES: Mutex<()> = Mutex::new(());
 
 /// The game's extras file.
 pub const FILE: &str = "horizon-extras.txt";
@@ -180,6 +184,9 @@ pub fn set_owned(home: &Path, uuid: &str, owns: bool) -> io::Result<()> {
 
 /// `uuid`'s line of the per-account file `name`.
 fn read_account(home: &Path, name: &str, uuid: &str) -> Option<bool> {
+    let _guard = ACCOUNT_FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let text = fs::read_to_string(home.join(name)).ok()?;
     text.lines()
         .filter_map(|l| l.split_once(':'))
@@ -188,6 +195,9 @@ fn read_account(home: &Path, name: &str, uuid: &str) -> Option<bool> {
 }
 
 fn write_account(home: &Path, name: &str, uuid: &str, value: bool) -> io::Result<()> {
+    let _guard = ACCOUNT_FILES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = home.join(name);
     let text = fs::read_to_string(&path).unwrap_or_default();
     let mut out: String = text
@@ -274,6 +284,29 @@ mod tests {
             })
             .collect();
         assert_eq!(seen, [Others::NameTags, Others::Hidden, Others::Shown]);
+    }
+
+    #[test]
+    fn concurrent_account_workers_keep_all_their_lines() {
+        let home =
+            std::env::temp_dir().join(format!("cosmetics-concurrent-prefs-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        std::thread::scope(|scope| {
+            for index in 0..12 {
+                let home = &home;
+                scope.spawn(move || {
+                    let uuid = format!("{index:032x}");
+                    set_owned(home, &uuid, index % 2 == 0).unwrap();
+                    set_confirmed(home, &uuid, index % 2 != 0).unwrap();
+                });
+            }
+        });
+        for index in 0..12 {
+            let uuid = format!("{index:032x}");
+            assert_eq!(owned(&home, &uuid), Some(index % 2 == 0));
+            assert_eq!(confirmed(&home, &uuid), Some(index % 2 != 0));
+        }
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

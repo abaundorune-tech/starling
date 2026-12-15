@@ -224,13 +224,16 @@ impl Game<'_> {
         let minecart_improvements = self.minecart_improvements();
         // Restore fullbright when leaving another server.
         self.hold_fullbright();
+        let profile_key = self.playing_profile_key();
+        let profile_name = self.playing_profile_name();
+        let skin_cloud = self.playing_skin_cloud();
         let ui = &mut self.ui.options;
         // The game puts the skin on (game/own_skin.rs).
         ui.skin_page = true;
         ui.wardrobe_enabled = cfg!(target_os = "android");
-        ui.profile_name = horizon_client::accounts::player_name();
-        ui.profile_key = horizon_client::accounts::player_key();
-        ui.skin_cloud = horizon_client::accounts::skin_cloud();
+        ui.profile_name = profile_name;
+        ui.profile_key = profile_key;
+        ui.skin_cloud = skin_cloud;
         ui.offer_catalog();
         ui.open_at(!from_title && self.title.is_none(), page);
         ui.minecart_improvements = minecart_improvements;
@@ -739,6 +742,12 @@ impl Game<'_> {
     }
     /// LanguageManager.setSelected + reload: translations, then re-wrap chat.
     pub(super) fn load_language(&mut self, code: &str) {
+        #[cfg(target_os = "android")]
+        let code = {
+            self.settings.language = "ru_ru".to_owned();
+            let _ = code;
+            "ru_ru"
+        };
         lang::set(lang::Language::load(&[&self.pack.source], code));
         self.refresh_remote_language();
         self.ui.chat.rescale(&self.gui.atlas);

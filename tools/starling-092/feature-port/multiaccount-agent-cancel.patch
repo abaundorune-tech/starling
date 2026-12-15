@@ -1,0 +1,22 @@
+--- a/crates/sunrise-client-gameplay/src/game/runtime/agent/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/agent/mod.rs
+@@ -1093,6 +1093,19 @@
+         }
+         self.release_agent_keys();
+     }
++    /// Cancel only a navigation task owned by follow, leaving attack/use and
++    /// another caller's non-navigation task untouched.
++    pub(in crate::game::client_side) fn agent_cancel_navigation(&mut self) {
++        if self.client.agent.task.as_ref().is_some_and(|task| matches!(task.kind, TaskKind::Goto(_))) {
++            if let Some(task) = self.client.agent.task.take() {
++                let _ = task.reply.send(json!({ "error": "navigation cancelled", "cancelled": true }).to_string());
++            }
++            for key in MOVE_KEYS {
++                self.release_device_key(&key, Source::Agent);
++            }
++        }
++    }
++
+     pub(in crate::game::client_side) fn release_agent_keys(&mut self) {
+         for k in MOVE_KEYS {
+             self.release_device_key(&k, Source::Agent);
