@@ -75,9 +75,10 @@ diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crat
              return;
          };
          // Out of `self` while it draws: an item body draws through `self`.
-@@ -884,19 +890,29 @@
+@@ -884,19 +890,30 @@
          let material = false;
          use ui::material as m;
++        #[cfg(target_os = "android")]
          if material {
 -            m::shape(batch, atlas, [ax, ay-23.0, aw, ah+25.0], 15.0, m::color(m::CONTAINER));
 -            // The hairline separates the pinned title from the scrollable actions.
@@ -114,7 +115,7 @@ diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crat
              let camera = self.client.multiaccount.camera.as_ref().filter(|(key, _)|
                  self.client.multiaccount.dashboard_key.as_deref() == Some(key.as_str()));
              if let Some((_, picture)) = camera {
-@@ -908,6 +924,10 @@
+@@ -908,6 +925,10 @@
                  let text_x = x + (width - atlas.font.width(&label)) / 2.0;
                  batch.text(atlas, &label, text_x, y + height / 2.0 - 4.0, m::color(m::MUTED), false);
              }
