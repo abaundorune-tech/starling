@@ -1,0 +1,24 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index b03aab8..c05ba8e 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -2252,13 +2252,16 @@ impl Launcher {
+                 120.0
+             };
+             let tw = hw - pad * 2.0 - if art > 0.0 { art + 10.0 } else { 0.0 };
+-            ui.rounded(x, y, hw, hh, 28.0, th.surface);
++            ui.rounded(x, y, hw, hh, 24.0, th.surface);
+             let image = [x + 8.0, y + 8.0, hw - 16.0, hh - 16.0];
+             if rich && crate::ha_launcher::night_art::draw(ui, image) {
+                 let [ix, iy, iw, ih] = image;
+-                // Keep the portal art, with a matching veil for dark and light text.
+-                let veil = if th.is_light { color::hex(0xFAF8FF, 202) } else { color::hex(0x090A1B, 151) };
++                // Keep more of the glow when the title has a reserved art column.
++                let veil = if th.is_light { color::hex(0xFAF8FF, 202) }
++                    else { color::hex(0x090A1B, if art > 0.0 { 109 } else { 162 }) };
+                 ui.fill(ix, iy, iw, ih, veil);
++                // One cached ring masks the square WebP corners. No new texture or pass.
++                ui.stroke_rounded(x, y, hw, hh, 24.0, 8.0, th.surface | 0xFF000000);
+             } else if art > 0.0 {
+                 // A tiny dusk landscape: solid quads layered over two discs.
+                 let ax = x + hw - pad - art;

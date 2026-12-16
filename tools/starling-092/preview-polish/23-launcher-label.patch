@@ -1,0 +1,22 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index 8d2a307..df91c6e 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -2428,7 +2428,16 @@ impl Launcher {
+             let value_y = ly + if tall { 24.0 } else { 17.0 };
+             let size = if tall && cw >= 116.0 { 17.0 } else if cw < 96.0 { 12.0 } else { 14.0 };
+             let value_w = tw - if switch { 39.0 } else { 0.0 };
+-            ui.text_clipped(Face::SemiBold, size, tx, value_y, value_w, th.text_primary, &value);
++            // Keep the renderer variant visible (Vulkan vs Vulkan · safe)
++            // even when a landscape rail leaves a narrow GPU card.
++            let value_size = if action == Action::Renderer {
++                let advance = ui.measure(Face::SemiBold, size, &value).max(1.0);
++                (size * (value_w - 1.0) / advance).clamp(11.0, size)
++            } else {
++                size
++            };
++            let baseline_y = value_y + (size - value_size) * 0.72;
++            ui.text_clipped(Face::SemiBold, value_size, tx, baseline_y, value_w, th.text_primary, &value);
+             if switch {
+                 let sx = cx + cw - pad - 32.0;
+                 let sy = value_y + ((size * 1.45).round() - 18.0) * 0.5;

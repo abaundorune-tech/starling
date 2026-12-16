@@ -1,0 +1,182 @@
+diff --git a/crates/sunrise-client-render/src/options_ui/ink.rs b/crates/sunrise-client-render/src/options_ui/ink.rs
+index eb162a5..a65cf1e 100644
+--- a/crates/sunrise-client-render/src/options_ui/ink.rs
++++ b/crates/sunrise-client-render/src/options_ui/ink.rs
+@@ -295,7 +295,7 @@ pub(super) fn heading(
+         let gap = if w >= 138.0 { 42.0 } else { 0.0 };
+         if gap > 0.0 {
+             shape(batch, atlas, [x, cy-17.0, 34.0, 34.0], 12.0, color(0x342E51));
+-            symbol(batch, atlas, x+10.0, cy, pictogram(page), 2.0, color(tone::MINT));
++            symbol(batch, atlas, x+10.0, cy, pictogram(page), 2.0, color(tone::SECONDARY));
+         }
+         line(batch, atlas, [x+gap, cy-11.0, w-gap], "STARLING", 1.0, color(tone::PRIMARY), -1);
+         line(batch, atlas, [x+gap, cy+6.0, w-gap], &value, 2.0, color(tone::TEXT), -1);
+@@ -382,7 +382,7 @@ pub(super) fn button(
+                     line(b, a, [x+5.0, cy, w-10.0], &visible, 1.4, tint, 0);
+                 }
+                 Act::TouchLayout => {
+-                    symbol(b, a, x+14.0, cy, pictogram(Page::Controls), 2.5, color(tone::MINT));
++                    symbol(b, a, x+14.0, cy, pictogram(Page::Controls), 2.5, color(tone::SECONDARY));
+                     let title = lang::get_or("starling.ink.settings.layout", &text);
+                     let hint = lang::get("starling.ink.settings.layout_hint");
+                     line(b, a, [x+44.0, cy-8.0, w-64.0], &title, 1.4, tint, -1);
+@@ -396,7 +396,7 @@ pub(super) fn button(
+                 Act::Push(page) => {
+                     let hero = matches!(page, Page::Video | Page::Sound);
+                     let accent = color(if !state.active { tone::MUTED }
+-                                       else if *page == Page::Sound { tone::MINT }
++                                       else if *page == Page::Sound { tone::SECONDARY }
+                                        else { tone::PRIMARY });
+                     let stacked = hero && h >= 80.0;
+                     let pad = if stacked { 14.0 } else { 36.0 };
+@@ -456,14 +456,14 @@ pub(crate) fn slider(
+     let label_tint = override_color.map(fade).unwrap_or_else(||
+         rgb(if state.active { tone::TEXT } else { tone::MUTED }));
+     let accent = if !state.active { rgb(tone::MUTED) }
+-        else if adjusting { rgb(tone::MINT) } else { rgb(tone::PRIMARY) };
++        else if adjusting { rgb(tone::SECONDARY) } else { rgb(tone::PRIMARY) };
+     material::button(batch, atlas, [x,y,w,h], Button::InkTonal, state, alpha);
+     let cy = y + h * 0.33;
+     let room = w - 24.0;
+     if let Some((name, status)) = label.rsplit_once(": ") {
+         let right = (atlas.font.width(status) * 1.32 + 3.0).min(room * 0.46);
+         line(batch, atlas, [x+12.0, cy, room-right-6.0], &caption(name), 1.33, label_tint, -1);
+-        line(batch, atlas, [x+w-12.0-right, cy, right], status, 1.32, rgb(tone::MINT), 1);
++        line(batch, atlas, [x+w-12.0-right, cy, right], status, 1.32, rgb(tone::SECONDARY), 1);
+     } else {
+         line(batch, atlas, [x+12.0, cy, room], label, 1.33, label_tint, -1);
+     }
+@@ -481,7 +481,7 @@ pub(crate) fn search_plate(
+     batch: &mut HudBatch, atlas: &HudAtlas, field: &ui::EditBox, focused: bool, alpha: f32,
+ ) {
+     let (x, y, w, h) = (field.x, field.y, field.width, field.height);
+-    let edge = if focused { tone::MINT } else { tone::OUTLINE };
++    let edge = if focused { tone::SECONDARY } else { tone::OUTLINE };
+     let tint = |rgb| crate::widgets::scale_abgr_alpha(color(rgb), alpha);
+     shape(batch, atlas, [x, y, w, h], 15.0, tint(edge));
+     shape(batch, atlas, [x+1.0, y+1.0, w-2.0, h-2.0], 14.0, tint(tone::ROW));
+diff --git a/crates/sunrise-client/src/android_editor_dock.rs b/crates/sunrise-client/src/android_editor_dock.rs
+index d79ca5f..3b62bf6 100644
+--- a/crates/sunrise-client/src/android_editor_dock.rs
++++ b/crates/sunrise-client/src/android_editor_dock.rs
+@@ -12,11 +12,11 @@ pub(super) const ROW: u32 = hex(0x282A40, 255);
+ pub(super) const LINE: u32 = hex(0x44465D, 255);
+ pub(super) const VIOLET: u32 = hex(0xC7B5FF, 255);
+ pub(super) const ON_VIOLET: u32 = hex(0x291651, 255);
+-pub(super) const MINT: u32 = hex(0x85E7CD, 255);
++pub(super) const SECONDARY: u32 = hex(0xA6C8FF, 255);
+ pub(super) const TEXT: u32 = hex(0xF5F2FF, 255);
+ pub(super) const MUTED: u32 = hex(0xC1BFD3, 255);
+ pub(super) const DANGER: u32 = hex(0xFFB4B1, 255);
+-const TEAL: u32 = hex(0x183D3B, 255);
++const ON_SECONDARY: u32 = hex(0x112A51, 255);
+ pub(super) const VIOLET_WASH: u32 = hex(0x393255, 255);
+ 
+ pub(super) fn tr(en: &'static str, ru: &'static str) -> &'static str {
+@@ -66,7 +66,7 @@ fn header(ui: &mut Ui<'_>, close: BoxDp, x: f32, icon: Icon, title: &str, subtit
+     let y = close[1];
+     let room = close[0] - x - 56.0;
+     ui.rounded(x, y + 4.0, 40.0, 40.0, 14.0, VIOLET_WASH);
+-    ui.icon(icon, x + 9.0, y + 13.0, 22.0, MINT);
++    ui.icon(icon, x + 9.0, y + 13.0, 22.0, SECONDARY);
+     ui.text_clipped(Face::SemiBold, 17.0, x + 50.0, y + 1.0, room, TEXT, title);
+     ui.text_clipped(Face::Regular, 11.5, x + 50.0, y + 26.0, room, MUTED, subtitle);
+     ui.rounded(close[0] + 4.0, y + 4.0, 40.0, 40.0, 20.0, ROW);
+@@ -196,12 +196,12 @@ impl Manager {
+             let [x, y, w, h] = self.presets[i];
+             let active = s.preset_id.eq_ignore_ascii_case(&preset.id);
+             let name = if preset.is_default { tr("Default", "Основная") } else { &preset.name };
+-            let fg = if active { MINT } else { TEXT };
+-            plate(ui, self.presets[i], 14.0, if active { TEAL } else { ROW });
++            let fg = if active { SECONDARY } else { TEXT };
++            plate(ui, self.presets[i], 14.0, if active { ON_SECONDARY } else { ROW });
+             let reserve = if active && w >= 108.0 { 20.0 } else { 0.0 };
+             if active {
+-                ui.border(x, y, w, h, 14.0, MINT);
+-                if reserve > 0.0 { ui.icon(Icon::Check, x + 10.0, y + h * 0.5 - 8.0, 16.0, MINT); }
++                ui.border(x, y, w, h, 14.0, SECONDARY);
++                if reserve > 0.0 { ui.icon(Icon::Check, x + 10.0, y + h * 0.5 - 8.0, 16.0, SECONDARY); }
+             }
+             ui.centered_fit(Face::SemiBold, if w < 80.0 { 11.0 } else { 12.5 },
+                 [x + 4.0 + reserve, y, w - 8.0 - reserve, h], fg, name);
+@@ -232,9 +232,9 @@ impl Manager {
+             ui.text_clipped(Face::Medium, if w < 165.0 { 11.5 } else { 13.0 },
+                 x + 12.0, mid - 9.0, w - 69.0, TEXT, title);
+             // Match the native Settings switch: mint thumb and edge on a dark active track.
+-            let ink = if on { MINT } else { hex(0xA6A6BD, 255) };
++            let ink = if on { SECONDARY } else { hex(0xA6A6BD, 255) };
+             ui.rounded(tx, mid - 12.0, 42.0, 24.0, 12.0, ink);
+-            ui.rounded(tx + 2.0, mid - 10.0, 38.0, 20.0, 10.0, if on { hex(0x204E4A, 255) } else { PANEL });
++            ui.rounded(tx + 2.0, mid - 10.0, 38.0, 20.0, 10.0, if on { hex(0x293D63, 255) } else { PANEL });
+             ui.rounded(tx + if on { 22.0 } else { 4.0 }, mid - 8.0, 16.0, 16.0, 8.0, ink);
+         }
+         button(ui, self.actions[0], tr("Save layout", "Сохранить"), VIOLET, ON_VIOLET);
+@@ -436,9 +436,9 @@ impl ColorStrip {
+ }
+ 
+ pub(super) fn visibility(ui: &mut Ui<'_>, x: f32, y: f32, width: f32, on: bool, label: &str) {
+-    ui.rounded(x, y, 18.0, 18.0, 6.0, if on { MINT } else { PANEL });
++    ui.rounded(x, y, 18.0, 18.0, 6.0, if on { SECONDARY } else { PANEL });
+     if on {
+-        ui.icon(Icon::Check, x + 2.0, y + 2.0, 14.0, TEAL);
++        ui.icon(Icon::Check, x + 2.0, y + 2.0, 14.0, ON_SECONDARY);
+     } else {
+         ui.border(x, y, 18.0, 18.0, 6.0, MUTED);
+     }
+diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
+index 3c50202..fe39da1 100644
+--- a/crates/sunrise-client/src/android_control_ui.rs
++++ b/crates/sunrise-client/src/android_control_ui.rs
+@@ -4710,7 +4710,7 @@ pub fn draw_hud_editor(
+ 
+     let bg_card = dock::PANEL;
+     let border_c = dock::LINE;
+-    let accent = dock::MINT;
++    let accent = dock::SECONDARY;
+     let accent_fg = dock::ON_VIOLET;
+     let text_c = dock::TEXT;
+     let danger_c = dock::DANGER;
+@@ -5009,7 +5009,7 @@ pub fn draw_hud_editor(
+         let st_border = dock::LINE;
+         let st_cyan = dock::VIOLET;
+         let st_cyan_soft = color::hex(0x393255, 255);
+-        let st_cyan_fg = color::hex(0x183D3B, 255);
++        let st_cyan_fg = color::hex(0x112A51, 255);
+         let st_text = dock::TEXT;
+         let st_muted = dock::MUTED;
+ 
+@@ -5061,7 +5061,7 @@ pub fn draw_hud_editor(
+             let tx = wx + 2.0 + ti as f32 * (tab_w + 2.0);
+             let on = ed.props_tab == ti;
+             if on {
+-                ui.rounded(tx, tab_y, tab_w, tab_h, 14.0, dock::MINT);
++                ui.rounded(tx, tab_y, tab_w, tab_h, 14.0, dock::SECONDARY);
+             }
+             ui.centered_fit(
+                 Face::SemiBold,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+index c4fbfef..9b0a8c2 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -258,7 +258,7 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+         // Two offset profile tiles, no added glyphs, bitmaps or texture reads.
+         ink::shape(batch, atlas, [x + 14.0, cy - 12.0, 21.0, 20.0], 5.0, m::color(ink::PRIMARY));
+         ink::shape(batch, atlas, [x + 19.0, cy - 7.0, 23.0, 21.0], 6.0, m::color(ink::SURFACE));
+-        ink::shape(batch, atlas, [x + 21.0, cy - 5.0, 19.0, 17.0], 4.0, m::color(ink::MINT));
++        ink::shape(batch, atlas, [x + 21.0, cy - 5.0, 19.0, 17.0], 4.0, m::color(ink::SECONDARY));
+     }
+     batch.fill(atlas, x + 10.0, y - 2.0, w - 20.0, 1.0, m::color(ink::OUTLINE));
+     if rail > 0.0 {
+diff --git a/crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs b/crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs
+index d05d85c..5857103 100644
+--- a/crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs
++++ b/crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs
+@@ -126,7 +126,7 @@ fn focus(x: u32, y: u32) -> Pixel {
+     match (dx, dy) {
+         _ if dx + dy < 4 => CLEAR,
+         _ if dx + dy == 4 || dx == 0 || y == 0 => INK,
+-        _ if dx >= 8 && y >= 21 => MINT,
++        _ if dx >= 8 && y >= 21 => [166, 200, 255, 255],
+         _ if y <= 2 && dx >= 7 => [240, 233, 255, 255],
+         _ if y == 22 => INK,
+         _ if dx == 2 && dy >= 6 => [129, 99, 218, 255],

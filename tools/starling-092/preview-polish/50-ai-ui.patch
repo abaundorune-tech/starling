@@ -1,0 +1,1117 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
+index fab9935..b9972e9 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
+@@ -20,6 +20,21 @@ pub(in crate::game) struct TypedInput {
+ }
+ 
+ impl crate::game::ClientGame<'_> {
++    /// Refresh only the first message of the trusted task overview. Never reset
++    /// scroll, replace an editor, or touch a similarly named server dialog.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) fn refresh_clone_ai_status(&mut self) -> bool {
++        let Some(open) = self.client.dialogs.0.open.as_mut() else { return false; };
++        if !open.local || open.dialog.title.translation_key() != Some("starling.ai.panel") {
++            return false;
++        }
++        let Some(Body::Message { contents, .. }) = open.dialog.body.first_mut() else {
++            return false;
++        };
++        *contents = self.client.multiaccount.clone_ai_status();
++        true
++    }
++
+     /// The text input that has the focus, for the keyboard's editor.
+     pub(in crate::game) fn dialog_input(&self) -> Option<TypedInput> {
+         if !self.dialog_typing() {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+index 14bfac2..fd9758f 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -6,6 +6,9 @@ use sunrise_client::{
+ use sunrise_core::nbt::Tag;
+ use std::collections::{BTreeMap, VecDeque};
+ 
++#[path = "multiaccount_task_ui.rs"]
++mod task_ui;
++
+ const PAGE_SIZE: usize = 5;
+ 
+ /// Bounded, translated categories: never expose raw authentication/network errors or tokens.
+@@ -145,6 +148,9 @@ struct TargetPicker {
+ /// Read-only, periodically refreshed information from this account's own connection.
+ #[derive(Clone)]
+ pub(in crate::game) struct AccountSnapshot {
++    pub(in crate::game) clone_session: u64,
++    pub(in crate::game) ai_level: mod_api::DimensionKey,
++    pub(in crate::game) ai_status: Option<Text>,
+     /// Inventory indices 0..8 are the hotbar, 9..35 the main inventory.
+     pub(in crate::game) inventory: Vec<Option<Tag>>,
+     pub(in crate::game) selected: usize,
+@@ -157,6 +163,7 @@ pub(in crate::game) struct AccountSnapshot {
+ 
+ #[derive(Default)]
+ pub(in crate::game) struct State {
++    ai_ui: task_ui::TaskUi,
+     pub(in crate::game) status: BTreeMap<String, Status>,
+     /// Refreshed from actual helper tasks and mirror bindings; never assumed on click.
+     pub(in crate::game) movement_modes: BTreeMap<String, super::multiaccount_movement::Mode>,
+@@ -323,7 +330,12 @@ impl crate::game::ClientGame<'_> {
+         if self.client.multiaccount.dashboard_refreshed.is_some_and(|at| now.saturating_duration_since(at) < std::time::Duration::from_secs(1)) { return; }
+         let card = self.local_multiaccount_card_open();
+         let list = self.local_multiaccount_list_open();
+-        if !card && !list { return; }
++        if !card && !list {
++            if self.refresh_clone_ai_status() {
++                self.client.multiaccount.dashboard_refreshed = Some(now);
++            }
++            return;
++        }
+         self.client.multiaccount.dashboard_refreshed = Some(now);
+         self.client.multiaccount.dashboard_refresh = true;
+         let page = self.client.multiaccount.dashboard_page;
+@@ -743,35 +755,6 @@ impl crate::game::ClientGame<'_> {
+         });
+     }
+ 
+-    fn show_clone_ai(&mut self, serial: u64, key: &str, page: usize, invalid: bool) {
+-        let custom = |label, id: &str| Button {
+-            label: text(label), tooltip: None, width: 116,
+-            action: Some(Action::Custom { id: id.into(), additions: Some(payload(serial, Some(key), page)) }),
+-        };
+-        let mut body = vec![Body::Message { contents: text("starling.ai.privacy"), width: 240 }];
+-        if invalid {
+-            body.push(Body::Message { contents: text("starling.ai.invalid_goal"), width: 240 });
+-        }
+-        self.show_local_parsed_dialog(Dialog {
+-            kind: Kind::MultiAction {
+-                actions: vec![
+-                    custom("starling.ai.start", "starling:multiaccount_ai_start"),
+-                    custom("starling.ai.start_break", "starling:multiaccount_ai_start_break"),
+-                    button(text("starling.ai.provider"), "starling:multiaccount_ai_settings", serial, Some(key), page),
+-                    button(text("starling.baritone.follow_stop_button"), "starling:multiaccount_follow_stop", serial, Some(key), page),
+-                    button(text("starling.multiaccount.back"), "starling:multiaccount_account", serial, Some(key), page),
+-                ],
+-                exit: None, columns: std::num::NonZeroUsize::new(2).unwrap(),
+-            },
+-            title: text("starling.ai.title"), external_title: None, can_close_with_escape: true,
+-            pause: false, after_action: AfterAction::Close, body,
+-            inputs: vec![Input { key: "goal".into(), control: Control::Text {
+-                width: 240, label: text("starling.ai.goal"), label_visible: true,
+-                initial: String::new(), max_length: 256, multiline: None,
+-            }}],
+-        });
+-    }
+-
+     /// Local forms carry their connection and profile in immutable additions, never from a server.
+     fn show_multiaccount_form(&mut self, serial: u64, key: Option<&str>, page: usize, adding: bool, invalid: bool) {
+         let (title, help, label, action, input_key, limit) = if adding {
+@@ -1035,31 +1018,8 @@ impl crate::game::ClientGame<'_> {
+                     leader: serial,
+                 });
+             }
+-            "starling:multiaccount_ai" | "starling:multiaccount_ai_settings"
+-            | "starling:multiaccount_ai_start" | "starling:multiaccount_ai_start_break" => {
+-                let Some(key) = field(payload, "account") else { return; };
+-                if !matches!(self.client.multiaccount.status.get(&key), Some(Status::Online(_)))
+-                    || self.client.split_account_key.as_deref() == Some(key.as_str())
+-                    || self.client.multiaccount.leader_key.as_deref() == Some(key.as_str()) { return; }
+-                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+-                if id == "starling:multiaccount_ai" {
+-                    self.show_clone_ai(serial, &key, page, false);
+-                } else if id == "starling:multiaccount_ai_settings" {
+-                    crate::android::open_clone_ai_settings();
+-                } else {
+-                    let goal = field(payload, "goal").unwrap_or_default();
+-                    let goal = goal.trim();
+-                    if goal.is_empty() || goal.chars().count() > 256 || goal.chars().any(char::is_control) {
+-                        self.show_clone_ai(serial, &key, page, true);
+-                        return;
+-                    }
+-                    let Some(owner) = self.client.remote.as_ref().map(|remote| remote.profile) else { return; };
+-                    self.client.multiaccount.commands.push_back(Command::Bot {
+-                        key, leader: serial, command: super::multiaccount_baritone::Command::Assistant {
+-                            goal: goal.to_owned(), can_break: id == "starling:multiaccount_ai_start_break", owner,
+-                        },
+-                    });
+-                }
++            id if id == "starling:multiaccount_ai" || id.starts_with("starling:multiaccount_ai_") => {
++                self.clone_ai_action(serial, id, payload);
+             }
+             "starling:multiaccount_follow" | "starling:multiaccount_mirror" | "starling:multiaccount_follow_stop" => {
+                 let Some(key) = field(payload, "account") else { return; };
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs
+new file mode 100644
+index 0000000..ec69e79
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs
+@@ -0,0 +1,385 @@
++//! Trusted, local clone task composer. Only Review can enqueue work. Neither
++//! an example, a retry, an IME submission nor changing provider starts a job.
++use super::{Action, Body, Button, Command, Control, Dialog, Input, Kind, State, Status, Tag,
++    Text, AfterAction, button, field, payload, text};
++use super::super::multiaccount_baritone::{Command as Bot, Objective};
++use std::collections::BTreeMap;
++
++const PREFIX: &str = "starling:multiaccount_ai_";
++
++#[derive(Clone, PartialEq, Eq)]
++struct Target {
++    account: String,
++    leader: u64,
++    clone_session: u64,
++    level: mod_api::DimensionKey,
++}
++
++#[derive(Clone)]
++struct Task {
++    objective: Objective,
++    goal: String,
++}
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Form { Goal, Logs, Point }
++
++#[derive(Clone)]
++enum Screen {
++    Overview,
++    Edit(Form, String, Option<&'static str>),
++    Review(Task),
++}
++
++#[derive(Default)]
++pub(super) struct TaskUi {
++    // No disk storage, raw API configuration, or inherited permission to mine.
++    last: BTreeMap<String, (Target, Task)>,
++    current: Option<(Target, Screen)>,
++    revision: u64,
++}
++
++impl TaskUi {
++    fn retry(&self, target: &Target) -> Option<&Task> {
++        self.last.get(&target.account)
++            .filter(|(origin, _)| origin == target)
++            .map(|(_, task)| task)
++    }
++
++    fn accepts(&self, target: &Target, tag: Option<&Tag>) -> bool {
++        self.current.as_ref().is_some_and(|(active, _)| active == target)
++            && field(tag, "revision").and_then(|v| v.parse().ok()) == Some(self.revision)
++            && field(tag, "clone_session").and_then(|v| v.parse().ok()) == Some(target.clone_session)
++    }
++}
++
++impl State {
++    pub(in crate::game) fn clone_ai_status(&self) -> Text {
++        let Some((target, _)) = &self.ai_ui.current else { return text("starling.ai.stale"); };
++        let Some(snapshot) = self.snapshots.get(&target.account)
++            .filter(|s| s.clone_session == target.clone_session && s.ai_level == target.level)
++        else { return text("starling.ai.stale"); };
++        snapshot.ai_status.clone().unwrap_or_else(|| text("starling.ai.idle"))
++    }
++}
++
++fn looks_like_key(value: &str) -> bool {
++    value.split_whitespace().any(|token| token.len() >= 10 &&
++        (token.starts_with("nvapi-") || token.starts_with("sk-")))
++}
++
++impl Task {
++    fn local(objective: Objective) -> Self {
++        Self { objective, goal: String::new() }
++    }
++
++    fn parse(form: Form, value: &str) -> Result<Self, &'static str> {
++        let clean = value.trim();
++        match form {
++            Form::Goal if looks_like_key(clean) => Err("starling.ai.credential"),
++            Form::Goal if clean.is_empty() || clean.chars().count() > 256
++                || value.chars().any(char::is_control) => Err("starling.ai.invalid_goal"),
++            Form::Goal => Ok(Self { objective: Objective::Free, goal: clean.to_owned() }),
++            Form::Logs => match clean.parse::<u8>() {
++                Ok(n @ 1..=4) => Ok(Self::local(Objective::GatherLogs(n))),
++                _ => Err("starling.ai.invalid_logs"),
++            },
++            Form::Point => {
++                let mut words = clean.split_whitespace().map(|w| w.parse::<i32>().ok());
++                let (Some(Some(x)), Some(Some(y)), Some(Some(z)), None) =
++                    (words.next(), words.next(), words.next(), words.next())
++                else { return Err("starling.ai.invalid_point"); };
++                if x.unsigned_abs() > 29_999_984 || z.unsigned_abs() > 29_999_984
++                    || !(-2048..=2048).contains(&y) {
++                    return Err("starling.ai.invalid_point");
++                }
++                Ok(Self::local(Objective::Waypoint([x, y, z])))
++            }
++        }
++    }
++
++    fn edit(&self) -> Screen {
++        let (form, initial) = match self.objective {
++            Objective::Free => (Form::Goal, self.goal.clone()),
++            Objective::GatherLogs(n) => (Form::Logs, n.to_string()),
++            Objective::Waypoint([x, y, z]) => (Form::Point, format!("{x} {y} {z}")),
++            _ => return Screen::Overview,
++        };
++        Screen::Edit(form, initial, None)
++    }
++
++    fn describe(&self) -> Text {
++        let detail = |key, arg: String| Text::translate(key, &[Text::literal(arg)]);
++        match self.objective {
++            Objective::Free => detail("starling.ai.review_goal", self.goal.clone()),
++            Objective::GatherLogs(n) => detail("starling.ai.review_logs", n.to_string()),
++            Objective::Waypoint([x, y, z]) => detail("starling.ai.review_point", format!("{x} {y} {z}")),
++            Objective::Come => text("starling.ai.review_come"),
++            Objective::Return => text("starling.ai.review_return"),
++            Objective::Inventory => text("starling.ai.review_inventory"),
++        }
++    }
++}
++
++enum Next { Show(Screen), Settings(Screen), Submit(Task, bool), Stop }
++
++/// Only map controls available on the current screen. All server-authored
++/// dialogs are rejected before this handler by run_dialog_action.
++fn transition(screen: Screen, action: &str, value: String, previous: Option<&Task>) -> Option<Next> {
++    use Screen::{Edit, Overview, Review};
++    use Next::Show;
++    Some(match (screen, action) {
++        (_, "stop") => Next::Stop,
++        (Edit(form, _, error), "settings") =>
++            Next::Settings(Edit(form, if looks_like_key(&value) { String::new() } else { value }, error)),
++        (screen, "settings") => Next::Settings(screen),
++        (Overview, "custom") => Show(Edit(Form::Goal, String::new(), None)),
++        (Overview, "logs") => Show(Edit(Form::Logs, "1".into(), None)),
++        (Overview, "point") => Show(Edit(Form::Point, String::new(), None)),
++        (Overview, "come") => Show(Review(Task::local(Objective::Come))),
++        (Overview, "return") => Show(Review(Task::local(Objective::Return))),
++        (Overview, "inventory") => Show(Review(Task::local(Objective::Inventory))),
++        (Overview, "retry") => Show(Review(previous?.clone())),
++        (Edit(Form::Goal, _, _), "tree" | "east") => {
++            let tree = text("starling.ai.example_tree").plain();
++            let east = text("starling.ai.example_east").plain();
++            if !value.trim().is_empty() && value != tree && value != east {
++                let draft = if looks_like_key(&value) { String::new() } else { value };
++                Show(Edit(Form::Goal, draft, Some("starling.ai.keep_draft")))
++            } else {
++                Show(Edit(Form::Goal, if action == "tree" { tree } else { east }, None))
++            }
++        }
++        (Edit(form, _, _), "review") => Show(match Task::parse(form, &value) {
++            Ok(task) => Review(task),
++            Err(error) => {
++                let draft = if looks_like_key(&value) { String::new() } else { value };
++                Edit(form, draft, Some(error))
++            }
++        }),
++        (Review(task), "edit") => Show(task.edit()),
++        (Review(task), "start") if !matches!(task.objective, Objective::GatherLogs(_)) =>
++            Next::Submit(task, false),
++        (Review(task), "start_break") if matches!(task.objective, Objective::Free | Objective::GatherLogs(_)) =>
++            Next::Submit(task, true),
++        _ => return None,
++    })
++}
++
++impl crate::game::ClientGame<'_> {
++    /// The caller already checked the leader, local origin and external world.
++    /// Bind each subsequent click to *both* session IDs, the dimension and the
++    /// exact menu generation. The game loop checks the target again on receipt.
++    pub(super) fn clone_ai_action(&mut self, serial: u64, id: &str, tag: Option<&Tag>) {
++        let Some(account) = field(tag, "account") else { return; };
++        let page = field(tag, "page").and_then(|v| v.parse().ok()).unwrap_or_default();
++        let state = &self.client.multiaccount;
++        if !matches!(state.status.get(&account), Some(Status::Online(_)))
++            || state.leader_key.as_ref() == Some(&account)
++            || self.client.split_account_key.as_ref() == Some(&account)
++            || state.dashboard_key.as_ref() != Some(&account) {
++            self.chat_line(text("starling.ai.stale"));
++            return;
++        }
++        let Some(snapshot) = state.snapshots.get(&account) else {
++            self.chat_line(text("starling.ai.loading"));
++            self.show_multiaccount_account_dialog(&account, page, serial);
++            return;
++        };
++        let target = Target {
++            account, leader: serial, clone_session: snapshot.clone_session, level: snapshot.ai_level,
++        };
++        let Some(action) = id.strip_prefix(PREFIX) else {
++            self.show_task_screen(target, page, Screen::Overview);
++            return;
++        };
++        if !state.ai_ui.accepts(&target, tag) {
++            self.chat_line(text("starling.ai.stale"));
++            self.show_multiaccount_account_dialog(&target.account, page, serial);
++            return;
++        }
++        let ui = &mut self.client.multiaccount.ai_ui;
++        let Some((_, screen)) = ui.current.take() else { return; };
++        let value = field(tag, "entry").unwrap_or_default();
++        let Some(next) = transition(screen, action, value, ui.retry(&target)) else { return; };
++        let command = match next {
++            Next::Settings(screen) => {
++                self.show_task_screen(target, page, screen);
++                crate::android::open_clone_ai_settings(self.client.settings.language.starts_with("ru"));
++                return;
++            }
++            Next::Show(screen) => {
++                self.show_task_screen(target, page, screen);
++                return;
++            }
++            Next::Stop => Bot::AssistantStop { clone_session: target.clone_session },
++            Next::Submit(task, can_break) => {
++                let Some(owner) = self.client.remote.as_ref().map(|r| r.profile) else { return; };
++                let state = &mut self.client.multiaccount;
++                state.ai_ui.last.retain(|key, _| matches!(state.status.get(key), Some(Status::Online(_))));
++                state.ai_ui.last.insert(target.account.clone(), (target.clone(), task.clone()));
++                Bot::Assistant {
++                    goal: task.goal, can_break, owner, objective: task.objective,
++                    clone_session: target.clone_session, level: target.level,
++                }
++            }
++        };
++        self.client.multiaccount.commands.push_back(Command::Bot {
++            key: target.account.clone(), leader: serial, command,
++        });
++        self.show_task_screen(target, page, Screen::Overview);
++    }
++
++    fn show_task_screen(&mut self, target: Target, page: usize, screen: Screen) {
++        let width = (self.gui_size().0.floor() as i32 - 32).clamp(64, 280);
++        let columns = if width >= 240 { 2 } else { 1 };
++        let account = target.account.as_str();
++        let state = &mut self.client.multiaccount;
++        let Some(Status::Online(name)) = state.status.get(account) else { return; };
++        let title = Text::translate(match &screen {
++            Screen::Overview => "starling.ai.panel",
++            Screen::Edit(..) => "starling.ai.editor",
++            Screen::Review(_) => "starling.ai.confirm",
++        }, &[Text::literal(name.clone())]);
++        state.ai_ui.revision = state.ai_ui.revision.wrapping_add(1);
++        let mut data = payload(target.leader, Some(account), page);
++        if let Tag::Compound(ref mut map) = data {
++            for (key, n) in [("revision", state.ai_ui.revision), ("clone_session", target.clone_session)] {
++                map.insert(key.into(), Tag::String(n.to_string().as_str().into()));
++            }
++        }
++        let action = |label, id: &str| Button {
++            label: text(label), tooltip: None,
++            width: if columns == 1 { width } else { (width - 8) / 2 },
++            action: Some(Action::Custom { id: format!("{PREFIX}{id}"), additions: Some(data.clone()) }),
++        };
++        let mut body = Vec::new();
++        let mut message = |contents| body.push(Body::Message { contents, width });
++        let mut inputs = Vec::new();
++        let mut actions = Vec::new();
++        let mut back = button(text("starling.ai.back"),
++            "starling:multiaccount_ai", target.leader, Some(account), page);
++        back.width = width;
++        state.ai_ui.current = Some((target.clone(), screen.clone()));
++        match screen {
++            Screen::Overview => {
++                message(state.clone_ai_status());
++                message(text("starling.ai.overview"));
++                actions.extend([
++                    action("starling.ai.custom", "custom"), action("starling.ai.stop", "stop"),
++                    action("starling.ai.logs", "logs"), action("starling.ai.provider", "settings"),
++                    action("starling.ai.come", "come"), action("starling.ai.return", "return"),
++                    action("starling.ai.point", "point"), action("starling.ai.inventory", "inventory"),
++                ]);
++                if state.ai_ui.retry(&target).is_some() {
++                    actions.push(action("starling.ai.retry", "retry"));
++                }
++                back = button(text("starling.ai.back"),
++                    "starling:multiaccount_account", target.leader, Some(account), page);
++                back.width = width;
++            }
++            Screen::Edit(form, initial, issue) => {
++                if let Some(error) = issue { message(text(error)); }
++                let (label, hint) = match form {
++                    Form::Goal => ("starling.ai.goal", "starling.ai.goal_hint"),
++                    Form::Logs => ("starling.ai.log_count", "starling.ai.logs_hint"),
++                    Form::Point => ("starling.ai.coords", "starling.ai.point_hint"),
++                };
++                message(text(hint));
++                if form == Form::Point && let Some(s) = state.snapshots.get(account) {
++                    let [x, y, z] = s.position.map(|p| p.floor() as i32);
++                    message(Text::translate("starling.ai.here", &[Text::literal(format!("{x} {y} {z}"))]));
++                }
++                inputs.push(Input { key: "entry".into(), control: Control::Text {
++                    width, label: text(label), label_visible: true, initial, max_length: 256, multiline: None,
++                }});
++                actions.push(action("starling.ai.review", "review"));
++                actions.push(action("starling.ai.provider", "settings"));
++                if form == Form::Goal {
++                    actions.extend([action("starling.ai.tree", "tree"), action("starling.ai.east", "east")]);
++                }
++                actions.push(action("starling.ai.stop", "stop"));
++            }
++            Screen::Review(task) => {
++                message(task.describe());
++                let cloud = matches!(task.objective, Objective::Free | Objective::GatherLogs(_));
++                message(text(if cloud { "starling.ai.privacy" } else { "starling.ai.local" }));
++                message(text("starling.ai.allowed"));
++                if !matches!(task.objective, Objective::GatherLogs(_)) {
++                    actions.push(action(if cloud { "starling.ai.start" } else { "starling.ai.start_local" }, "start"));
++                }
++                if cloud {
++                    actions.push(action("starling.ai.start_break", "start_break"));
++                    message(text(if matches!(task.objective, Objective::Free) {
++                        "starling.ai.break_scope"
++                    } else { "starling.ai.logs_scope" }));
++                }
++                if cloud || matches!(task.objective, Objective::Waypoint(_)) {
++                    back = action("starling.ai.back", "edit");
++                    actions.push(action("starling.ai.edit", "edit"));
++                }
++                actions.push(action("starling.ai.provider", "settings"));
++                actions.push(action("starling.ai.stop", "stop"));
++            }
++        }
++        self.show_local_parsed_dialog(Dialog {
++            kind: Kind::MultiAction {
++                actions, exit: Some(back), columns: std::num::NonZeroUsize::new(columns).unwrap(),
++            },
++            title, external_title: None, can_close_with_escape: true, pause: false,
++            after_action: AfterAction::Close, body, inputs,
++        });
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn bounded_inputs_keep_full_unicode_and_reject_keys() {
++        let goal = "я".repeat(256);
++        assert!(Task::parse(Form::Goal, &goal).is_ok_and(|task| task.goal == goal));
++        for s in ["", "  ", "дважды\nвниз", "sk-fake-example", "nvapi-fake-example", &"я".repeat(257)] {
++            assert!(Task::parse(Form::Goal, s).is_err());
++        }
++        for s in ["", "0", "5", "256", "-1", "3 4"] { assert!(Task::parse(Form::Logs, s).is_err()); }
++        for s in ["1", "2", "3", "4"] { assert!(Task::parse(Form::Logs, s).is_ok()); }
++        for s in ["1 2", "1 2 3 4", "x y z", "1 2049 2", "-2147483648 64 0"] {
++            assert!(Task::parse(Form::Point, s).is_err());
++        }
++        assert!(Task::parse(Form::Point, " -4   64 3 ").is_ok_and(|task|
++            task.objective == Objective::Waypoint([-4, 64, 3])));
++    }
++
++    #[test]
++    fn only_a_reviewed_task_can_start_and_repeat_means_review() {
++        let job = Task::parse(Form::Goal, "Иди на восток").unwrap();
++        for screen in [Screen::Overview, job.edit()] {
++            for id in ["start", "start_break"] {
++                assert!(transition(screen.clone(), id, "".into(), Some(&job)).is_none());
++            }
++        }
++        assert!(matches!(transition(Screen::Overview, "retry", "".into(), Some(&job)),
++            Some(Next::Show(Screen::Review(_)))));
++        assert!(transition(Screen::Overview, "retry", "".into(), None).is_none());
++        assert!(matches!(transition(job.edit(), "settings", "новая цель".into(), None),
++            Some(Next::Settings(Screen::Edit(Form::Goal, v, None))) if v == "новая цель"));
++        assert!(matches!(transition(Screen::Review(job.clone()), "start", "".into(), None),
++            Some(Next::Submit(_, false))));
++        assert!(matches!(transition(Screen::Review(job), "start_break", "".into(), None),
++            Some(Next::Submit(_, true))));
++    }
++
++    #[test]
++    fn local_tasks_never_request_mining_and_logs_need_explicit_permission() {
++        for obj in [Objective::Come, Objective::Inventory, Objective::Return, Objective::Waypoint([0, 64, 0])] {
++            let screen = Screen::Review(Task::local(obj));
++            assert!(transition(screen.clone(), "start_break", "".into(), None).is_none());
++            assert!(matches!(transition(screen, "start", "".into(), None), Some(Next::Submit(_, false))));
++        }
++        let logs = Screen::Review(Task::local(Objective::GatherLogs(2)));
++        assert!(transition(logs.clone(), "start", "".into(), None).is_none());
++        assert!(matches!(transition(logs, "start_break", "".into(), None), Some(Next::Submit(_, true))));
++    }
++}
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 249b566..de89900 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -701,21 +701,88 @@
+   "starling.baritone.stopped": "Baritone: stopped.",
+   "starling.baritone.target_title": "Choose who to follow",
+   "starling.baritone.waiting_chunks": "Baritone: waiting for the clone’s world and current chunk to load.",
+-  "starling.ai.title": "AI task",
+-  "starling.ai.privacy": "Cloud AI gets this goal, clone coordinates, nearby blocks and inventory. Up to 8 API requests; your provider may charge.",
++  "starling.ai.title": "AI tasks",
++  "starling.ai.privacy": "The provider receives the goal, coordinates, nearby blocks, inventory and action history. Up to 8 requests per task. Charges may apply.",
+   "starling.ai.start": "Start: walk only",
+-  "starling.ai.start_break": "Start: allow breaking",
+-  "starling.ai.provider": "Model settings",
+-  "starling.ai.goal": "Goal for this clone",
+-  "starling.ai.invalid_goal": "Write a goal (up to 256 characters).",
+-  "starling.ai.config_missing": "Set up a cloud model and API key in AI task → Model settings.",
+-  "starling.ai.started": "AI task started. Stop ends the task.",
++  "starling.ai.start_break": "Start + mine",
++  "starling.ai.provider": "Model & key",
++  "starling.ai.goal": "Goal for the AI",
++  "starling.ai.invalid_goal": "Enter a single line of 1–256 characters.",
++  "starling.ai.config_missing": "Open AI tasks → Model & key. Enter a model ID and API key.",
++  "starling.ai.started": "Task started. Stop also clears the queue.",
+   "starling.ai.limit": "AI stopped: time or step limit reached.",
+-  "starling.ai.provider_busy": "Another AI request is still in progress. Try again shortly.",
+-  "starling.ai.provider_error": "The model request failed. Check your internet, model ID, API key and provider balance.",
++  "starling.ai.provider_busy": "Another request is still in progress. Retry this task shortly.",
++  "starling.ai.provider_error": "The model did not return a usable response. Check your connection and model settings.",
+   "starling.ai.complete": "The model marked the goal complete. Check the result in the world.",
+   "starling.ai.blocked": "The model could not finish this goal with the available actions.",
+-  "starling.ai.pause_mirror": "Stop Mirror before starting an AI task.",
++  "starling.ai.pause_mirror": "Turn off Mirror before starting an AI task.",
++  "starling.ai.provider_rate_limited": "Provider rate limit reached. Wait and check your quota.",
++  "starling.ai.provider_timeout": "The request timed out. Check your connection.",
++  "starling.ai.provider_auth": "Access denied. Check the API key and model permissions.",
++  "starling.ai.provider_model": "Model or request format unavailable. Check your model ID.",
++  "starling.ai.queued": "Queued: %s",
++  "starling.ai.batch_progress": "Task %s · %s",
++  "starling.ai.queue_full": "Already at 4 tasks. Wait for one to finish or tap Stop.",
++  "starling.ai.planning": "Planning · request %s",
++  "starling.ai.walking": "Moving to %s",
++  "starling.ai.gathering": "Logs collected: %s",
++  "starling.ai.breaking": "Mining at %s",
++  "starling.ai.inventory_result": "Inventory: %s",
++  "starling.ai.arrived": "Clone reached the target.",
++  "starling.ai.returned": "Clone returned to the starting point.",
++  "starling.ai.no_origin": "No return point in this world.",
++  "starling.ai.out_of_range": "Out of range: up to 24 blocks horizontally and 6 vertically.",
++  "starling.ai.unsafe": "No safe action available. Task stopped.",
++  "starling.ai.stuck": "No progress. Check the path and access to the target.",
++  "starling.ai.replan": "Step failed. Replanning.",
++  "starling.ai.owner_lost": "Clone cannot see the owner in this world.",
++  "starling.ai.cancelled": "Task and queue cancelled.",
++  "starling.ai.no_pickup": "Block broken but the log was not collected.",
++  "starling.ai.no_space": "No space for logs.",
++  "starling.ai.gather_done": "Logs collected: %s. Done!",
++  "starling.ai.panel": "Tasks · %s",
++  "starling.ai.editor": "Goal · %s",
++  "starling.ai.confirm": "Start · %s",
++  "starling.ai.back": "Back",
++  "starling.ai.idle": "No active task.",
++  "starling.ai.stale": "Clone changed world or session. Reopen the clone card.",
++  "starling.ai.loading": "Waiting for clone data. Reopen tasks in a few seconds.",
++  "starling.ai.overview": "Custom goals and logs use cloud AI. Other tasks need no key. Up to 4 tasks including the current one. Stop clears this clone’s queue.",
++  "starling.ai.custom": "Custom goal",
++  "starling.ai.stop": "Stop",
++  "starling.ai.logs": "Gather logs",
++  "starling.ai.come": "Come to me",
++  "starling.ai.return": "Return",
++  "starling.ai.point": "Go to XYZ",
++  "starling.ai.inventory": "Inventory",
++  "starling.ai.retry": "Retry…",
++  "starling.ai.review": "Review",
++  "starling.ai.edit": "Edit",
++  "starling.ai.credential": "Use Model & key to enter an API key. Keep it out of the goal.",
++  "starling.ai.goal_hint": "The clone can walk and, with permission, mine blocks. Examples fill in a draft without starting a task.",
++  "starling.ai.log_count": "Number of logs: 1 to 4",
++  "starling.ai.logs_hint": "Only logs collected into the clone’s inventory count.",
++  "starling.ai.coords": "Coordinates X Y Z",
++  "starling.ai.point_hint": "Enter three integers separated by spaces. Limit from the queue origin: 24 blocks horizontally, 6 vertically.",
++  "starling.ai.here": "Clone position: %s",
++  "starling.ai.invalid_logs": "Enter a number from 1 to 4.",
++  "starling.ai.invalid_point": "Enter X Y Z separated by spaces, e.g. 16 64 -8.",
++  "starling.ai.tree": "Example: tree",
++  "starling.ai.east": "Example: east",
++  "starling.ai.example_tree": "Walk to the nearest visible tree and stop beside it.",
++  "starling.ai.example_east": "Walk 4 blocks east on safe ground, then stop.",
++  "starling.ai.keep_draft": "Draft kept. Clear the field to insert an example.",
++  "starling.ai.review_goal": "Goal: %s",
++  "starling.ai.review_logs": "Gather logs. Target: %s.",
++  "starling.ai.review_point": "Walk to %s.",
++  "starling.ai.review_come": "Come near me and stop. This is not continuous following.",
++  "starling.ai.review_return": "Return to the start of this world’s current or most recent task queue.",
++  "starling.ai.review_inventory": "Report the clone’s inventory without moving items.",
++  "starling.ai.local": "Runs locally without model requests.",
++  "starling.ai.allowed": "Start only where automation is allowed. A failed task stops the queue.",
++  "starling.ai.start_local": "Start task",
++  "starling.ai.break_scope": "Start + mine allows breaking logs, stone and dirt for this task only.",
++  "starling.ai.logs_scope": "Start + mine allows breaking logs for this task only.",
+   "starling.launcher.login.current": "Current",
+   "starling.launcher.login.accounts": "Accounts",
+   "starling.launcher.login.choose": "Choose how you want to play",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 273c8bc..777e1c9 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -535,21 +535,88 @@
+   "starling.baritone.stopped": "Баритон: остановлен.",
+   "starling.baritone.target_title": "За кем следовать",
+   "starling.baritone.waiting_chunks": "Баритон: жду загрузки мира клона и чанка под ним.",
+-  "starling.ai.title": "Задание ИИ",
+-  "starling.ai.privacy": "В облако уйдут цель, координаты поблизости, ближайшие блоки и инвентарь. До 8 запросов; провайдер может брать плату.",
+-  "starling.ai.start": "Старт: только ходить",
+-  "starling.ai.start_break": "Старт: можно ломать",
+-  "starling.ai.provider": "Настройки модели",
+-  "starling.ai.goal": "Что должен сделать клон",
+-  "starling.ai.invalid_goal": "Напиши цель длиной до 256 символов.",
+-  "starling.ai.config_missing": "Укажи модель и API-ключ в меню «Задание ИИ → Настройки модели».",
+-  "starling.ai.started": "ИИ начал задание. Кнопка «Стоп» отменяет его.",
++  "starling.ai.title": "Задания ИИ",
++  "starling.ai.privacy": "Провайдер получит цель, координаты, ближайшие блоки, инвентарь и историю шагов. До 8 запросов на задание. Возможна плата.",
++  "starling.ai.start": "Идти без добычи",
++  "starling.ai.start_break": "Старт с добычей",
++  "starling.ai.provider": "Модель и ключ",
++  "starling.ai.goal": "Цель для ИИ",
++  "starling.ai.invalid_goal": "Напиши цель в одну строку: от 1 до 256 символов.",
++  "starling.ai.config_missing": "Открой «Задания ИИ» → «Модель и ключ». Укажи модель и API-ключ.",
++  "starling.ai.started": "Задание начато. Кнопка «Стоп» отменяет и очередь.",
+   "starling.ai.limit": "ИИ остановился: закончились шаги или время.",
+-  "starling.ai.provider_busy": "Другой запрос к модели ещё выполняется. Попробуй чуть позже.",
+-  "starling.ai.provider_error": "Модель не ответила или ответ не подошёл. Проверь интернет, ID модели, ключ и баланс.",
++  "starling.ai.provider_busy": "Модель ещё отвечает на другой запрос. Повтори задание чуть позже.",
++  "starling.ai.provider_error": "Не удалось получить подходящий ответ. Проверь подключение и настройки модели.",
+   "starling.ai.complete": "Модель отметила цель завершённой. Проверь результат в мире.",
+   "starling.ai.blocked": "Модель не смогла выполнить цель доступными действиями.",
+-  "starling.ai.pause_mirror": "Останови зеркальное повторение перед запуском ИИ.",
++  "starling.ai.pause_mirror": "Сначала выключи зеркальное повторение.",
++  "starling.ai.provider_rate_limited": "Провайдер ограничил частоту запросов. Подожди и проверь квоту.",
++  "starling.ai.provider_timeout": "Время ожидания ответа истекло. Проверь подключение.",
++  "starling.ai.provider_auth": "Провайдер отказал в доступе. Проверь API-ключ и права на модель.",
++  "starling.ai.provider_model": "Модель или формат запроса недоступны. Проверь ID модели.",
++  "starling.ai.queued": "В очереди: %s",
++  "starling.ai.batch_progress": "Задание %s · %s",
++  "starling.ai.queue_full": "Уже 4 задания. Дождись завершения или нажми «Стоп».",
++  "starling.ai.planning": "Планирую · запрос %s",
++  "starling.ai.walking": "Иду к точке %s",
++  "starling.ai.gathering": "Собрано брёвен: %s",
++  "starling.ai.breaking": "Добываю блок на %s",
++  "starling.ai.inventory_result": "Инвентарь: %s",
++  "starling.ai.arrived": "Клон дошёл до цели.",
++  "starling.ai.returned": "Клон вернулся к старту.",
++  "starling.ai.no_origin": "Нет точки возврата в этом мире.",
++  "starling.ai.out_of_range": "Слишком далеко: максимум 24 блока по горизонтали и 6 по высоте.",
++  "starling.ai.unsafe": "Нет безопасного действия. Задание остановлено.",
++  "starling.ai.stuck": "Нет прогресса. Проверь путь и доступ к цели.",
++  "starling.ai.replan": "Шаг не удался. Меняю план.",
++  "starling.ai.owner_lost": "Клон не видит владельца в этом мире.",
++  "starling.ai.cancelled": "Задание и очередь отменены.",
++  "starling.ai.no_pickup": "Блок сломан, но бревно не попало в инвентарь.",
++  "starling.ai.no_space": "Нет места для брёвен.",
++  "starling.ai.gather_done": "Собрано брёвен: %s. Готово!",
++  "starling.ai.panel": "Задания · %s",
++  "starling.ai.editor": "Цель · %s",
++  "starling.ai.confirm": "Запуск · %s",
++  "starling.ai.back": "Назад",
++  "starling.ai.idle": "Нет активного задания.",
++  "starling.ai.stale": "Клон сменил мир или сеанс. Открой его карточку заново.",
++  "starling.ai.loading": "Жду данные клона. Открой задания через пару секунд.",
++  "starling.ai.overview": "Своя цель и сбор брёвен используют облако. Остальные задания работают без ключа. До 4 заданий, включая текущее. Стоп очищает очередь этого клона.",
++  "starling.ai.custom": "Своя цель",
++  "starling.ai.stop": "Стоп",
++  "starling.ai.logs": "Собрать брёвна",
++  "starling.ai.come": "Ко мне",
++  "starling.ai.return": "К старту",
++  "starling.ai.point": "К точке",
++  "starling.ai.inventory": "Инвентарь",
++  "starling.ai.retry": "Повторить…",
++  "starling.ai.review": "Далее",
++  "starling.ai.edit": "Изменить",
++  "starling.ai.credential": "Для ключа есть поле «Модель и ключ». Не пиши его в цели.",
++  "starling.ai.goal_hint": "Клон может ходить и с разрешения добывать блоки. Примеры подставят текст, но не запустят задание.",
++  "starling.ai.log_count": "Сколько брёвен: от 1 до 4",
++  "starling.ai.logs_hint": "Цель засчитывается, когда брёвна попали в инвентарь клона.",
++  "starling.ai.coords": "Координаты X Y Z",
++  "starling.ai.point_hint": "Три целых числа через пробел. От старта очереди: до 24 блоков по горизонтали и 6 по высоте.",
++  "starling.ai.here": "Клон сейчас: %s",
++  "starling.ai.invalid_logs": "Введи число от 1 до 4.",
++  "starling.ai.invalid_point": "Укажи X Y Z через пробел, например 16 64 -8.",
++  "starling.ai.tree": "Пример: дерево",
++  "starling.ai.east": "Пример: восток",
++  "starling.ai.example_tree": "Подойди к ближайшему дереву и остановись.",
++  "starling.ai.example_east": "Иди на восток 4 блока по безопасному пути.",
++  "starling.ai.keep_draft": "Твоя цель сохранена. Очисти поле, чтобы вставить пример.",
++  "starling.ai.review_goal": "Цель: %s",
++  "starling.ai.review_logs": "Собрать брёвна. Количество: %s.",
++  "starling.ai.review_point": "Дойти до точки %s.",
++  "starling.ai.review_come": "Подойти ко мне и остановиться рядом. Это не постоянное следование.",
++  "starling.ai.review_return": "Вернуться к началу текущей или последней очереди заданий в этом мире.",
++  "starling.ai.review_inventory": "Показать сводку инвентаря клона, не перемещая предметы.",
++  "starling.ai.local": "Локально, без запросов к модели.",
++  "starling.ai.allowed": "Запускай только там, где разрешена автоматизация. При ошибке очередь остановится.",
++  "starling.ai.start_local": "Запустить",
++  "starling.ai.break_scope": "«Старт с добычей» разрешает ломать брёвна, камень и землю только для этого задания.",
++  "starling.ai.logs_scope": "«Старт с добычей» разрешает ломать брёвна только для этого задания.",
+   "starling.launcher.login.current": "Выбран",
+   "starling.launcher.login.accounts": "Аккаунты",
+   "starling.launcher.login.choose": "Выбери способ входа",
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+index eb3137a..4e1639f 100644
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -596,9 +596,12 @@ pub fn take_earshot_query() -> Option<(i64, Option<String>)> {
+     EARSHOT_QUERY.lock().ok()?.take()
+ }
+ 
+-pub fn open_clone_ai_settings() {
++pub fn open_clone_ai_settings(russian: bool) {
+     with_activity(|env, activity| {
+-        env.call_method(activity, "openCloneAiSettings", "()V", &[]).map(drop)
++        env.call_method(
++            activity, "openCloneAiSettings", "(Z)V",
++            &[jni::objects::JValue::Bool(u8::from(russian))],
++        ).map(drop)
+     });
+ }
+ 
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+index 4eccdc5..bbd15b5 100644
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -257,59 +257,303 @@ public class StarlingActivity extends NativeActivity {
+         }
+     }
+ 
++    private CloneAiSettings cloneAiSettings;
++
++    // Keep the no-argument entry point for older native mods. In-game actions
++    // use the actual game language, which can differ from Android's locale.
+     public void openCloneAiSettings() {
++        openCloneAiSettings("ru".equals(java.util.Locale.getDefault().getLanguage()));
++    }
++
++    public void openCloneAiSettings(boolean russian) {
+         runOnUiThread(() -> {
+-            if (isFinishing() || isDestroyed()) return;
+-            final boolean ru = "ru".equals(java.util.Locale.getDefault().getLanguage());
+-            final android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+-            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+-            int pad = (int) (18 * getResources().getDisplayMetrics().density);
+-            box.setPadding(pad, 0, pad, 0);
+-            android.widget.Spinner provider = new android.widget.Spinner(this);
+-            android.widget.ArrayAdapter<String> names = new android.widget.ArrayAdapter<>(this,
+-                android.R.layout.simple_spinner_dropdown_item, new String[]{"OpenAI", "OpenRouter"});
+-            provider.setAdapter(names);
+-            box.addView(provider);
+-            final EditText model = new EditText(this);
+-            model.setSingleLine(true);
+-            model.setHint(ru ? "ID модели из личного кабинета" : "Model ID from your provider");
+-            box.addView(model);
+-            final EditText key = new EditText(this);
+-            key.setSingleLine(true);
+-            key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+-            key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+-            key.setHint(ru ? "API-ключ (не подписка ChatGPT)" : "API key (not a ChatGPT subscription)");
+-            box.addView(key);
+-            AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+-                .setTitle(ru ? "Облачная модель клона" : "Clone cloud model")
+-                .setMessage(ru ? "При запуске задания цель, координаты поблизости, ближайшие блоки и инвентарь передаются выбранному провайдеру. Запросы могут быть платными."
+-                               : "Starting a goal sends it, coordinates, nearby blocks and inventory to your selected provider. API usage may incur charges.")
+-                .setView(box)
+-                .setPositiveButton(ru ? "Сохранить" : "Save", null)
+-                .setNegativeButton(android.R.string.cancel, null)
+-                .setNeutralButton(ru ? "Удалить ключ" : "Remove key", (d, w) -> cloneAiFile().delete())
+-                .create();
+-            dialog.setOnShowListener(d -> {
+-                if (dialog.getWindow() != null) dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+-                    String m = model.getText().toString().trim();
+-                    String k = key.getText().toString().trim();
+-                    if (!m.matches("[a-zA-Z0-9._:/-]{1,120}") || k.length() < 8 || k.length() > 512
+-                        || !k.chars().allMatch(c -> c >= 33 && c <= 126)) {
+-                        key.setError(ru ? "Проверь ID модели и ключ" : "Check the model ID and key");
+-                        return;
+-                    }
+-                    if (!storeCloneAi(provider.getSelectedItemPosition() == 0 ? "openai" : "openrouter", m, k)) {
+-                        key.setError(ru ? "Не удалось сохранить ключ" : "Couldn't save the key");
+-                        return;
++            if (isFinishing() || isDestroyed() || cloneAiSettings != null) return;
++            cloneAiSettings = new CloneAiSettings(russian);
++            cloneAiSettings.setOnDismissListener(d -> cloneAiSettings = null);
++            cloneAiSettings.show();
++        });
++    }
++
++    /** A floating, scrollable Ink panel, isolated from the game text bridge.
++     * Only the saved provider and model are presented; the secret field is
++     * always empty on entry. Switching providers never transfers a key. */
++    private final class CloneAiSettings extends android.app.Dialog {
++        private static final int PANEL = 0xff161827, ROW = 0xff282a40, OUTLINE = 0xff44465d;
++        private static final int TEXT = 0xfff5f2ff, MUTED = 0xffc1bfd3, PRIMARY = 0xffc7b5ff;
++        private static final int ON_PRIMARY = 0xff291651, ERROR = 0xffffb4b1;
++        private static final int NVIDIA = 2;
++        private static final String NVIDIA_MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b";
++        private final String[] ids = {"openai", "openrouter", "nvidia"};
++        private final String[] names = {"OpenAI", "OpenRouter", "NVIDIA NIM"};
++        private final boolean ru;
++        private final android.widget.LinearLayout box;
++        private final android.widget.Spinner provider;
++        private final EditText model, key;
++        private final android.widget.TextView feedback;
++        private int selected = NVIDIA;
++        private final View parent = StarlingActivity.this.getWindow().getDecorView();
++        private final View.OnLayoutChangeListener resize = (v, l, t, r, b, pl, pt, pr, pb) -> fit();
++
++        CloneAiSettings(boolean russian) {
++            super(StarlingActivity.this, android.R.style.Theme_Material_Dialog_NoActionBar);
++            ru = russian;
++            setCanceledOnTouchOutside(false);
++            android.view.Window window = getWindow();
++            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
++            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
++            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
++                    | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
++            window.setBackgroundDrawable(shape(PANEL, 24, true));
++            if (Build.VERSION.SDK_INT >= 28) {
++                WindowManager.LayoutParams lp = window.getAttributes();
++                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
++                window.setAttributes(lp);
++            }
++            String savedModel = "";
++            String savedProvider = "";
++            try {
++                String raw = cloneAiConfiguration();
++                if (raw != null) {
++                    org.json.JSONObject cfg = new org.json.JSONObject(raw);
++                    int index = java.util.Arrays.asList(ids).indexOf(cfg.optString("provider"));
++                    if (index >= 0) {
++                        selected = index;
++                        savedProvider = names[index];
++                        String id = cfg.optString("model");
++                        if (!id.startsWith("sk-") && !id.startsWith("nvapi-")) savedModel = id;
+                     }
++                }
++            } catch (org.json.JSONException ignored) { /* Leave broken storage intact until an explicit save. */ }
++
++            android.widget.ScrollView scroll = new android.widget.ScrollView(getContext());
++            scroll.setClipToPadding(true);
++            scroll.setSaveEnabled(false);
++            scroll.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
++            if (Build.VERSION.SDK_INT >= 29) {
++                scroll.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
++            }
++            box = new android.widget.LinearLayout(getContext());
++            box.setOrientation(android.widget.LinearLayout.VERTICAL);
++            box.setPadding(dp(20), dp(12), dp(20), dp(18));
++            box.setFocusableInTouchMode(true);
++            scroll.addView(box);
++            android.widget.TextView heading = line(ru ? "Модель и ключ" : "Model & key", 22, TEXT);
++            heading.setTypeface(Typeface.DEFAULT_BOLD);
++            if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
++            if (!savedProvider.isEmpty()) {
++                line((ru ? "Сейчас: " : "Current: ") + savedProvider
++                    + (ru ? ". Сохранение заменит ключ." : ". Saving replaces this key."), 14, MUTED);
++            }
++            android.widget.TextView providerLabel = line(ru ? "Провайдер" : "Provider", 13, PRIMARY);
++            provider = new android.widget.Spinner(getContext(), android.widget.Spinner.MODE_DROPDOWN);
++            provider.setId(View.generateViewId());
++            providerLabel.setLabelFor(provider.getId());
++            provider.setBackgroundTintList(null);
++            provider.setBackground(shape(ROW, 14, false));
++            provider.setPopupBackgroundDrawable(shape(ROW, 14, true));
++            provider.setAdapter(new android.widget.ArrayAdapter<String>(getContext(),
++                    android.R.layout.simple_spinner_dropdown_item, names) {
++                private View item(int pos, boolean compact) {
++                    android.widget.TextView row = new android.widget.TextView(getContext());
++                    row.setGravity(android.view.Gravity.CENTER_VERTICAL);
++                    row.setText(names[pos] + (compact ? "    ▾" : ""));
++                    row.setTextColor(pos == selected ? PRIMARY : TEXT);
++                    row.setTextSize(16);
++                    row.setMinHeight(dp(48));
++                    row.setPadding(dp(12), dp(6), dp(12), dp(6));
++                    return row;
++                }
++                @Override public View getView(int pos, View v, android.view.ViewGroup g) { return item(pos, true); }
++                @Override public View getDropDownView(int pos, View v, android.view.ViewGroup g) { return item(pos, false); }
++            });
++            provider.setSelection(selected, false);
++            box.addView(provider, -1, -2);
++            model = editor(ru ? "ID модели" : "Model ID", false);
++            key = editor(ru ? "API-ключ" : "API key", true);
++            setDefaults(selected);
++            if (!savedModel.isEmpty()) model.setText(savedModel);
++            model.setNextFocusDownId(key.getId());
++            model.setNextFocusForwardId(key.getId());
++            feedback = line("", 14, ERROR);
++            feedback.setVisibility(View.GONE);
++            feedback.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
++            provider.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
++                @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
++                @Override public void onItemSelected(android.widget.AdapterView<?> parent, View v, int pos, long id) {
++                    if (pos == selected || provider.getSelectedItemPosition() != pos) return;
++                    selected = pos;
+                     key.getText().clear();
+-                    dialog.dismiss();
+-                });
++                    model.getText().clear();
++                    feedback.setVisibility(View.GONE);
++                    setDefaults(pos);
++                }
+             });
+-            dialog.setOnDismissListener(d -> key.getText().clear());
+-            dialog.show();
+-        });
++            line(ru ? "Ключ хранится на устройстве в зашифрованном виде. Сохранение не запускает задание."
++                    : "The key is encrypted on this device. Saving does not start a task.", 13, MUTED);
++            android.widget.LinearLayout buttons = new android.widget.LinearLayout(getContext());
++            buttons.setBaselineAligned(false);
++            box.addView(buttons, -1, -2);
++            android.widget.Button cancel = action(ru ? "Отмена" : "Cancel", ROW, TEXT);
++            buttons.addView(cancel, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
++            buttons.addView(new View(getContext()), dp(8), 1);
++            android.widget.Button save = action(ru ? "Сохранить" : "Save", PRIMARY, ON_PRIMARY);
++            buttons.addView(save, new android.widget.LinearLayout.LayoutParams(0, -2, 1.25f));
++            cancel.setOnClickListener(v -> dismiss());
++            save.setOnClickListener(v -> saveConfig());
++            key.setOnEditorActionListener((v, action, event) -> {
++                if (action != EditorInfo.IME_ACTION_DONE) return false;
++                // "Done" closes the keyboard; only the visible Save button commits.
++                InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
++                if (keyboard != null) keyboard.hideSoftInputFromWindow(key.getWindowToken(), 0);
++                return true;
++            });
++            if (cloneAiFile().getBaseFile().exists()) {
++                String suffix = savedProvider.isEmpty() ? "" : " · " + savedProvider;
++                android.widget.Button remove = action((ru ? "Удалить ключ" : "Remove key") + suffix, PANEL, ERROR);
++                box.addView(remove, -1, -2);
++                remove.setOnClickListener(v -> {
++                    remove.setText((ru ? "Подтвердить удаление" : "Confirm removal") + suffix);
++                    remove.setOnClickListener(confirm -> {
++                        cloneAiFile().delete();
++                        if (cloneAiFile().getBaseFile().exists()) {
++                            error(ru ? "Не удалось удалить ключ." : "Could not remove the key.");
++                        } else {
++                            dismiss();
++                            Toast.makeText(StarlingActivity.this, ru ? "Ключ удалён" : "Key removed", Toast.LENGTH_SHORT).show();
++                        }
++                    });
++                });
++            }
++            line(ru ? "Платные запросы возможны только при запуске облачных заданий. Провайдер получит цель, координаты, ближайшие блоки, инвентарь и историю шагов."
++                    : "Cloud tasks may incur charges. The provider receives the goal, coordinates, nearby blocks, inventory and action history.", 13, MUTED);
++            setContentView(scroll);
++            box.requestFocus();
++        }
++
++        private void setDefaults(int pos) {
++            if (pos == NVIDIA) model.setText(NVIDIA_MODEL);
++            model.setHint(pos == 0 ? (ru ? "ID из кабинета OpenAI" : "OpenAI model ID") : "vendor/model");
++            key.setHint(pos == NVIDIA ? "nvapi-…" : (ru ? "Новый ключ " : "New ") + names[pos] + (ru ? "" : " key"));
++        }
++
++        private void error(String message) {
++            feedback.setText(message);
++            feedback.setVisibility(View.VISIBLE);
++            feedback.post(() -> feedback.requestRectangleOnScreen(
++                new android.graphics.Rect(0, 0, feedback.getWidth(), feedback.getHeight()), true));
++        }
++
++        private void saveConfig() {
++            if (provider.getSelectedItemPosition() != selected) {
++                key.getText().clear();
++                error(ru ? "Проверь провайдера и введи ключ заново." : "Check the provider and re-enter your key.");
++                return;
++            }
++            String m = model.getText().toString().trim();
++            String k = key.getText().toString().trim();
++            if (m.startsWith("sk-") || m.startsWith("nvapi-") || !validCloneAi(ids[selected], m, k)) {
++                error(selected == NVIDIA
++                    ? (ru ? "Нужны ID вида vendor/model и ключ nvapi-…" : "Use a vendor/model ID and an nvapi-… key.")
++                    : (ru ? "Проверь ID модели и новый ключ провайдера." : "Check the model ID and new provider key."));
++                return;
++            }
++            if (!storeCloneAi(ids[selected], m, k)) {
++                error(ru ? "Не удалось зашифровать или сохранить ключ." : "Could not encrypt or store the key.");
++                return;
++            }
++            dismiss();
++            Toast.makeText(StarlingActivity.this, ru ? "Модель сохранена" : "Model saved", Toast.LENGTH_SHORT).show();
++        }
++
++        private EditText editor(String title, boolean secret) {
++            android.widget.TextView caption = line(title, 13, PRIMARY);
++            EditText field = new EditText(getContext());
++            field.setId(View.generateViewId());
++            caption.setLabelFor(field.getId());
++            field.setSingleLine(true);
++            field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++                    | (secret ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_URI));
++            field.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI
++                    | EditorInfo.IME_FLAG_NO_FULLSCREEN | (secret ? EditorInfo.IME_ACTION_DONE : EditorInfo.IME_ACTION_NEXT));
++            field.setSaveEnabled(false);
++            field.setSaveFromParentEnabled(false);
++            field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
++            field.setBackgroundTintList(null);
++            field.setHighlightColor((PRIMARY & 0x00ffffff) | 0x55000000);
++            if (Build.VERSION.SDK_INT >= 29) {
++                GradientDrawable cursor = shape(PRIMARY, 1, false);
++                cursor.setSize(dp(2), dp(20));
++                field.setTextCursorDrawable(cursor);
++            }
++            field.setBackground(shape(ROW, 14, false));
++            field.setOnFocusChangeListener((v, focused) -> v.setBackground(shape(ROW, 14, focused)));
++            field.setMinHeight(dp(48));
++            field.setPadding(dp(12), dp(8), dp(12), dp(8));
++            field.setTextSize(15);
++            field.setTextColor(TEXT);
++            field.setHintTextColor(MUTED);
++            box.addView(field, -1, -2);
++            return field;
++        }
++
++        private android.widget.TextView line(String message, int size, int color) {
++            android.widget.TextView text = new android.widget.TextView(getContext());
++            text.setText(message);
++            text.setTextSize(size);
++            text.setTextColor(color);
++            text.setPadding(0, dp(9), 0, dp(6));
++            box.addView(text, -1, -2);
++            return text;
++        }
++
++        private android.widget.Button action(String label, int fill, int color) {
++            android.widget.Button button = new android.widget.Button(getContext());
++            button.setBackgroundTintList(null);
++            button.setBackground(new android.graphics.drawable.RippleDrawable(
++                    android.content.res.ColorStateList.valueOf(0x33ffffff), shape(fill, 22, false), null));
++            button.setText(label);
++            button.setAllCaps(false);
++            button.setTextColor(color);
++            button.setTextSize(15);
++            button.setMinHeight(dp(48));
++            button.setPadding(dp(6), dp(8), dp(6), dp(8));
++            return button;
++        }
++
++        private int dp(int value) {
++            return Math.round(value * getContext().getResources().getDisplayMetrics().density);
++        }
++
++        private GradientDrawable shape(int color, int radius, boolean stroke) {
++            GradientDrawable shape = new GradientDrawable();
++            shape.setColor(color);
++            shape.setCornerRadius(dp(radius));
++            if (stroke) shape.setStroke(dp(1), color == PANEL ? OUTLINE : PRIMARY);
++            return shape;
++        }
++
++        private void fit() {
++            int width = parent.getWidth();
++            if (width <= 0) width = getContext().getResources().getDisplayMetrics().widthPixels;
++            if (Build.VERSION.SDK_INT >= 28 && parent.getRootWindowInsets() != null) {
++                android.view.DisplayCutout cutout = parent.getRootWindowInsets().getDisplayCutout();
++                if (cutout != null) width -= cutout.getSafeInsetLeft() + cutout.getSafeInsetRight();
++            }
++            getWindow().setLayout(Math.max(1, Math.min(dp(460), width - dp(24))),
++                    WindowManager.LayoutParams.WRAP_CONTENT);
++        }
++
++        @Override protected void onStart() {
++            super.onStart();
++            parent.addOnLayoutChangeListener(resize);
++            fit();
++        }
++
++        @Override protected void onStop() {
++            parent.removeOnLayoutChangeListener(resize);
++            key.getText().clear();
++            super.onStop();
++        }
+     }
+ 
+     /** Open the isolated browser only on explicit Soundpad action. */

@@ -1,0 +1,1415 @@
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 249b566..1ee1038 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -812,6 +812,15 @@
+   "starling.launcher.nav.shaders": "Shaders",
+   "starling.launcher.nav.installed": "Installed",
+   "starling.launcher.nav.settings": "Settings",
++  "starling.launcher.nav.files": "Files",
++  "starling.launcher.nav.options": "Options",
++  "starling.launcher.editor.rename": "Rename",
++  "starling.launcher.editor.folder": "New folder",
++  "starling.launcher.editor.profile": "Profile name",
++  "starling.launcher.editor.description": "Profile description",
++  "starling.launcher.editor.scale": "Scale %",
++  "starling.launcher.editor.client": "Client ID",
++  "starling.launcher.editor.search": "Search",
+   "starling.launcher.nav.skins": "Skins",
+   "starling.launcher.cta_play": "Play",
+   "starling.launcher.background.title": "Keep game open in background",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 273c8bc..d85b56e 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -646,6 +646,15 @@
+   "starling.launcher.nav.shaders": "Шейдеры",
+   "starling.launcher.nav.installed": "Установлено",
+   "starling.launcher.nav.settings": "Настройки",
++  "starling.launcher.nav.files": "Файлы",
++  "starling.launcher.nav.options": "Опции",
++  "starling.launcher.editor.rename": "Переименовать",
++  "starling.launcher.editor.folder": "Новая папка",
++  "starling.launcher.editor.profile": "Имя профиля",
++  "starling.launcher.editor.description": "Описание профиля",
++  "starling.launcher.editor.scale": "Масштаб, %",
++  "starling.launcher.editor.client": "ID клиента",
++  "starling.launcher.editor.search": "Поиск",
+   "starling.launcher.nav.skins": "Скины",
+   "starling.launcher.cta_play": "Играть",
+   "starling.launcher.background.title": "Оставлять игру в фоне",
+diff --git a/crates/sunrise-client/src/android_control_theme.rs b/crates/sunrise-client/src/android_control_theme.rs
+index d721e95..f617f92 100644
+--- a/crates/sunrise-client/src/android_control_theme.rs
++++ b/crates/sunrise-client/src/android_control_theme.rs
+@@ -766,6 +766,10 @@ pub struct Ui<'a> {
+     /// Physical pixels per dp.
+     pub density: f32,
+     scale: f32,
++    // Keep clips local. Offset at batch emission, once per primitive, not
++    // per vertex or once for each nested scissor. Game surfaces default to 0.
++    origin_px: [f32; 2],
++    canvas_px: Option<[f32; 2]>,
+     clip: Option<[f32; 4]>,
+ }
+ impl<'a> Ui<'a> {
+@@ -781,6 +785,8 @@ impl<'a> Ui<'a> {
+             cursor: (cursor.0 * scale / density, cursor.1 * scale / density),
+             density,
+             scale,
++            origin_px: [0.0; 2],
++            canvas_px: None,
+             clip: None,
+             batch,
+         }
+@@ -832,6 +838,24 @@ impl<'a> Ui<'a> {
+         ui
+     }
+ 
++    /// Switch from edge-to-edge background to a safe interactive canvas.
++    /// Origin is in physical window pixels, size in logical dp.
++    pub fn set_content_viewport(&mut self, origin: [f32; 2], size: [f32; 2], density: f32) {
++        let [cx, cy] = self.window_point([self.cursor.0, self.cursor.1]);
++        self.origin_px = origin;
++        self.density = density;
++        self.w = size[0];
++        self.h = size[1];
++        self.cursor = ((cx - origin[0]) / density, (cy - origin[1]) / density);
++        self.canvas_px = Some([(self.w * density).round(), (self.h * density).round()]);
++        self.set_clip(None);
++    }
++
++    /// Convert a local point for external consumers (native taps, pictures).
++    pub fn window_point(&self, [x, y]: [f32; 2]) -> [f32; 2] {
++        [self.origin_px[0] + x * self.density, self.origin_px[1] + y * self.density]
++    }
++
+     pub fn fit_text(&self, face: Face, size: f32, text: &str, width: f32) -> String {
+         if text.is_empty() || width <= 0.0 {
+             return String::new();
+@@ -876,6 +900,10 @@ impl<'a> Ui<'a> {
+                 self.px_y(y + h.max(0.0)),
+             ]
+         });
++        if let Some([w, h]) = self.canvas_px {
++            let [x0, y0, x1, y1] = self.clip.unwrap_or([0.0, 0.0, w, h]);
++            self.clip = Some([x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h)]);
++        }
+     }
+ 
+     /// Runs `draw` with the clip narrowed to `rect` (dp), restoring the outer clip afterwards.
+@@ -920,8 +948,8 @@ impl<'a> Ui<'a> {
+             let s = self.scale;
+             self.batch.fill(
+                 self.atlas,
+-                x0 / s,
+-                y0 / s,
++                (x0 + self.origin_px[0]) / s,
++                (y0 + self.origin_px[1]) / s,
+                 (x1 - x0) / s,
+                 (y1 - y0) / s,
+                 color,
+@@ -964,7 +992,9 @@ impl<'a> Ui<'a> {
+             nv1 = v0 + dv * ((ny1 - y0) / h);
+         }
+         let s = self.scale;
+-        let (gx0, gy0, gx1, gy1) = (nx0 / s, ny0 / s, nx1 / s, ny1 / s);
++        let [ox, oy] = self.origin_px;
++        let (gx0, gy0) = ((nx0 + ox) / s, (ny0 + oy) / s);
++        let (gx1, gy1) = ((nx1 + ox) / s, (ny1 + oy) / s);
+         self.batch.quad(
+             [[gx0, gy0], [gx1, gy0], [gx1, gy1], [gx0, gy1]],
+             [[nu0, nv0], [nu1, nv0], [nu1, nv1], [nu0, nv1]],
+diff --git a/crates/sunrise-client/src/ha_launcher/documents.rs b/crates/sunrise-client/src/ha_launcher/documents.rs
+index 9f3963a..dcc0666 100644
+--- a/crates/sunrise-client/src/ha_launcher/documents.rs
++++ b/crates/sunrise-client/src/ha_launcher/documents.rs
+@@ -705,10 +705,11 @@ pub fn draw_ui(ui: &mut Ui<'_>) {
+             color::TEXT,
+             label,
+         );
++        let [left, top] = ui.window_point([rect[0], rect[1]]);
+         s.hits.push((
+             [
+-                rect[0] * ui.density,
+-                rect[1] * ui.density,
++                left,
++                top,
+                 rect[2] * ui.density,
+                 rect[3] * ui.density,
+             ],
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+index dc47653..f629b13 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -43,6 +43,8 @@ pub(super) struct Launcher {
+     redraw_dirty: bool,
+     surface_retry: bool,
+     ime_bottom: Option<u32>,
++    last_insets: [u32; 4],
++    viewport: Option<pages::Viewport>,
+     background_session_enabled: bool,
+     pub(super) menu_music: crate::ha_launcher::menu_music::Visibility,
+     document_overlay: (bool, bool),
+@@ -208,6 +210,8 @@ impl Launcher {
+             redraw_dirty: true,
+             surface_retry: false,
+             ime_bottom: None,
++            last_insets: crate::android::safe_insets(),
++            viewport: None,
+             background_session_enabled: crate::android::background_session_enabled(),
+             menu_music: Default::default(),
+             document_overlay: (false, false),
+@@ -569,7 +573,7 @@ impl ApplicationHandler for Launcher {
+             crate::ha_launcher::menu_music::visible(visible);
+         }
+         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+-        self.drag = None;
++        self.invalidate_viewport();
+         if let Some(audio) = &mut self.audio {
+             audio.suspend_output();
+         }
+@@ -607,7 +611,13 @@ impl ApplicationHandler for Launcher {
+                 self.request_back();
+                 Ok(())
+             }
++            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
++                crate::ha_launcher::client::ui_theme::set_android_dpi(scale_factor as f32);
++                self.invalidate_viewport();
++                Ok(())
++            }
+             WindowEvent::Resized(size) => {
++                self.invalidate_viewport();
+                 if let Some(r) = &mut self.renderer {
+                     r.resize(size.width, size.height);
+                 }
+@@ -627,8 +637,7 @@ impl ApplicationHandler for Launcher {
+                 });
+                 crate::ha_launcher::client::android_runtime::clear_gamepads();
+                 self.controller_repeat = None;
+-                self.mouse_down = false;
+-                self.drag = None;
++                self.invalidate_viewport();
+                 Ok(())
+             }
+             WindowEvent::MouseInput {
+@@ -655,7 +664,9 @@ impl ApplicationHandler for Launcher {
+                 };
+                 if let Some(chooser) = &mut self.chooser {
+                     chooser.scroll = (chooser.scroll - y).max(0.0);
+-                } else {
++                } else if let Some(project) = &mut self.catalog.project_modal {
++                    project.scroll = (project.scroll - y).max(0.0);
++                } else if self.list_view.is_some() {
+                     self.catalog.scroll = (self.catalog.scroll - y).max(0.0);
+                 }
+                 Ok(())
+@@ -750,7 +761,9 @@ impl ApplicationHandler for Launcher {
+         if let (Some(window), Some(renderer)) = (&self.window, &mut self.renderer) {
+             let before = (renderer.config.width, renderer.config.height);
+             let result = crate::ha_launcher::display::apply(window, renderer);
+-            self.redraw_dirty |= before != (renderer.config.width, renderer.config.height);
++            if before != (renderer.config.width, renderer.config.height) {
++                self.invalidate_viewport();
++            }
+             if let Err(error) = result {
+                 self.fail(error);
+             }
+@@ -793,8 +806,13 @@ impl ApplicationHandler for Launcher {
+         let ime_bottom = self.catalog.editing.and_then(|_| {
+             crate::ha_launcher::native_ime::viewport_bottom()
+         });
+-        self.redraw_dirty |= self.ime_bottom != ime_bottom;
+-        self.ime_bottom = ime_bottom;
++        // Immersive mode may change cutout/gesture edges without a resize.
++        let insets = crate::android::safe_insets();
++        if self.last_insets != insets || self.ime_bottom != ime_bottom {
++            self.last_insets = insets;
++            self.ime_bottom = ime_bottom;
++            self.invalidate_viewport();
++        }
+         let document_overlay = crate::ha_launcher::documents::overlay_state();
+         self.redraw_dirty |= self.document_overlay != document_overlay;
+         self.document_overlay = document_overlay;
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index dd751df..8d2a307 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -9,6 +9,7 @@ use crate::ha_launcher::client::{
+ mod display_settings;
+ #[path = "launcher_shell.rs"]
+ mod launcher_shell;
++pub(super) use launcher_shell::Viewport;
+ use crate::ha_launcher::game::Renderer;
+ use std::sync::atomic::Ordering;
+ use winit::{
+@@ -235,6 +236,7 @@ pub(super) enum Action {
+     ModSource(crate::ha_launcher::shader_catalog::Origin),
+     Field(&'static str),
+     FinishNameEdit,
++    FinishTextEdit,
+     Install(usize),
+     OpenProject(usize),
+     OpenBundledProject(&'static str),
+@@ -665,15 +667,15 @@ fn draw_setting_card(
+         let text_w = if stacked { inner_w } else { control_x - x - pad - 10.0 };
+         settings_title(
+             ui,
+-            [x + pad, y + 5.0, text_w, if stacked { 42.0 } else { 24.0 }],
+-            if stacked { 14.0 } else { 15.0 },
++            [x + pad, y + 4.0, text_w, if stacked { 38.0 } else { 24.0 }],
++            if stacked { 13.0 } else { 15.0 },
+             title,
+         );
+         ui.text_clipped(
+             Face::Regular,
+             12.0,
+             x + pad,
+-            y + if stacked { 43.0 } else { 31.0 },
++            y + if stacked { 42.0 } else { 31.0 },
+             text_w,
+             my3_muted(),
+             subtitle,
+@@ -773,15 +775,26 @@ fn draw_settings_rows(
+     scroll: &mut f32,
+     list_view: &mut Option<[f32; 3]>,
+     [x, top, w, bottom]: [f32; 4],
+-    [top_inset, extra_ime]: [f32; 2],
++    top_inset: f32,
+     rows: &[(&str, &str, SettingControl<'_>)],
+     draw_inset: impl FnOnce(&mut Ui, &mut Vec<([f32; 4], Action)>, &mut Vec<([f32; 4], Action)>, f32),
+ ) {
+     let gap = 6.0;
+     let total_h = top_inset + rows.iter().map(|(_, _, c)| c.row_height(w) + gap).sum::<f32>();
+-    let max_scroll = (total_h + extra_ime - (bottom - top)).max(0.0);
++    let max_scroll = (total_h - (bottom - top)).max(0.0);
+     *scroll = scroll.clamp(0.0, max_scroll);
+-    *list_view = Some([top, bottom, max_scroll]);
++    let view = [top, bottom, max_scroll];
++    *list_view = Some(view);
++    let mut field_y = top + top_inset - *scroll;
++    for &(_, _, ctrl) in rows {
++        let height = ctrl.row_height(w);
++        if matches!(ctrl, SettingControl::TextField { active: true, .. }) {
++            let offset = if ctrl.stacked(w) { height - 50.0 } else { (height - 44.0) * 0.5 };
++            *scroll = super::gesture::reveal(*scroll, [x, field_y + offset, w, 44.0], view);
++            break;
++        }
++        field_y += height + gap;
++    }
+     ui.set_clip(Some([x, top, w, (bottom - top).max(0.0)]));
+ 
+     let origin = top - *scroll;
+@@ -1190,6 +1203,32 @@ impl Launcher {
+         true
+     }
+ 
++    /// Input, focus and drags belong to the last presented surface, never
++    /// the one Android is still resizing. Keep keyboard focus by action.
++    pub(super) fn invalidate_viewport(&mut self) {
++        if self.pending_focus.is_none() {
++            self.pending_focus = self.focus.and_then(|i| self.targets.get(i)).map(|&(_, a)| a);
++        }
++        self.focus = None;
++        self.viewport = None;
++        self.targets.clear();
++        self.list_targets.clear();
++        self.list_view = None;
++        self.wardrobe.cancel_gesture();
++        self.drag = None;
++        self.mouse_down = false;
++        ACTIVE_SLIDER_DRAG.with(|s| s.set(None));
++        SLIDER_TRACK_TARGETS.with(|s| s.borrow_mut().clear());
++        self.redraw_dirty = true;
++    }
++
++    fn input_viewport(&self) -> Option<Viewport> {
++        let v = self.viewport?;
++        let r = self.renderer.as_ref()?;
++        (!r.suspended && v.surface == [r.config.width, r.config.height]
++            && v.insets == crate::android::safe_insets()).then_some(v)
++    }
++
+     pub(super) fn draw_pages(&mut self) -> Result<()> {
+         // Page drawing borrows `self` mutably (settings and the project modal do), so lend the
+         // renderer and its resources out as plain locals while the frame is built, and put them
+@@ -1221,13 +1260,16 @@ impl Launcher {
+         self.list_targets.clear();
+         self.list_view = None;
+ 
+-        // Fullscreen MCPE + GoyControl Editor with Draggable Floating Menu Pod
++        self.viewport = None;
++        // The HUD editor uses normalized full-surface coordinates (not the
++        // launcher canvas). Its own safe area mirrors the in-game controls.
+         if let Some(tc) = &mut self.control_editor {
+             let game_home = self.catalog.config.game_home(&self.home);
+             let prev_cwd = std::env::current_dir().ok();
+             let _ = std::env::set_current_dir(&game_home);
+             let mut b = HudBatch::scratch([r.config.width, r.config.height]);
+             tc.viewport(r.config.width, r.config.height);
++            tc.safe_insets(r.config.width, r.config.height, crate::android::safe_insets());
+             let profile_name = tc.settings.active_profile.clone();
+             crate::ha_launcher::client::touch_ui::draw_hud_editor(
+                 tc,
+@@ -1248,17 +1290,14 @@ impl Launcher {
+ 
+         let mut b = HudBatch::scratch([r.config.width, r.config.height]);
+         let mut ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
+-        // Keep ui.w and ui.h synchronized with Launcher::ui_density(). When the soft keyboard is
+-        // active, compute ime_top_dp and bias scroll offsets / modal Y positions instead of shrinking ui.h.
+-        let ime_top_dp = if self.catalog.editing.is_some() {
+-            crate::ha_launcher::native_ime::viewport_bottom()
+-                .map(|bottom_px| (bottom_px as f32 / ui.density).clamp(110.0, ui.h))
+-        } else {
+-            None
+-        };
+-        let (w, h) = (ui.w, ui.h);
++        let Some(viewport) = Viewport::new(
++            [r.config.width, r.config.height], crate::android::safe_insets(), ui.density,
++        ) else { return Ok(()) };
+         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
+-        ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
++        ui.draw_theme_background(0.0, 0.0, ui.w, ui.h, &active_th);
++        ui.set_content_viewport(viewport.origin, viewport.size, viewport.density);
++        let ime_top_dp = viewport.ime_top(self.catalog.editing.and(self.ime_bottom));
++        let (w, h) = (ui.w, ui.h);
+ 
+         // Keep the entire shell in the existing HUD batch. No bitmap backdrop,
+         // frame clock or extra texture upload is needed for the wordmark.
+@@ -1394,7 +1433,19 @@ impl Launcher {
+                 let label = ui.fit_text(face, font, name_for(destination), width - 52.0);
+                 ui.text(face, font, x + 46.0, my - (font * 1.45).round() * 0.5, fg, &label);
+             } else if stacked {
+-                ui.centered_fit(face, 10.0, [x, my + 13.0, width, 15.0], fg, name_for(destination));
++                let full = name_for(destination);
++                let mut label = full;
++                if ui.measure(face, 10.0, full) > width - 4.0 {
++                    let short = match destination {
++                        Page::Installed => Some("starling.launcher.nav.files"),
++                        Page::Settings => Some("starling.launcher.nav.options"),
++                        _ => None,
++                    };
++                    label = short.and_then(|k| language.as_deref()?.get(k)).unwrap_or(full);
++                }
++                let font = (10.0 * (width - 4.0) / ui.measure(face, 10.0, label).max(1.0))
++                    .clamp(9.0, 10.0);
++                ui.centered_fit(face, font, [x, my + 13.0, width, 15.0], fg, label);
+             }
+             self.targets.push((rect, Action::Page(destination)));
+         }
+@@ -1549,11 +1600,12 @@ impl Launcher {
+             self.catalog.scroll = self.catalog.scroll.min(self.wardrobe.view[2]);
+         } else if page.is_catalog() {
+             let header_y = 62.0 + slide_y;
+-            ui.text(
++            ui.text_clipped(
+                 Face::SemiBold,
+-                19.0,
++                if compact { 16.0 } else { 19.0 },
+                 content_x,
+                 header_y,
++                content_w - if page == Page::Shaders { 214.0 } else { 0.0 },
+                 my3_text(),
+                 if page == Page::Mods {
+                     "Mods"
+@@ -2036,7 +2088,12 @@ impl Launcher {
+             }
+         }
+ 
+-        // Full-screen overlays own the entire window, including the dock.
++        // Overlays also own slider drags. A covered settings track must
++        // never change a value through the scrim.
++        if modal.is_some() {
++            ACTIVE_SLIDER_DRAG.with(|s| s.set(None));
++            SLIDER_TRACK_TARGETS.with(|s| s.borrow_mut().clear());
++        }
+         let h = ui.h;
+         // Material You 3 Project Detail Modal (Versions, Modrinth Description, Gallery Screenshots)
+         if self.catalog.project_modal.is_some() {
+@@ -2051,6 +2108,7 @@ impl Launcher {
+                 &mut self.targets,
+                 &self.catalog.config.name,
+                 self.catalog.editing,
++                ime_top_dp,
+                 self.anim.modal_anim,
+             );
+         }
+@@ -2129,6 +2187,15 @@ impl Launcher {
+                 );
+             }
+         }
++        if let Some(ime_top) = ime_top_dp
++            && let Some(field) = self.catalog.editing
++            && !self.exit_confirmation
++            && !self.diagnostics_modal_open
++            && self.catalog.project_modal.is_none()
++            && self.chooser.is_none()
++        {
++            self.keep_editor_visible(&mut ui, field, ime_top);
++        }
+         if let Some(action) = self.pending_focus.take() {
+             self.focus = self.targets.iter().position(|(_, a)| *a == action);
+         }
+@@ -2136,16 +2203,11 @@ impl Launcher {
+             && let Some(([x, y, w, h], _)) = self.targets.get(index)
+         {
+             ui.border(*x - 2.0, *y - 2.0, *w + 4.0, *h + 4.0, 12.0, my3_accent());
+-            self.cursor = (
+-                f64::from((x + w / 2.0) * ui.density),
+-                f64::from((y + h / 2.0) * ui.density),
+-            );
++            let [cx, cy] = ui.window_point([x + w / 2.0, y + h / 2.0]);
++            self.cursor = (f64::from(cx), f64::from(cy));
+         }
+         if self.mouse_down || self.drag.as_ref().is_some_and(|drag| !drag.moved) {
+-            let point = [
+-                self.cursor.0 as f32 / ui.density,
+-                self.cursor.1 as f32 / ui.density,
+-            ];
++            let point = viewport.logical(self.cursor);
+             if let Some(([x, y, w, h], _)) = self.targets.iter().rev().find(|(rect, _)| {
+                 point[0] >= rect[0]
+                     && point[0] <= rect[0] + rect[2]
+@@ -2190,6 +2252,9 @@ impl Launcher {
+         ui.finish();
+ 
+         self.surface_retry = !r.render(&game::loading_frame(&b))?;
++        if !self.surface_retry {
++            self.viewport = Some(viewport);
++        }
+         if self.surface_retry && !b.patches.is_empty() {
+             // A suspended/lost surface skips the frame, including its glyph
+             // uploads. Rebuild them next time instead of caching invisible text.
+@@ -2393,11 +2458,13 @@ impl Launcher {
+         use crate::ha_launcher::client::content_files::Kind;
+ 
+         let header_y = 60.0 + slide_y;
+-        ui.text(
++        let tab_w = if compact { 104.0 } else { 126.0 };
++        ui.text_clipped(
+             Face::SemiBold,
+-            19.0,
++            if compact { 16.0 } else { 19.0 },
+             content_x,
+             header_y + 2.0,
++            content_w - 2.0 * tab_w - 14.0,
+             my3_text(),
+             if self.catalog.installed_sub_tab == InstalledSubTab::Library {
+                 "Content Library"
+@@ -2407,7 +2474,6 @@ impl Launcher {
+         );
+ 
+         // Top right segmented sub-tab switcher (Library vs File Manager)
+-        let tab_w = if compact { 104.0 } else { 126.0 };
+         let lib_rect = [
+             content_x + content_w - tab_w * 2.0 - 6.0,
+             header_y - 1.0,
+@@ -2547,11 +2613,12 @@ impl Launcher {
+                     22.0,
+                     my3_accent(),
+                 );
+-                ui.text(
++                ui.text_clipped(
+                     Face::SemiBold,
+                     16.0,
+                     content_x + 74.0,
+                     top + 18.0,
++                    content_w - 92.0,
+                     my3_text(),
+                     if self.catalog.local.is_empty() {
+                         "No local add-ons installed yet"
+@@ -2595,7 +2662,8 @@ impl Launcher {
+                 return;
+             }
+ 
+-            let row_h = 68.0;
++            let card_h = if compact { 108.0 } else { 62.0 };
++            let row_h = card_h + 6.0;
+             let total_h = filtered.len() as f32 * row_h;
+             let max_scroll = (total_h - (bottom - top)).max(0.0);
+             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+@@ -2609,10 +2677,22 @@ impl Launcher {
+             ]));
+             for (row_idx, (orig_idx, item)) in filtered.into_iter().enumerate() {
+                 let y = top + row_idx as f32 * row_h - self.catalog.scroll;
+-                let card_h = 62.0;
+-                let toggle_r = [content_x + content_w - 196.0, y + 12.0, 56.0, 38.0];
+-                let export_r = [content_x + content_w - 132.0, y + 14.0, 58.0, 34.0];
+-                let delete_r = [content_x + content_w - 68.0, y + 14.0, 58.0, 34.0];
++                // In portrait, give the name, status and subtitle their own
++                // row. The three actions used to cover long names and badges.
++                let [toggle_r, export_r, delete_r] = if compact {
++                    let bw = (content_w - 92.0) * 0.5;
++                    [
++                        [content_x + 10.0, y + 60.0, 56.0, 40.0],
++                        [content_x + 74.0, y + 60.0, bw, 40.0],
++                        [content_x + 82.0 + bw, y + 60.0, bw, 40.0],
++                    ]
++                } else {
++                    [
++                        [content_x + content_w - 196.0, y + 12.0, 56.0, 38.0],
++                        [content_x + content_w - 132.0, y + 14.0, 58.0, 34.0],
++                        [content_x + content_w - 68.0, y + 14.0, 58.0, 34.0],
++                    ]
++                };
+                 self.list_targets
+                     .push((toggle_r, Action::ToggleLocal(orig_idx)));
+                 self.list_targets
+@@ -2682,7 +2762,8 @@ impl Launcher {
+                 let status_str = if item.enabled { "ACTIVE" } else { "OFF" };
+                 let status_w = if item.enabled { 48.0 } else { 34.0 };
+                 let text_x = content_x + 64.0;
+-                let max_title_w = (content_w - 280.0 - status_w).max(60.0);
++                let text_w = content_w - if compact { 76.0 } else { 270.0 };
++                let max_title_w = (text_w - 8.0 - status_w).max(0.0);
+                 let fitted_title = ui.fit_text(Face::SemiBold, 14.5, &item.title, max_title_w);
+                 let title_w = ui.text(
+                     Face::SemiBold,
+@@ -2722,13 +2803,13 @@ impl Launcher {
+                     11.5,
+                     text_x,
+                     y + 34.0,
+-                    (content_w - 270.0).max(70.0),
++                    text_w,
+                     my3_muted(),
+                     &item.subtitle,
+                 );
+ 
+                 // Enable/Disable M3 switch + Export & Delete buttons
+-                ui.m3_switch(toggle_r[0] + 2.0, y + 17.0, item.enabled);
++                ui.m3_switch(toggle_r[0] + 2.0, toggle_r[1] + (toggle_r[3] - 28.0) * 0.5, item.enabled);
+                 if let Some(c) = ui.clip_rect(toggle_r) {
+                     self.targets.push((c, Action::ToggleLocal(orig_idx)));
+                 }
+@@ -2812,7 +2893,7 @@ impl Launcher {
+ 
+         // Clickable Breadcrumb Bar between Up button and Right CTAs
+         let bc_x = content_x + 110.0;
+-        let bc_w = (content_x + content_w - right_cta_w - 8.0 - bc_x).max(60.0);
++        let bc_w = (content_x + content_w - right_cta_w - 8.0 - bc_x).max(0.0);
+         ui.rounded(bc_x, nav_y, bc_w, 30.0, 10.0, my3_surface());
+         ui.border(bc_x, nav_y, bc_w, 30.0, 10.0, my3_border());
+         let mut cur_bx = bc_x + 6.0;
+@@ -2880,11 +2961,9 @@ impl Launcher {
+         // Row 2: Quick Root Folder Pills (Root, Worlds, Mods, Packs, Shaders, Controls, Shots, Reports)
+         let root_y = 128.0 + slide_y;
+         let root_dirs = crate::ha_launcher::document_store::FM_ROOT_DIRS;
+-        let r_gap = 4.0;
+-        let r_w = ((content_w - r_gap * (root_dirs.len() as f32 - 1.0)) / root_dirs.len() as f32)
+-            .max(38.0);
++        let (roots, tool_y) = launcher_shell::file_strip(content_w, root_y, root_dirs.len());
+         for (i, (rel, label)) in root_dirs.iter().enumerate() {
+-            let rx = content_x + i as f32 * (r_w + r_gap);
++            let [dx, ry, rw, rh] = roots(i);
+             let active = self.catalog.fm_current_dir == *rel
+                 || (!rel.is_empty()
+                     && self
+@@ -2895,7 +2974,7 @@ impl Launcher {
+             button(
+                 ui,
+                 &mut self.targets,
+-                [rx, root_y, r_w, 26.0],
++                [content_x + dx, ry, rw, rh],
+                 label,
+                 Action::FmNavigateRoot(rel),
+                 active,
+@@ -2903,7 +2982,6 @@ impl Launcher {
+         }
+ 
+         // Row 3: Multi-Select & Clipboard Action Toolbar
+-        let tool_y = 158.0 + slide_y;
+         let sel_count = self.catalog.fm_selected.len();
+         let clip_count = self
+             .catalog
+@@ -2930,19 +3008,18 @@ impl Launcher {
+             ("Export", Action::FmExportSelected, sel_count > 0),
+             (&del_label, Action::FmRequestDeleteSelected, sel_count > 0),
+         ];
+-        let t_gap = 4.0;
+-        let t_w = ((content_w - t_gap * (tools.len() as f32 - 1.0)) / tools.len() as f32).max(38.0);
++        let (tool, end) = launcher_shell::file_strip(content_w, tool_y, tools.len());
+         for (i, (lbl, act, hi)) in tools.into_iter().enumerate() {
+-            let tx = content_x + i as f32 * (t_w + t_gap);
+-            button(ui, &mut self.targets, [tx, tool_y, t_w, 26.0], lbl, act, hi);
++            let [dx, ty, tw, th] = tool(i);
++            button(ui, &mut self.targets, [content_x + dx, ty, tw, th], lbl, act, hi);
+         }
+ 
+         // Scrollable File & Directory Rows
+-        let top = 190.0 + slide_y;
++        let top = end + 2.0;
+         let bottom = h - 42.0;
+         if self.catalog.fm_entries.is_empty() {
+             self.list_view = None;
+-            let empty_h = (bottom - top - 8.0).clamp(96.0, 152.0);
++            let empty_h = (bottom - top - 4.0).clamp(0.0, 152.0);
+             ui.rounded(content_x, top, content_w, empty_h, 16.0, my3_surface());
+             ui.border(content_x, top, content_w, empty_h, 16.0, my3_border());
+             ui.icon(
+@@ -3622,7 +3699,7 @@ impl Launcher {
+             cy += 22.0;
+             let count = modal.screenshots.len().min(3) as f32;
+             let gap = 10.0;
+-            let card_w = ((inner_w - gap * (count - 1.0)) / count).clamp(110.0, 200.0);
++            let card_w = ((inner_w - gap * (count - 1.0)) / count).min(200.0);
+             let card_h = 84.0;
+             if cy + card_h >= body_top && cy <= body_bottom {
+                 for (idx, (caption, sw, sh, rgba)) in modal.screenshots.iter().take(3).enumerate() {
+@@ -3760,8 +3837,8 @@ impl Launcher {
+             crate::ha_launcher::client::hud::rgba(4, 6, 14, (198.0 * modal_t) as u8),
+         );
+ 
+-        let mw = (w - 28.0).clamp(320.0, 560.0);
+-        let mh = (h - 24.0).clamp(248.0, 356.0);
++        let mw = (w - 28.0).min(560.0);
++        let mh = (h - 24.0).min(356.0);
+         let mx = (w - mw) * 0.5;
+         let my = (h - mh) * 0.5 + (1.0 - modal_t) * 10.0;
+ 
+@@ -3779,19 +3856,21 @@ impl Launcher {
+         // Header icon & title
+         ui.rounded(mx + 18.0, my + 14.0, 36.0, 36.0, 11.0, my3_accent_soft());
+         ui.icon(Icon::Terminal, mx + 27.0, my + 23.0, 18.0, my3_accent());
+-        ui.text(
++        ui.text_clipped(
+             Face::SemiBold,
+             17.0,
+             mx + 64.0,
+-            my + 13.0,
++            my + 10.0,
++            mw - 80.0,
+             my3_text(),
+             "Diagnostics & Runtime Health Summary",
+         );
+-        ui.text(
++        ui.text_clipped(
+             Face::Regular,
+             11.5,
+             mx + 64.0,
+-            my + 33.0,
++            my + 35.0,
++            mw - 80.0,
+             my3_muted(),
+             "Live renderer pipeline, profile state, error log & telemetry status",
+         );
+@@ -3859,11 +3938,12 @@ impl Launcher {
+             let _ = r_idx;
+             ui.rounded(x_off, y_pos, half_w, 46.0, 12.0, my3_card_bg());
+             ui.border(x_off, y_pos, half_w, 46.0, 12.0, my3_card_border());
+-            ui.text(
++            ui.text_clipped(
+                 Face::SemiBold,
+                 9.5,
+                 x_off + 10.0,
+                 y_pos + 6.0,
++                half_w - 20.0,
+                 my3_accent(),
+                 title,
+             );
+@@ -3892,11 +3972,12 @@ impl Launcher {
+                 "None — last session exited cleanly with zero unhandled errors.".into()
+             });
+ 
+-        ui.text(
++        ui.text_clipped(
+             Face::SemiBold,
+             10.0,
+             gx + 12.0,
+             log_y + 6.0,
++            gw - 24.0,
+             my3_accent(),
+             "DIAGNOSTICS SUMMARY & LAST HANDLED ERROR",
+         );
+@@ -3995,7 +4076,7 @@ impl Launcher {
+                 category(cat),
+             );
+ 
+-            // Neither switch needs to parse options.txt or read the touch preset.
++            // These shortcuts need neither options.txt nor the touch preset.
+             let quick = [
+                 (pref("starling.launcher.prefs.session", "Background"),
+                  pref("starling.launcher.prefs.session_hint", "Uses a notification"),
+@@ -4028,10 +4109,9 @@ impl Launcher {
+             let card_w = (content_w - (cols - 1) as f32 * gap) / cols as f32;
+             let card_h = if card_w < 250.0 { 74.0 } else { 68.0 };
+             let rows = cards.len().div_ceil(cols);
+-            let quick_cols: usize = if content_w >= 580.0 { 2 } else { 1 };
+-            let quick_w = (content_w - (quick_cols - 1) as f32 * gap) / quick_cols as f32;
+-            let quick_h = quick[0].2.row_height(quick_w);
+-            let grid_inset = quick.len().div_ceil(quick_cols) as f32 * (quick_h + gap);
++            let (quick_rects, grid_inset) = launcher_shell::quick_rows(
++                content_w, gap, |idx, width| quick[idx].2.row_height(width),
++            );
+             let max_scroll =
+                 (grid_inset + rows as f32 * (card_h + gap) - gap - (grid_bottom - grid_top)).max(0.0);
+             self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+@@ -4043,11 +4123,9 @@ impl Launcher {
+                 (grid_bottom - grid_top).max(0.0),
+             ]));
+ 
+-            for (idx, (title, hint, ctrl)) in quick.into_iter().enumerate() {
+-                let x = content_x + (idx % quick_cols) as f32 * (quick_w + gap);
+-                let y = grid_top + (idx / quick_cols) as f32 * (quick_h + gap) - self.catalog.scroll;
+-                draw_setting_card(ui, &mut self.targets, &mut self.list_targets,
+-                                  [x, y, quick_w, quick_h], title, hint, ctrl);
++            for ([dx, dy, qw, qh], (title, hint, ctrl)) in quick_rects.into_iter().zip(quick) {
++                let rect = [content_x + dx, grid_top + dy - self.catalog.scroll, qw, qh];
++                draw_setting_card(ui, &mut self.targets, &mut self.list_targets, rect, title, hint, ctrl);
+             }
+             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
+                 let col = idx % cols;
+@@ -4122,7 +4200,9 @@ impl Launcher {
+         );
+ 
+         let list_top = 108.0 + slide_y;
+-        let list_bottom = h - 46.0;
++        // Don't guess the keyboard height (Gboard split, handwriting and
++        // Samsung floating keyboards have very different footprints).
++        let list_bottom = ime_top_dp.map_or(h - 46.0, |y| (y - 6.0).min(h - 46.0).max(list_top));
+         let list_bounds = [content_x, list_top, content_w, list_bottom];
+ 
+         let game_home = self.catalog.config.game_home(&self.home);
+@@ -4135,7 +4215,6 @@ impl Launcher {
+         match cat {
+             SettingsCategory::Video => {
+                 let c = &self.catalog.config;
+-                let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                 let renderer_str = format!("{} v", c.renderer.label());
+                 let res_pct = opts.sunrise.resolution_scale;
+                 let res_frac = (res_pct - 25) as f32 / 175.0;
+@@ -4267,14 +4346,13 @@ impl Launcher {
+                     &mut self.catalog.scroll,
+                     &mut self.list_view,
+                     list_bounds,
+-                    [0.0, extra_ime],
++                    0.0,
+                     &rows,
+                     |_, _, _, _| {},
+                 );
+             }
+             SettingsCategory::Launcher => {
+                 let c = &self.catalog.config;
+-                let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+ 
+                 let theme_str = format!("{} ›", c.theme.preset.label());
+                 let ui_scale_str = format!("{} v", c.ui_scale_label());
+@@ -4370,7 +4448,7 @@ impl Launcher {
+                     &mut self.catalog.scroll,
+                     &mut self.list_view,
+                     list_bounds,
+-                    [0.0, extra_ime],
++                    0.0,
+                     rows,
+                     |_, _, _, _| {},
+                 );
+@@ -4408,9 +4486,8 @@ impl Launcher {
+                 let dir_y = bg_y + bg_controls_h + 22.0;
+                 let stops_y = dir_y + dir_h;
+                 let total_h = stops_y - list_top + stops_h + if tight { 88.0 } else { 44.0 };
+-                let extra_ime = if ime_top_dp.is_some() { 200.0 } else { 0.0 };
+-                let max_scroll = (total_h + extra_ime - (list_bottom - list_top)).max(0.0);
+-                if let Some(ime_y) = ime_top_dp {
++                let max_scroll = (total_h - (list_bottom - list_top)).max(0.0);
++                if ime_top_dp.is_some() {
+                     let target_y = match self.catalog.editing {
+                         Some("theme_accent") => Some(accent_y + accent_rows as f32 * 37.0 + 5.0),
+                         Some("theme_bg" | "theme_surface") => {
+@@ -4422,10 +4499,11 @@ impl Launcher {
+                         _ => None,
+                     };
+                     if let Some(raw_y) = target_y {
+-                        if raw_y + 40.0 - self.catalog.scroll > ime_y - 12.0 {
+-                            self.catalog.scroll =
+-                                (raw_y + 56.0 - ime_y).clamp(0.0, max_scroll);
+-                        }
++                        self.catalog.scroll = super::gesture::reveal(
++                            self.catalog.scroll,
++                            [content_x, raw_y - self.catalog.scroll, content_w, 40.0],
++                            [list_top, list_bottom, max_scroll],
++                        );
+                     }
+                 }
+                 self.catalog.scroll = self.catalog.scroll.clamp(0.0, max_scroll);
+@@ -5113,7 +5191,6 @@ impl Launcher {
+ 
+                 let picker_stacked = content_w < 420.0;
+                 let picker_h = if picker_stacked { 144.0 } else { 74.0 };
+-                let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                 draw_settings_rows(
+                     ui,
+                     &mut self.targets,
+@@ -5121,7 +5198,7 @@ impl Launcher {
+                     &mut self.catalog.scroll,
+                     &mut self.list_view,
+                     list_bounds,
+-                    [picker_h, extra_ime],
++                    picker_h,
+                     &rows,
+                     |ui, targets, list_targets, picker_y| {
+                         let picker_w = if picker_stacked {
+@@ -5265,7 +5342,7 @@ impl Launcher {
+                     &mut self.catalog.scroll,
+                     &mut self.list_view,
+                     list_bounds,
+-                    [0.0, 0.0],
++                    0.0,
+                     &rows,
+                     |_, _, _, _| {},
+                 );
+@@ -5325,7 +5402,7 @@ impl Launcher {
+                     &mut self.catalog.scroll,
+                     &mut self.list_view,
+                     list_bounds,
+-                    [0.0, 0.0],
++                    0.0,
+                     &rows,
+                     |_, _, _, _| {},
+                 );
+@@ -5335,19 +5412,89 @@ impl Launcher {
+         }
+     }
+ 
+-    pub(super) fn activate(&mut self, events: &ActiveEventLoop) -> Result<()> {
+-        let (Some(r), Some(gui)) = (&self.renderer, &self.gui) else {
+-            return Ok(());
++    fn field_value(&self, name: &str) -> &str {
++        match name {
++            "name" => &self.catalog.config.name,
++            "profile_name" => &self.catalog.config.custom_profile_name,
++            "profile_desc" => &self.catalog.config.custom_profile_desc,
++            "render_scale" => &self.catalog.render_scale_text,
++            "client_id" => &self.catalog.config.microsoft_client_id,
++            "theme_bg" => &self.catalog.config.theme.custom_bg_hex,
++            "theme_surface" => &self.catalog.config.theme.custom_surface_hex,
++            "theme_accent" => &self.catalog.config.theme.custom_accent_hex,
++            "theme_grad_start" => &self.catalog.config.theme.gradient_start_hex,
++            "theme_grad_mid" => &self.catalog.config.theme.gradient_mid_hex,
++            "theme_grad_end" => &self.catalog.config.theme.gradient_end_hex,
++            "installed_search" => &self.catalog.installed_query,
++            "fm_rename" | "fm_new_folder" => &self.catalog.fm_input_text,
++            _ => &self.catalog.query,
++        }
++    }
++
++    /// Keep a focused field and its completion action reachable even with a
++    /// large keyboard in landscape. Reuse normal handlers and never paint a
++    /// password or OTP as plain text in this compact view.
++    fn keep_editor_visible(&mut self, ui: &mut Ui, field: &'static str, ime_top: f32) {
++        use sunrise_client::lang::get_or;
++        let shown = |a| self.targets.iter().any(|([_, y, _, h], action)| {
++            *action == a && *h >= 32.0 && *y >= 0.0 && y + h <= ime_top - 4.0
++        });
++        let finish = match field {
++            "ely_username" | "ely_password" | "ely_otp" | "name" => Action::FinishNameEdit,
++            "fm_new_folder" => Action::FmSubmitNewFolder,
++            "fm_rename" => Action::FmSubmitRename,
++            _ => Action::FinishTextEdit,
+         };
+-        let mut b = HudBatch::scratch([r.config.width, r.config.height]);
+-        let ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
+-        let p = self.focus.and_then(|index| self.targets.get(index)).map_or(
+-            [
+-                self.cursor.0 as f32 / ui.density,
+-                self.cursor.1 as f32 / ui.density,
+-            ],
++        if shown(Action::Field(field)) && (finish == Action::FinishTextEdit || shown(finish)) {
++            return;
++        }
++        let Some([input, done]) = launcher_shell::editor_strip(ui.w, ime_top) else { return };
++        let mask;
++        let text = if let Some(value) = self.login.field(field) {
++            if matches!(field, "ely_password" | "ely_otp") {
++                mask = "*".repeat(value.chars().count().min(40));
++                mask.as_str()
++            } else {
++                value
++            }
++        } else {
++            self.field_value(field)
++        };
++        let caption = match field {
++            "name" => get_or("starling.launcher.login.name", "Player name"),
++            "ely_username" => get_or("starling.launcher.login.username", "Username or email"),
++            "ely_password" => get_or("starling.launcher.login.password", "Password"),
++            "ely_otp" => get_or("starling.launcher.login.otp", "Two-factor code"),
++            "fm_rename" => get_or("starling.launcher.editor.rename", "Rename"),
++            "fm_new_folder" => get_or("starling.launcher.editor.folder", "New folder"),
++            "profile_name" => get_or("starling.launcher.editor.profile", "Profile name"),
++            "profile_desc" => get_or("starling.launcher.editor.description", "Profile description"),
++            "render_scale" => get_or("starling.launcher.editor.scale", "Scale %"),
++            "client_id" => get_or("starling.launcher.editor.client", "Client ID"),
++            k if k.starts_with("theme_") => "HEX".into(),
++            _ => get_or("starling.launcher.editor.search", "Search"),
++        };
++        let label = get_or("starling.launcher.login.done", "Done");
++        let [x, y, w, h] = input;
++        ui.fill(0.0, 0.0, ui.w, ime_top, my3_bg());
++        ui.text_field(x, y, w, h, &caption, text, "", true);
++        self.targets.clear();
++        self.list_targets.clear();
++        self.list_view = None;
++        ACTIVE_SLIDER_DRAG.with(|s| s.set(None));
++        SLIDER_TRACK_TARGETS.with(|s| s.borrow_mut().clear());
++        button(ui, &mut self.targets, done, &label, finish, true);
++    }
++
++    pub(super) fn activate(&mut self, events: &ActiveEventLoop) -> Result<()> {
++        let Some(viewport) = self.input_viewport() else { return Ok(()) };
++        let p = self.focus.and_then(|index| self.targets.get(index)).map_or_else(
++            || viewport.logical(self.cursor),
+             |([x, y, w, h], _)| [x + w / 2.0, y + h / 2.0],
+         );
++        if !viewport.contains(p) {
++            return Ok(());
++        }
+         let action = self
+             .targets
+             .iter()
+@@ -5475,6 +5622,7 @@ impl Launcher {
+             Some(Action::ChooseUiScale(pct)) => {
+                 self.catalog.config.ui_scale_percent = pct;
+                 crate::ha_launcher::client::ui_theme::set_ui_scale_percent(pct);
++                self.invalidate_viewport();
+                 self.catalog.config.save(&self.home)?;
+                 self.chooser = None;
+                 self.catalog.status = format!(
+@@ -6129,6 +6277,12 @@ impl Launcher {
+                 self.catalog.offset = 0;
+                 self.catalog.search(&self.home);
+             }
++            Some(Action::FinishTextEdit) => {
++                if self.catalog.editing.is_some() {
++                    crate::ha_launcher::platform::hide();
++                    self.edit_text(Output::Enter);
++                }
++            }
+             Some(Action::FinishNameEdit) => {
+                 if self.catalog.editing == Some("name") {
+                     self.refresh_wardrobe_account();
+@@ -6158,22 +6312,7 @@ impl Launcher {
+                     self.chooser = None;
+                 }
+                 self.catalog.editing = Some(name);
+-                let initial = match name {
+-                    "name" => &self.catalog.config.name,
+-                    "profile_name" => &self.catalog.config.custom_profile_name,
+-                    "profile_desc" => &self.catalog.config.custom_profile_desc,
+-                    "render_scale" => &self.catalog.render_scale_text,
+-                    "client_id" => &self.catalog.config.microsoft_client_id,
+-                    "theme_bg" => &self.catalog.config.theme.custom_bg_hex,
+-                    "theme_surface" => &self.catalog.config.theme.custom_surface_hex,
+-                    "theme_accent" => &self.catalog.config.theme.custom_accent_hex,
+-                    "theme_grad_start" => &self.catalog.config.theme.gradient_start_hex,
+-                    "theme_grad_mid" => &self.catalog.config.theme.gradient_mid_hex,
+-                    "theme_grad_end" => &self.catalog.config.theme.gradient_end_hex,
+-                    "installed_search" => &self.catalog.installed_query,
+-                    "fm_rename" | "fm_new_folder" => &self.catalog.fm_input_text,
+-                    _ => &self.catalog.query,
+-                };
++                let initial = self.field_value(name);
+                 crate::ha_launcher::platform::show(initial);
+             }
+             Some(Action::Install(i)) => self.catalog.install(&self.home, i),
+@@ -6903,20 +7042,10 @@ impl Launcher {
+     }
+ 
+     pub(super) fn ui_density(&self) -> f32 {
+-        let (Some(r), Some(gui)) = (&self.renderer, &self.gui) else {
+-            return 1.0;
+-        };
+-        let mut batch = HudBatch::scratch([r.config.width, r.config.height]);
+-        Ui::mobile(&gui.atlas, &mut batch, (0.0, 0.0)).density
++        self.viewport.map_or(1.0, |v| v.density)
+     }
+ 
+     pub(super) fn touch_event(&mut self, events: &ActiveEventLoop, t: Touch) -> Result<()> {
+-        if self.catalog.page == Page::Skins
+-            && !self.login.visible
+-            && self.wardrobe.gesture(&t, self.ui_density())
+-        {
+-            return Ok(());
+-        }
+         self.focus = None;
+         self.pending_focus = None;
+         self.cursor = (t.location.x, t.location.y);
+@@ -6932,6 +7061,7 @@ impl Launcher {
+             let _ = std::env::set_current_dir(&game_home);
+             if let (Some(tc), Some(gui)) = (&mut self.control_editor, &self.gui) {
+                 tc.viewport(rw, rh);
++                tc.safe_insets(rw, rh, crate::android::safe_insets());
+                 let mut b = HudBatch::scratch([rw, rh]);
+                 let norm = [
+                     (t.location.x as f32 / rw as f32).clamp(0.0, 1.0),
+@@ -6977,9 +7107,21 @@ impl Launcher {
+             return Ok(());
+         }
+ 
+-        let density = self.ui_density();
+-        let px = t.location.x as f32 / density;
+-        let py = t.location.y as f32 / density;
++        let Some(viewport) = self.input_viewport() else {
++            self.invalidate_viewport();
++            return Ok(());
++        };
++        let point @ [px, py] = viewport.logical(self.cursor);
++        if t.phase == TouchPhase::Started && !viewport.contains(point) {
++            return Ok(());
++        }
++        if self.catalog.page == Page::Skins
++            && self.anim.last_modal.is_none()
++            && self.wardrobe.gesture(&t, point)
++        {
++            return Ok(());
++        }
++        let density = viewport.density;
+         match t.phase {
+             TouchPhase::Started => {
+                 let hit_slider = SLIDER_TRACK_TARGETS.with(|list| {
+@@ -7022,7 +7164,7 @@ impl Launcher {
+                             } else if self
+                                 .list_view
+                                 .is_some_and(|view| {
+-                                    let y = (drag.origin_y() / density_f64) as f32;
++                                    let y = viewport.logical((0.0, drag.origin_y()))[1];
+                                     (view[0]..view[1]).contains(&y)
+                                 })
+                             {
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+index 85c616f..5bc8b83 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+@@ -1,5 +1,113 @@
+ //! Adaptive Android launcher chrome. Coordinates are in the same logical dp
+ //! used by the renderer and by the touch/controller hit tester.
++/// The only transform between Android window pixels and the launcher canvas.
++/// Capture it with a frame so that a tap cannot use a different transform than
++/// the button it is meant for. The editor uses its own full-surface viewport.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub(crate) struct Viewport {
++    pub surface: [u32; 2],
++    pub insets: [u32; 4],
++    pub origin: [f32; 2],
++    pub size: [f32; 2],
++    pub density: f32,
++}
++
++impl Viewport {
++    pub(crate) fn new(surface: [u32; 2], insets: [u32; 4], requested: f32) -> Option<Self> {
++        let [left, top, right, bottom] = insets;
++        // A zero-size or contradictory snapshot is possible during a rotation.
++        // Don't expose the previous frame's targets while waiting for a valid one.
++        let w = surface[0].saturating_sub(left).saturating_sub(right) as f32;
++        let h = surface[1].saturating_sub(top).saturating_sub(bottom) as f32;
++        if w < 1.0 || h < 1.0 || !requested.is_finite() || requested <= 0.0 {
++            return None;
++        }
++        // Keep the user's scale unless it would squeeze a navigation target
++        // below 48 dp, or leave less than 320 dp for page controls. Measure
++        // BEFORE accounting for the keyboard: opening it must not zoom the UI.
++        let cap = if w >= h * 1.2 {
++            (w / 500.0).min(h / 410.0)
++        } else {
++            (w / 340.0).min(h / 452.0)
++        };
++        let density = requested.min(cap);
++        Some(Self {
++            surface,
++            insets,
++            origin: [left as f32, top as f32],
++            size: [w / density, h / density],
++            density,
++        })
++    }
++
++    pub(crate) fn logical(self, (x, y): (f64, f64)) -> [f32; 2] {
++        [(x as f32 - self.origin[0]) / self.density, (y as f32 - self.origin[1]) / self.density]
++    }
++
++    pub(crate) fn contains(self, [x, y]: [f32; 2]) -> bool {
++        (0.0..self.size[0]).contains(&x) && (0.0..self.size[1]).contains(&y)
++    }
++
++    /// The IME reports a physical y position, not another bottom inset.
++    pub(crate) fn ime_top(self, bottom: Option<u32>) -> Option<f32> {
++        let top = self.logical((0.0, f64::from(bottom?)))[1].max(0.0);
++        (top < self.size[1]).then_some(top)
++    }
++}
++
++/// Measure the quick switches and menu-music button separately. The button
++/// stacks at 390 dp, but switches only stack below 286 dp.
++pub(crate) fn quick_rows(
++    width: f32,
++    gap: f32,
++    row_height: impl Fn(usize, f32) -> f32,
++) -> ([[f32; 4]; 3], f32) {
++    let pair = width >= 580.0;
++    let sw = if pair { (width - gap) * 0.5 } else { width };
++    let first = row_height(0, sw);
++    let second = row_height(1, sw);
++    let (x, y) = if pair { (sw + gap, 0.0) } else { (0.0, first + gap) };
++    let button_y = first.max(y + second) + gap;
++    let button_h = row_height(2, width);
++    ([
++        [0.0, 0.0, sw, first],
++        [x, y, sw, second],
++        [0.0, button_y, width, button_h],
++    ], button_y + button_h + gap)
++}
++
++/// Both file-manager strips have eight commands. Wrap to two rows on
++/// phones instead of forcing the last button past the content edge.
++pub(crate) fn file_strip(width: f32, top: f32, count: usize) -> (impl Fn(usize) -> [f32; 4], f32) {
++    let gap = 4.0;
++    let step = 34.0;
++    let cols = count.max(1);
++    let cols = if (width + gap) / (cols as f32) < 72.0 { cols.div_ceil(2) } else { cols };
++    let stride = (width + gap) / cols as f32;
++    (move |i| [(i % cols) as f32 * stride, top + (i / cols) as f32 * step, stride - gap, step - gap],
++     top + count.div_ceil(cols) as f32 * step)
++}
++
++/// A keyboard occupying most of a landscape display can leave less height
++/// than a dialog header alone. Retain the focused field and its real action;
++/// place them side by side only if a second row would be obscured.
++pub(crate) fn editor_strip(w: f32, visible_h: f32) -> Option<[[f32; 4]; 2]> {
++    if visible_h < 32.0 {
++        return None;
++    }
++    let width = (w - 24.0).min(540.0);
++    let x = (w - width) * 0.5;
++    if visible_h >= 128.0 {
++        let y = (visible_h - 104.0) * 0.5;
++        Some([[x, y, width, 48.0], [x, y + 56.0, width, 48.0]])
++    } else {
++        let height = visible_h.min(48.0);
++        let y = (visible_h - height) * 0.5;
++        let done = (width * 0.36).min(158.0);
++        Some([[x, y, width - done - 8.0, height], [x + width - done, y, done, height]])
++    }
++}
++
+ pub(crate) struct Shell {
+     pub dock: bool,
+     pub content_x: f32,
+@@ -62,6 +170,95 @@ impl Shell {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn cutout_and_gesture_insets_keep_a16_navigation_hittable_at_every_scale() {
++        for (size, insets) in [
++            ([2340, 1080], [100, 0, 0, 60]),
++            ([2340, 1080], [0, 0, 86, 44]),
++            ([1080, 2340], [0, 90, 0, 60]),
++            ([1080, 2340], [0; 4]),
++            ([2199, 1079], [0; 4]), // Already cropped, odd pixel dimensions.
++            ([800, 801], [22, 14, 15, 21]),
++            ([470, 240], [32, 0, 0, 20]),
++            ([260, 360], [6, 26, 4, 20]),
++        ] {
++            for percent in 75..=165 {
++                let viewport = Viewport::new(size, insets, 2.625 * percent as f32 / 100.).unwrap();
++                let [w, h] = viewport.size;
++                let shell = Shell::new(w, h, 7, 240.);
++                assert!(shell.content_w >= 319.99 && shell.content_h >= 383.99);
++                for [x, y, a, b] in [shell.control, shell.account].into_iter()
++                    .chain((0..7).map(|i| shell.destination(i as f32)))
++                {
++                    assert!(a >= 47.99 && b >= 47.99);
++                    let ox = viewport.origin[0];
++                    let oy = viewport.origin[1];
++                    let d = viewport.density;
++                    assert!(x >= 0. && y >= 0.);
++                    assert!(ox + (x + a) * d <= (size[0] - insets[2]) as f32 + 0.01);
++                    assert!(oy + (y + b) * d <= (size[1] - insets[3]) as f32 + 0.01);
++                    let [u, v] = viewport.logical((
++                        f64::from(ox + (x + a * 0.5) * d),
++                        f64::from(oy + (y + b * 0.5) * d),
++                    ));
++                    assert!(viewport.contains([u, v]) && (x..x + a).contains(&u) && (y..y + b).contains(&v));
++                }
++                assert!(!viewport.contains(viewport.logical((-1., -1.))));
++            }
++        }
++        assert!(Viewport::new([0, 0], [0; 4], 1.).is_none());
++        assert!(Viewport::new([300, 360], [120, 0, 180, 0], 1.).is_none());
++    }
++
++    #[test]
++    fn keyboard_clears_the_top_cutout_but_not_the_bottom_gesture_twice() {
++        let v = Viewport::new([1080, 2340], [0, 84, 0, 48], 3.).unwrap();
++        assert_eq!(v.ime_top(Some(1080)), Some(332.0));
++        assert_eq!(v.ime_top(Some(48)), Some(0.0));
++        assert_eq!(v.ime_top(Some(2300)), None);
++        assert_eq!(v.ime_top(None), None);
++    }
++
++    #[test]
++    fn compact_editor_never_puts_done_under_the_keyboard() {
++        for w in [340., 400., 733.25, 920.] {
++            assert!(editor_strip(w, 0.).is_none());
++            for visible in [32., 48., 100., 127.9, 128., 220., 404.] {
++                let [input, done] = editor_strip(w, visible).unwrap();
++                for [x, y, width, h] in [input, done] {
++                    assert!(x >= 0. && y >= 0. && x + width <= w && y + h <= visible);
++                    assert!(width >= 100. && h >= visible.min(48.));
++                }
++                assert!(input[0] + input[2] <= done[0] || input[1] + input[3] <= done[1]);
++            }
++        }
++    }
++
++    #[test]
++    fn settings_quick_rows_and_file_strips_fit_between_rail_and_footer() {
++        for width in 320..=1100 {
++            let w = width as f32;
++            let (rows, end) = quick_rows(w, 8., |i, a| {
++                if a < (if i == 2 { 390. } else { 286. }) { 110. } else { 58. }
++            });
++            assert!(rows[2][3] >= if w < 390. { 110. } else { 58. });
++            assert!(rows[2][1] >= rows[1][1] + rows[1][3] + 8.);
++            assert_eq!(rows[2][1] + rows[2][3] + 8., end);
++            let (a, y) = file_strip(w, 128., 8);
++            let (b, z) = file_strip(w, y, 8);
++            assert!(z <= 264.);
++            let mut placed = Vec::<[f32; 4]>::new();
++            for rect in (0..8).map(a).chain((0..8).map(b)) {
++                let [x, y, r, h] = rect;
++                assert!(x >= 0. && x + r <= w + 0.01 && r >= 68. && y + h <= z);
++                for &[u, v, s, t] in &placed {
++                    assert!(x >= u + s || u >= x + r || y >= v + t || v >= y + h);
++                }
++                placed.push(rect);
++            }
++        }
++    }
++
+     #[test]
+     fn chrome_and_body_never_compete_for_a_tap() {
+         for (w, h) in [
+diff --git a/crates/sunrise-client/src/ha_launcher/login.rs b/crates/sunrise-client/src/ha_launcher/login.rs
+index bca3a2f..55b055b 100644
+--- a/crates/sunrise-client/src/ha_launcher/login.rs
++++ b/crates/sunrise-client/src/ha_launcher/login.rs
+@@ -364,6 +364,7 @@ impl Login {
+         targets: &mut Vec<([f32; 4], Action)>,
+         offline_name: &str,
+         editing: Option<&str>,
++        ime_top_dp: Option<f32>,
+         modal_anim: f32,
+     ) {
+         targets.clear();
+@@ -373,13 +374,8 @@ impl Login {
+         let h = (ui.h - 20.0).min(600.0) * scale_in;
+         let x = (ui.w - w) * 0.5;
+         let mut y = (ui.h - h) * 0.5 + (1.0 - modal_t) * 14.0;
+-        if editing.is_some()
+-            && let Some(bottom_px) = crate::ha_launcher::native_ime::viewport_bottom()
+-        {
+-            let ime_top_dp = bottom_px as f32 / ui.density;
+-            if ime_top_dp < ui.h - 16.0 {
+-                y = y.min((ime_top_dp - h - 8.0).max(6.0));
+-            }
++        if let Some(ime_y) = ime_top_dp {
++            y = y.min((ime_y - h - 8.0).max(6.0));
+         }
+         let theme = crate::ha_launcher::client::ui_theme::active_theme();
+         ui.fill(
+diff --git a/crates/sunrise-client/src/ha_launcher/night_art.rs b/crates/sunrise-client/src/ha_launcher/night_art.rs
+index 3e5f96d..05449b9 100644
+--- a/crates/sunrise-client/src/ha_launcher/night_art.rs
++++ b/crates/sunrise-client/src/ha_launcher/night_art.rs
+@@ -30,12 +30,12 @@ pub(super) fn draw(ui: &mut Ui, [x, y, w, h]: [f32; 4]) -> bool {
+     let sy = y - (dh - h) * 0.44;
+     let u = |px: f32| ((px - sx) / dw).clamp(0.0_f32, 1.0);
+     let v = |py: f32| ((py - sy) / dh).clamp(0.0_f32, 1.0);
+-    let density = ui.density;
+     let scale = ui.batch.scale;
+-    let snap = |dp: f32| (dp * density).round() / scale;
++    let [x0, y0] = ui.window_point([lx, ly]).map(|v| v.round() / scale);
++    let [x1, y1] = ui.window_point([lx + lw, ly + lh]).map(|v| v.round() / scale);
+     ui.batch.picture_region(
+         Arc::clone(art),
+-        [snap(lx), snap(ly), snap(lx + lw) - snap(lx), snap(ly + lh) - snap(ly)],
++        [x0, y0, x1 - x0, y1 - y0],
+         [u(lx), v(ly), u(lx + lw), v(ly + lh)],
+         u32::MAX,
+     );
+diff --git a/crates/sunrise-client/src/ha_launcher/play_deck.rs b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+index 9af3279..994ff4c 100644
+--- a/crates/sunrise-client/src/ha_launcher/play_deck.rs
++++ b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+@@ -18,9 +18,12 @@ pub(super) fn layout(w: f32, available: f32) -> Option<Layout> {
+         return None;
+     }
+     let mut cards = [None; 4];
+-    if w >= 460.0 && available >= 166.0 {
++    // A tall phone at 75% display scale can be over 460 dp wide. It
++    // should still stack its controls rather than leave half the page empty.
++    let tall = w >= 280.0 && available >= 500.0 && available >= w;
++    if w >= 460.0 && available >= 166.0 && !tall {
+         let hero_w = (w * 0.58).min(w - 202.0);
+-        let main_h = available.min(268.0);
++        let main_h = available.min((w * 0.56).clamp(268.0, 468.0));
+         let cw = (w - hero_w - GAP * 2.0) * 0.5;
+         let ch = (main_h - GAP) * 0.5;
+         for (i, slot) in cards.iter_mut().enumerate() {
+@@ -46,10 +49,16 @@ pub(super) fn layout(w: f32, available: f32) -> Option<Layout> {
+     };
+     let rows = ((available - 48.0) / (CARD + GAP)).floor().min((4 / columns) as f32) as usize;
+     let roomy = w >= 216.0 && available >= 400.0;
+-    let card_h = if roomy { ((available - 268.0) * 0.5 - GAP).clamp(CARD, 92.0) } else { CARD };
++    let extra = if tall { available - 500.0 } else { 0.0 };
++    let card_h = if roomy {
++        ((available - 268.0) * 0.5 - GAP).clamp(CARD, 92.0) + (extra * 0.20).min(76.0)
++    } else {
++        CARD
++    };
+     let row_space = card_h + GAP;
+     let room = available - rows as f32 * row_space;
+-    let hero_h = if w >= 144.0 && room >= 110.0 { room.min(268.0) } else { 48.0 };
++    let hero_limit = (268.0 + extra * 0.60).min((w * 1.2).clamp(268.0, 580.0));
++    let hero_h = if w >= 144.0 && room >= 110.0 { room.min(hero_limit) } else { 48.0 };
+     for (i, slot) in cards.iter_mut().enumerate().take(rows * columns) {
+         let cw = (w - (columns - 1) as f32 * GAP) / columns as f32;
+         *slot = Some([
+@@ -138,6 +147,16 @@ mod tests {
+         assert!(layout(f32::NAN, 180.0).is_none());
+         assert!(layout(360.0, f32::INFINITY).is_none());
+     }
++    #[test]
++    fn tall_play_uses_the_body_at_normal_and_small_display_scale() {
++        for (w, room) in [(320., 540.), (390., 702.), (520., 972.)] {
++            let deck = layout(w, room).unwrap();
++            assert!(deck.height <= room && deck.height >= room * 0.90);
++            assert!(deck.cards.iter().flatten().all(|r| r[1] >= deck.hero[3] + GAP));
++            assert_eq!(deck.cards.iter().flatten().count(), 4);
++        }
++    }
++
+     #[test]
+     fn bounds_and_touch_targets_on_compact_and_wide_displays() {
+         for w in [60.0, 136.0, 160.0, 328.0, 459.0, 460.0, 760.0, 1120.0] {
+diff --git a/crates/sunrise-client/src/ha_launcher/wardrobe.rs b/crates/sunrise-client/src/ha_launcher/wardrobe.rs
+index d3ebf2f..2eaf652 100644
+--- a/crates/sunrise-client/src/ha_launcher/wardrobe.rs
++++ b/crates/sunrise-client/src/ha_launcher/wardrobe.rs
+@@ -596,12 +596,12 @@ impl Wardrobe {
+         }
+     }
+ 
+-    pub fn gesture(&mut self, touch: &winit::event::Touch, density: f32) -> bool {
++    pub fn cancel_gesture(&mut self) {
++        self.fingers.clear();
++    }
++
++    pub fn gesture(&mut self, touch: &winit::event::Touch, point: [f32; 2]) -> bool {
+         use winit::event::TouchPhase;
+-        let point = [
+-            touch.location.x as f32 / density,
+-            touch.location.y as f32 / density,
+-        ];
+         if touch.phase == TouchPhase::Started {
+             // A gesture that begins on a dock button belongs to the normal launcher
+             // hit targets; ongoing orbit gestures still work over the full preview.

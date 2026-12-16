@@ -1,0 +1,1137 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+index 59eca87..277fe11 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -62,6 +62,8 @@ struct Open {
+     dragging: Option<usize>,
+     /// The text input the pointer is selecting in.
+     selecting: Option<usize>,
++    #[cfg(target_os = "android")]
++    field_viewport: Option<([f32; 4], usize)>,
+ }
+ 
+ /// A dialog a clicked command closed, kept for its confirmation's no.
+@@ -415,6 +417,8 @@ impl ClientGame<'_> {
+                 local: false,
+                 dragging: None,
+                 selecting: None,
++                #[cfg(target_os = "android")]
++                field_viewport: None,
+             });
+             game.client.dialogs.0.waiting = None;
+             game.client.dialogs.0.waiting_narrated = false;
+@@ -648,27 +652,18 @@ impl ClientGame<'_> {
+     }
+ 
+     fn dialog_layout(&self) -> Option<Layout> {
+-        self.dialog_layout_with_preview().map(|(layout, _)| layout)
++        self.dialog_layout_with_preview(self.gui_size()).map(|(layout, _)| layout)
+     }
+ 
+-    fn dialog_layout_with_preview(&self) -> Option<(Layout, Option<[f32; 4]>)> {
++    fn dialog_layout_with_preview(&self, size: (f32, f32)) -> Option<(Layout, Option<[f32; 4]>)> {
+         let open = self.client.dialogs.0.open.as_ref()?;
+-        let size = self.gui_size();
+         #[cfg(target_os = "android")]
+         if open.local && clone_ink::supported(&open.dialog, size.0, size.1) {
+-            use sunrise_client::android_display::{DisplayOption as D, interface_safe_zone};
+-            // Android draws its touch strip in the button safe zone, not the dialog's.
+-            let gui = self.gui_frame_now().1;
+-            let full = gui.size.map(|v| v as f32);
+-            let settings = &self.client.settings;
+-            let [left, top, ..] = interface_safe_zone(full, [
+-                D::ButtonsHorizontal.value(settings),
+-                D::ButtonsVertical.value(settings),
+-            ]);
++            let (frame, gui) = self.gui_frame_now();
+             let dpi = self.client.window.0.as_ref().map_or(1.0, |w| w.scale_factor() as f32);
+             let controls = &self.client.mobile.ui;
+             let phone = clone_ink::Phone {
+-                offset: [left - (full[0] - size.0) * 0.5, top - (full[1] - size.1) * 0.5],
++                ime: self.menu_keyboard_overlap(frame),
+                 scale: dpi / gui.scale.max(1) as f32,
+                 mouse_keys: controls.virtual_mouse && !controls.goy_mode,
+             };
+@@ -743,7 +738,7 @@ impl ClientGame<'_> {
+             self.draw_overlay_mounted_widgets(batch, "dialog");
+             return;
+         }
+-        let Some((layout, _camera_rect)) = self.dialog_layout_with_preview() else {
++        let Some((layout, _camera_rect)) = self.dialog_layout_with_preview((w, h)) else {
+             return;
+         };
+         // Out of `self` while it draws: an item body draws through `self`.
+@@ -760,6 +755,14 @@ impl ClientGame<'_> {
+         use ui::material as m;
+         #[cfg(target_os = "android")]
+         if material {
++            let focused = open.focus.map(|input| (layout.area, input));
++            if focused != open.field_viewport {
++                open.field_viewport = focused;
++                if let Some((_, input)) = focused {
++                    open.scroll.amount = clone_ink::reveal_field(&layout, input, open.scroll.amount);
++                    open.scroll.clamp(ay, ay + ah, layout.content);
++                }
++            }
+             clone_ink::chrome(batch, atlas, &open.dialog, &layout);
+         }
+         #[cfg(target_os = "android")]
+@@ -952,7 +955,11 @@ impl ClientGame<'_> {
+                                 edit.message = label;
+                             }
+                             widgets::with_native_action((3 << 32) | (input as u64), || {
+-                                edit.draw(batch, atlas, None);
++                                if material {
++                                    edit.draw_ink_field(batch, atlas);
++                                } else {
++                                    edit.draw(batch, atlas, None);
++                                }
+                             });
+                         }
+                         Some(Some(Field::Multi(edit))) => {
+@@ -1316,6 +1323,7 @@ impl ClientGame<'_> {
+                     open.focus = Some(input);
+                     match open.fields.get_mut(input) {
+                         Some(Some(Field::Line(edit))) => {
++                            [edit.x, edit.y, edit.width, edit.height] = [x, y, w, h];
+                             edit.focused = true;
+                             edit.click(&self.client.gui.atlas, cursor.0, false, false);
+                             open.selecting = Some(input);
+@@ -1958,6 +1966,8 @@ mod pause_tests {
+                 local: false,
+                 dragging: None,
+                 selecting: None,
++                #[cfg(target_os = "android")]
++                field_viewport: None,
+             }),
+             revision: 1,
+             waiting: None,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+index c4fbfef..cfa8682 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -1,6 +1,6 @@
+ //! Ink controls for trusted, local account dialogs. Only the authoritative, supplied actions
+ //! become widgets: in particular an unavailable action must never get a fake tap target.
+-use super::{Body, Dialog, Font, HudBatch, Kind, Layout, Part, Text, multiaccount_action_id as id, ui};
++use super::{Body, Control, Dialog, Font, HudBatch, Kind, Layout, Part, Text, multiaccount_action_id as id, ui};
+ use sunrise_client::hud::HudAtlas;
+ use sunrise_sim::dialog::Button;
+ use ui::material::{self as m, ink};
+@@ -11,36 +11,31 @@ const PANEL_PAD: f32 = 8.0;
+ // Android's Back, keyboard, mouse and utility overlays own y=3..23 before DialogScreen.
+ const SAFE_TOP: f32 = 26.0;
+ 
+-/// The Android control overlay has its own safe-zone settings. A positive offset
+-/// moves its edge keys inside the menu viewport. Never move or remap those keys.
++/// The client supplies a safe local viewport for both paint and touch. The
++/// soft keyboard covers the lower edge; it is not an additional system inset.
+ #[derive(Clone, Copy)]
+ pub(super) struct Phone {
+     pub(super) scale: f32,
+-    pub(super) offset: [f32; 2],
++    pub(super) ime: f32,
+     pub(super) mouse_keys: bool,
+ }
+ 
+ impl Phone {
+     fn bounds(self, w: f32, h: f32) -> (f32, f32, f32) {
+-        let [dx, dy] = self.offset.map(|d| d.max(0.0));
+-        let top = (SAFE_TOP + dy).min(h - 2.0 * ROW - 4.0);
+-        if !self.mouse_keys { return (w, h, top); }
+-        // LMB/RMB occupy x=w-53..w-5 and y=h-52..h-6, before DialogScreen.
+-        let side = 54.0 + dx;
+-        let foot = 54.0 + dy;
+-        let room_right = w - side >= 200.0;
+-        let room_below = h - foot >= top + 2.0 * ROW + 4.0;
+-        if room_right && (w > h || !room_below) {
+-            (w - side, h, top)
+-        } else if room_below {
+-            (w, h - foot, top)
+-        } else {
+-            // A nonstandard ultra-small window cannot fit the 9-slot grid
+-            // and the pointer strip together. Preserve scrollable body access.
+-            (w, h, top)
+-        }
++        // Keep the side rail stable as the IME animates. LMB/RMB occupy
++        // x=w-53..w-5 and y=h-52..h-6, before DialogScreen.
++        let side = self.mouse_keys && w >= 254.0 && (w > h || h < 180.0);
++        let foot = if self.mouse_keys && !side { 54.0 } else { 0.0 };
++        let w = if side { w - 54.0 } else { w };
++        let h = (h - self.ime.max(foot)).max(72.0);
++        // Keep long portrait and tablet sheets legible instead of stretching
++        // a handful of controls to the entire display.
++        let excess = (h - SAFE_TOP - 600.0 * self.scale.clamp(0.8, 5.0)).max(0.0);
++        (w, h - excess * 0.5, SAFE_TOP + excess * 0.5)
+     }
+ }
++
++const AI_SETTINGS: &str = "starling:multiaccount_ai_settings";
+ const BACK: &str = "starling:multiaccount_page";
+ const ADD: &str = "starling:multiaccount_add";
+ 
+@@ -52,8 +47,10 @@ fn selector(b: &Button) -> bool {
+ /// Never synthesize a control based on a snapshot, an account label or a status string.
+ fn actions_of(dialog: &Dialog) -> Option<&[Button]> {
+     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None };
+-    actions.iter().any(|b| matches!(id(b), Some("starling:multiaccount_select" | ADD)))
+-        .then_some(actions.as_slice())
++    let account = actions.iter().any(|b| matches!(id(b), Some("starling:multiaccount_select" | ADD)));
++    let task = actions.iter().any(|b| id(b) == Some(AI_SETTINGS))
++        && dialog.inputs.iter().all(|i| matches!(&i.control, Control::Text { multiline: None, .. }));
++    (account || task).then_some(actions.as_slice())
+ }
+ 
+ pub(super) fn supported(dialog: &Dialog, w: f32, h: f32) -> bool {
+@@ -99,19 +96,20 @@ pub(super) fn layout(
+ ) -> Option<(Layout, Option<[f32; 4]>)> {
+     if !supported(dialog, w, h) { return None; }
+     let actions = actions_of(dialog)?;
++    let task = actions.iter().any(|b| id(b) == Some(AI_SETTINGS));
+     let card = actions.iter().any(|b| id(b) == Some("starling:multiaccount_select"));
+     let landscape = w > h;
+     let (w, h, safe_top) = phone.bounds(w, h);
+-    let panel = (w - PANEL_PAD * 2.0).min(760.0);
++    let panel = (w - PANEL_PAD * 2.0).min(if task { 560.0 } else { 760.0 });
+     let x = ((w - panel) * 0.5).floor();
+     let rail = rail_width(landscape, panel, actions);
+     let wide = rail > 0.0;
+     let left = x + 8.0;
+     let right = if wide { x + rail + 10.0 } else { left };
+     let width = x + panel - 10.0 - right;
+-    // Convert physical density to this game's GUI units. Preserve the stock
+-    // 48-unit minimum even for a zoomed-in GUI and fit a whole first row.
+-    let item_h = (ROW * phone.scale.clamp(1.0, 5.0)).ceil()
++    // 48 dp, not 48 GUI units: with a 4x GUI the latter can nearly
++    // double a phone button. Always leave a complete first row.
++    let item_h = (ROW * phone.scale.clamp(0.75, 5.0)).ceil()
+         .min((h - safe_top - 4.0) * 0.5)
+         .min((width - GAP) * 0.5)
+         .min(if wide { rail - 12.0 } else { width });
+@@ -141,7 +139,7 @@ pub(super) fn layout(
+     let first = dialog.body.iter().position(|item| matches!(item, Body::Item { .. }));
+     let caption = first.and_then(|i| i.checked_sub(1))
+         .filter(|&i| matches!(dialog.body[i], Body::Message { .. }));
+-    let pinned = subtitle(dialog).map(|(i, _)| i);
++    let pinned = subtitle(dialog).filter(|_| item_h >= 34.0).map(|(i, _)| i);
+     let messages = |body: &mut Vec<Part>, y: &mut f32, contents: &Text| {
+         for (line, _) in font.split_lines(contents, width - 8.0) {
+             body.push(Part::Line(line, right + 4.0, *y));
+@@ -149,6 +147,17 @@ pub(super) fn layout(
+         }
+         *y += 6.0;
+     };
++    // The local task composer owns the values and the action IDs. Keep the
++    // input above validation/status text, so typing cannot displace the caret.
++    if task {
++        for (input, field) in dialog.inputs.iter().enumerate() {
++            if let Control::Text { label, label_visible, .. } = &field.control {
++                if *label_visible { messages(&mut body, &mut y, label); }
++                body.push(Part::Field { input, rect: [right, y, width, item_h] });
++                y += step;
++            }
++        }
++    }
+     for (i, item) in dialog.body.iter().enumerate() {
+         if Some(i) == pinned || Some(i) == caption || first.is_some_and(|n| i >= n) { continue; }
+         if let Body::Message { contents, .. } = item { messages(&mut body, &mut y, contents); }
+@@ -170,11 +179,12 @@ pub(super) fn layout(
+     let mut n = 0usize;
+     for key in QUICK {
+         for (index, _) in actions.iter().enumerate().filter(|(_, b)| id(b) == Some(key)) {
+-            let rect = if key == "starling:multiaccount_start" && n == 0 {
++            let full = key == "starling:multiaccount_start" && n == 0;
++            let rect = if full {
+                 [right, y, width, item_h]
+             } else { tile(n, y) };
+             body.push(Part::Button { index, rect });
+-            n += 1;
++            n += if full { cols } else { 1 };
+         }
+     }
+     y += n.div_ceil(cols) as f32 * step;
+@@ -234,16 +244,34 @@ pub(super) fn layout(
+     }
+ 
+     let done = (panel * 0.25).clamp(52.0, 90.0).max(item_h);
++    let content = rail_y.max(y) + 4.0;
++    let available = h - header - bottom;
++    // Keep short AI sheets centred on a tall phone, without changing any
++    // body-local coordinates, action indices or the scrolling range.
++    let trim = if task { ((available - content - 6.0) * 0.5).max(0.0).floor() } else { 0.0 };
+     Some((Layout {
+-        title: (x + title_offset(panel), cy - if pinned.is_some() { 14.0 } else { 7.0 }),
++        title: (x + title_offset(panel), cy + trim - if pinned.is_some() { 14.0 } else { 7.0 }),
+         // This local-only route has no server-dialog warning widget.
+         warning: [0.0; 4],
+-        area: [x, header, panel, h - header - bottom],
+-        content: rail_y.max(y) + 4.0, body,
+-        footer: vec![Part::Button { index: actions.len(), rect: [x + panel - done - 8.0, done_top, done, item_h] }],
++        area: [x, header + trim, panel, available - trim * 2.0],
++        content, body,
++        footer: vec![Part::Button { index: actions.len(), rect: [x + panel - done - 8.0, done_top + trim, done, item_h] }],
+     }, camera))
+ }
+ 
++/// Reveal a focused field once on focus/viewport changes, not on every draw:
++/// the player can still scroll to Review or Stop with the keyboard open.
++pub(super) fn reveal_field(layout: &Layout, focus: usize, scroll: f32) -> f32 {
++    for part in &layout.body {
++        if let Part::Field { input, rect: [_, top, _, h] } = part
++            && *input == focus
++        {
++            return scroll.min(*top).max(top + h - layout.area[3]);
++        }
++    }
++    scroll
++}
++
+ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, layout: &Layout) {
+     let Some(actions) = actions_of(dialog) else { return; };
+     let [x, y, w, h] = layout.area;
+@@ -276,7 +304,7 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+         }
+     };
+     line(batch, &dialog.title, tx, ty, 1.55, ink::TEXT);
+-    if let Some((_, status)) = subtitle(dialog) {
++    if let Some((_, status)) = subtitle(dialog).filter(|_| *item_h >= 34.0) {
+         let color = status_color(status);
+         ink::shape(batch, atlas, [tx, cy + 10.0, 6.0, 6.0], 3.0, m::color(color));
+         line(batch, status, tx + 10.0, cy + 8.0, 1.12, color);
+@@ -288,6 +316,10 @@ pub(super) fn button_style(b: &Button, font: &Font, width: f32, height: f32) ->
+     let key = b.label.translation_key();
+     let role = match id(b) {
+         None if key == Some("gui.done") => InkPrimary,
++        Some(AI_SETTINGS | "starling:multiaccount_ai_retry") => InkSoft,
++        Some("starling:multiaccount_ai_stop" | "starling:multiaccount_ai_start_break") => InkError,
++        Some("starling:multiaccount_ai_custom" | "starling:multiaccount_ai_start"
++            | "starling:multiaccount_ai_review") => InkPrimary,
+         Some("starling:multiaccount_start" | "starling:multiaccount_view"
+             | "starling:multiaccount_add" | "starling:multiaccount_send_inline") => InkPrimary,
+         Some("starling:multiaccount_inventory" | "starling:multiaccount_target") => InkSoft,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
+index cc24ffe..b436455 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/hud_room/starling.rs
+@@ -39,10 +39,7 @@ impl HudArea {
+         if self.origin == [0.0; 2] {
+             return;
+         }
+-        for vertex in &mut batch.vertices[self.first_vertex..] {
+-            vertex.pos[0] += x;
+-            vertex.pos[1] += y;
+-        }
++        batch.translate_gui_since(self.first_vertex, x, y);
+         for (_, blend) in &mut batch.blends[self.first_blend..] {
+             use sunrise_client::hud::Blend;
+             if let Blend::Depth(rect) | Blend::DepthGlint(rect) = blend {
+@@ -131,7 +128,8 @@ impl crate::game::ClientGame<'_> {
+         {
+             // Keep the editor in place while its sliders preview the menu bounds.
+             let editing =
+-                self.client.screen == Screen::Options && self.client.chat_ui.options.display_open();
++                self.client.screen == Screen::Options && self.client.chat_ui.options.display_open()
++                    && !self.dialog_open();
+             return self.menu_margins(batch, editing);
+         }
+         let _ = batch;
+@@ -140,28 +138,55 @@ impl crate::game::ClientGame<'_> {
+ 
+     #[cfg(target_os = "android")]
+     pub(super) fn menu_margins(&self, batch: &HudBatch, editing: bool) -> [f32; 4] {
+-        use sunrise_client::android_display::{DisplayOption as D, interface_safe_zone};
+-        let margins = if editing {
++        use sunrise_client::android_display::DisplayOption as D;
++        let settings = &self.client.settings;
++        let mut margins = if editing {
+             [0; 2]
+         } else {
+-            [
+-                D::InterfaceHorizontal.value(&self.client.settings),
+-                D::InterfaceVertical.value(&self.client.settings),
+-            ]
++            [D::InterfaceHorizontal.value(settings), D::InterfaceVertical.value(settings)]
++        };
++        // The overlay's Back/keyboard strip and optional pointer keys use independent
++        // percentages. Anchor these menus inside both envelopes so a larger button
++        // margin cannot put an overlay key on top of Done, search or a list row.
++        if !editing && (matches!(self.client.screen, Screen::Paused | Screen::Options) || self.dialog_open()) {
++            margins[0] = margins[0].max(D::ButtonsHorizontal.value(settings));
++            margins[1] = margins[1].max(D::ButtonsVertical.value(settings));
++        }
++        Self::mobile_margins(batch, margins, false)
++    }
++
++    #[cfg(target_os = "android")]
++    fn mobile_margins(batch: &HudBatch, percentages: [i32; 2], hud: bool) -> [f32; 4] {
++        use sunrise_client::android_display::{fit_safe_zone, interface_safe_zone, safe_zone};
++        let size = [batch.width, batch.height];
++        let (desired, minimum) = if hud {
++            (safe_zone(size, percentages), [200.0, 112.0])
++        } else {
++            (interface_safe_zone(size, percentages), [320.0, 240.0])
+         };
+-        interface_safe_zone([batch.width, batch.height], margins)
++        fit_safe_zone(batch.viewport_pixels(), batch.scale, crate::android::safe_insets(), desired, minimum)
++    }
++
++    /// IME and gesture/cutout insets overlap. Only count the occluded part
++    /// of the already inset menu, in the same integer GUI rows as its widgets.
++    #[cfg(target_os = "android")]
++    pub(in crate::game) fn menu_keyboard_overlap(&self, size: [u32; 2]) -> f32 {
++        let ime = crate::android::ime_height();
++        if ime == 0 || ime >= size[1] {
++            return 0.0;
++        }
++        let batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
++        let bottom = self.interface_insets(&batch)[3];
++        (batch.height - bottom - ((size[1] - ime) as f32 / batch.scale).floor()).max(0.0)
+     }
+ 
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn button_safe_insets(&self, batch: &HudBatch) -> [f32; 4] {
+-        use sunrise_client::android_display::{DisplayOption as D, interface_safe_zone};
+-        interface_safe_zone(
+-            [batch.width, batch.height],
+-            [
+-                D::ButtonsHorizontal.value(&self.client.settings),
+-                D::ButtonsVertical.value(&self.client.settings),
+-            ],
+-        )
++        use sunrise_client::android_display::DisplayOption as D;
++        Self::mobile_margins(batch, [
++            D::ButtonsHorizontal.value(&self.client.settings),
++            D::ButtonsVertical.value(&self.client.settings),
++        ], false)
+     }
+ 
+     /// Rebase the pointer when the menu opens, closes, or changes size.
+@@ -190,14 +215,11 @@ impl crate::game::ClientGame<'_> {
+     pub(in crate::game) fn hud_safe_insets(&self, batch: &HudBatch) -> [f32; 4] {
+         #[cfg(target_os = "android")]
+         {
+-            use sunrise_client::android_display::{DisplayOption as D, safe_zone};
+-            safe_zone(
+-                [batch.width, batch.height],
+-                [
+-                    D::SafeHorizontal.value(&self.client.settings),
+-                    D::SafeVertical.value(&self.client.settings),
+-                ],
+-            )
++            use sunrise_client::android_display::DisplayOption as D;
++            Self::mobile_margins(batch, [
++                D::SafeHorizontal.value(&self.client.settings),
++                D::SafeVertical.value(&self.client.settings),
++            ], true)
+         }
+         #[cfg(not(target_os = "android"))]
+         {
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/options.rs b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+index 4abde2e..25ed84b 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/options.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/options.rs
+@@ -209,13 +209,7 @@ impl crate::game::ClientGame<'_> {
+         sunrise_gameplay_common::game::game_dir().join(sunrise_client::shader_pack_list::DIR)
+     }
+     pub fn gui_size(&self) -> (f32, f32) {
+-        let size = self
+-            .client
+-            .renderer
+-            .0
+-            .as_ref()
+-            .map_or([1280, 720], |r| [r.config.width, r.config.height]);
+-        let b = self.interface_batch(size);
++        let b = self.interface_batch(self.gui_frame_now().0);
+         (b.width, b.height)
+     }
+     /// Close the options screens (`OptionsScreen.onClose`) back to where they
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens.rs b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+index fcfcdad..9bfc4ca 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -615,16 +615,7 @@ impl crate::game::ClientGame<'_> {
+         self.with_screen_input_overrides(|game| game.pause_click_inner())
+     }
+     fn pause_click_inner(&mut self) -> Result<bool> {
+-        let (w, h) = {
+-            let size = self
+-                .client
+-                .renderer
+-                .0
+-                .as_ref()
+-                .map_or([1, 1], |r| [r.config.width, r.config.height]);
+-            let b = self.interface_batch(size);
+-            (b.width, b.height)
+-        };
++        let (w, h) = self.gui_size();
+         let fallback;
+         let layout = match self.built_pause(w, h) {
+             Some(layout) => layout,
+@@ -707,16 +698,7 @@ impl crate::game::ClientGame<'_> {
+         self.with_screen_input_overrides(|game| game.pause_key_inner(key))
+     }
+     fn pause_key_inner(&mut self, key: KeyCode) -> Result<bool> {
+-        let (w, h) = {
+-            let size = self
+-                .client
+-                .renderer
+-                .0
+-                .as_ref()
+-                .map_or([1, 1], |r| [r.config.width, r.config.height]);
+-            let b = self.interface_batch(size);
+-            (b.width, b.height)
+-        };
++        let (w, h) = self.gui_size();
+         let fallback;
+         let layout = match self.built_pause(w, h) {
+             Some(layout) => layout,
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+index 0056c91..77299bb 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+@@ -2054,11 +2054,10 @@ impl crate::game::ClientGame<'_> {
+             return;
+         }
+         let lift = self.chat_lift(batch.scale);
+-        for vertex in &mut batch.vertices {
+-            vertex.pos[1] -= lift;
+-        }
++        batch.translate_gui_since(0, 0.0, -lift);
+         for (_, blend) in &mut batch.blends {
+-            if let sunrise_client::hud::Blend::Depth(rect) = blend {
++            use sunrise_client::hud::Blend;
++            if let Blend::Depth(rect) | Blend::DepthGlint(rect) = blend {
+                 rect[1] = rect[1].saturating_sub(height);
+             }
+         }
+diff --git a/crates/sunrise-client-render/src/android_display.rs b/crates/sunrise-client-render/src/android_display.rs
+index ca848c1..9d874f0 100644
+--- a/crates/sunrise-client-render/src/android_display.rs
++++ b/crates/sunrise-client-render/src/android_display.rs
+@@ -153,10 +153,62 @@ pub fn interface_safe_zone(size: [f32; 2], percentages: [i32; 2]) -> [f32; 4] {
+     [x, y, x, y]
+ }
+ 
++/// Fit symmetric, user-chosen margins around asymmetric native exclusions. Android
++/// reports physical pixels; GUI sizes round *up*, so pad the trailing edge by the
++/// unused fraction of the final pixel. A cropped window already reports zero there.
++/// Keep at least the requested minimum layout when possible; physical exclusions win.
++pub fn fit_safe_zone(
++    viewport: [u32; 2],
++    scale: f32,
++    native: [u32; 4],
++    desired: [f32; 4],
++    minimum: [f32; 2],
++) -> [f32; 4] {
++    let mut result = desired;
++    let scale = scale.max(1.0);
++    for axis in 0..2 {
++        let pixels = viewport[axis];
++        let first = native[axis];
++        let last = native[axis + 2];
++        if (first | last) == 0 || first.saturating_add(last) >= pixels {
++            // Empty, or an old orientation's edges while the surface is being recreated.
++            continue;
++        }
++        let size = (pixels as f32 / scale).ceil();
++        let leading = (first as f32 / scale).ceil();
++        let trailing = size - ((pixels - last) as f32 / scale).floor();
++        if leading + trailing >= size {
++            continue;
++        }
++        let budget = size - minimum[axis];
++        let limit = (budget * 0.5).min(budget - leading.max(trailing)).floor().max(0.0);
++        result[axis] = leading.max(desired[axis].min(limit));
++        result[axis + 2] = trailing.max(desired[axis + 2].min(limit));
++    }
++    result
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn fullscreen_margins_cover_unsafe_pixels_once_and_survive_rotation() {
++        let full = [2340, 1080];
++        let min = [320.0, 240.0];
++        let margins = interface_safe_zone([585.0, 270.0], [10, 20]);
++        assert_eq!(fit_safe_zone(full, 4.0, [90, 0, 0, 72], margins, min),
++                   [59.0, 12.0, 59.0, 18.0]);
++        assert_eq!(fit_safe_zone(full, 4.0, [90, 0, 0, 72], [0.0; 4], min),
++                   [23.0, 0.0, 0.0, 18.0]);
++        assert_eq!(fit_safe_zone([2341, 1081], 4.0, [0, 0, 90, 72], [0.0; 4], min),
++                   [0.0, 0.0, 24.0, 19.0]);
++        assert_eq!(fit_safe_zone([1080, 2340], 3.0, [0, 90, 0, 72], [0.0; 4], min),
++                   [0.0, 30.0, 0.0, 24.0]);
++        assert_eq!(fit_safe_zone(full, 4.0, [0; 4], margins, min), margins);
++        assert_eq!(fit_safe_zone([1, 1], 1.0, [u32::MAX; 4], [0.0; 4], min), [0.0; 4]);
++    }
++
+     #[test]
+     fn margins_follow_the_current_window() {
+         assert_eq!(safe_zone([602.0, 270.0], [0, 0]), [0.0; 4]);
+diff --git a/crates/sunrise-client-render/src/hud/batch.rs b/crates/sunrise-client-render/src/hud/batch.rs
+index 2782012..154e568 100644
+--- a/crates/sunrise-client-render/src/hud/batch.rs
++++ b/crates/sunrise-client-render/src/hud/batch.rs
+@@ -282,6 +282,11 @@ impl HudBatch {
+             inline_profiles: Vec::new(),
+         }
+     }
++    /// Exact framebuffer size, unlike rounded GUI dimensions multiplied by GUI scale.
++    pub fn viewport_pixels(&self) -> [u32; 2] {
++        self.viewport
++    }
++
+     /// An offscreen or test batch, independent of the active view's settings.
+     pub fn scratch(window: [u32; 2]) -> Self {
+         Self::new(
+@@ -637,12 +642,23 @@ impl HudBatch {
+     /// Scale the vertices pushed since `start` about `(cx, cy)` (a GUI pose
+     /// matrix of translate, scale, translate back).
+     pub fn scale_since(&mut self, start: usize, cx: f32, cy: f32, sx: f32, sy: f32) {
+-        let scale = |[x, y]: [f32; 2]| [cx + (x - cx) * sx, cy + (y - cy) * sy];
++        self.transform_gui_since(start, |[x, y]| [cx + (x - cx) * sx, cy + (y - cy) * sy]);
++    }
++
++    /// Translate local paint and its GUI scissors together. Pixel-space item depth
++    /// scissors are owned by the caller, which knows the first new blend run.
++    pub fn translate_gui_since(&mut self, start: usize, dx: f32, dy: f32) {
++        if (dx != 0.0 || dy != 0.0) && start < self.vertices.len() {
++            self.transform_gui_since(start, |[x, y]| [x + dx, y + dy]);
++        }
++    }
++
++    fn transform_gui_since(&mut self, start: usize, transform: impl Fn([f32; 2]) -> [f32; 2]) {
+         for v in &mut self.vertices[start..] {
+-            v.pos = scale(v.pos);
++            v.pos = transform(v.pos);
+         }
+-        // A legacy size parameter can scale a whole item draw, including clips added by
+-        // its decorator. The enclosing screen's scissor is not on this tail yet.
++        // A clip run can have been merged across the layer boundary. Split it before moving
++        // the tail, leaving the underlying screen's clip exactly where it was.
+         let start = start as u32;
+         let mut first = self
+             .scissors
+@@ -658,8 +674,8 @@ impl HudBatch {
+         for (_, rect) in &mut self.scissors[first..] {
+             let [l, t, r, b] = *rect;
+             *rect = if l < r && t < b {
+-                let [x0, y0] = scale([l, t]);
+-                let [x1, y1] = scale([r, b]);
++                let [x0, y0] = transform([l, t]);
++                let [x1, y1] = transform([r, b]);
+                 [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)]
+             } else {
+                 [0.0; 4]
+@@ -1165,6 +1181,27 @@ mod bounds_tests {
+         assert_eq!(batch.vertices.len(), before);
+     }
+ 
++    #[test]
++    fn safe_area_moves_only_the_tail_of_a_shared_gui_scissor() {
++        let mut batch = HudBatch::scratch([2341, 1081]);
++        assert_eq!(batch.viewport_pixels(), [2341, 1081]);
++        let uv = Rect { u0: 0.0, v0: 0.0, u1: 1.0, v1: 1.0, w: 1, h: 1 };
++        for _ in 0..2 {
++            batch.rect_uv(10.0, 20.0, 60.0, 48.0, uv, u32::MAX);
++        }
++        batch.clip_since(0, 10.0, 30.0, 70.0, 68.0);
++        batch.translate_gui_since(6, 24.0, 13.0);
++        assert_eq!(batch.vertices[0].pos, [10.0, 20.0]);
++        assert_eq!(batch.vertices[6].pos, [34.0, 33.0]);
++        assert_eq!(
++            batch.scissors_in(0..12).collect::<Vec<_>>(),
++            [
++                (0..6, Some([10.0, 30.0, 70.0, 68.0])),
++                (6..12, Some([34.0, 43.0, 94.0, 81.0])),
++            ]
++        );
++    }
++
+     #[test]
+     fn visible_vertex_bounds_tracks_drawn_slice_and_ignores_empty_geometry() {
+         let mut batch = HudBatch::scratch([320, 240]);
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 4064f78..035949b 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -3140,7 +3140,7 @@ impl OptionsUi {
+             return (width * 0.5).floor() + (width - 20.0).clamp(0.0, 310.0) * 0.5 + 3.0;
+         }
+         if ink::enabled(self.in_world, self.page()) {
+-            return ink::bar_x(width);
++            return ink::bar_x(width, self.size.1);
+         }
+         if let Some((left, preview, list)) = self.wardrobe_columns(width) {
+             return left + preview + 12.0 + list + 4.0;
+@@ -4111,14 +4111,14 @@ impl OptionsUi {
+             return;
+         }
+         // OptionsList rows are 310 wide, KeyBindsList's 340.
+-        let half = if ink::enabled(self.in_world, self.page()) {
+-            ink::body(w).1 * 0.5
+-        } else if self.page() == Page::KeyBinds {
+-            170.0
++        let (center, half) = if ink::enabled(self.in_world, self.page()) {
++            let (left, width) = ink::body(w, self.size.1);
++            (left + width * 0.5, width * 0.5)
+         } else {
+-            155.0
++            let half = if self.page() == Page::KeyBinds { 170.0 } else { 155.0 };
++            ((w / 2.0).floor(), half)
+         };
+-        let hovered_row = (in_list && (cursor.0 - (w / 2.0).floor()).abs() < half)
++        let hovered_row = (in_list && (cursor.0 - center).abs() < half)
+             .then(|| {
+                 self.row_bands
+                     .iter()
+diff --git a/crates/sunrise-client-render/src/options_ui/draw.rs b/crates/sunrise-client-render/src/options_ui/draw.rs
+index 56669da..88ceb34 100644
+--- a/crates/sunrise-client-render/src/options_ui/draw.rs
++++ b/crates/sunrise-client-render/src/options_ui/draw.rs
+@@ -620,7 +620,7 @@ impl OptionsUi {
+                 search.focused = true;
+             }
+             if use_ink {
+-                search.draw_settings_search(batch, atlas);
++                search.draw_ink_field(batch, atlas);
+             } else {
+                 search.draw(batch, atlas, None);
+             }
+diff --git a/crates/sunrise-client-render/src/options_ui/ink.rs b/crates/sunrise-client-render/src/options_ui/ink.rs
+index eb162a5..05a3178 100644
+--- a/crates/sunrise-client-render/src/options_ui/ink.rs
++++ b/crates/sunrise-client-render/src/options_ui/ink.rs
+@@ -15,17 +15,35 @@ pub(super) fn has_search(page: Page) -> bool {
+ 
+ // Leave the Android menu utilities (y=3..23) and the rail outside every interactive rect.
+ const PANEL_Y: f32 = 26.0;
+-const HEADER_Y: f32 = PANEL_Y + 5.0;
+ const HIT: f32 = 48.0;
+ const GAP: f32 = 6.0;
+ 
+-pub(super) fn body(width: f32) -> (f32, f32) {
+-    let w = (width - 40.0).clamp(HIT, 736.0);
++// Keep the pointer pocket in the side gutter on short landscape screens.
++// A tall sheet leaves room below instead. This geometry remains stable when
++// the player toggles the pointer without closing settings.
++fn side_pocket(width: f32, height: f32) -> bool {
++    width > height && (width >= 380.0 || height < 192.0)
++}
++
++pub(super) fn body(width: f32, height: f32) -> (f32, f32) {
++    let side = side_pocket(width, height);
++    if side && width < 304.0 {
++        // Preserve the right-hand keys in a compact split window. An
++        // equal left gutter would leave too little room for Search.
++        return (20.0, (width - 84.0).max(HIT));
++    }
++    let edge = if side { 64.0 } else { 20.0 };
++    let w = (width - edge * 2.0).clamp(HIT, 736.0);
+     (((width - w) * 0.5).floor(), w)
+ }
+ 
+-pub(super) fn bar_x(width: f32) -> f32 {
+-    let (left, w) = body(width);
++fn sheet(height: f32) -> (f32, f32) {
++    let spare = ((height - PANEL_Y - 6.0 - 640.0) * 0.5).max(0.0).floor();
++    (PANEL_Y + spare, height - 6.0 - spare)
++}
++
++pub(super) fn bar_x(width: f32, height: f32) -> f32 {
++    let (left, w) = body(width, height);
+     left + w + 4.0
+ }
+ 
+@@ -54,10 +72,16 @@ pub(super) fn reflow(
+     page: Page, widgets: &mut [Widget], rows: &mut ListRows, search: &mut ui::EditBox,
+     width: f32, height: f32, scroll: f32, virtual_mouse: bool,
+ ) -> (f32, f32, f32) {
+-    let (x, w) = body(width);
+-    // When enabled, the virtual mouse owns the bottom-right 48x46 menu pocket.
+-    // Keep its buttons above neither a slider endpoint nor the list's last reachable row.
+-    let safe_height = height - if virtual_mouse { 44.0 } else { 0.0 };
++    let (x, w) = body(width, height);
++    let (panel_y, panel_bottom) = sheet(height);
++    let header_y = panel_y + 5.0;
++    let limit = if virtual_mouse && !side_pocket(width, height) {
++        panel_bottom.min(height - 54.0)
++    } else {
++        panel_bottom
++    };
++    let bottom = (limit - 6.0).max(header_y + GAP + 24.0);
++    if widgets.is_empty() { return (header_y, bottom, 0.0); }
+     let main = page == Page::Main;
+     if main {
+         widgets.sort_by_key(priority);
+@@ -69,18 +93,26 @@ pub(super) fn reflow(
+         // The editor is a primary touch destination, not a setting at the bottom of the list.
+         widgets[1..=i].rotate_right(1);
+     }
+-    let done_w = (w * 0.24).clamp(74.0, 100.0);
++    let end = widgets.len().saturating_sub(1);
++    let notice = page == Page::Video && end > 1 && !widgets[1].list
++        && matches!(widgets[1].kind, WKind::Text { .. });
++    // The restart notice normally stays pinned; on a short surface scroll it
++    // with the list rather than extending the list offscreen or over the keys.
++    let pinned = notice && bottom - header_y >= 2.0 * HIT + GAP + 20.0;
++    let reserve = if pinned { 20.0 } else { 0.0 };
++    let header_h = (bottom - header_y - reserve - GAP - HIT).clamp(24.0, HIT);
++    let done_w = (w * 0.24).clamp(if w < 185.0 { 54.0 } else { 74.0 }, 100.0);
+     let done_x = x + w - done_w;
+     let mut title_w = done_x - x - GAP;
+-    let mut top = HEADER_Y + HIT + GAP;
++    let mut top = header_y + header_h + GAP;
+     if has_search(page) {
+         // Keep the search field in the header on wide screens and below it on phones.
+         // Narrow, abnormally short mod viewports must still leave room for the scrollbar.
+-        let inline = w >= 460.0 || safe_height < 225.0;
++        let inline = w >= 410.0 || bottom - top < reserve + 2.0 * HIT + GAP + 14.0;
+         if inline {
+             title_w = (title_w * 0.48).floor();
+             search.x = x + title_w + GAP;
+-            search.y = HEADER_Y;
++            search.y = header_y;
+             search.width = done_x - GAP - search.x;
+         } else {
+             search.x = x;
+@@ -88,36 +120,31 @@ pub(super) fn reflow(
+             search.width = w;
+             top += HIT + GAP;
+         }
+-        search.height = HIT;
++        search.height = if inline { header_h } else { HIT };
+     }
+-    let end = widgets.len().saturating_sub(1);
+-    place(&mut widgets[0], [x, HEADER_Y, title_w, HIT]);
+-    place(&mut widgets[end], [done_x, HEADER_Y, done_w, HIT]);
++    place(&mut widgets[0], [x, header_y, title_w, header_h]);
++    place(&mut widgets[end], [done_x, header_y, done_w, header_h]);
+     let mut i = 1;
+-    // The restart-required notice is a real, non-scrolling widget. Never cover it with search.
+-    if page == Page::Video && i < end && !widgets[i].list
+-        && matches!(widgets[i].kind, WKind::Text { .. })
+-    {
++    if pinned {
+         place(&mut widgets[i], [x, top, w, 18.0]);
+         i += 1;
+-        top += 20.0;
++        top += reserve;
+     }
+-    let bottom = (safe_height - 12.0).max(top + HIT);
+     let mut y = top - scroll;
+     let wide = w >= 546.0;
+     let roomy = height >= 600.0;
+-    let columns = if wide { 4 } else if w >= 430.0 { 3 } else { 2 };
++    let columns = if wide { 4 } else if w >= 430.0 { 3 } else if w >= 214.0 { 2 } else { 1 };
+     rows.bands.clear();
+     while i < end {
+         let heading = matches!(widgets[i].kind, WKind::Text { .. });
+         let (count, row_h) = if main {
+             match priority(&widgets[i]) {
+-                1 => (if wide { 3 } else { 2 }, if roomy { 86.0 } else { 60.0 }),
++                1 => (if wide { 3 } else { columns.min(2) }, if roomy { 86.0 } else { 60.0 }),
+                 3 => (1, if roomy { 58.0 } else { HIT }),
+                 _ => (columns, if roomy { 66.0 } else { HIT }),
+             }
+         } else if heading {
+-            (1, 23.0)
++            (1, if notice && i == 1 { 18.0 } else { 23.0 })
+         } else {
+             // Do not merge unrelated rows or reorder results after a search.
+             let paired = i + 1 < end && widgets[i + 1].row == widgets[i].row;
+@@ -127,6 +154,7 @@ pub(super) fn reflow(
+             (if two { 2 } else { 1 }, if roomy { 54.0 } else { HIT })
+         };
+         let count = count.min(end - i);
++        let row_h = if heading { row_h } else { (bottom - top).max(36.0).min(row_h) };
+         let unit = (w + GAP) / count as f32;
+         for (c, wd) in widgets[i..i+count].iter_mut().enumerate() {
+             let left = (c as f32 * unit).round();
+@@ -143,18 +171,19 @@ pub(super) fn reflow(
+ }
+ 
+ pub(super) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas) {
+-    let (x, w) = body(batch.width);
+-    let h = batch.height - PANEL_Y - 4.0;
++    let (x, w) = body(batch.width, batch.height);
++    let (y, bottom) = sheet(batch.height);
++    let h = bottom - y;
+     batch.fill(atlas, 0.0, 0.0, batch.width, batch.height, rgba(8, 10, 22, 143));
+-    shape(batch, atlas, [x-14.0, PANEL_Y, w+28.0, h], 22.0, color(tone::OUTLINE));
+-    shape(batch, atlas, [x-13.0, PANEL_Y+1.0, w+26.0, h-2.0], 21.0, color(tone::SURFACE));
++    shape(batch, atlas, [x-14.0, y, w+28.0, h], 22.0, color(tone::OUTLINE));
++    shape(batch, atlas, [x-13.0, y+1.0, w+26.0, h-2.0], 21.0, color(tone::SURFACE));
+ }
+ 
+ pub(super) fn scrollbar(
+     batch: &mut HudBatch, atlas: &HudAtlas, top: f32, bottom: f32, content: f32, scroll: f32,
+ ) {
+     if let Some((y, bar)) = ui::scrollbar_thumb(top, bottom, content, scroll) {
+-        let x = bar_x(batch.width);
++        let x = bar_x(batch.width, batch.height);
+         crate::widgets::scroll_area([0.0, top, x+6.0, bottom-top], scroll, content-(bottom-top));
+         shape(batch, atlas, [x+1.0, top, 3.0, bottom-top], 1.5, color(tone::ROW));
+         shape(batch, atlas, [x+1.0, y, 3.0, bar], 1.5, color(tone::PRIMARY));
+@@ -275,7 +304,7 @@ fn display_value(value: &str) -> std::borrow::Cow<'_, str> {
+ }
+ 
+ pub(super) fn empty_results(batch: &mut HudBatch, atlas: &HudAtlas, top: f32, bottom: f32) {
+-    let (x, w) = body(batch.width);
++    let (x, w) = body(batch.width, batch.height);
+     let hint = lang::get("starling.ink.settings.no_results");
+     line(batch, atlas, [x, (top+bottom)*0.5, w], &hint, 1.4, color(tone::MUTED), 0);
+ }
+@@ -285,11 +314,13 @@ pub(super) fn heading(
+ ) {
+     let (x, y, w, h) = (wd.x, wd.y, wd.w, wd.h);
+     let cy = y + h * 0.5;
+-    if wd.list {
+-        shape(batch, atlas, [x+4.0, cy-6.0, 4.0, 12.0], 2.0, color(tone::MINT));
+-        line(batch, atlas, [x+16.0, cy, w-20.0], text, 1.4, color(tone::MINT), -1);
+-    } else if h < HIT {
++    if h <= 18.0 {
+         line(batch, atlas, [x+4.0, cy, w-8.0], text, 1.2, color(tone::DANGER), -1);
++    } else if wd.list {
++        shape(batch, atlas, [x+4.0, cy-6.0, 4.0, 12.0], 2.0, color(tone::SECONDARY));
++        line(batch, atlas, [x+16.0, cy, w-20.0], text, 1.4, color(tone::SECONDARY), -1);
++    } else if h < HIT {
++        line(batch, atlas, [x, cy, w], &compact(s, page, text), 1.4, color(tone::TEXT), -1);
+     } else {
+         let value = compact(s, page, text);
+         let gap = if w >= 138.0 { 42.0 } else { 0.0 };
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+index d970344..f2de3de 100644
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -2788,7 +2788,8 @@ impl EditBox {
+         let caret = self.cursor_visible();
+         self.draw_skinned_caret(batch, atlas, format, caret, skin.map(FieldSkin::Sprite));
+     }
+-    pub(crate) fn draw_settings_search(&mut self, batch: &mut HudBatch, atlas: &HudAtlas) {
++    /// Ink text field for local settings and trusted mobile dialogs.
++    pub fn draw_ink_field(&mut self, batch: &mut HudBatch, atlas: &HudAtlas) {
+         self.draw_skinned_caret(
+             batch, atlas, None, self.cursor_visible(), Some(FieldSkin::SettingsSearch),
+         );
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+index eb3137a..b967224 100644
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -943,7 +943,7 @@ pub fn ime_height() -> u32 {
+     IME_HEIGHT.load(std::sync::atomic::Ordering::Relaxed)
+ }
+ 
+-/// The camera cutout's safe insets in window pixels, from StarlingActivity's insets listener:
++/// Cutout and mandatory interaction insets in window pixels, from StarlingActivity:
+ /// 16 bits each, left lowest, then top, right and bottom, so a frame never reads half a change.
+ static SAFE_INSETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+ 
+@@ -955,8 +955,8 @@ pub fn set_safe_insets(insets: [i32; 4]) {
+     SAFE_INSETS.store(packed, std::sync::atomic::Ordering::Relaxed);
+ }
+ 
+-/// How far the camera cutout reaches into the window from each edge, in pixels: left, top,
+-/// right, bottom (#166). All 0 without a cutout, and before Android 9.
++/// Unusable edges in physical window pixels: left, top, right, bottom (#166).
++/// Includes the cutout and mandatory gesture areas, not the IME or already cropped pixels.
+ pub fn safe_insets() -> [u32; 4] {
+     let packed = SAFE_INSETS.load(std::sync::atomic::Ordering::Relaxed);
+     std::array::from_fn(|i| ((packed >> (16 * i)) & 0xFFFF) as u32)
+diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
+index 3c50202..aa0c480 100644
+--- a/crates/sunrise-client/src/android_control_ui.rs
++++ b/crates/sunrise-client/src/android_control_ui.rs
+@@ -4688,6 +4688,56 @@ fn draw_m3_swatch_chip(
+ #[path = "android_editor_dock.rs"]
+ mod editor_dock;
+ 
++/// Only the editor chrome is inset. Player controls and resize handles keep
++/// the full-surface coordinates used by TouchControls and saved layouts.
++#[derive(Clone, Copy)]
++struct EditorViewport {
++    surface: [f32; 2],
++    origin: [f32; 2],
++    size: [f32; 2],
++    density: f32,
++}
++
++impl EditorViewport {
++    fn fit(surface: [u32; 2], edges: [u32; 4], ime: u32, density: f32) -> Self {
++        let surface = surface.map(|v| v.max(1));
++        let mut origin = [0.0; 2];
++        let mut room = surface.map(|v| v as f32);
++        for axis in 0..2 {
++            let first = edges[axis];
++            let mut last = edges[axis + 2];
++            if axis == 1 && first.saturating_add(ime) < surface[axis] {
++                last = last.max(ime);
++            }
++            if first.saturating_add(last) < surface[axis] {
++                origin[axis] = first as f32;
++                room[axis] = (surface[axis] - first - last) as f32;
++            }
++        }
++        // The key picker needs 300dp plus two gutters; the mouse picker
++        // has nine rows. Fit the complete sheet even in a short split window.
++        let density = density.max(0.5).min(room[0] / 320.0).min(room[1] / 320.0);
++        Self {
++            surface: surface.map(|v| v as f32),
++            origin,
++            size: room.map(|v| v / density),
++            density,
++        }
++    }
++
++    fn from_ui(ui: &crate::android_control_theme::Ui<'_>, editing_text: bool) -> Self {
++        #[cfg(target_os = "android")]
++        let (edges, ime) = (crate::android::safe_insets(), crate::android::ime_height());
++        #[cfg(not(target_os = "android"))]
++        let (edges, ime) = ([0; 4], 0);
++        Self::fit(ui.batch.viewport_pixels(), edges, if editing_text { ime } else { 0 }, ui.density)
++    }
++
++    fn local(self, point: [f32; 2]) -> [f32; 2] {
++        std::array::from_fn(|i| (point[i] * self.surface[i] - self.origin[i]) / self.density)
++    }
++}
++
+ pub fn draw_hud_editor(
+     tc: &crate::android_controls::TouchControls,
+     b: &mut HudBatch,
+@@ -4951,6 +5001,9 @@ pub fn draw_hud_editor(
+     }
+ 
+     // One calculation for the floating strip, dragging and hit-testing.
++    let view = EditorViewport::from_ui(&ui, ed.save_dialog_open);
++    ui.set_content_viewport(view.origin, view.size, view.density);
++    let [w, h] = view.size;
+     let dock = dock::Dock::new(w, h, tc.settings.floating_menu_pos, ed.pod_expanded);
+     let [_, pod_y, _, pod_h] = dock.bounds;
+     dock.draw(&mut ui, ed, &tc.settings);
+@@ -6248,15 +6301,17 @@ pub fn touch_hud_editor(
+     };
+     use crate::android_controls::editor::EditorPrompt;
+     use editor_dock::{self as dock, tr};
+-    let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
+-    let (w, h) = (ui.w, ui.h);
+-    let p = [point[0] * w, point[1] * h];
+-    let inside =
+-        |r: [f32; 4]| p[0] >= r[0] && p[0] <= r[0] + r[2] && p[1] >= r[1] && p[1] <= r[1] + r[3];
+-
+     let Some(mut ed) = tc.editor.take() else {
+         return false;
+     };
++    let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
++    let canvas = [ui.w, ui.h];
++    let view = EditorViewport::from_ui(&ui, ed.save_dialog_open);
++    let [w, h] = view.size;
++    let p = view.local(point);
++    let inside = |r: [f32; 4]| {
++        p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
++    };
+     clamp_editor_custom_selection(&mut ed, &tc.settings);
+ 
+     let closed = (|| -> bool {
+@@ -7522,7 +7577,13 @@ pub fn touch_hud_editor(
+             return false;
+         }
+ 
+-        // 6. Check 8 Corner & Edge Resize Handles on currently selected component FIRST
++        // Back in the raw canvas: resize handles and control moves must use
++        // exactly the same geometry as the selected control, not the dock.
++        let [w, h] = canvas;
++        let p = [point[0] * w, point[1] * h];
++        let inside = |r: [f32; 4]| {
++            p[0] >= r[0] && p[0] < r[0] + r[2] && p[1] >= r[1] && p[1] < r[1] + r[3]
++        };
+         let aspect = tc.aspect();
+         let cur_sel_placement = if let Some(idx) = ed.selected_custom {
+             tc.settings
+@@ -7619,6 +7680,29 @@ pub fn touch_hud_editor(
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn editor_chrome_and_touch_share_one_inset_viewport() {
++        for (frame, edges, ime) in [
++            ([2340, 1080], [90, 0, 0, 72], 0),
++            ([2340, 1080], [0, 0, 90, 72], 510),
++            ([1080, 2340], [0, 90, 0, 72], 820),
++            ([962, 539], [44, 12, 0, 32], 260),
++        ] {
++            let view = super::EditorViewport::fit(frame, edges, ime, 3.5);
++            let [w, h] = view.size;
++            assert!(w >= 319.99 && h >= 319.99);
++            let sheet = super::editor_dock::SaveSheet::new(w, h);
++            for [x, y, width, height] in [sheet.name, sheet.description, sheet.create, sheet.close] {
++                let center = [x + width * 0.5, y + height * 0.5];
++                let tap = std::array::from_fn(|i|
++                    (view.origin[i] + center[i] * view.density) / frame[i] as f32);
++                let actual = view.local(tap);
++                assert!((actual[0] - center[0]).abs() < 0.001 && (actual[1] - center[1]).abs() < 0.001);
++                assert!(view.origin[1] + (y + height) * view.density <= (frame[1] - ime.max(edges[3])) as f32);
++            }
++        }
++    }
++
+     #[test]
+     fn keyboard_shortcut_keeps_mouse_and_back_hit_targets_separate() {
+         let mut ui = TouchUi {
+diff --git a/packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java b/packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java
+index c226870..93f89b6 100644
+--- a/packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java
++++ b/packaging/android/java/io/github/juanluci/starling/DisplayPreferences.java
+@@ -102,10 +102,18 @@ final class DisplayPreferences {
+         WindowManager.LayoutParams attrs = window.getAttributes();
+         Rect frame;
+         DisplayCutout notch = null;
++        int[] mandatory = new int[4];
+         if (Build.VERSION.SDK_INT >= 30) {
+             WindowMetrics metrics = activity.getWindowManager().getCurrentWindowMetrics();
+             frame = metrics.getBounds();
+-            notch = metrics.getWindowInsets().getDisplayCutout();
++            WindowInsets insets = metrics.getWindowInsets();
++            notch = insets.getDisplayCutout();
++            // The navigation gesture still takes priority in immersive mode. Ignore transient
++            // status/navigation bar visibility: swiping once must not reflow an open menu.
++            android.graphics.Insets edges = insets.getInsetsIgnoringVisibility(
++                    WindowInsets.Type.mandatorySystemGestures() | WindowInsets.Type.captionBar()
++                            | WindowInsets.Type.displayCutout());
++            mandatory = new int[] { edges.left, edges.top, edges.right, edges.bottom };
+         } else {
+             Point size = new Point();
+             activity.getWindowManager().getDefaultDisplay().getRealSize(size);
+@@ -163,8 +171,26 @@ final class DisplayPreferences {
+             else attrs.flags |= WindowManager.LayoutParams.FLAG_DIM_BEHIND;
+             window.setAttributes(attrs);
+         }
+-        activity.reportCutout(Math.max(0, safe[0] - area.left), Math.max(0, safe[1] - area.top),
+-                Math.max(0, safe[2] - (width - area.right)),
+-                Math.max(0, safe[3] - (height - area.bottom)));
++        // The frame fitted above can already exclude a notch or gesture strip. Report only
++        // the overlap with the actual surface. IME height has a separate, focus-aware path.
++        int[] edges = remainingInsets(safe, mandatory,
++                new int[] { area.left, area.top, width - area.right, height - area.bottom });
++        if (Build.VERSION.SDK_INT == 29) {
++            // Android 10 exposes gesture insets relative to the window, not the full display.
++            WindowInsets root = window.getDecorView().getRootWindowInsets();
++            if (root != null) {
++                android.graphics.Insets g = root.getMandatorySystemGestureInsets();
++                edges = remainingInsets(edges, new int[] { g.left, g.top, g.right, g.bottom }, new int[4]);
++            }
++        }
++        activity.reportCutout(edges[0], edges[1], edges[2], edges[3]);
++    }
++
++    static int[] remainingInsets(int[] notch, int[] mandatory, int[] cropped) {
++        int[] edges = new int[4];
++        for (int i = 0; i < edges.length; i++) {
++            edges[i] = Math.max(0, Math.max(notch[i], mandatory[i]) - cropped[i]);
++        }
++        return edges;
+     }
+ }
