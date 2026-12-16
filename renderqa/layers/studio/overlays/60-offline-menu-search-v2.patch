@@ -1,0 +1,829 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher.rs b/crates/sunrise-client/src/ha_launcher/launcher.rs
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -6,6 +6,8 @@
+ mod chooser;
+ #[path = "launcher_gesture.rs"]
+ mod gesture;
++#[path = "launch_search.rs"]
++mod menu_search;
+ #[path = "login.rs"]
+ mod login;
+ #[path = "launcher_pages.rs"]
+@@ -57,6 +59,7 @@
+     list_view: Option<[f32; 3]>,
+     pending_focus: Option<pages::Action>,
+     drag: Option<gesture::Drag>,
++    menu_search: Option<menu_search::Palette>,
+     chooser: Option<chooser::Chooser>,
+     exit_confirmation: bool,
+     setup_destination_open: bool,
+@@ -82,6 +85,10 @@
+     }
+ 
+     fn edit_text(&mut self, output: crate::ha_launcher::client::osk::Output) {
++        if self.menu_search.is_some() {
++            self.edit_menu_search(output);
++            return;
++        }
+         if let Some(tc) = &mut self.control_editor
+             && crate::ha_launcher::client::touch_ui::apply_editor_or_preset_output(
+                 tc.editor.as_mut(),
+@@ -211,6 +218,7 @@
+             list_view: None,
+             pending_focus: None,
+             drag: None,
++            menu_search: None,
+             chooser: None,
+             exit_confirmation: false,
+             setup_destination_open: false,
+@@ -357,6 +365,9 @@
+     }
+ 
+     fn request_back(&mut self) {
++        if self.close_menu_search() {
++            return;
++        }
+         if crate::ha_launcher::platform::active() && self.control_editor.is_some() {
+             crate::ha_launcher::platform::hide();
+             return;
+@@ -536,6 +547,7 @@
+     fn suspended(&mut self, _events: &ActiveEventLoop) {
+         self.menu_music.surface(false);
+         self.sync_menu_music();
++        self.close_menu_search();
+         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+         self.drag = None;
+         if let Some(renderer) = &mut self.renderer {
+@@ -602,7 +614,11 @@
+                     winit::event::MouseScrollDelta::LineDelta(_, y) => y * 42.0,
+                     winit::event::MouseScrollDelta::PixelDelta(p) => p.y as f32 / self.ui_density(),
+                 };
+-                if let Some(chooser) = &mut self.chooser {
++                if self.menu_search.is_some() {
++                    if y != 0.0 {
++                        self.search_step(y < 0.0);
++                    }
++                } else if let Some(chooser) = &mut self.chooser {
+                     chooser.scroll = (chooser.scroll - y).max(0.0);
+                 } else {
+                     self.catalog.scroll = (self.catalog.scroll - y).max(0.0);
+@@ -621,6 +637,7 @@
+                 } else if self.navigate(&event) {
+                     Ok(())
+                 } else if self.catalog.editing.is_none()
++                    && !(self.menu_search.is_some() && crate::ha_launcher::platform::active())
+                     && !event.repeat
+                     && matches!(
+                         event.logical_key,
+@@ -702,11 +719,23 @@
+             };
+             crate::ha_launcher::platform::show(&text);
+         }
++        let search_owned_ime = self.menu_search.is_some();
+         for out in crate::ha_launcher::platform::poll() {
++            if search_owned_ime {
++                // A Back event can close the palette during this batch. Never
++                // feed the remaining search events to the catalog text editor.
++                if !self.edit_menu_search(out) {
++                    break;
++                }
++                continue;
++            }
+             if matches!(out, crate::ha_launcher::client::osk::Output::Enter) {
+                 crate::ha_launcher::platform::hide();
+             }
+             self.edit_text(out);
++        }
++        if self.menu_search.is_some() {
++            self.poll_search_keyboard();
+         }
+         if let Some(audio) = &mut self.audio {
+             audio.tick(false, &Default::default());
+@@ -714,6 +743,7 @@
+         self.catalog.poll(&self.home);
+         self.wardrobe.poll();
+         if let Some(notice) = crate::ha_launcher::documents::poll() {
++            self.close_menu_search();
+             self.wardrobe.reload();
+             self.catalog.status = notice.text;
+             if notice.changed {
+@@ -814,6 +844,9 @@
+             } else if b == Button::South {
+                 self.activate(events)?;
+             } else if b == Button::East {
++                if self.close_menu_search() {
++                    continue;
++                }
+                 crate::ha_launcher::platform::hide();
+                 self.catalog.editing = None;
+                 if self.chooser.take().is_none() {
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -11,6 +11,8 @@
+ mod launch_board;
+ #[path = "launch_surface.rs"]
+ mod launch_surface;
++#[path = "launch_search_ui.rs"]
++mod launch_search_ui;
+ use crate::ha_launcher::game::Renderer;
+ use std::sync::atomic::Ordering;
+ use winit::{
+@@ -262,6 +264,11 @@
+     PauseCatalogDownload,
+     CancelCatalogDownload,
+     Search,
++    OpenMenuSearch,
++    MenuSearchField,
++    MenuSearchClose,
++    MenuSearchPage(bool),
++    MenuSearchResult(super::menu_search::Destination),
+     ShaderSource(crate::ha_launcher::shader_catalog::Origin),
+     ModSource(crate::ha_launcher::shader_catalog::Origin),
+     Field(&'static str),
+@@ -1044,7 +1051,11 @@
+     pub(super) fn navigate_key(&mut self, key: &winit::keyboard::Key) -> bool {
+         use crate::ha_launcher::client::gamepad::{self, Button};
+         use winit::keyboard::{Key, NamedKey};
+-        if self.pending_focus.is_some() {
++        if self.pending_focus.is_some()
++            && (self.menu_search.is_none() || matches!(key, Key::Named(
++                NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::ArrowLeft
++                | NamedKey::ArrowRight | NamedKey::Tab | NamedKey::Enter)))
++        {
+             return true;
+         }
+         if self.catalog.editing.is_some() || self.targets.is_empty() {
+@@ -1161,6 +1172,15 @@
+         let (w, h) = (ui.w, ui.h);
+         let active_th = crate::ha_launcher::client::ui_theme::active_theme();
+         ui.draw_theme_background(0.0, 0.0, w, h, &active_th);
++        if self.menu_search.is_some() {
++            self.draw_menu_search(&mut ui, &active_th);
++            crate::ha_launcher::documents::draw_ui(&mut ui);
++            ui.finish();
++            if !r.render(&game::loading_frame(&b))? && !b.patches.is_empty() {
++                crate::ha_launcher::client::ui_theme::reset_atlas();
++            }
++            return Ok(());
++        }
+ 
+         let shell = launch_surface::Shell::new(w, h);
+         self.draw_surface_chrome(&mut ui, shell, &active_th);
+@@ -5114,6 +5134,12 @@
+         {
+             return Ok(());
+         }
++        let action = if self.menu_search.is_some() || action == Some(Action::OpenMenuSearch) {
++            let Some(action) = self.palette_action(action) else { return Ok(()); };
++            Some(action)
++        } else {
++            action
++        };
+         self.feedback = action.map(|action| (action, std::time::Instant::now()));
+         self.focus = None;
+         if action.is_some() && crate::ha_launcher::client::official_install::ready(&self.home) {
+@@ -5893,6 +5919,8 @@
+                 self.wardrobe.preview();
+             }
+             Some(Action::WardrobeHideCape) => self.wardrobe.hide_cape(),
++            Some(Action::OpenMenuSearch | Action::MenuSearchField | Action::MenuSearchClose
++                | Action::MenuSearchPage(_) | Action::MenuSearchResult(_)) => {}
+             Some(Action::Search) => {
+                 crate::ha_launcher::platform::hide();
+                 self.catalog.offset = 0;
+@@ -6662,7 +6690,7 @@
+     }
+ 
+     pub(super) fn touch_event(&mut self, events: &ActiveEventLoop, t: Touch) -> Result<()> {
+-        if self.catalog.page == Page::Skins
++        if self.menu_search.is_none() && self.catalog.page == Page::Skins
+             && !self.login.visible
+             && self.wardrobe.gesture(&t, self.ui_density())
+         {
+@@ -6813,7 +6841,7 @@
+             .as_ref()
+             .and_then(|tc| tc.editor.as_ref())
+             .is_some_and(|ed| ed.save_dialog_open);
+-        if self.catalog.editing.is_none() && !editor_typing {
++        if self.catalog.editing.is_none() && !editor_typing && self.menu_search.is_none() {
+             return;
+         }
+         let out = match key.physical_key {
+diff --git a/crates/sunrise-client/src/ha_launcher/launch_board.rs b/crates/sunrise-client/src/ha_launcher/launch_board.rs
+--- a/crates/sunrise-client/src/ha_launcher/launch_board.rs
++++ b/crates/sunrise-client/src/ha_launcher/launch_board.rs
+@@ -269,10 +269,14 @@
+             self.catalog.sections,
+         );
+ 
+-        let [bx, by, bw, bh] = shell.brand;
++        let [bx, by, span, bh] = shell.brand;
++        let search = super::super::menu_search::header_slot(shell.editor[0]);
++        let bw = search.map_or(span, |[x, _, _, _]| (x - bx - 4.0).max(0.0));
+         let header = theme.header_bg;
+         ui.rounded(5.0, 3.0, ui.w - 10.0, 52.0, 24.0, header | 0xff000000);
+-        starling_mark(ui, bx + 8.0, by + 10.0, 28.0, theme, 1.0);
++        if bw >= 36.0 {
++            starling_mark(ui, bx + 8.0, by + 10.0, 28.0, theme, 1.0);
++        }
+         if bw >= 88.0 {
+             let subtitle = bw >= 143.0;
+             line(
+@@ -297,6 +301,15 @@
+                     ink(header, theme.text_muted),
+                     &self.app_version,
+                 );
++            }
++        }
++        if let Some(rect @ [x, y, _, _]) = search {
++            let active = self.search_accepts_open();
++            plate(ui, [x + 3.0, y + 3.0, 42.0, 42.0], 21.0, theme.surface_bright);
++            ui.icon(Icon::Search, x + 13.0, y + 13.0, 22.0,
++                ink(theme.surface_bright, if active { theme.text_primary } else { theme.text_muted }));
++            if active {
++                self.targets.push((rect, Action::OpenMenuSearch));
+             }
+         }
+         let [ex, ey, _, _] = shell.editor;
+diff --git a/crates/sunrise-client/src/ha_launcher/native_ime.rs b/crates/sunrise-client/src/ha_launcher/native_ime.rs
+--- a/crates/sunrise-client/src/ha_launcher/native_ime.rs
++++ b/crates/sunrise-client/src/ha_launcher/native_ime.rs
+@@ -33,12 +33,15 @@
+ }
+ 
+ pub fn show(text: &str) -> bool {
+-    show_mode(text, false)
++    show_mode(text, false, 0)
++}
++pub fn show_limited(text: &str, max_chars: i32) -> bool {
++    show_mode(text, false, max_chars)
+ }
+ pub fn show_secret(text: &str) -> bool {
+-    show_mode(text, true)
++    show_mode(text, true, 0)
+ }
+-fn show_mode(text: &str, secret: bool) -> bool {
++fn show_mode(text: &str, secret: bool, max_chars: i32) -> bool {
+     let mut e = editor();
+     e.active = true;
+     e.generation += 1;
+@@ -50,7 +53,7 @@
+         text,
+         len,
+         len,
+-        0,
++        max_chars,
+         DONE | if secret { PASSWORD } else { 0 },
+         e.generation,
+     );
+diff --git a/crates/sunrise-client/src/ha_launcher/platform.rs b/crates/sunrise-client/src/ha_launcher/platform.rs
+--- a/crates/sunrise-client/src/ha_launcher/platform.rs
++++ b/crates/sunrise-client/src/ha_launcher/platform.rs
+@@ -427,6 +427,12 @@
+ pub fn show(text: &str) {
+     show_editor(text, false);
+ }
++pub fn show_limited(text: &str, max_chars: i32) {
++    MULTILINE.with(|mode| mode.set(false));
++    if crate::ha_launcher::native_ime::show_limited(text, max_chars) {
++        EDIT.with(|e| *e.borrow_mut() = Some(text.into()));
++    }
++}
+ fn show_editor(text: &str, multiline: bool) {
+     MULTILINE.with(|mode| mode.set(multiline));
+     if crate::ha_launcher::native_ime::show(text) {
+diff --git a/crates/sunrise-client/src/ha_launcher/launch_search.rs b/crates/sunrise-client/src/ha_launcher/launch_search.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/launch_search.rs
+@@ -0,0 +1,295 @@
++//! Local launcher index. Data and geometry only; no actions, files or network.
++pub(crate) const QUERY_LIMIT: usize = 96;
++type Rect = [f32; 4];
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum Destination {
++    Profiles,
++    Settings,
++    Video,
++    Music,
++    Accounts,
++    Launcher,
++    Theme,
++    Controls,
++    Installed,
++    Diagnostics,
++}
++
++#[derive(Clone, Copy)]
++pub(crate) struct Entry {
++    pub destination: Destination,
++    names: [&'static str; 2],
++    hints: [&'static str; 2],
++    aliases: &'static str,
++}
++
++impl Entry {
++    pub fn name(&self, ru: bool) -> &'static str { self.names[usize::from(ru)] }
++    pub fn hint(&self, ru: bool) -> &'static str { self.hints[usize::from(ru)] }
++}
++
++macro_rules! entry {
++    ($id:ident, $en:literal, $ru:literal, $en_hint:literal, $ru_hint:literal, $words:literal) => {
++        Entry { destination: Destination::$id, names: [$en, $ru], hints: [$en_hint, $ru_hint], aliases: $words }
++    };
++}
++
++const ENTRIES: &[Entry] = &[
++    entry!(Profiles, "Game profiles", "Профили игры", "Open the profile chooser", "Открыть список профилей", "profile instance last profiles профиль пресет сборка последний"),
++    entry!(Settings, "Settings", "Настройки", "All launcher settings", "Все разделы настроек", "options preferences опции параметры"),
++    entry!(Video, "Video & graphics", "Видео и графика", "Renderer, resolution and frame limit", "Рендерер, разрешение и частота кадров", "fps render renderer gpu opengl vulkan gles resolution graphics фпс кадры рендер вулькан разрешение производительность"),
++    entry!(Music, "Menu music", "Музыка меню", "Local track and volume", "Локальный трек и громкость", "audio music volume sound soundtrack song музыка звук громкость песня трек аудио"),
++    entry!(Accounts, "Accounts", "Аккаунты", "Open the account panel", "Открыть панель аккаунтов", "account microsoft login sign in user username войти вход учетная учётная учетку пользователь ник аккаунт учетные"),
++    entry!(Launcher, "Launcher settings", "Настройки лаунчера", "Interface, scale and startup", "Интерфейс, масштаб и запуск", "launcher app interface scale startup animations layout лаунчер интерфейс масштаб запуск анимация меню"),
++    entry!(Theme, "Appearance & themes", "Оформление и темы", "Colors and theme settings", "Цвета и вид лаунчера", "theme dark light accent colour color appearance фон тема темная тёмная светлая оформление цвета"),
++    entry!(Controls, "Controls", "Управление", "Touch, controller and HUD", "Касания, геймпад и HUD", "control touch тач gamepad controller keyboard layout buttons управление контроллер кнопки касание джойстик раскладка сенсор клавиатура геймпад"),
++    entry!(Installed, "Installed add-ons", "Установленные дополнения", "Open the local library", "Открыть локальную библиотеку", "installed mods resource packs shaders local library моды шейдер пак ресурспаки библиотека аддоны установленные"),
++    entry!(Diagnostics, "Diagnostics", "Диагностика", "View diagnostics options", "Открыть параметры диагностики", "diagnostics logs report info журналы логи отчет отчёт сбой диагностика версия"),
++];
++
++fn normalize(s: &str) -> String {
++    s.chars().flat_map(char::to_lowercase).map(|c| match c {
++        'ё' => 'е',
++        c if c.is_alphanumeric() => c,
++        _ => ' ',
++    }).collect()
++}
++
++/// Query tokens are conjunctive; exact titles and word prefixes beat broad substrings.
++/// The index is tiny and does no work until a palette opens or its query changes.
++fn search(query: &str, ru: bool) -> Vec<Entry> {
++    let q = normalize(query);
++    let words: Vec<_> = q.split_whitespace().collect();
++    if words.is_empty() {
++        return ENTRIES.to_vec();
++    }
++    let phrase = words.join(" ");
++    let mut ranked: Vec<_> = ENTRIES.iter().copied().filter_map(|entry| {
++        let local = normalize(entry.name(ru));
++        let other = normalize(entry.name(!ru));
++        let tags = normalize(entry.aliases);
++        let mut score = i32::from(local == phrase) * 70 + i32::from(other == phrase) * 55;
++        for word in &words {
++            let word_score = if local.split_whitespace().any(|tag| tag == *word) {
++                12
++            } else if other.split_whitespace().any(|tag| tag == *word) {
++                10
++            } else if local.split_whitespace().chain(other.split_whitespace()).any(|tag| tag.starts_with(*word)) {
++                8
++            } else if tags.split_whitespace().any(|tag| tag == *word) {
++                7
++            } else if tags.split_whitespace().any(|tag| tag.starts_with(*word)) {
++                5
++            } else if word.chars().count() > 2 && (local.contains(*word) || other.contains(*word) || tags.contains(*word)) {
++                3
++            } else {
++                return None;
++            };
++            score += word_score;
++        }
++        Some((score, entry))
++    }).collect();
++    ranked.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
++    ranked.into_iter().map(|(_, entry)| entry).collect()
++}
++
++pub(crate) struct Palette {
++    pub query: String,
++    pub hits: Vec<Entry>,
++    pub page: usize,
++    pub pages: usize,
++    pub keyboard_seen: bool,
++    pub ru: bool,
++}
++
++impl Palette {
++    pub fn new(ru: bool) -> Self {
++        Self { query: String::new(), hits: search("", ru), page: 0, pages: 1, keyboard_seen: false, ru }
++    }
++
++    fn refresh(&mut self) {
++        self.page = 0;
++        self.pages = 1;
++        self.hits = search(&self.query, self.ru);
++    }
++
++    pub fn append(&mut self, input: &str) -> bool {
++        let room = QUERY_LIMIT.saturating_sub(self.query.chars().count());
++        let before = self.query.len();
++        self.query.extend(input.chars().take(room).map(|c|
++            if c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { c }
++        ));
++        if self.query.len() == before { return false; }
++        self.refresh();
++        true
++    }
++
++    pub fn backspace(&mut self) -> bool {
++        if self.query.pop().is_none() { return false; }
++        self.refresh();
++        true
++    }
++
++    pub fn step(&mut self, next: bool) -> bool {
++        let old = self.page;
++        self.page = if next { (self.page + 1).min(self.pages.saturating_sub(1)) }
++            else { self.page.saturating_sub(1) };
++        self.page != old
++    }
++
++    pub fn layout(&mut self, width: f32, bottom: f32) -> Option<Layout> {
++        let layout = Layout::new(width, bottom, self.hits.len(), self.page)?;
++        self.page = layout.page;
++        self.pages = layout.pages;
++        Some(layout)
++    }
++}
++
++/// Reserve a normal 48dp target beside the existing editor, using only
++/// otherwise decorative header space. Even narrow phone layouts retain Play.
++pub(crate) fn header_slot(editor_x: f32) -> Option<Rect> {
++    (editor_x >= 50.0).then_some([editor_x - 50.0, 5.0, 48.0, 48.0])
++}
++
++pub(crate) struct Layout {
++    pub panel: Rect,
++    pub title: Option<Rect>,
++    pub field: Rect,
++    pub close: Rect,
++    pub row: Rect,
++    pub empty: Option<Rect>,
++    pub footer: Option<Rect>,
++    pub start: usize,
++    pub len: usize,
++    pub page: usize,
++    pub pages: usize,
++}
++
++impl Layout {
++    fn new(width: f32, bottom: f32, count: usize, page: usize) -> Option<Self> {
++        const PAD: f32 = 8.0;
++        const ROW: f32 = 48.0;
++        const STEP: f32 = ROW + 4.0;
++        const EDGE: f32 = 4.0;
++        if !width.is_finite() || !bottom.is_finite() || width < 124.0 || bottom < 72.0 {
++            return None;
++        }
++        let w = (width - 2.0 * EDGE).min(454.0);
++        let x = (width - w) * 0.5;
++        let has_title = bottom >= 210.0;
++        let title_h = if has_title { 29.0 } else { 0.0 };
++        let base = 2.0 * PAD + title_h + ROW;
++        let space = ((bottom - 2.0 * EDGE - base) / STEP).floor().clamp(0.0, 6.0) as usize;
++        let paginate = count > space && space >= 2;
++        let per_page = space - usize::from(paginate);
++        let pages = if paginate { count.div_ceil(per_page) } else { 1 };
++        let page = page.min(pages - 1);
++        let start = page * per_page;
++        let len = count.saturating_sub(start).min(per_page);
++        let show_empty = space > 0 && count == 0;
++        let h = base + (len + usize::from(show_empty) + usize::from(paginate)) as f32 * STEP;
++        let y = ((bottom - h) * 0.24).clamp(EDGE, 44.0);
++        let field_y = y + PAD + title_h;
++        let field_w = w - 2.0 * PAD - ROW - 4.0;
++        let row = [x + PAD, field_y + STEP, w - 2.0 * PAD, ROW];
++        Some(Self {
++            panel: [x, y, w, h],
++            title: has_title.then_some([x + PAD + 5.0, y + PAD, w - 2.0 * PAD - 10.0, title_h]),
++            field: [x + PAD, field_y, field_w, ROW],
++            close: [x + w - PAD - ROW, field_y, ROW, ROW],
++            row,
++            empty: show_empty.then_some(row),
++            footer: paginate.then_some([row[0], row[1] + len as f32 * STEP, row[2], ROW]),
++            start,
++            len,
++            page,
++            pages,
++        })
++    }
++
++    pub fn result_row(&self, i: usize) -> Rect {
++        let mut rect = self.row;
++        rect[1] += i as f32 * 52.0;
++        rect
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn hits(s: &str, ru: bool) -> Vec<Destination> {
++        search(s, ru).iter().map(|e| e.destination).collect()
++    }
++    #[test]
++    fn russian_and_english_keywords_work_in_both_languages() {
++        for ru in [false, true] {
++            for (query, expected) in [
++                ("ПРОФИ", Destination::Profiles), ("launcher scale", Destination::Launcher),
++                ("тЁмн", Destination::Theme), ("FPS", Destination::Video),
++                ("музыка МЕНЮ", Destination::Music), ("Vulkan", Destination::Video),
++                ("microsoft", Destination::Accounts), ("НАСТРОЙКИ", Destination::Settings),
++                ("тач keyboard", Destination::Controls), ("лог", Destination::Diagnostics),
++                ("resource packs installed", Destination::Installed),
++            ] {
++                assert_eq!(hits(query, ru).first(), Some(&expected), "{query}");
++            }
++        }
++    }
++    #[test]
++    fn only_known_destinations_no_urls_or_actions() {
++        assert!(hits("https://example.test", true).is_empty());
++        assert!(hits("launch game", false).is_empty());
++        assert!(hits("delete profile", false).is_empty());
++        assert_eq!(hits("", true).len(), 10);
++    }
++    #[test]
++    fn unicode_editor_bound_and_reset() {
++        let mut p = Palette::new(true);
++        assert!(p.append(&"Ф".repeat(9000)));
++        assert_eq!(p.query.chars().count(), QUERY_LIMIT);
++        assert!(!p.append("Q"));
++        assert!(p.backspace());
++        assert_eq!(p.query.chars().count(), QUERY_LIMIT - 1);
++        for _ in 1..QUERY_LIMIT { p.backspace(); }
++        assert!(p.query.is_empty());
++        assert_eq!(p.hits.len(), ENTRIES.len());
++    }
++    #[test]
++    fn viewport_grid_has_nonoverlapping_targets_above_ime() {
++        for w in [124.0, 216.0, 340.0, 400.0, 760.0, 1200.0] {
++            for bottom in [72.0, 100.0, 124.0, 164.0, 210.0, 410.0, 800.0] {
++                for n in 0..=ENTRIES.len() {
++                    let l = Layout::new(w, bottom, n, usize::MAX).unwrap();
++                    assert!(l.start + l.len <= n && l.page < l.pages);
++                    let mut rects = vec![l.field, l.close];
++                    rects.extend((0..l.len).map(|i| l.result_row(i)));
++                    rects.extend(l.footer);
++                    rects.extend(l.empty);
++                    for (i, a) in rects.iter().enumerate() {
++                        assert!(a[2] >= 48.0 && a[3] >= 48.0, "{w} {bottom} {a:?}");
++                        assert!(a[0] >= 0.0 && a[1] >= 0.0 && a[0]+a[2] <= w && a[1]+a[3] <= bottom, "{w} {bottom} {a:?}");
++                        for b in rects.iter().skip(i+1) {
++                            assert!(a[0]+a[2] <= b[0] || b[0]+b[2] <= a[0] || a[1]+a[3] <= b[1] || b[1]+b[3] <= a[1]);
++                        }
++                    }
++                }
++            }
++        }
++    }
++    #[test]
++    fn paged_results_all_reachable_no_wraparound_and_query_resets_page() {
++        let mut p = Palette::new(false);
++        let mut chosen = Vec::new();
++        loop {
++            let l = p.layout(390.0, 220.0).unwrap();
++            chosen.extend(p.hits[l.start..l.start+l.len].iter().map(|e| e.destination));
++            if !p.step(true) { break; }
++        }
++        assert_eq!(chosen, hits("", false));
++        assert!(p.page > 0);
++        assert!(p.append("profile"));
++        assert_eq!(p.page, 0);
++        assert_eq!(p.hits[0].destination, Destination::Profiles);
++    }
++}
+diff --git a/crates/sunrise-client/src/ha_launcher/launch_search_ui.rs b/crates/sunrise-client/src/ha_launcher/launch_search_ui.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/launch_search_ui.rs
+@@ -0,0 +1,228 @@
++//! Native launcher palette. All results are fixed local destinations, not
++//! arbitrary launcher actions. The existing TextMirror is the only keyboard.
++use super::super::menu_search::{Destination, Palette, QUERY_LIMIT};
++use super::{
++    Action, Launcher, Page, SettingsCategory,
++    launch_surface::{Rect, ink},
++};
++use crate::ha_launcher::{native_ime, platform};
++use crate::ha_launcher::client::{osk::Output, ui_theme::{Face, Icon, ResolvedTheme, Ui}};
++
++fn label(ui: &mut Ui, [x, y, w, h]: Rect, face: Face, size: f32, text: &str, fg: u32) {
++    let line = ui.fit_text(face, size, text, w);
++    ui.text(face, size, x, y + (h - size * 1.4) * 0.5, fg, &line);
++}
++
++fn plate(ui: &mut Ui, [x, y, w, h]: Rect, fill: u32) {
++    ui.rounded(x, y, w, h, h.min(48.0) * 0.36, fill | 0xff000000);
++}
++
++fn icon_button(ui: &mut Ui, rect @ [x, y, w, h]: Rect, icon: Icon, theme: &ResolvedTheme) {
++    plate(ui, rect, theme.surface_bright);
++    ui.icon(icon, x + (w - 20.0) * 0.5, y + (h - 20.0) * 0.5, 20.0, ink(theme.surface_bright, theme.text_primary));
++}
++
++fn result_action(destination: Destination) -> Action {
++    match destination {
++        Destination::Profiles => Action::Profile,
++        Destination::Music => Action::MenuMusicSettings,
++        Destination::Accounts => Action::Account,
++        Destination::Installed => Action::Page(Page::Installed),
++        Destination::Settings => Action::SettingsCat(SettingsCategory::Overview),
++        Destination::Video => Action::SettingsCat(SettingsCategory::Video),
++        Destination::Launcher => Action::SettingsCat(SettingsCategory::Launcher),
++        Destination::Theme => Action::SettingsCat(SettingsCategory::Theme),
++        Destination::Controls => Action::SettingsCat(SettingsCategory::Controls),
++        Destination::Diagnostics => Action::SettingsCat(SettingsCategory::Diagnostics),
++    }
++}
++
++impl Launcher {
++    pub(in super::super) fn close_menu_search(&mut self) -> bool {
++        if self.menu_search.take().is_none() {
++            return false;
++        }
++        platform::hide();
++        self.reset_search_targets(Some(Action::OpenMenuSearch));
++        true
++    }
++
++    fn reset_search_targets(&mut self, focus: Option<Action>) {
++        self.mouse_down = false;
++        self.drag = None;
++        // A result may open a modal with no matching focus target. A second
++        // controller confirm must not fall through to the old pointer.
++        self.cursor = (-1.0, -1.0);
++        self.focus = None;
++        self.pending_focus = focus;
++        self.targets.clear();
++        self.list_targets.clear();
++        self.list_view = None;
++        super::ACTIVE_SLIDER_DRAG.with(|c| c.set(None));
++        if let Some(window) = &self.window {
++            window.request_redraw();
++        }
++    }
++
++    pub(in super::super) fn search_accepts_open(&self) -> bool {
++        self.anim.intro_done && !self.launching && self.worker.is_none()
++            && self.catalog.editing.is_none()
++            && self.control_editor.is_none() && !self.login.visible
++            && self.chooser.is_none() && self.catalog.project_modal.is_none()
++            && self.catalog.fm_modal.is_none() && !self.diagnostics_modal_open
++            && !self.setup_destination_open && !self.exit_confirmation
++            && !self.catalog.busy()
++    }
++
++    fn show_search_keyboard(&self) {
++        if let Some(palette) = &self.menu_search {
++            platform::show_limited(&palette.query, QUERY_LIMIT as i32);
++        }
++    }
++
++    pub(in super::super) fn search_step(&mut self, next: bool) {
++        if self.menu_search.as_mut().is_some_and(|p| p.step(next)) {
++            self.reset_search_targets(Some(Action::MenuSearchPage(next)));
++        }
++    }
++
++    pub(in super::super) fn edit_menu_search(&mut self, output: Output) -> bool {
++        let Some(palette) = self.menu_search.as_mut() else { return false; };
++        let changed = match output {
++            Output::Close => {
++                self.close_menu_search();
++                return true;
++            }
++            Output::Enter => {
++                // "Done" only closes the keyboard; it is not menu activation.
++                palette.keyboard_seen = false;
++                platform::hide();
++                self.reset_search_targets(Some(Action::MenuSearchField));
++                return true;
++            }
++            Output::Backspace => palette.backspace(),
++            Output::Text(text) => palette.append(&text),
++            Output::Key(_) => false,
++        };
++        if changed {
++            self.reset_search_targets(Some(Action::MenuSearchField));
++        }
++        true
++    }
++
++    pub(in super::super) fn poll_search_keyboard(&mut self) {
++        // Android's system Back may dismiss Gboard without emitting an input
++        // key. A keyboard which really appeared and then vanished counts as
++        // Back, but a focus request or an explicit Done does not.
++        if let Some(palette) = self.menu_search.as_mut() && platform::active() {
++            if native_ime::viewport_bottom().is_some() {
++                palette.keyboard_seen = true;
++            } else if palette.keyboard_seen {
++                self.close_menu_search();
++            }
++        }
++    }
++
++    pub(super) fn palette_action(&mut self, action: Option<Action>) -> Option<Action> {
++        match (self.menu_search.is_some(), action?) {
++            (false, Action::OpenMenuSearch) => {
++                if self.search_accepts_open() {
++                    let react_with_ime = self.focus.is_none();
++                    let ru = crate::android::android_app().config().language().as_deref() == Some("ru");
++                    self.menu_search = Some(Palette::new(ru));
++                    self.reset_search_targets(Some(Action::MenuSearchField));
++                    if react_with_ime {
++                        self.show_search_keyboard();
++                    }
++                }
++            }
++            (true, Action::MenuSearchField) => self.show_search_keyboard(),
++            (true, Action::MenuSearchClose) => { self.close_menu_search(); }
++            (true, Action::MenuSearchPage(next)) => self.search_step(next),
++            (true, Action::MenuSearchResult(destination)) => {
++                let found = self.menu_search.as_ref().is_some_and(|palette|
++                    palette.hits.iter().any(|entry| entry.destination == destination));
++                if found {
++                    self.close_menu_search();
++                    let action = result_action(destination);
++                    if let Action::SettingsCat(_) = action {
++                        // Same settings dispatch as a category tile, plus the
++                        // local route. Do not call browse() for the palette.
++                        self.catalog.page = Page::Settings;
++                    } else if destination == Destination::Installed {
++                        self.catalog.installed_sub_tab = crate::ha_launcher::catalog::InstalledSubTab::Library;
++                    }
++                    return Some(action);
++                }
++            }
++            _ => {}
++        }
++        None
++    }
++
++    pub(super) fn draw_menu_search(&mut self, ui: &mut Ui, theme: &ResolvedTheme) {
++        let bottom = if platform::active() {
++            native_ime::viewport_bottom().map_or(ui.h, |px| (px as f32 / ui.density).clamp(0.0, ui.h))
++        } else { ui.h };
++        let Some(palette) = self.menu_search.as_mut() else { return; };
++        let Some(layout) = palette.layout(ui.w, bottom) else { return; };
++        let fg = ink(theme.surface, theme.text_primary);
++        let subdued = ink(theme.surface, theme.text_muted);
++        plate(ui, layout.panel, theme.surface);
++        let [x, y, w, h] = layout.panel;
++        ui.border(x, y, w, h, 17.0, theme.border);
++        if let Some(rect) = layout.title {
++            label(ui, rect, Face::SemiBold, 18.0, if palette.ru { "Быстрый переход" } else { "Quick navigation" }, fg);
++        }
++
++        let [x, y, w, h] = layout.field;
++        plate(ui, layout.field, theme.surface_bright);
++        let text_ink = ink(theme.surface_bright, theme.text_primary);
++        ui.icon(Icon::Search, x + 12.0, y + 14.0, 20.0, text_ink);
++        label(ui, [x + 41.0, y, w - 51.0, h], Face::Medium, 15.0,
++            if palette.query.is_empty() {
++                if palette.ru { "Поиск по меню" } else { "Search the launcher" }
++            } else { &palette.query },
++            if palette.query.is_empty() { ink(theme.surface_bright, theme.text_muted) } else { text_ink });
++        self.targets.push((layout.field, Action::MenuSearchField));
++        icon_button(ui, layout.close, Icon::Close, theme);
++        self.targets.push((layout.close, Action::MenuSearchClose));
++
++        for (i, entry) in palette.hits.iter().skip(layout.start).take(layout.len).enumerate() {
++            let rect @ [x, y, w, h] = layout.result_row(i);
++            plate(ui, rect, theme.surface_bright);
++            let name = ink(theme.surface_bright, theme.text_primary);
++            let hint = ink(theme.surface_bright, theme.text_muted);
++            label(ui, [x + 12.0, y + 4.0, w - 54.0, 20.0], Face::SemiBold, 14.0, entry.name(palette.ru), name);
++            label(ui, [x + 12.0, y + 25.0, w - 54.0, 16.0], Face::Regular, 11.0, entry.hint(palette.ru), hint);
++            ui.icon(Icon::ArrowRight, x + w - 33.0, y + (h - 16.0) * 0.5, 16.0, name);
++            self.targets.push((rect, Action::MenuSearchResult(entry.destination)));
++        }
++        if let Some(rect) = layout.empty {
++            ui.centered_fit(Face::Medium, 14.0, rect, subdued,
++                if palette.ru { "Ничего не найдено" } else { "No matching destinations" });
++        }
++        if let Some([x, y, w, h]) = layout.footer {
++            if layout.page > 0 {
++                let rect = [x, y, 48.0, h];
++                icon_button(ui, rect, Icon::ArrowLeft, theme);
++                self.targets.push((rect, Action::MenuSearchPage(false)));
++            }
++            if layout.page + 1 < layout.pages {
++                let rect = [x + w - 48.0, y, 48.0, h];
++                icon_button(ui, rect, Icon::ArrowRight, theme);
++                self.targets.push((rect, Action::MenuSearchPage(true)));
++            }
++            ui.centered_fit(Face::Medium, 13.0, [x + 49.0, y, w - 98.0, h], subdued,
++                &format!("{} / {}", layout.page + 1, layout.pages));
++        }
++
++        if let Some(action) = self.pending_focus.take() {
++            self.focus = self.targets.iter().position(|(_, a)| *a == action).or(Some(0));
++        }
++        if let Some(([x, y, w, h], _)) = self.focus.and_then(|i| self.targets.get(i)) {
++            ui.border(*x - 2.0, *y - 2.0, *w + 4.0, *h + 4.0, 17.0, theme.accent);
++            self.cursor = (f64::from((x + w / 2.0) * ui.density), f64::from((y + h / 2.0) * ui.density));
++        }
++    }
++}

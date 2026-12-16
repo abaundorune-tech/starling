@@ -1,0 +1,199 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+@@ -20,9 +20,7 @@
+         game.set_screen(super::Screen::Playing);
+     }
+     game.client.focus_lost = None;
+-    game.touch_release_all();
+-    game.client.physical_keys.clear();
+-    game.clear_device_keys();
++    game.release_local_input_owner();
+     game.client.multiaccount_input = None;
+     game.capture(false);
+ }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs
+@@ -198,6 +198,12 @@
+             return;
+         }
+         self.save_when_focus_leaves(&event);
++        // The notification shade can steal focus without suspending the surface.
++        // The regular focus handler below still owns keyboard mapping policy.
++        #[cfg(target_os = "android")]
++        if matches!(&event, WindowEvent::Focused(false)) {
++            self.release_mobile_contacts();
++        }
+         #[cfg(target_os = "android")]
+         self.sync_interface_cursor(self.touch_size());
+         if self.touch_event(event_loop, id, &event) {
+@@ -623,6 +629,10 @@
+         self.client.previous = Instant::now();
+     }
+     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
++        #[cfg(target_os = "android")]
++        if !self.owns_android_window_input(&event) {
++            return;
++        }
+         self.apply_pointer_grab_request();
+         let key = if self.client.window.0.as_ref().is_some_and(|w| w.id() == id)
+             && !self.scripted_run()
+@@ -695,6 +705,9 @@
+             r.suspend();
+         }
+         self.client.audio.0.suspend_output();
++        #[cfg(target_os = "android")]
++        self.release_local_input_owner();
++        #[cfg(not(target_os = "android"))]
+         self.touch_release_all();
+         self.save_for_background();
+     }
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+--- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+@@ -139,6 +139,12 @@
+ #[derive(Default)]
+ pub(super) struct Touch {
+     controls: TouchControls,
++    /// Only this window owner's live Android contacts. IDs can be reused after lift.
++    #[cfg(target_os = "android")]
++    owned_contacts: Vec<u64>,
++    /// Native D-pad centre and diagonals have no winit KeyCode until keypad resolution.
++    #[cfg(target_os = "android")]
++    owned_hardware_keys: std::collections::HashSet<KeyCode>,
+     /// The finger acting as the mouse off the playing screen.
+     pointer: touch::TouchPointer,
+     /// The finger on a slot and the stack it picked (slots.rs).
+@@ -1835,6 +1841,97 @@
+         ui.finish();
+     }
+ 
++    /// A native motion may arrive after a successful window handoff. Do not feed an
++    /// orphan Move to a swipe button, an orphan Cancel to the new owner's hands, or
++    /// an auto-repeat to the new keypad. A fresh Down always starts a new contact.
++    #[cfg(target_os = "android")]
++    pub(super) fn owns_android_window_input(&mut self, event: &WindowEvent) -> bool {
++        match event {
++            WindowEvent::Touch(t) => {
++                if !self.client.focused {
++                    return false;
++                }
++                let ids = &mut self.client.touch.owned_contacts;
++                match t.phase {
++                    TouchPhase::Started => {
++                        if !ids.contains(&t.id) {
++                            ids.push(t.id);
++                        }
++                        true
++                    }
++                    TouchPhase::Moved => ids.contains(&t.id),
++                    TouchPhase::Ended | TouchPhase::Cancelled => {
++                        let Some(i) = ids.iter().position(|id| *id == t.id) else {
++                            return false;
++                        };
++                        ids.swap_remove(i);
++                        true
++                    }
++                }
++            }
++            WindowEvent::KeyboardInput { event, .. } => {
++                use winit::keyboard::{NativeKeyCode, PhysicalKey};
++                match event.physical_key {
++                    PhysicalKey::Code(k) if event.repeat && event.state == ElementState::Pressed => {
++                        self.client.physical_keys.contains(&k)
++                    }
++                    PhysicalKey::Unidentified(NativeKeyCode::Android(_)) => {
++                        let Some(k) = sunrise_client::keypad::resolve_key(
++                            event.physical_key,
++                            &event.logical_key,
++                        ) else {
++                            return true;
++                        };
++                        let keys = &mut self.client.touch.owned_hardware_keys;
++                        if event.state == ElementState::Released {
++                            keys.remove(&k);
++                        } else if event.repeat {
++                            return keys.contains(&k);
++                        } else {
++                            keys.insert(k);
++                        }
++                        true
++                    }
++                    _ => true,
++                }
++            }
++            _ => true,
++        }
++    }
++
++    /// Cancel local gestures, never turn a stale lift into a tap or an inventory move.
++    #[cfg(target_os = "android")]
++    pub(super) fn release_mobile_contacts(&mut self) {
++        self.cancel_mobile_holds();
++        let touch = &mut self.client.touch;
++        touch.owned_contacts.clear();
++        touch.owned_hardware_keys.clear();
++        touch.chat_finger = None;
++        touch.chat_key = None;
++        touch.tap_from = None;
++        touch.tap_screen = None;
++        touch.field_tap = None;
++        touch.pending_keys.clear();
++        touch.slots = Default::default();
++    }
++
++    /// Called only on suspension or after a replacement renderer was prepared. Do
++    /// not synthesize a Focused(false) event: no save, pause, or server dialog action.
++    #[cfg(target_os = "android")]
++    pub(super) fn release_local_input_owner(&mut self) {
++        self.release_mobile_contacts();
++        self.client.physical_keys.clear();
++        self.client.physical_buttons.clear();
++        self.client.drag_button = None;
++        self.client.container_buttons.clear();
++        self.client.container_owned_up = false;
++        self.client.modifiers = winit::keyboard::ModifiersState::empty();
++        self.client.screen_state.0.context_menu_input.clear();
++        self.client.debug_keys.reset();
++        self.client.mod_keys.set_all_up();
++        self.clear_device_keys();
++    }
++
+     /// Let go of everything the fingers held (the app went to the background, or the player took
+     /// up a keyboard, a mouse or a controller).
+     pub(super) fn touch_release_all(&mut self) {
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
+--- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
+@@ -2190,6 +2190,30 @@
+         self.client.keys.remove(&key);
+         self.debug_key(key, KeyAction::Release);
+     }
++    /// A parked owner will not poll another frame. Release gameplay keys now,
++    /// including same-tick presses. A menu lift could activate a dialog or move
++    /// an item, so discard that gesture locally instead of synthesizing a click.
++    pub(super) fn cancel_mobile_holds(&mut self) {
++        let in_menu = self.pad_in_menu();
++        self.client.mobile.ui.cancel();
++        let _ = self.client.mobile.ui.relative_hold(false);
++        self.client.mobile.keypad.clear();
++        self.client.mobile.custom_pressed_at.clear();
++        if in_menu {
++            let _ = self.client.mobile.ui.release_all_mouse();
++            self.client.mobile.controls.clear();
++            let _ = self.client.mobile.controls.key_events();
++            self.client.mobile.late_custom_releases.clear();
++        }
++        self.touch_release_all();
++        for token in std::mem::take(&mut self.client.mobile.late_custom_releases) {
++            self.android_dispatch_custom_token(&token, false);
++        }
++        self.client.mobile.custom_keys.clear();
++        self.client.mobile.touch_shield = false;
++        self.client.pad.set_touch_state(Default::default());
++    }
++
+     pub(super) fn android_release_touch_keys(&mut self, cancelled: bool) {
+         self.client.mobile.ui.clear_modifiers();
+         if cancelled && matches!(self.client.screen, Screen::Inventory | Screen::Creative) {

@@ -1,0 +1,487 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens.rs b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -358,28 +358,36 @@
+         w: f32,
+         h: f32,
+     ) -> PauseLayout {
++        let buttons = pause_buttons(w, h, inputs.remote, inputs.links, inputs.additions, &inputs.rows);
++        let icons = pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows);
++        #[cfg(target_os = "android")]
++        let (buttons, icons, ink) = {
++            let (mut buttons, mut icons) = (buttons, icons);
++            let mut ink = PauseInk::arrange(w, h, self.pause_ink_scale(), &mut buttons, &mut icons);
++            ink.opened = self.pause_ink_animates().then(std::time::Instant::now);
++            (buttons, icons, ink)
++        };
+         PauseLayout {
+             inputs: inputs.clone(),
+-            buttons: pause_buttons(
+-                w,
+-                h,
+-                inputs.remote,
+-                inputs.links,
+-                inputs.additions,
+-                &inputs.rows,
+-            ),
+-            icons: pause_icons(w, h, inputs.links, inputs.additions, &inputs.rows),
++            buttons,
++            icons,
++            #[cfg(target_os = "android")]
++            ink,
+         }
+     }
+     pub(in crate::game::client_side) fn draw_pause_menu(&mut self, batch: &mut HudBatch) {
+         let friends = self.friends_shown();
+         let atlas = &self.client.gui.atlas;
+         let (w, h) = (batch.width, batch.height);
++        #[cfg(not(target_os = "android"))]
+         ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
++        #[cfg(target_os = "android")]
++        batch.fill(atlas, 0.0, 0.0, w, h, rgba(8, 10, 22, 143));
+         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
+         let title = Text::translate("menu.game", &[]);
+         widgets::begin_screen(|| ScreenInfo::new("pause", title.plain()));
+         let tw = atlas.font.width_text(&title);
++        #[cfg(not(target_os = "android"))]
+         batch.text_styled(
+             atlas,
+             &title,
+@@ -397,19 +405,53 @@
+                 &fallback
+             }
+         };
++        let side = layout.target_height();
++        #[cfg(target_os = "android")]
++        {
++            use sunrise_client::android_control_theme::motion;
++            let progress = PauseInk::progress(
++                layout.ink.opened.map_or(1.0, |time| time.elapsed().as_secs_f32()),
++                motion::reduced_motion() || motion::game_animations_disabled(),
++            );
++            let (tx, ty, room, size) = layout.ink.paint(batch, atlas, layout.inputs.remote, progress);
++            let scale = (size / 9.0).min(room / tw.max(1.0));
++            // The same small overline as Settings, never squeezing a translated title
++            // on a short screen. Static text: no additional texture or owned string.
++            let overline = side >= 38.0 && room >= atlas.font.width("STARLING");
++            if overline {
++                batch.text(atlas, "STARLING", tx, ty - 15.0,
++                           ui::material::color(ui::material::ink::PRIMARY), false);
++            }
++            let title_y = ty + if overline { 6.0 } else { 0.0 };
++            ui::text_scaled(batch, atlas, &title, tx, title_y - scale * 4.0, scale,
++                            ui::material::color(ui::material::ink::TEXT));
++        }
+         let mut tooltip = None;
+         let draw_pause_button =
+             |batch: &mut HudBatch,
+              tooltip: &mut Option<Text>,
+              &(x, y, bw, key, id, active): &(f32, f32, f32, &'static str, u8, bool)| {
+                 let is_focused = self.client.pause_focus == Some(id);
+-                let hover =
+-                    active && (ui::hovered(self.client.cursor, x, y, bw, 20.0) || is_focused);
++                let pointer = active && ui::hovered(self.client.cursor, x, y, bw, side);
++                let hover = active && (pointer || is_focused);
+                 let label = match (id, &additions) {
+                     (14, Some((label, _))) => label.clone(),
+                     _ => Text::translate(key, &[]),
+                 };
+-                ui::button(batch, atlas, x, y, bw, 20.0, &label, active, hover);
++                #[cfg(not(target_os = "android"))]
++                ui::button(batch, atlas, x, y, bw, side, &label, active, hover);
++                #[cfg(target_os = "android")]
++                ui::button_decorated(
++                    batch, atlas, [x, y, bw, side], &label,
++                    ui::ButtonVisualState { active, hovered: pointer, focused: is_focused },
++                    ui::ButtonStyle {
++                        material: Some(PauseInk::role(id)),
++                        glyph_scale: PauseInk::glyph_scale(side, bw, atlas.font.width_text(&label)),
++                        ..ui::ButtonStyle::default()
++                    },
++                    |r| widgets::Narratable::button(label.plain(), r, active)
++                        .focused(active && is_focused),
++                );
+                 // PauseScreen's customAdditions button: CUSTOM_OPTIONS_TOOLTIP.
+                 let btn_key = widgets::EngineWidgetKey {
+                     key: widgets::stable_key_from_text(&label),
+@@ -433,8 +475,8 @@
+             let id = if i == FRIENDS_ICON { 10 } else { 12 + i as u8 };
+             let active = icon_active(i, friends);
+             let is_focused = self.client.pause_focus == Some(id);
+-            let hover = active && (ui::hovered(self.client.cursor, x, y, 20.0, 20.0) || is_focused);
+-            let rect = [x, y, 20.0, 20.0];
++            let hover = active && (ui::hovered(self.client.cursor, x, y, side, side) || is_focused);
++            let rect = [x, y, side, side];
+             let label = Text::translate(ICON_LABELS[i], &[]);
+             let icon_key = widgets::EngineWidgetKey {
+                 key: widgets::stable_key_from_text(&label),
+@@ -457,18 +499,25 @@
+                     focused: is_focused,
+                 },
+                 ui::ButtonStyle {
+-                    icon: Some(ui::ButtonIcon::Centered { sprite, size: 15.0 }),
++                    icon: Some(ui::ButtonIcon::Centered {
++                        sprite, size: if cfg!(target_os = "android") { side * 0.47 } else { 15.0 },
++                    }),
++                    #[cfg(target_os = "android")]
++                    material: Some(ui::material::Button::InkTonal),
+                     ..ui::ButtonStyle::default()
+                 },
+                 |r| {
+                     let t = |key: &str| Text::translate(key, &[]).plain();
+-                    if i == FRIENDS_ICON {
++                    let item = if i == FRIENDS_ICON {
+                         widgets::Narratable::named(t("gui.friends.open.narration"), r, active)
+                             .hint(t("gui.friends.open.tooltip"))
+                     } else {
+                         let key = ICON_LABELS[i];
+                         widgets::Narratable::button(t(key), r, active).hint(t(key))
+-                    }
++                    };
++                    #[cfg(target_os = "android")]
++                    let item = item.focused(active && is_focused);
++                    item
+                 },
+             );
+             if hover && !blocked && !widgets::active_tooltip_overridden(&icon_key) {
+@@ -575,6 +624,7 @@
+                 &fallback
+             }
+         };
++        let side = layout.target_height();
+         let additions = self.pause_screen_additions();
+         let pause_button_label = |key: &'static str, id: u8| -> Text {
+             match (id, &additions) {
+@@ -594,7 +644,7 @@
+                     Some(&label),
+                     None,
+                     0,
+-                    [b.0, b.1, b.2, 20.0],
++                    [b.0, b.1, b.2, side],
+                     b.5,
+                 )
+                 .is_some_and(|[rx, ry, rw, rh]| ui::hovered(self.client.cursor, rx, ry, rw, rh))
+@@ -611,7 +661,7 @@
+                             Some(&label),
+                             None,
+                             0,
+-                            [icons[i].0, icons[i].1, 20.0, 20.0],
++                            [icons[i].0, icons[i].1, side, side],
+                             true,
+                         )
+                         .is_some_and(|[rx, ry, rw, rh]| {
+@@ -628,7 +678,7 @@
+                         Some(&label),
+                         None,
+                         0,
+-                        [icons[FRIENDS_ICON].0, icons[FRIENDS_ICON].1, 20.0, 20.0],
++                        [icons[FRIENDS_ICON].0, icons[FRIENDS_ICON].1, side, side],
+                         true,
+                     )
+                     .is_some_and(|[rx, ry, rw, rh]| {
+@@ -666,6 +716,7 @@
+                 &fallback
+             }
+         };
++        let side = layout.target_height();
+         let additions = self.pause_screen_additions();
+         let pause_button_label = |key: &'static str, id: u8| -> Text {
+             match (id, &additions) {
+@@ -684,7 +735,7 @@
+                     Some(&label),
+                     None,
+                     0,
+-                    [b.0, b.1, b.2, 20.0],
++                    [b.0, b.1, b.2, side],
+                     b.5,
+                 )?;
+                 let key = widgets::EngineWidgetKey {
+@@ -710,7 +761,7 @@
+                 Some(&label),
+                 None,
+                 0,
+-                [icons[idx].0, icons[idx].1, 20.0, 20.0],
++                [icons[idx].0, icons[idx].1, side, side],
+                 icon_active(idx, friends),
+             )?;
+             let key = widgets::EngineWidgetKey {
+@@ -773,7 +824,7 @@
+                         Some(&label),
+                         None,
+                         0,
+-                        [x, y, 20.0, 20.0],
++                        [x, y, side, side],
+                         icon_active(i, friends),
+                     ) {
+                         rects.push((id, rx, ry, rw));
+@@ -781,13 +832,13 @@
+                 }
+                 let cur_id = self.client.pause_focus.unwrap_or(0);
+                 if let Some(cur) = rects.iter().find(|r| r.0 == cur_id) {
+-                    let (cx, cy) = (cur.1 + cur.3 / 2.0, cur.2 + 10.0);
++                    let (cx, cy) = (cur.1 + cur.3 / 2.0, cur.2 + side * 0.5);
+                     let mut best: Option<(u8, f32)> = None;
+                     for r in &rects {
+                         if r.0 == cur_id {
+                             continue;
+                         }
+-                        let (rx, ry) = (r.1 + r.3 / 2.0, r.2 + 10.0);
++                        let (rx, ry) = (r.1 + r.3 / 2.0, r.2 + side * 0.5);
+                         let (dx, dy) = (rx - cx, ry - cy);
+                         let valid = match key {
+                             KeyCode::ArrowUp => dy < -4.0,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+@@ -4,3 +4,212 @@
+ 
+ #[allow(unused_imports)]
+ use super::*;
++
++/// Phone geometry is immutable after the screen is built. The painter, pointer routing,
++/// narrator and keyboard all use this exact target; only the header mark animates.
++#[cfg(target_os = "android")]
++#[derive(Clone, Copy, Debug)]
++pub struct PauseInk {
++    pub(super) side: f32,
++    pub(super) panel: [f32; 4],
++    pub(super) heading: [f32; 4],
++    pub(super) opened: Option<std::time::Instant>,
++}
++
++#[cfg(target_os = "android")]
++impl PartialEq for PauseInk {
++    fn eq(&self, rhs: &Self) -> bool {
++        // Time is not part of screen layout identity.
++        self.side == rhs.side && self.panel == rhs.panel && self.heading == rhs.heading
++    }
++}
++
++#[cfg(target_os = "android")]
++impl PauseInk {
++    pub(super) fn arrange(
++        w: f32,
++        h: f32,
++        unit: f32,
++        buttons: &mut [(f32, f32, f32, &'static str, u8, bool)],
++        icons: &mut [(f32, f32, &'static str); 4],
++    ) -> Self {
++        // w/h already exclude the safe zones. One unit is an Android dp in this GUI.
++        let (w, h) = (w.max(1.0), h.max(1.0));
++        let n = buttons.len();
++        debug_assert!(n >= 6);
++        let unit = unit.clamp(0.125, 6.0);
++        // The touch utility strip consumes y=3..23 before the game. Keep the optional
++        // bottom-right mouse keys outside every hit box even if turned on mid-pause.
++        let top_rail = 24.0_f32.min(h * 0.35);
++        let bottom_rail = if h >= w { 54.0_f32.min(h * 0.35) } else { 0.0 };
++        let right_rail = if h < w { 54.0_f32.min(w * 0.35) } else { 0.0 };
++        let safe_w = w - right_rail;
++        let safe_h = h - top_rail - bottom_rail;
++        let tall = h >= w && safe_h >= (52.0 * (n + 1) as f32 + 8.0) * unit;
++        let columns = if tall {
++            1
++        } else if safe_h >= (52.0 * (n.div_ceil(2) + 1) as f32 + 8.0) * unit {
++            2
++        } else {
++            3
++        };
++        // In the tall layout achievements/statistics share a row, icons get their own.
++        let rows = if tall { n + 1 } else { n.div_ceil(columns) + 1 };
++        let count = rows as f32;
++        // First tighten the gutters, only then scale down in an overfilled mod layout.
++        let small = safe_h < (54.0 * count + 24.0) * unit || safe_w < 320.0 * unit;
++        let fit = unit.min(safe_h / (52.0 * count + 8.0)).min(safe_w / 264.0);
++        let edge = (if small { 2.0 } else { 6.0 }) * fit;
++        let pad = (if small { 4.0 } else { 9.0 }) * fit;
++        let gap = (if small { 4.0 } else { 6.0 }) * fit;
++        let width = (safe_w - 2.0 * edge).min(if tall { 392.0 } else { 612.0 } * unit);
++        let inner = width - 2.0 * pad;
++        let title_min = if tall { 0.0 } else { (if small { 48.0 } else { 78.0 }) * fit };
++        let side = ((safe_h - 2.0 * (edge + pad) - gap * (count - 1.0)) / count)
++            .min(58.0 * unit)
++            .min((inner - 3.0 * gap - title_min) * 0.25);
++        let stride = side + gap;
++        let height = 2.0 * pad + count * stride - gap;
++        let x = ((w - width) * 0.5).min(safe_w - edge - width);
++        let y = top_rail + (safe_h - height) * 0.5;
++        let left = x + pad;
++        let top = y + pad;
++        let icon_width = 4.0 * stride - gap;
++        let icon_x = if tall { left + (inner - icon_width) * 0.5 } else { left + inner - icon_width };
++        let icon_y = if tall { top + (rows - 2) as f32 * stride } else { top };
++        for (i, icon) in icons.iter_mut().enumerate() {
++            icon.0 = icon_x + i as f32 * stride;
++            icon.1 = icon_y;
++        }
++        let first_span = 1 + (columns - n % columns) % columns;
++        let col_step = (inner + gap) / columns as f32;
++        let extras = n - 6;
++        for (i, b) in buttons.iter_mut().enumerate() {
++            // Keep each registered action and its stable tab/narration order intact.
++            let (row, dx, bw) = if tall {
++                match b.4 {
++                    0 => (1, 0.0, inner),
++                    1 => (2, 0.0, inner),
++                    9 => (3, 0.0, inner),
++                    4 => (4, 0.0, (inner - gap) * 0.5),
++                    3 => (4, (inner + gap) * 0.5, (inner - gap) * 0.5),
++                    2 => (6 + extras, 0.0, inner),
++                    _ => (5 + i - 3, 0.0, inner),
++                }
++            } else {
++                // Resume / Settings on the first line; disconnect always bottom-right.
++                let rank = match b.4 {
++                    0 => 0,
++                    1 => 1,
++                    4 => 2,
++                    3 => 3,
++                    9 => 4,
++                    2 => n - 1,
++                    _ => i + 2,
++                };
++                let cell = if rank == 0 { 0 } else { rank + first_span - 1 };
++                let span = if rank == 0 { first_span } else { 1 };
++                (1 + cell / columns, (cell % columns) as f32 * col_step, span as f32 * col_step - gap)
++            };
++            b.0 = left + dx;
++            b.1 = top + row as f32 * stride;
++            b.2 = bw;
++        }
++        Self {
++            side,
++            panel: [x, y, width, height],
++            heading: [left, top, if tall { inner } else { inner - icon_width - gap }, side],
++            opened: None,
++        }
++    }
++
++    pub(super) fn progress(elapsed: f32, reduced: bool) -> f32 {
++        if reduced { 1.0 } else { 1.0 - (1.0 - (elapsed / 0.18).clamp(0.0, 1.0)).powi(3) }
++    }
++}
++
++#[cfg(all(test, target_os = "android"))]
++impl Default for PauseInk {
++    fn default() -> Self {
++        Self { side: 20.0, panel: [0.0; 4], heading: [0.0; 4], opened: None }
++    }
++}
++
++impl PauseLayout {
++    pub(super) fn target_height(&self) -> f32 {
++        #[cfg(target_os = "android")]
++        { self.ink.side }
++        #[cfg(not(target_os = "android"))]
++        { 20.0 }
++    }
++}
++
++// End of the geometry-only portion of the phone pause menu.
++#[cfg(target_os = "android")]
++impl crate::game::ClientGame<'_> {
++    pub(super) fn pause_ink_animates(&self) -> bool {
++        // Sample only on layout build, not in the frame painter. Android minSdk is 26.
++        crate::android::with_activity(|env, _| {
++            env.call_static_method("android/animation/ValueAnimator", "areAnimatorsEnabled", "()Z", &[])?.z()
++        }).unwrap_or(false)
++    }
++
++    pub(super) fn pause_ink_scale(&self) -> f32 {
++        let dpi = self.client.window.0.as_ref().map_or(1.0, |w| w.scale_factor() as f32);
++        dpi / self.gui_frame_now().1.scale.max(1) as f32
++    }
++}
++
++#[cfg(target_os = "android")]
++impl PauseInk {
++    pub(super) fn paint(
++        self,
++        batch: &mut HudBatch,
++        atlas: &sunrise_client::hud::HudAtlas,
++        remote: bool,
++        progress: f32,
++    ) -> (f32, f32, f32, f32) {
++        use ui::material::{color, ink, ink::shape};
++        let [x, y, width, height] = self.panel;
++        let side = self.side;
++        let r = side * 0.42;
++        let line = (side * 0.024).max(0.5).min(side * 0.1);
++        shape(batch, atlas, self.panel, r, color(ink::OUTLINE));
++        shape(batch, atlas, [x+line, y+line, width-2.0*line, height-2.0*line],
++              r-line, color(ink::SURFACE));
++        let [hx, hy, hw, hh] = self.heading;
++        let badge = (side * 0.75).min(hw * 0.30);
++        let bx = hx + 0.06 * badge;
++        let by = hy + (hh - badge) * 0.5;
++        shape(batch, atlas, [bx, by, badge, badge], badge * 0.36, color(0x342E51));
++        // A server keeps running: show connection bars, never an implied paused clock.
++        let count = if remote { 3 } else { 2 };
++        let pitch = if remote { 0.17 } else { 0.23 };
++        let rise = 0.68 + progress * 0.32;
++        for i in 0..count {
++            let tx = bx + badge * (0.50 + pitch * (i as f32 - (count - 1) as f32 * 0.5));
++            let bar_h = if remote { 0.19 + i as f32 * 0.13 } else { 0.43 };
++            let bar_w = badge * if remote { 0.105 } else { 0.13 };
++            let bar_h = badge * bar_h * rise;
++            let bottom = by + badge * 0.72;
++            batch.fill(atlas, tx - bar_w * 0.5, bottom - bar_h, bar_w, bar_h, color(ink::MINT));
++        }
++        let title_x = bx + badge * 1.32;
++        (title_x, hy + hh * 0.5, (hx + hw - title_x - line).max(0.0), side * 0.36)
++    }
++
++    pub(super) fn role(id: u8) -> ui::material::Button {
++        use ui::material::Button::*;
++        match id {
++            0 => InkPrimary,
++            1 | 33 => InkSoft,
++            2 => InkError,
++            _ => InkTonal,
++        }
++    }
++
++    pub(super) fn glyph_scale(side: f32, width: f32, text_width: f32) -> f32 {
++        // Long localized strings fall back to the standard scrolling label path.
++        (side / 33.0).min((width - side * 0.34) / text_width.max(1.0)).max(1.0)
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screen_build.rs b/crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screen_build.rs
+@@ -147,6 +147,8 @@
+ /// rebuilt per call.
+ #[derive(Clone, Debug, PartialEq)]
+ pub struct PauseLayout {
++    #[cfg(target_os = "android")]
++    pub(in crate::game) ink: super::screens::PauseInk,
+     /// The `PauseScreen.init` inputs this layout was made from: a server's
+     /// links or a custom-additions dialog appearing, or a page registering a
+     /// row, is a new layout even at the same size.
+@@ -1112,6 +1114,8 @@
+         let mut state = ScreenBuildState::default();
+         let small = gui([854, 480], 0);
+         let layout = PauseLayout {
++            #[cfg(target_os = "android")]
++            ink: Default::default(),
+             inputs: PauseInputs::default(),
+             buttons: vec![
+                 (113.0, 74.0, 204.0, "menu.returnToGame", 0, true),
+@@ -1145,6 +1149,8 @@
+         // Another size is another build, and reads the new one.
+         let large = gui([1920, 1080], 0);
+         let moved = PauseLayout {
++            #[cfg(target_os = "android")]
++            ink: Default::default(),
+             inputs: PauseInputs::default(),
+             buttons: vec![(500.0, 200.0, 204.0, "menu.returnToGame", 0, true)],
+             icons: layout.icons,
+@@ -1176,6 +1182,8 @@
+         // A server's links appearing while the menu is open is another
+         // layout at the same size, even with the same buttons.
+         let linked = PauseLayout {
++            #[cfg(target_os = "android")]
++            ink: Default::default(),
+             inputs: PauseInputs {
+                 links: true,
+                 ..Default::default()

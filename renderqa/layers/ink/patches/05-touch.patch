@@ -1,0 +1,3154 @@
+diff --git a/crates/sunrise-client/src/android_control_ui.rs b/crates/sunrise-client/src/android_control_ui.rs
+--- a/crates/sunrise-client/src/android_control_ui.rs
++++ b/crates/sunrise-client/src/android_control_ui.rs
+@@ -1387,15 +1387,16 @@
+ ) {
+     use crate::android_control_theme::Face;
+     use crate::android_controls::PickerStep;
++    use editor_dock::{self as dock, tr};
+     let theme = crate::android_control_theme::active_theme();
+-    let bg_card = theme.bg_solid;
+-    let bg_hi = theme.surface;
+-    let border_c = theme.border;
+-    let accent = theme.accent;
+-    let accent_soft = theme.surface_selected;
+-    let text_c = theme.text_primary;
+-    let muted_c = theme.text_muted;
+-    let danger_c = theme.danger;
++    let bg_card = if for_custom_send { theme.bg_solid } else { dock::PANEL };
++    let bg_hi = if for_custom_send { theme.surface } else { dock::ROW };
++    let border_c = if for_custom_send { theme.border } else { dock::LINE };
++    let accent = if for_custom_send { theme.accent } else { dock::VIOLET };
++    let accent_soft = if for_custom_send { theme.surface_selected } else { dock::VIOLET_WASH };
++    let text_c = if for_custom_send { theme.text_primary } else { dock::TEXT };
++    let muted_c = if for_custom_send { theme.text_muted } else { dock::MUTED };
++    let danger_c = if for_custom_send { theme.danger } else { dock::DANGER };
+ 
+     ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 195));
+     match step {
+@@ -1408,48 +1409,49 @@
+             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+             ui.border(dx, dy, dw, dh, 18.0, accent);
+             let title_str = if for_custom_send {
+-                "Send Custom Input — Choose Input Type".to_owned()
++                tr("Send input", "Отправить ввод").to_owned()
+             } else if mcpe_exclusive {
+-                "MCPE Custom Button — Choose Exclusive Binding".to_owned()
++                tr("Choose one input", "Назначьте действие").to_owned()
+             } else {
+-                format!("Assign Event Slot #{} — Choose Input Type", event_slot + 1)
++                format!("{} {}", tr("Action", "Действие"), event_slot + 1)
+             };
+             let sub_str = if for_custom_send {
+-                "Tap any physical key, use System Keyboard, or pick from the PC layout below."
++                tr("Pick a key or mouse action.", "Выберите клавишу или действие.")
+             } else if mcpe_exclusive {
+-                "Exclusive binding: Keyboard OR Mouse (selecting one clears the other)."
++                tr("One binding replaces the other.", "Новый выбор заменит предыдущее действие.")
+             } else {
+-                "Each GoyControl button can trigger up to 3 Keyboard or Mouse events simultaneously."
++                tr("Up to three simultaneous actions per button.", "До трёх действий на одной кнопке.")
+             };
+-            ui.text(
++            ui.text_clipped(
+                 Face::SemiBold,
+                 13.5,
+                 dx + 16.0,
+                 dy + 12.0,
++                dw - 32.0,
+                 text_c,
+                 &title_str,
+             );
+-            ui.text(Face::Regular, 10.0, dx + 16.0, dy + 31.0, muted_c, sub_str);
++            ui.text_clipped(Face::Regular, 10.0, dx + 16.0, dy + 31.0, dw - 32.0, muted_c, sub_str);
+             let cw = (dw - 40.0) * 0.5;
+             let r_kb = [dx + 16.0, dy + 54.0, cw, 76.0];
+             let r_ms = [dx + 24.0 + cw, dy + 54.0, cw, 76.0];
+             for (r, title, sub) in [
+                 (
+                     r_kb,
+-                    "Keyboard Key",
++                    tr("Keyboard", "Клавиатура"),
+                     if mcpe_exclusive {
+-                        "Bind 1 key (clears mouse binding)"
++                        tr("One key", "Одна клавиша")
+                     } else {
+-                        "Full 104-Key horizontal PC keyboard"
++                        tr("104 keys", "104 клавиши")
+                     },
+                 ),
+                 (
+                     r_ms,
+-                    "Mouse & Actions",
++                    tr("Actions", "Действия"),
+                     if mcpe_exclusive {
+-                        "Bind 1 mouse/action (clears key)"
++                        tr("One action", "Одно действие")
+                     } else {
+-                        "LMB, RMB, MMB, Scroll, Look & Actions"
++                        tr("Mouse and game", "Мышь и игра")
+                     },
+                 ),
+             ] {
+@@ -1478,13 +1480,13 @@
+                 10.8,
+                 r_sys,
+                 accent,
+-                "⌨ Type / Capture Key (System / Physical Keyboard)",
++                tr("Use system or physical keyboard", "Ввести с клавиатуры"),
+             );
+             if for_custom_send {
+                 let r_can = [dx + 16.0, dy + 180.0, dw - 32.0, 36.0];
+                 ui.rounded(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, bg_hi);
+                 ui.border(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, border_c);
+-                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, "Cancel");
++                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, tr("Cancel", "Отмена"));
+             } else {
+                 let r_clr = [dx + 16.0, dy + 180.0, cw, 36.0];
+                 let r_can = [dx + 24.0 + cw, dy + 180.0, cw, 36.0];
+@@ -1495,11 +1497,11 @@
+                     11.0,
+                     r_clr,
+                     danger_c,
+-                    "Clear / Unassign Slot",
++                    tr("Clear", "Очистить"),
+                 );
+                 ui.rounded(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, bg_hi);
+                 ui.border(r_can[0], r_can[1], r_can[2], r_can[3], 10.0, border_c);
+-                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, "Cancel");
++                ui.centered_fit(Face::Medium, 11.0, r_can, text_c, tr("Cancel", "Отмена"));
+             }
+         }
+         PickerStep::Keyboard { event_slot } => {
+@@ -1511,21 +1513,18 @@
+             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+             ui.border(dx, dy, dw, dh, 18.0, accent);
+             let title_str = if for_custom_send {
+-                "Send Custom Input — Full PC Keyboard (Tap or Swipe)".to_owned()
++                tr("Keyboard", "Клавиатура").to_owned()
+             } else if mcpe_exclusive {
+-                "MCPE Exclusive Keyboard Binding (Clears Mouse)".to_owned()
++                tr("Keyboard", "Клавиатура").to_owned()
+             } else {
+-                format!(
+-                    "Event Slot #{} — Full PC Keyboard (Tap or Swipe)",
+-                    event_slot + 1
+-                )
++                format!("{} {}", tr("Action", "Действие"), event_slot + 1)
+             };
+             ui.text_clipped(
+                 Face::SemiBold,
+                 12.5,
+                 dx + 14.0,
+                 dy + 11.0,
+-                (dw - 290.0).max(80.0),
++                (dw - 288.0).max(0.0),
+                 text_c,
+                 &title_str,
+             );
+@@ -1534,10 +1533,10 @@
+             let b_right = [dx + dw - 134.0, dy + 8.0, 56.0, 26.0];
+             let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
+             for (r, lbl) in [
+-                (b_ime, "⌨ Sys Key"),
+-                (b_left, "◀ Left"),
+-                (b_right, "Right ▶"),
+-                (b_back, "Back"),
++                (b_ime, tr("System", "Ввод")),
++                (b_left, tr("Left", "Влево")),
++                (b_right, tr("Right", "Вправо")),
++                (b_back, tr("Back", "Назад")),
+             ] {
+                 ui.rounded(r[0], r[1], r[2], r[3], 8.0, bg_hi);
+                 ui.border(r[0], r[1], r[2], r[3], 8.0, border_c);
+@@ -1587,27 +1586,25 @@
+             ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+             ui.border(dx, dy, dw, dh, 18.0, accent);
+             let title_str = if for_custom_send {
+-                "Send Custom Input — Mouse Buttons, Wheel & Actions".to_owned()
++                tr("Mouse and game actions", "Мышь и действия").to_owned()
+             } else if mcpe_exclusive {
+-                "MCPE Exclusive Mouse/Action Binding (Clears Keyboard Binding)".to_owned()
++                tr("Choose one action", "Одно действие").to_owned()
+             } else {
+-                format!(
+-                    "Event Slot #{} — Mouse Buttons, Wheel, Look & Actions",
+-                    event_slot + 1
+-                )
++                format!("{} {}", tr("Action", "Действие"), event_slot + 1)
+             };
+-            ui.text(
++            ui.text_clipped(
+                 Face::SemiBold,
+                 13.0,
+                 dx + 14.0,
+                 dy + 11.0,
++                dw - 94.0,
+                 text_c,
+                 &title_str,
+             );
+             let b_back = [dx + dw - 72.0, dy + 8.0, 58.0, 26.0];
+             ui.rounded(b_back[0], b_back[1], b_back[2], b_back[3], 8.0, bg_hi);
+             ui.border(b_back[0], b_back[1], b_back[2], b_back[3], 8.0, border_c);
+-            ui.centered_fit(Face::SemiBold, 10.0, b_back, text_c, "Back");
++            ui.centered_fit(Face::SemiBold, 10.0, b_back, text_c, tr("Back", "Назад"));
+ 
+             let cols = 3usize;
+             let rows = MOUSE_AND_ACTION_ITEMS.len().div_ceil(cols).max(1);
+@@ -1644,7 +1641,7 @@
+                     9.5,
+                     [cx + 3.0, cy, cw - 6.0, ch],
+                     if is_mouse { accent } else { text_c },
+-                    lbl,
++                    dock::binding(tok, lbl),
+                 );
+             }
+         }
+@@ -4386,13 +4383,14 @@
+ }
+ 
+ fn shape_name(shape: u8) -> &'static str {
++    use editor_dock::tr;
+     match shape {
+-        1 => "Square",
+-        2 => "Circle/Pill",
+-        3 => "Cut Octagon",
+-        4 => "Diamond",
+-        5 => "Hexagon",
+-        _ => "Rounded",
++        1 => tr("Square", "Квадрат"),
++        2 => tr("Circle/Pill", "Круг"),
++        3 => tr("Cut Octagon", "Восьмиугольник"),
++        4 => tr("Diamond", "Ромб"),
++        5 => tr("Hexagon", "Шестиугольник"),
++        _ => tr("Rounded", "Скругление"),
+     }
+ }
+ 
+@@ -4418,7 +4416,13 @@
+ }
+ 
+ pub fn control_icon_label(icon_id: u8) -> &'static str {
+-    control_icon_from_id(icon_id).map_or("Text Only", |(_, name)| name)
++    use editor_dock::tr;
++    let original = control_icon_from_id(icon_id).map_or("Text", |(_, name)| name);
++    tr(original, match icon_id {
++        1 => "Прицел", 2 => "Геймпад", 3 => "Удар", 4 => "Пауза", 5 => "Настройки",
++        6 => "Зум", 7 => "Готово", 8 => "Камера", 9 => "Зелье", 10 => "Команда",
++        11 => "Инвентарь", 12 => "Смена", _ => "Текст",
++    })
+ }
+ 
+ fn draw_button_icon_and_label(
+@@ -4534,15 +4538,17 @@
+         ui.text_clipped(
+             Face::Medium,
+             9.8,
+-            rx + 12.0,
++            rx + 6.0,
+             ry + 8.0,
+-            (cw - 24.0).max(24.0),
++            (cw - 12.0).max(24.0),
+             text_c,
+             title_part,
+         );
+ 
+-        let pill_w = (ui.measure(Face::SemiBold, 9.4, val_part) + 14.0).clamp(38.0, cw - 20.0);
+-        let pill_x = rx + cw - pill_w - 10.0;
++        // Even a 320dp split view must never pass an inverted range to clamp.
++        let pill_w = (ui.measure(Face::SemiBold, 9.4, val_part) + 14.0)
++            .clamp(30.0, (cw - 12.0).max(30.0));
++        let pill_x = rx + cw - pill_w - 6.0;
+         let pill_y = ry + 23.0;
+         ui.rounded(pill_x, pill_y, pill_w, 18.0, 9.0, accent_soft);
+         ui.centered_fit(
+@@ -4571,21 +4577,22 @@
+         ui.rounded(track_x, track_y, fill_w, 6.0, 3.0, accent);
+         let thumb_x = (track_x + track_w * t - 2.5).clamp(track_x, track_x + track_w - 5.0);
+         ui.rounded(thumb_x, track_y - 2.0, 5.0, 10.0, 2.5, text_c);
++        let value_w = (ui.measure(Face::SemiBold, 9.0, val_part) + 2.0).min(cw * 0.5);
+         ui.text_clipped(
+             Face::Medium,
+             9.0,
+-            rx + 10.0,
++            rx + 4.0,
+             ry + 4.0,
+-            (cw * 0.58).max(20.0),
++            (cw - value_w - 10.0).max(8.0),
+             text_c,
+             title_part,
+         );
+         ui.text_clipped(
+             Face::SemiBold,
+             9.0,
+-            rx + cw - (ui.measure(Face::SemiBold, 9.0, val_part) + 10.0).min(cw * 0.45),
++            rx + cw - value_w - 4.0,
+             ry + 4.0,
+-            (cw * 0.42).max(16.0),
++            value_w,
+             accent,
+             val_part,
+         );
+@@ -4611,13 +4618,13 @@
+     ui.text_clipped(
+         Face::Medium,
+         9.6,
+-        rx + 12.0,
++        rx + 6.0,
+         ry + 8.0,
+-        (cw - 24.0).max(24.0),
++        (cw - 12.0).max(24.0),
+         muted_c,
+         title,
+     );
+-    let pill_r = [rx + 10.0, ry + ch - 34.0, (cw - 20.0).max(24.0), 24.0];
++    let pill_r = [rx + 4.0, ry + ch - 34.0, (cw - 8.0).max(24.0), 24.0];
+     ui.rounded(
+         pill_r[0],
+         pill_r[1],
+@@ -4631,7 +4638,7 @@
+         9.6,
+         [pill_r[0] + 6.0, pill_r[1], pill_r[2] - 12.0, pill_r[3]],
+         accent,
+-        &format!("‹  {value}  ›"),
++        value,
+     );
+     let _ = text_c;
+ }
+@@ -4678,6 +4685,9 @@
+     }
+ }
+ 
++#[path = "android_editor_dock.rs"]
++mod editor_dock;
++
+ pub fn draw_hud_editor(
+     tc: &crate::android_controls::TouchControls,
+     b: &mut HudBatch,
+@@ -4685,7 +4695,8 @@
+     profile_name: &str,
+     notice: Option<&str>,
+ ) {
+-    use crate::android_control_theme::{Face, Icon, Ui, color};
++    use crate::android_control_theme::{Face, Ui, color};
++    use editor_dock::{self as dock, tr};
+     use crate::android_controls::{
+         Control, ControlStyle, CustomButton, JoystickMoveArea, PickerStep,
+     };
+@@ -4697,19 +4708,15 @@
+     let dp_to_gui = ui.density / ui.batch.scale;
+     let gui_to_dp = ui.batch.scale / ui.density;
+ 
+-    let theme = crate::android_control_theme::active_theme();
+-    let bg_card = theme.bg_solid;
+-    let bg_hi = theme.surface;
+-    let border_c = theme.border;
+-    let accent = theme.accent;
+-    let accent_soft = theme.surface_selected;
+-    let accent_fg = theme.accent_text;
+-    let text_c = theme.text_primary;
+-    let muted_c = theme.text_muted;
+-    let danger_c = theme.danger;
++    let bg_card = dock::PANEL;
++    let border_c = dock::LINE;
++    let accent = dock::MINT;
++    let accent_fg = dock::ON_VIOLET;
++    let text_c = dock::TEXT;
++    let danger_c = dock::DANGER;
+ 
+     // 1. Dark Blueprint Canvas & Alignment Grid
+-    ui.fill(0.0, 0.0, w, h, rgba(9, 10, 16, 228));
++    ui.fill(0.0, 0.0, w, h, color::hex(0x0F1120, 226));
+     let step = if tc.settings.snap_to_grid {
+         0.025
+     } else {
+@@ -4754,21 +4761,14 @@
+                 12.0,
+                 rgba(154, 123, 255, 75),
+             );
+-            ui.text(
+-                Face::Medium,
+-                10.0,
+-                zx + 10.0,
+-                zy + 8.0,
+-                accent,
+-                &format!(
+-                    "Joystick Active Zone: {}",
+-                    tc.settings.joystick_style.move_area.label()
+-                ),
++            ui.text_clipped(
++                Face::Medium, 11.0, zx + 10.0, zy + 8.0, zw - 20.0, accent,
++                dock::zone(tc.settings.joystick_style.move_area),
+             );
+         }
+     }
+ 
+-    let _ = (gui_to_dp, muted_c, profile_name);
++    let _ = (gui_to_dp, profile_name);
+ 
+     // 3. Draw Built-in Controls (MCPE Style or GoyControl Joystick)
+     let mut selected_rect_and_title: Option<([f32; 4], String)> = None;
+@@ -4842,7 +4842,7 @@
+                 (rh * 0.28).clamp(9.0, 14.0),
+                 [rx + 3.0, ry + 2.0, (rw - 6.0).max(6.0), (rh - 4.0).max(6.0)],
+                 text_c,
+-                c.name(),
++                dock::control(c),
+             );
+         } else {
+             // Authentic MCPE Sprite / Bevel rendering matching in-game MCPE controls!
+@@ -4864,11 +4864,11 @@
+                 8.0,
+                 [rx, ry + rh - 11.0, rw, 10.0],
+                 color::hex(0xFBBF24, 220),
+-                "HIDDEN",
++                tr("HIDDEN", "СКРЫТО"),
+             );
+         }
+         if is_sel {
+-            selected_rect_and_title = Some(([rx, ry, rw, rh], c.name().to_owned()));
++            selected_rect_and_title = Some(([rx, ry, rw, rh], dock::control(c).to_owned()));
+         }
+     }
+ 
+@@ -4920,7 +4920,7 @@
+         }
+ 
+         if is_sel {
+-            selected_rect_and_title = Some(([rx, ry, rw, rh], format!("Button: {label}")));
++            selected_rect_and_title = Some(([rx, ry, rw, rh], label.to_owned()));
+         }
+     }
+ 
+@@ -4941,114 +4941,19 @@
+             ui.rounded(hx, hy, hw, hh, 3.0, accent);
+             ui.border(hx, hy, hw, hh, 3.0, accent_fg);
+         }
+-        let tag = format!("{sel_name} (Drag corners/edges to resize)");
+-        let tw = (ui.measure(Face::SemiBold, 9.5, &tag) + 12.0).min(w - 16.0);
++        let tag = format!("{sel_name}  ·  {}", tr("Drag edges to resize", "Тяните за края"));
++        let tw = (ui.measure(Face::SemiBold, 11.0, &tag) + 20.0).min(w - 16.0);
+         let tx = (rx + (rw - tw) * 0.5).clamp(8.0, (w - tw - 8.0).max(8.0));
+-        let ty = if ry > 24.0 {
+-            ry - 20.0
+-        } else {
+-            (ry + rh + 5.0).min(h - 20.0)
+-        };
+-        ui.rounded(tx, ty, tw, 16.0, 5.0, bg_card);
+-        ui.border(tx, ty, tw, 16.0, 5.0, accent);
+-        ui.centered_fit(
+-            Face::SemiBold,
+-            9.0,
+-            [tx + 3.0, ty, tw - 6.0, 16.0],
+-            accent,
+-            &tag,
+-        );
+-    }
+-
+-    // 6. Larger Material You 3 Moveable Floating Menu Pod (`356x48dp`)
+-    let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
+-    let pod_h = 48.0;
+-    let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
+-    let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
+-
+-    ui.rounded(
+-        pod_x + 2.0,
+-        pod_y + 4.0,
+-        pod_w,
+-        pod_h,
+-        24.0,
+-        rgba(0, 0, 0, 145),
+-    );
+-    ui.rounded(pod_x, pod_y, pod_w, pod_h, 24.0, bg_card);
+-    ui.stroke_rounded(pod_x, pod_y, pod_w, pod_h, 24.0, 1.8, accent);
+-
+-    // Main draggable M3 hub button on the left of the pod (40x40dp)
+-    ui.rounded(
+-        pod_x + 4.0,
+-        pod_y + 4.0,
+-        40.0,
+-        40.0,
+-        20.0,
+-        if ed.menu_open { accent } else { accent_soft },
+-    );
+-    ui.icon(
+-        if tc.settings.control_style == ControlStyle::Mcpe {
+-            Icon::SunriseLogo
+-        } else {
+-            Icon::MenuEquals
+-        },
+-        pod_x + 13.0,
+-        pod_y + 13.0,
+-        22.0,
+-        if ed.menu_open { accent_fg } else { accent },
+-    );
+-
+-    if ed.pod_expanded {
+-        let items: [(Option<Icon>, &str, f32, bool, bool); 5] = [
+-            (Some(Icon::Undo), "", 42.0, !ed.undo_stack.is_empty(), false),
+-            (Some(Icon::Redo), "", 42.0, !ed.redo_stack.is_empty(), false),
+-            (Some(Icon::Gear), "Props", 72.0, true, ed.props_open),
+-            (Some(Icon::Plus), "Add", 64.0, true, false),
+-            (Some(Icon::Check), "Save", 68.0, true, true),
+-        ];
+-        let mut ix = pod_x + 50.0;
+-        for (ic, lbl, iw, enabled, hi) in items {
+-            let r = [ix, pod_y + 5.0, iw, 38.0];
+-            let bg = if lbl == "Save" {
+-                accent
+-            } else if hi {
+-                accent_soft
+-            } else {
+-                bg_hi
+-            };
+-            ui.rounded(r[0], r[1], r[2], r[3], 19.0, bg);
+-            ui.border(
+-                r[0],
+-                r[1],
+-                r[2],
+-                r[3],
+-                19.0,
+-                if hi || lbl == "Save" {
+-                    accent
+-                } else {
+-                    border_c
+-                },
+-            );
+-            let fg = if lbl == "Save" {
+-                accent_fg
+-            } else if !enabled {
+-                color::hex(0x5E5875, 200)
+-            } else if hi {
+-                accent
+-            } else {
+-                text_c
+-            };
+-            if let Some(icon) = ic {
+-                if lbl.is_empty() {
+-                    ui.icon(icon, r[0] + (iw - 18.0) * 0.5, r[1] + 10.0, 18.0, fg);
+-                } else {
+-                    ui.icon(icon, r[0] + 10.0, r[1] + 11.0, 16.0, fg);
+-                    ui.text(Face::SemiBold, 11.5, r[0] + 29.0, r[1] + 10.0, fg, lbl);
+-                }
+-            }
+-            ix += iw + 4.0;
+-        }
+-    }
++        let ty = if ry > 33.0 { ry - 31.0 } else { (ry + rh + 7.0).min(h - 26.0) };
++        ui.rounded(tx, ty, tw, 24.0, 12.0, bg_card);
++        ui.border(tx, ty, tw, 24.0, 12.0, accent);
++        ui.centered_fit(Face::SemiBold, 11.0, [tx + 5.0, ty, tw - 10.0, 24.0], accent, &tag);
++    }
++
++    // One calculation for the floating strip, dragging and hit-testing.
++    let dock = dock::Dock::new(w, h, tc.settings.floating_menu_pos, ed.pod_expanded);
++    let [_, pod_y, _, pod_h] = dock.bounds;
++    dock.draw(&mut ui, ed, &tc.settings);
+ 
+     if let Some(msg) = ed
+         .status_msg
+@@ -5058,7 +4963,8 @@
+     {
+         let mw = (ui.measure(Face::Medium, 10.5, msg) + 20.0).min(w - 20.0);
+         let mx = (w - mw) * 0.5;
+-        let my = (pod_y + pod_h + 6.0).min(h - 48.0);
++        let my = if pod_y + pod_h + 30.0 <= h { pod_y + pod_h + 6.0 }
++            else { (pod_y - 28.0).max(0.0) };
+         ui.rounded(mx, my, mw, 22.0, 11.0, bg_card);
+         ui.border(mx, my, mw, 22.0, 11.0, border_c);
+         ui.centered_fit(
+@@ -5070,48 +4976,8 @@
+         );
+     }
+ 
+-    // 6b. Unsaved Changes Back Confirmation Modal (when ed.back_confirm_open == true)
+-    if ed.back_confirm_open {
+-        ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 205));
+-        let dw = (w - 36.0).clamp(290.0, 430.0);
+-        let dh = 178.0;
+-        let dx = (w - dw) * 0.5;
+-        let dy = (h - dh) * 0.5;
+-        ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+-        ui.stroke_rounded(dx, dy, dw, dh, 18.0, 1.6, accent);
+-        ui.text(
+-            Face::SemiBold,
+-            14.0,
+-            dx + 18.0,
+-            dy + 16.0,
+-            text_c,
+-            "Unsaved Layout Changes",
+-        );
+-        ui.text(
+-            Face::Regular,
+-            10.5,
+-            dx + 18.0,
+-            dy + 42.0,
+-            muted_c,
+-            "You have modified your control layout in this session.",
+-        );
+-        ui.text(
+-            Face::Regular,
+-            10.0,
+-            dx + 18.0,
+-            dy + 60.0,
+-            muted_c,
+-            "Save your changes before leaving, or go back without saving?",
+-        );
+-        let bw = (dw - 44.0) * 0.5;
+-        let by = dy + dh - 50.0;
+-        let save_r = [dx + 18.0, by, bw, 36.0];
+-        let back_r = [dx + 26.0 + bw, by, bw, 36.0];
+-        ui.rounded(save_r[0], save_r[1], save_r[2], save_r[3], 10.0, accent);
+-        ui.centered_fit(Face::SemiBold, 11.5, save_r, accent_fg, "Save");
+-        ui.rounded(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, bg_hi);
+-        ui.border(back_r[0], back_r[1], back_r[2], back_r[3], 10.0, danger_c);
+-        ui.centered_fit(Face::SemiBold, 11.5, back_r, danger_c, "Back");
++    if ed.back_confirm_open || ed.prompt.is_some() {
++        dock::Prompt::new(w, h).draw(&mut ui, ed.prompt);
+         ui.finish();
+         return;
+     }
+@@ -5135,61 +5001,31 @@
+     // 8. Component Property Inspector Dialog — Studio Layout matching `90511.png` (when ed.props_open == true)
+     if ed.props_open {
+         ui.fill(0.0, 0.0, w, h, rgba(4, 7, 15, 208));
+-        let dw = (w - 16.0).clamp(350.0, 640.0);
+-        let dh = (h - 12.0).clamp(256.0, 384.0);
+-        let dx = (w - dw) * 0.5;
+-        let dy = (h - dh) * 0.5;
+-
+-        // Material Design 3 Expressive Tonal Surface Palette synchronized with active theme
+-        let st_outer = theme.bg_solid;
+-        let st_inner = theme.surface;
+-        let st_card = theme.surface_bright;
+-        let st_border = color::with_alpha(theme.border, 0.28);
+-        let st_cyan = theme.accent;
+-        let st_cyan_soft = theme.surface_selected;
+-        let st_cyan_fg = theme.accent_text;
+-        let st_text = theme.text_primary;
+-        let st_muted = theme.text_muted;
++        let inspector = dock::Inspector::new(w, h);
++        let [dx, dy, dw, dh] = inspector.bounds;
++        let st_outer = dock::PANEL;
++        let st_inner = color::hex(0x202235, 255);
++        let st_card = dock::ROW;
++        let st_border = dock::LINE;
++        let st_cyan = dock::VIOLET;
++        let st_cyan_soft = color::hex(0x393255, 255);
++        let st_cyan_fg = color::hex(0x183D3B, 255);
++        let st_text = dock::TEXT;
++        let st_muted = dock::MUTED;
+ 
+         ui.rounded(dx + 2.0, dy + 6.0, dw, dh, 24.0, rgba(0, 0, 0, 165));
+         ui.rounded(dx, dy, dw, dh, 24.0, st_outer);
+ 
+         let is_joystick = ed.selected == Some(Control::Move) && ed.selected_custom.is_none();
+         let is_mcpe_mode = tc.settings.control_style == ControlStyle::Mcpe;
+-        let (header_txt, sub_txt) = if is_joystick {
+-            (
+-                "Joystick & Analog Base Inspector".to_owned(),
+-                "Customize stick knob, analog base ring, active zone & visibility",
+-            )
+-        } else if let Some(idx) = ed.selected_custom {
+-            let lbl = tc
+-                .settings
+-                .custom_buttons
+-                .get(idx)
+-                .map(|b| b.label())
+-                .unwrap_or_else(|| "Button".into());
+-            if is_mcpe_mode {
+-                (
+-                    format!("MCPE Custom Button — {lbl}"),
+-                    "Exclusive Binding (Keyboard OR Mouse) • Icon, style & geometry",
+-                )
+-            } else {
+-                (
+-                    format!("GoyControl Button — {lbl}"),
+-                    "Customize visual style, icon badge, geometry, stroke & events",
+-                )
+-            }
+-        } else if let Some(c) = ed.selected {
+-            (
+-                format!("MCPE Component — {}", c.name()),
+-                "Customize style, icon, opacity, shape, stroke & visibility",
+-            )
++        let header_txt = if is_joystick {
++            tr("Joystick", "Джойстик").to_owned()
++        } else if let Some(button) = ed.selected_custom.and_then(|i| tc.settings.custom_buttons.get(i)) {
++            button.label()
+         } else {
+-            (
+-                "Component Properties".to_owned(),
+-                "Configure control appearance & behavior",
+-            )
++            ed.selected.map(dock::control).unwrap_or(tr("Properties", "Свойства")).to_owned()
+         };
++        let sub_txt = tr("Appearance and behavior", "Вид и поведение");
+         let cur_pl = if let Some(idx) = ed.selected_custom {
+             tc.custom_placement(idx)
+         } else if let Some(c) = ed.selected {
+@@ -5198,126 +5034,47 @@
+             crate::android_controls::Placement::new(0.5, 0.5, 0.12)
+         };
+         let telem = format!(
+-            "X:{:.0}% Y:{:.0}%  •  Sz:{:.0}%",
++            "X {:.0}% · Y {:.0}% · {:.0}%",
+             cur_pl.center[0] * 100.0,
+             cur_pl.center[1] * 100.0,
+             cur_pl.size * 100.0,
+         );
+ 
+-        // Top Header Bar: [X] Close Button + Circular Double-Ring Preview Badge + Title/Sub + Telemetry Pill + [⛶] Center Snap + Cyan [✓ Done]
+-        let x_btn = [dx + 12.0, dy + 9.0, 26.0, 26.0];
+-        ui.rounded(x_btn[0], x_btn[1], x_btn[2], x_btn[3], 8.0, st_card);
+-        ui.border(x_btn[0], x_btn[1], x_btn[2], x_btn[3], 8.0, st_border);
+-        ui.icon(Icon::Close, x_btn[0] + 6.0, x_btn[1] + 6.0, 14.0, st_muted);
+-
+-        // Circular double-ring live preview icon in header
+-        ui.rounded(dx + 44.0, dy + 8.0, 28.0, 28.0, 14.0, rgba(24, 28, 48, 255));
+-        ui.stroke_rounded(
+-            dx + 44.0,
+-            dy + 8.0,
+-            28.0,
+-            28.0,
+-            14.0,
+-            1.8,
+-            if is_joystick {
+-                tc.settings.joystick_style.base_stroke_color
+-            } else {
+-                cur_pl.stroke_color
+-            },
+-        );
+-        ui.rounded(
+-            dx + 51.0,
+-            dy + 15.0,
+-            14.0,
+-            14.0,
+-            7.0,
+-            if is_joystick {
+-                tc.settings.joystick_style.stick_color
+-            } else {
+-                cur_pl.button_color
+-            },
+-        );
+-        ui.stroke_rounded(dx + 51.0, dy + 15.0, 14.0, 14.0, 7.0, 1.4, st_cyan);
+-
+-        ui.text_clipped(
+-            Face::SemiBold,
+-            12.8,
+-            dx + 78.0,
+-            dy + 7.0,
+-            (dw - 332.0).max(90.0),
+-            st_text,
+-            &header_txt,
+-        );
+-        ui.text_clipped(
+-            Face::Regular,
+-            8.8,
+-            dx + 78.0,
+-            dy + 23.0,
+-            (dw - 332.0).max(90.0),
+-            st_muted,
+-            sub_txt,
+-        );
+-
+-        // Telemetry Pill + Center-Snap [⛶] Button + Cyan [✓ Done] Button
+-        let pill_w = 132.0;
+-        let pill_r = [dx + dw - 244.0, dy + 9.0, pill_w, 26.0];
+-        ui.rounded(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 13.0, st_inner);
+-        ui.border(pill_r[0], pill_r[1], pill_r[2], pill_r[3], 13.0, st_border);
+-        ui.centered_fit(Face::Mono, 8.8, pill_r, st_text, &telem);
+-
+-        let snap_r = [dx + dw - 106.0, dy + 9.0, 26.0, 26.0];
+-        ui.rounded(snap_r[0], snap_r[1], snap_r[2], snap_r[3], 8.0, st_card);
+-        ui.border(snap_r[0], snap_r[1], snap_r[2], snap_r[3], 8.0, st_border);
+-        ui.icon(
+-            Icon::Crosshair,
+-            snap_r[0] + 5.0,
+-            snap_r[1] + 5.0,
+-            16.0,
+-            st_cyan,
+-        );
+-
+-        let close_r = [dx + dw - 74.0, dy + 9.0, 62.0, 26.0];
+-        ui.rounded(
+-            close_r[0], close_r[1], close_r[2], close_r[3], 13.0, st_cyan,
+-        );
+-        ui.centered_fit(Face::SemiBold, 10.2, close_r, st_cyan_fg, "✓ Done");
++        inspector.header(&mut ui, &header_txt, sub_txt, &telem);
+ 
+         // Full-Width M3 Workspace Area (single clean top segmented tab bar, no duplicate left rail)
+         let wx = dx + 14.0;
+         let ww = dw - 28.0;
+ 
+-        // Top 3-Segment Pill Bar synchronized with the Left Navigation Rail
+-        let tab_y = dy + 46.0;
++        // Keep the segmented control large on tall displays.
++        let tab_y = dy + 51.0;
++        let tab_h = inspector.tab_height();
+         let tab_w = (ww - 8.0) / 3.0;
+-        ui.rounded(wx, tab_y - 2.0, ww, 28.0, 14.0, st_inner);
+-        ui.border(wx, tab_y - 2.0, ww, 28.0, 14.0, st_border);
++        ui.rounded(wx, tab_y - 2.0, ww, tab_h + 4.0, 16.0, st_inner);
++        ui.border(wx, tab_y - 2.0, ww, tab_h + 4.0, 16.0, st_border);
+         let tab_labels = if is_joystick {
+-            ["1. Stick & Style", "2. Analog Base", "3. Zone & Visibility"]
++            [tr("Stick", "Стик"), tr("Base", "Основа"), tr("Zone", "Зона")]
+         } else {
+-            [
+-                "1. Style & Colors",
+-                "2. Shape & Stroke",
+-                "3. Events & Behavior",
+-            ]
++            [tr("Style", "Стиль"), tr("Shape", "Форма"), tr("Actions", "Действия")]
+         };
+         for (ti, t_lbl) in tab_labels.into_iter().enumerate() {
+             let tx = wx + 2.0 + ti as f32 * (tab_w + 2.0);
+             let on = ed.props_tab == ti;
+             if on {
+-                ui.rounded(tx, tab_y, tab_w, 24.0, 12.0, st_cyan);
++                ui.rounded(tx, tab_y, tab_w, tab_h, 14.0, dock::MINT);
+             }
+             ui.centered_fit(
+                 Face::SemiBold,
+-                9.8,
+-                [tx + 4.0, tab_y, tab_w - 8.0, 24.0],
++                11.5,
++                [tx + 4.0, tab_y, tab_w - 8.0, tab_h],
+                 if on { st_cyan_fg } else { st_muted },
+                 t_lbl,
+             );
+         }
+ 
+         // Main Inner Studio Container Card (`[wx, dy + 80.0, ww, dh - 92.0]`)
+-        let box_y = dy + 80.0;
+-        let box_h = dh - 92.0;
++        let box_y = dy + 56.0 + tab_h;
++        let box_h = dh - 68.0 - tab_h;
+         ui.rounded(wx, box_y, ww, box_h, 16.0, st_inner);
+         ui.border(wx, box_y, ww, box_h, 16.0, st_border);
+ 
+@@ -5325,7 +5082,7 @@
+         if is_joystick {
+             let js = &tc.settings.joystick_style;
+             let p_move = tc.placement(Control::Move);
+-            let preview_w = 88.0;
++            let preview_w = (ww * 0.18).clamp(52.0, 88.0);
+             let cards_area_w = ww - preview_w - 30.0;
+             let cw3 = (cards_area_w - 16.0) / 3.0;
+ 
+@@ -5334,11 +5091,11 @@
+                     // Section Header + Right Style Selector Pill
+                     ui.text(
+                         Face::SemiBold,
+-                        9.6,
++                        11.2,
+                         wx + 12.0,
+                         body_y + 3.0,
+                         st_text,
+-                        "STICK KNOB DIMENSIONS & STROKE",
++                        tr("Stick settings", "Ручка стика"),
+                     );
+                     let st_pill_w = 216.0f32.min(ww * 0.46);
+                     let st_pill_r = [wx + ww - st_pill_w - 12.0, body_y - 2.0, st_pill_w, 24.0];
+@@ -5361,26 +5118,26 @@
+                     let st_lbl = if tc.settings.control_style == ControlStyle::GoyControl
+                         || p_move.use_goy_style
+                     {
+-                        "● Style: Custom GoyControl Stick ⌄"
++                        tr("Style: GoyControl", "Стиль: GoyControl")
+                     } else {
+-                        "● Style: Default MCPE Stick ⌄"
++                        tr("Style: MCPE", "Стиль: MCPE")
+                     };
+-                    ui.centered_fit(Face::SemiBold, 8.8, st_pill_r, st_cyan, st_lbl);
++                    ui.centered_fit(Face::SemiBold, 10.5, st_pill_r, st_cyan, st_lbl);
+ 
+                     // 3 Studio Slider Cards + Right Live Component Preview Box with Corner Brackets
+                     let cards_y = body_y + 28.0;
+                     let card_h = 74.0;
+                     for (i, (txt, frac)) in [
+                         (
+-                            format!("Stick Size|{:.0}%", js.stick_size * 100.0),
++                            format!("{}|{:.0}%", tr("Size", "Размер"), js.stick_size * 100.0),
+                             (js.stick_size - 0.20) / 0.65,
+                         ),
+                         (
+-                            format!("Stick Alpha|{:.0}%", js.stick_opacity * 100.0),
++                            format!("{}|{:.0}%", tr("Alpha", "Альфа"), js.stick_opacity * 100.0),
+                             js.stick_opacity,
+                         ),
+                         (
+-                            format!("Stick Stroke|{:.1}dp", js.stick_stroke),
++                            format!("{}|{:.1}dp", tr("Stroke", "Контур"), js.stick_stroke),
+                             js.stick_stroke / 8.0,
+                         ),
+                     ]
+@@ -5441,23 +5198,25 @@
+                         js.stick_stroke_color,
+                     );
+ 
+-                    // Bottom Swatch Card ("STICK COLOR" + Circular Swatches + Right Cycle Stroke Button)
++                    // Bottom Swatch Card (tr("Stick color", "Цвет стика") + Circular Swatches + Right Cycle Stroke Button)
+                     let sw_y = cards_y + card_h + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
++                    let sw_card_h = sw.bounds[3];
+                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
+                     ui.border(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_border);
+                     ui.text(
+                         Face::SemiBold,
+-                        8.8,
++                        10.4,
+                         wx + 22.0,
+                         sw_y + 6.0,
+                         st_muted,
+-                        "STICK COLOR",
++                        tr("Stick color", "Цвет стика"),
+                     );
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
++                        let [cx, cy, cw, ch] = sw.chips[i];
++                        let sw_d = (cw - 6.0).min(ch - 4.0).clamp(10.0, 30.0);
++                        let sx = cx + (cw - sw_d) * 0.5;
++                        let sw_row_y = cy + (ch - sw_d) * 0.5;
+                         draw_m3_swatch_chip(
+                             &mut ui,
+                             sx,
+@@ -5470,13 +5229,7 @@
+                             st_text,
+                         );
+                     }
+-                    let act_w = 152.0f32.min(ww * 0.34);
+-                    let act_r = [
+-                        wx + ww - act_w - 22.0,
+-                        sw_y + (sw_card_h - 28.0) * 0.5,
+-                        act_w,
+-                        28.0,
+-                    ];
++                    let act_r = sw.actions[0];
+                     ui.rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, st_inner);
+                     ui.stroke_rounded(
+                         act_r[0],
+@@ -5489,21 +5242,21 @@
+                     );
+                     ui.centered_fit(
+                         Face::SemiBold,
+-                        8.8,
++                        10.5,
+                         act_r,
+                         st_text,
+-                        "● Cycle Stick Stroke Col",
++                        tr("Outline color", "Цвет контура"),
+                     );
+                 }
+                 1 => {
+                     // Joystick Tab 1: Analog Base Ring Geometry, Mode & Base Palette
+                     ui.text(
+                         Face::SemiBold,
+-                        9.6,
++                        11.2,
+                         wx + 12.0,
+                         body_y + 3.0,
+                         st_text,
+-                        "ANALOG BASE RING GEOMETRY & INPUT MODE",
++                        tr("Base settings", "Основание стика"),
+                     );
+                     let mode_pill_w = 186.0f32.min(ww * 0.42);
+                     let mode_pill_r = [
+@@ -5529,25 +5282,25 @@
+                         st_cyan,
+                     );
+                     let mode_txt = if tc.settings.mode == crate::android_controls::Mode::Dpad {
+-                        "● Mode: D-Pad ⌄"
++                        tr("Mode: D-pad", "Крестовина")
+                     } else {
+-                        "● Mode: Analog Stick ⌄"
++                        tr("Mode: joystick", "Джойстик")
+                     };
+-                    ui.centered_fit(Face::SemiBold, 8.8, mode_pill_r, st_cyan, mode_txt);
++                    ui.centered_fit(Face::SemiBold, 10.5, mode_pill_r, st_cyan, mode_txt);
+ 
+                     let cards_y = body_y + 28.0;
+                     let card_h = 74.0;
+                     for (i, (txt, frac)) in [
+                         (
+-                            format!("Base Alpha|{:.0}%", js.base_opacity * 100.0),
++                            format!("{}|{:.0}%", tr("Alpha", "Альфа"), js.base_opacity * 100.0),
+                             js.base_opacity,
+                         ),
+                         (
+-                            format!("Base Stroke|{:.1}dp", js.base_stroke),
++                            format!("{}|{:.1}dp", tr("Stroke", "Контур"), js.base_stroke),
+                             js.base_stroke / 8.0,
+                         ),
+                         (
+-                            format!("Base Round|{:.0}", js.base_roundness),
++                            format!("{}|{:.0}", tr("Radius", "Радиус"), js.base_roundness),
+                             js.base_roundness / 50.0,
+                         ),
+                     ]
+@@ -5595,21 +5348,23 @@
+                     );
+ 
+                     let sw_y = cards_y + card_h + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
++                    let sw_card_h = sw.bounds[3];
+                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
+                     ui.border(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_border);
+                     ui.text(
+                         Face::SemiBold,
+-                        8.8,
++                        10.4,
+                         wx + 22.0,
+                         sw_y + 6.0,
+                         st_muted,
+-                        "BASE COLOR",
++                        tr("Base color", "Цвет основы"),
+                     );
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
++                        let [cx, cy, cw, ch] = sw.chips[i];
++                        let sw_d = (cw - 6.0).min(ch - 4.0).clamp(10.0, 30.0);
++                        let sx = cx + (cw - sw_d) * 0.5;
++                        let sw_row_y = cy + (ch - sw_d) * 0.5;
+                         draw_m3_swatch_chip(
+                             &mut ui,
+                             sx,
+@@ -5622,13 +5377,7 @@
+                             st_text,
+                         );
+                     }
+-                    let act_w = 152.0f32.min(ww * 0.34);
+-                    let act_r = [
+-                        wx + ww - act_w - 22.0,
+-                        sw_y + (sw_card_h - 28.0) * 0.5,
+-                        act_w,
+-                        28.0,
+-                    ];
++                    let act_r = sw.actions[0];
+                     ui.rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, st_inner);
+                     ui.stroke_rounded(
+                         act_r[0],
+@@ -5641,25 +5390,25 @@
+                     );
+                     ui.centered_fit(
+                         Face::SemiBold,
+-                        8.8,
++                        10.5,
+                         act_r,
+                         st_text,
+-                        "● Cycle Base Stroke Col",
++                        tr("Outline color", "Цвет контура"),
+                     );
+                 }
+                 _ => {
+                     // Joystick Tab 2: Active Zone, Footprint Size & Visibility Rules
+                     ui.text(
+                         Face::SemiBold,
+-                        9.6,
++                        11.2,
+                         wx + 12.0,
+                         body_y + 3.0,
+                         st_text,
+-                        "ACTIVE TOUCH ZONE & VISIBILITY RULES",
++                        tr("Touch area and visibility", "Зона касания и видимость"),
+                     );
+                     let area_y = body_y + 26.0;
+                     let hw = (ww - 24.0 - 8.0) * 0.5;
+-                    let area_txt = format!("Active Zone: {}", js.move_area.label());
++                    let area_txt = dock::zone(js.move_area);
+                     ui.rounded(wx + 12.0, area_y, hw, 38.0, 11.0, st_card);
+                     ui.border(wx + 12.0, area_y, hw, 38.0, 11.0, st_cyan);
+                     ui.centered_fit(
+@@ -5667,9 +5416,9 @@
+                         9.6,
+                         [wx + 16.0, area_y, hw - 8.0, 38.0],
+                         st_text,
+-                        &area_txt,
++                        area_txt,
+                     );
+-                    let sz_txt = format!("Joystick Footprint|{:.0}%", p_move.size * 100.0);
++                    let sz_txt = format!("{}|{:.0}%", tr("Size", "Размер"), p_move.size * 100.0);
+                     let sz_x = wx + 12.0 + hw + 8.0;
+                     draw_m3_stepper_cell(
+                         &mut ui,
+@@ -5709,13 +5458,7 @@
+                             st_border
+                         },
+                     );
+-                    ui.m3_checkbox(
+-                        wx + 18.0,
+-                        y6 + 8.0,
+-                        18.0,
+-                        p_move.visible_in_game,
+-                        "Visible in Game",
+-                    );
++                    dock::visibility(&mut ui, wx + 18.0, y6 + 8.0, third, p_move.visible_in_game, tr("In game", "В игре"));
+ 
+                     let vm_x = wx + 12.0 + third + 4.0;
+                     ui.rounded(
+@@ -5742,13 +5485,7 @@
+                             st_border
+                         },
+                     );
+-                    ui.m3_checkbox(
+-                        vm_x + 6.0,
+-                        y6 + 8.0,
+-                        18.0,
+-                        p_move.visible_in_menu,
+-                        "Visible in Menu",
+-                    );
++                    dock::visibility(&mut ui, vm_x + 6.0, y6 + 8.0, third, p_move.visible_in_menu, tr("Menus", "В меню"));
+ 
+                     let pv_x = wx + 12.0 + (third + 4.0) * 2.0;
+                     ui.rounded(pv_x, y6, third, 34.0, 11.0, st_cyan_soft);
+@@ -5758,7 +5495,7 @@
+                         9.5,
+                         [pv_x + 4.0, y6, third - 8.0, 34.0],
+                         st_cyan,
+-                        "Preset Vis for All",
++                        tr("Apply to all", "Для всех"),
+                     );
+                 }
+             }
+@@ -5777,11 +5514,11 @@
+                     .map(|b| b.label())
+                     .unwrap_or_default()
+             } else if let Some(c) = ed.selected {
+-                c.name().to_owned()
++                dock::control(c).to_owned()
+             } else {
+                 String::new()
+             };
+-            let preview_w = 88.0;
++            let preview_w = (ww * 0.18).clamp(52.0, 88.0);
+             let cards_area_w = ww - preview_w - 30.0;
+             let cw3 = (cards_area_w - 16.0) / 3.0;
+ 
+@@ -5790,11 +5527,11 @@
+                     // Button Tab 0: Studio Style Header + 3 Cards (Transparency, Hint Text, Icon Badge) + Right Live Preview + Bottom Color Swatch Bar
+                     ui.text(
+                         Face::SemiBold,
+-                        9.6,
++                        11.2,
+                         wx + 12.0,
+                         body_y + 3.0,
+                         st_text,
+-                        "BUTTON STYLE, ICON BADGE & OPACITY",
++                        tr("Button settings", "Вид кнопки"),
+                     );
+                     let is_goy =
+                         tc.settings.control_style == ControlStyle::GoyControl || p.use_goy_style;
+@@ -5817,11 +5554,11 @@
+                         st_cyan,
+                     );
+                     let st_lbl = if is_goy {
+-                        "● Style: Static (GoyControl) ⌄"
++                        tr("Style: GoyControl", "Стиль: GoyControl")
+                     } else {
+-                        "● Style: Default (MCPE) ⌄"
++                        tr("Style: MCPE", "Стиль: MCPE")
+                     };
+-                    ui.centered_fit(Face::SemiBold, 8.8, st_pill_r, st_cyan, st_lbl);
++                    ui.centered_fit(Face::SemiBold, 10.5, st_pill_r, st_cyan, st_lbl);
+ 
+                     let cards_y = body_y + 28.0;
+                     let card_h = 74.0;
+@@ -5829,7 +5566,7 @@
+                     draw_m3_stepper_cell(
+                         &mut ui,
+                         [wx + 12.0, cards_y, cw3, card_h],
+-                        &format!("Opacity|{:.0}%", p.opacity * 100.0),
++                        &format!("{}|{:.0}%", tr("Alpha", "Альфа"), p.opacity * 100.0),
+                         p.opacity,
+                         st_cyan,
+                         st_cyan_soft,
+@@ -5840,7 +5577,7 @@
+                     draw_m3_selector_cell(
+                         &mut ui,
+                         [wx + 12.0 + (cw3 + 8.0), cards_y, cw3, card_h],
+-                        "Icon Badge",
++                        tr("Icon", "Значок"),
+                         icon_lbl,
+                         st_cyan,
+                         st_cyan_soft,
+@@ -5851,7 +5588,7 @@
+                     draw_m3_selector_cell(
+                         &mut ui,
+                         [wx + 12.0 + (cw3 + 8.0) * 2.0, cards_y, cw3, card_h],
+-                        "Hint Label",
++                        tr("Label", "Текст"),
+                         &cur_hint,
+                         st_cyan,
+                         st_cyan_soft,
+@@ -5899,23 +5636,25 @@
+                         st_text,
+                     );
+ 
+-                    // Bottom Swatch Card ("BUTTON COLOR" + Circular Swatches + onClick/onToggle Cycle Pills)
++                    // Bottom Swatch Card (tr("Fill color", "Цвет кнопки") + Circular Swatches + onClick/onToggle Cycle Pills)
+                     let sw_y = cards_y + card_h + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, true);
++                    let sw_card_h = sw.bounds[3];
+                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
+                     ui.border(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_border);
+                     ui.text(
+                         Face::SemiBold,
+-                        8.8,
++                        10.4,
+                         wx + 22.0,
+                         sw_y + 6.0,
+                         st_muted,
+-                        "BUTTON COLOR",
++                        tr("Fill color", "Цвет кнопки"),
+                     );
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
++                        let [cx, cy, cw, ch] = sw.chips[i];
++                        let sw_d = (cw - 6.0).min(ch - 4.0).clamp(10.0, 30.0);
++                        let sx = cx + (cw - sw_d) * 0.5;
++                        let sw_row_y = cy + (ch - sw_d) * 0.5;
+                         draw_m3_swatch_chip(
+                             &mut ui,
+                             sx,
+@@ -5928,11 +5667,7 @@
+                             st_text,
+                         );
+                     }
+-                    let act_w = 158.0f32.min(ww * 0.36);
+-                    let act_x = wx + ww - act_w - 20.0;
+-                    let half_h = (sw_card_h - 14.0) * 0.5;
+-                    let clk_r = [act_x, sw_y + 5.0, act_w, half_h];
+-                    let tog_r = [act_x, sw_y + 9.0 + half_h, act_w, half_h];
++                    let [clk_r, tog_r] = sw.actions;
+                     ui.rounded(
+                         clk_r[0],
+                         clk_r[1],
+@@ -5950,7 +5685,7 @@
+                         1.3,
+                         p.on_click_stroke_color,
+                     );
+-                    ui.centered_fit(Face::SemiBold, 8.2, clk_r, st_text, "onClick Col (Cycle)");
++                    ui.centered_fit(Face::SemiBold, 10.0, clk_r, st_text, tr("On press", "Нажатие"));
+                     ui.rounded(
+                         tog_r[0],
+                         tog_r[1],
+@@ -5968,17 +5703,17 @@
+                         1.3,
+                         p.on_toggle_stroke_color,
+                     );
+-                    ui.centered_fit(Face::SemiBold, 8.2, tog_r, st_text, "onToggle Col (Cycle)");
++                    ui.centered_fit(Face::SemiBold, 10.0, tog_r, st_text, tr("On toggle", "Фиксация"));
+                 }
+                 1 => {
+                     // Button Tab 1: Shape, Stroke, Roundness & Aspect Ratios + Live Preview + Stroke Color Swatches
+                     ui.text(
+                         Face::SemiBold,
+-                        9.6,
++                        11.2,
+                         wx + 12.0,
+                         body_y + 3.0,
+                         st_text,
+-                        "SHAPE GEOMETRY, STROKE & ASPECT RATIO",
++                        tr("Geometry", "Геометрия"),
+                     );
+                     let sh_pill_w = 192.0f32.min(ww * 0.44);
+                     let sh_pill_r = [wx + ww - sh_pill_w - 12.0, body_y - 2.0, sh_pill_w, 24.0];
+@@ -6003,19 +5738,19 @@
+                         8.8,
+                         sh_pill_r,
+                         st_cyan,
+-                        &format!("● Shape: {} ⌄", shape_name(p.shape)),
++                        &format!("{}: {}", tr("Shape", "Форма"), shape_name(p.shape)),
+                     );
+ 
+                     let cards_y = body_y + 28.0;
+                     let card_h = 35.0;
+                     for (i, (txt, frac)) in [
+                         (
+-                            format!("Stroke|{:.1}dp", p.stroke_size),
++                            format!("{}|{:.1}dp", tr("Stroke", "Край"), p.stroke_size),
+                             p.stroke_size / 8.0,
+                         ),
+-                        (format!("Roundness|{:.0}", p.roundness), p.roundness / 50.0),
++                        (format!("{}|{:.0}", tr("Radius", "Угол"), p.roundness), p.roundness / 50.0),
+                         (
+-                            format!("Shadow|{:.1}dp", p.shadow_size),
++                            format!("{}|{:.1}dp", tr("Shadow", "Тень"), p.shadow_size),
+                             p.shadow_size / 12.0,
+                         ),
+                     ]
+@@ -6038,15 +5773,15 @@
+                     let row2_y = cards_y + 39.0;
+                     for (i, (txt, frac)) in [
+                         (
+-                            format!("Scale|{:.0}%", p.size * 100.0),
++                            format!("{}|{:.0}%", tr("Size", "Размер"), p.size * 100.0),
+                             (p.size - 0.05) / 0.39,
+                         ),
+                         (
+-                            format!("Width|{:.0}%", p.width_ratio * 100.0),
++                            format!("{}|{:.0}%", tr("Width", "Шир."), p.width_ratio * 100.0),
+                             (p.width_ratio - 0.50) / 1.50,
+                         ),
+                         (
+-                            format!("Height|{:.0}%", p.height_ratio * 100.0),
++                            format!("{}|{:.0}%", tr("Height", "Выс."), p.height_ratio * 100.0),
+                             (p.height_ratio - 0.50) / 1.50,
+                         ),
+                     ]
+@@ -6108,21 +5843,23 @@
+ 
+                     // Bottom Stroke Color Swatch Strip
+                     let sw_y = cards_y + 74.0 + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
++                    let sw_card_h = sw.bounds[3];
+                     ui.rounded(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_card);
+                     ui.border(wx + 12.0, sw_y, ww - 24.0, sw_card_h, 12.0, st_border);
+                     ui.text(
+                         Face::SemiBold,
+-                        8.8,
++                        10.4,
+                         wx + 22.0,
+                         sw_y + 6.0,
+                         st_muted,
+-                        "STROKE COLOR",
++                        tr("Outline color", "Цвет контура"),
+                     );
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
++                        let [cx, cy, cw, ch] = sw.chips[i];
++                        let sw_d = (cw - 6.0).min(ch - 4.0).clamp(10.0, 30.0);
++                        let sx = cx + (cw - sw_d) * 0.5;
++                        let sw_row_y = cy + (ch - sw_d) * 0.5;
+                         draw_m3_swatch_chip(
+                             &mut ui,
+                             sx,
+@@ -6135,16 +5872,10 @@
+                             st_text,
+                         );
+                     }
+-                    let act_w = 152.0f32.min(ww * 0.34);
+-                    let act_r = [
+-                        wx + ww - act_w - 22.0,
+-                        sw_y + (sw_card_h - 28.0) * 0.5,
+-                        act_w,
+-                        28.0,
+-                    ];
++                    let act_r = sw.actions[0];
+                     ui.rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, st_inner);
+                     ui.stroke_rounded(act_r[0], act_r[1], act_r[2], act_r[3], 10.0, 1.5, st_cyan);
+-                    ui.centered_fit(Face::SemiBold, 8.8, act_r, st_text, "Reset Shape & Scale");
++                    ui.centered_fit(Face::SemiBold, 10.5, act_r, st_text, tr("Reset shape", "Сброс формы"));
+                 }
+                 _ => {
+                     // Button Tab 2: Events, Behavior Toggles & Visibility Checkboxes
+@@ -6158,24 +5889,24 @@
+                         let is_ms = CustomButton::is_mouse_binding(cur_tok);
+                         let kb_lbl = if is_kb {
+                             format!(
+-                                "Active: {}",
+-                                crate::android_controls::custom::friendly_token_name(cur_tok)
++                                "{}",
++                                dock::binding(cur_tok, &crate::android_controls::custom::friendly_token_name(cur_tok))
+                             )
+                         } else {
+-                            "Inactive (Cleared)".to_owned()
++                            tr("Unassigned", "Не задано").to_owned()
+                         };
+                         let ms_lbl = if is_ms {
+                             format!(
+-                                "Active: {}",
+-                                crate::android_controls::custom::friendly_token_name(cur_tok)
++                                "{}",
++                                dock::binding(cur_tok, &crate::android_controls::custom::friendly_token_name(cur_tok))
+                             )
+                         } else {
+-                            "Inactive (Cleared)".to_owned()
++                            tr("Unassigned", "Не задано").to_owned()
+                         };
+                         let half_w = (ww - 24.0 - 8.0) * 0.5;
+                         for (ci, (title, status, active)) in [
+-                            ("KEYBOARD BINDING (EXCLUSIVE)", kb_lbl.as_str(), is_kb),
+-                            ("MOUSE / ACTION BINDING (EXCLUSIVE)", ms_lbl.as_str(), is_ms),
++                            (tr("Keyboard", "Клавиатура"), kb_lbl.as_str(), is_kb),
++                            (tr("Mouse or action", "Мышь и действия"), ms_lbl.as_str(), is_ms),
+                         ]
+                         .into_iter()
+                         .enumerate()
+@@ -6221,21 +5952,21 @@
+                                     .custom_buttons
+                                     .get(idx)
+                                     .map(|b| {
+-                                        crate::android_controls::custom::friendly_token_name(
+-                                            b.event_slot(slot),
+-                                        )
++                                        let token = b.event_slot(slot);
++                                        let label = crate::android_controls::custom::friendly_token_name(token);
++                                        dock::binding(token, &label).to_owned()
+                                     })
+-                                    .unwrap_or_else(|| "Unassigned".into())
++                                    .unwrap_or_else(|| tr("Unassigned", "Не задано").into())
+                             } else if let Some(c) = ed.selected {
+                                 if slot == 0 {
+-                                    c.name().to_owned()
++                                    dock::control(c).to_owned()
+                                 } else {
+-                                    "Built-in".to_owned()
++                                    tr("Built-in", "Встроено").to_owned()
+                                 }
+                             } else {
+-                                "Unassigned".into()
++                                tr("Unassigned", "Не задано").into()
+                             };
+-                            let has_binding = tok_name != "Unassigned" && tok_name != "None";
++                            let has_binding = tok_name != tr("Unassigned", "Не задано") && tok_name != "None";
+                             ui.rounded(
+                                 ex,
+                                 body_y,
+@@ -6257,7 +5988,7 @@
+                                 8.8,
+                                 [ex + 4.0, body_y + 4.0, ew - 8.0, 16.0],
+                                 if has_binding { st_cyan } else { st_muted },
+-                                &format!("EVENT SLOT #{}", slot + 1),
++                                &format!("{} {}", tr("Action", "Действие"), slot + 1),
+                             );
+                             ui.centered_fit(
+                                 Face::SemiBold,
+@@ -6279,38 +6010,38 @@
+                     for (i, (lbl, on, danger)) in [
+                         (
+                             if p.passthrough {
+-                                "Pass-Thru: ON"
++                                tr("Pass: on", "Сквозь: да")
+                             } else {
+-                                "Pass-Thru: OFF"
++                                tr("Pass: off", "Сквозь: нет")
+                             },
+                             p.passthrough,
+                             false,
+                         ),
+                         (
+                             if p.toggleable {
+-                                "Mode: Toggle"
++                                tr("Toggle", "Фиксация")
+                             } else {
+-                                "Mode: Hold"
++                                tr("Hold", "Удержание")
+                             },
+                             p.toggleable,
+                             false,
+                         ),
+                         (
+                             if p.swipeable {
+-                                "Swipe: ON"
++                                tr("Swipe: on", "Свайп: да")
+                             } else {
+-                                "Swipe: OFF"
++                                tr("Swipe: off", "Свайп: нет")
+                             },
+                             p.swipeable,
+                             false,
+                         ),
+                         (
+                             if ed.selected_custom.is_some() {
+-                                "Delete Button"
++                                tr("Remove", "Удалить")
+                             } else if is_vis {
+-                                "Visible: YES"
++                                tr("Visible", "Видно")
+                             } else {
+-                                "Visible: NO"
++                                tr("Hidden", "Скрыто")
+                             },
+                             is_vis,
+                             ed.selected_custom.is_some(),
+@@ -6389,13 +6120,7 @@
+                             st_border
+                         },
+                     );
+-                    ui.m3_checkbox(
+-                        wx + 18.0,
+-                        vy + 5.0,
+-                        18.0,
+-                        p.visible_in_game,
+-                        "Visible in Game",
+-                    );
++                    dock::visibility(&mut ui, wx + 18.0, vy + 5.0, third, p.visible_in_game, tr("In game", "В игре"));
+ 
+                     let vm_x = wx + 12.0 + third + 4.0;
+                     ui.rounded(
+@@ -6422,13 +6147,7 @@
+                             st_border
+                         },
+                     );
+-                    ui.m3_checkbox(
+-                        vm_x + 6.0,
+-                        vy + 5.0,
+-                        18.0,
+-                        p.visible_in_menu,
+-                        "Visible in Menu",
+-                    );
++                    dock::visibility(&mut ui, vm_x + 6.0, vy + 5.0, third, p.visible_in_menu, tr("Menus", "В меню"));
+ 
+                     let pv_x = wx + 12.0 + (third + 4.0) * 2.0;
+                     ui.rounded(pv_x, vy, third, 28.0, 10.0, st_cyan_soft);
+@@ -6438,7 +6157,7 @@
+                         9.2,
+                         [pv_x + 4.0, vy, third - 8.0, 28.0],
+                         st_cyan,
+-                        "Preset Vis for All",
++                        tr("Apply to all", "Для всех"),
+                     );
+                 }
+             }
+@@ -6447,403 +6166,11 @@
+         return;
+     }
+ 
+-    // 8b. Independent Control Editor Save Workflow Dialog (Option A: Replace / Option B: Create New)
+     if ed.save_dialog_open {
+-        ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 195));
+-        let dw = (w - 24.0).clamp(310.0, 520.0);
+-        let dh = (h - 14.0).clamp(250.0, 360.0);
+-        let dx = (w - dw) * 0.5;
+-        let dy = (h - dh) * 0.5;
+-        ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+-        ui.border(dx, dy, dw, dh, 18.0, accent);
+-
+-        ui.text(
+-            Face::SemiBold,
+-            13.0,
+-            dx + 14.0,
+-            dy + 10.0,
+-            text_c,
+-            &format!(
+-                "Save {} Layout — {}",
+-                tc.settings.control_style.label(),
+-                tc.settings.preset_name
+-            ),
+-        );
+-
+-        let discard_r = [dx + dw - 166.0, dy + 8.0, 84.0, 24.0];
+-        ui.rounded(
+-            discard_r[0],
+-            discard_r[1],
+-            discard_r[2],
+-            discard_r[3],
+-            7.0,
+-            bg_hi,
+-        );
+-        ui.border(
+-            discard_r[0],
+-            discard_r[1],
+-            discard_r[2],
+-            discard_r[3],
+-            7.0,
+-            danger_c,
+-        );
+-        ui.centered_fit(Face::SemiBold, 9.5, discard_r, danger_c, "Discard & Exit");
+-
+-        let cancel_r = [dx + dw - 76.0, dy + 8.0, 62.0, 24.0];
+-        ui.rounded(
+-            cancel_r[0],
+-            cancel_r[1],
+-            cancel_r[2],
+-            cancel_r[3],
+-            7.0,
+-            bg_hi,
+-        );
+-        ui.border(
+-            cancel_r[0],
+-            cancel_r[1],
+-            cancel_r[2],
+-            cancel_r[3],
+-            7.0,
+-            border_c,
+-        );
+-        ui.centered_fit(Face::SemiBold, 9.5, cancel_r, text_c, "Cancel");
+-
+-        // Option A: Replace existing preset (disabled/protected when Default is active)
+-        let is_def = tc.settings.is_default_preset();
+-        let opt_a_r = [dx + 14.0, dy + 38.0, dw - 28.0, 44.0];
+-        ui.rounded(
+-            opt_a_r[0],
+-            opt_a_r[1],
+-            opt_a_r[2],
+-            opt_a_r[3],
+-            10.0,
+-            if is_def {
+-                rgba(24, 21, 36, 180)
+-            } else {
+-                accent_soft
+-            },
+-        );
+-        ui.border(
+-            opt_a_r[0],
+-            opt_a_r[1],
+-            opt_a_r[2],
+-            opt_a_r[3],
+-            10.0,
+-            if is_def { border_c } else { accent },
+-        );
+-        ui.text(
+-            Face::SemiBold,
+-            10.5,
+-            opt_a_r[0] + 10.0,
+-            opt_a_r[1] + 6.0,
+-            if is_def { muted_c } else { text_c },
+-            if is_def {
+-                "Option A: Replace existing preset (Protected)"
+-            } else {
+-                "Option A: Replace existing preset"
+-            },
+-        );
+-        let opt_a_sub = if is_def {
+-            "Default layout cannot be overwritten. Please create a new preset below.".to_owned()
+-        } else {
+-            format!(
+-                "Update '{}' in controls/{}/",
+-                tc.settings.preset_name,
+-                tc.settings.control_style.storage_subdir()
+-            )
+-        };
+-        ui.text(
+-            Face::Regular,
+-            9.0,
+-            opt_a_r[0] + 10.0,
+-            opt_a_r[1] + 23.0,
+-            muted_c,
+-            &opt_a_sub,
+-        );
+-        let rep_btn_r = [dx + dw - 118.0, dy + 46.0, 96.0, 28.0];
+-        ui.rounded(
+-            rep_btn_r[0],
+-            rep_btn_r[1],
+-            rep_btn_r[2],
+-            rep_btn_r[3],
+-            8.0,
+-            if is_def { bg_hi } else { accent },
+-        );
+-        ui.centered_fit(
+-            Face::SemiBold,
+-            9.5,
+-            rep_btn_r,
+-            if is_def { muted_c } else { accent_fg },
+-            if is_def {
+-                "Protected"
+-            } else {
+-                "Replace & Save"
+-            },
+-        );
+-
+-        // Option B: Create a new preset as...
+-        ui.text(
+-            Face::SemiBold,
+-            9.5,
+-            dx + 14.0,
+-            dy + 86.0,
+-            accent,
+-            "OPTION B: CREATE A NEW PRESET AS...",
+-        );
+-        let iy = dy + 100.0;
+-        let nw = (dw - 28.0 - 8.0) * 0.44;
+-        let desc_w = (dw - 28.0 - 8.0) - nw;
+-        let name_box = [dx + 14.0, iy, nw, 46.0];
+-        let desc_box = [dx + 14.0 + nw + 8.0, iy, desc_w, 46.0];
+-        let name_focus = !ed.editing_save_desc;
+-        ui.text_field(
+-            name_box[0],
+-            name_box[1],
+-            name_box[2],
+-            name_box[3],
+-            "NEW PRESET NAME",
+-            ed.save_name_input.as_str(),
+-            "Tap to type",
+-            name_focus,
+-        );
+-        ui.text_field(
+-            desc_box[0],
+-            desc_box[1],
+-            desc_box[2],
+-            desc_box[3],
+-            "DESCRIPTION",
+-            ed.save_desc_input.as_str(),
+-            "Tap to type",
+-            !name_focus,
+-        );
+-        ui.hint_line(
+-            dx + 14.0,
+-            iy + 56.0,
+-            dw - 28.0,
+-            "Tap Name or Desc to type; press Enter, then tap Create New Preset.",
+-            muted_c,
+-        );
+-
+-        let create_btn_r = [dx + 14.0, dy + dh - 34.0, dw - 28.0, 26.0];
+-        ui.rounded(
+-            create_btn_r[0],
+-            create_btn_r[1],
+-            create_btn_r[2],
+-            create_btn_r[3],
+-            8.0,
+-            accent,
+-        );
+-        ui.centered_fit(
+-            Face::SemiBold,
+-            10.5,
+-            create_btn_r,
+-            accent_fg,
+-            "Create New Preset & Save",
+-        );
+-
+-        ui.finish();
+-        return;
+-    }
+-
+-    // 9. Main Floating Control Manager Dialog (when ed.menu_open == true)
+-    if ed.menu_open {
+-        ui.fill(0.0, 0.0, w, h, rgba(4, 5, 10, 175));
+-        let dw = (w - 24.0).clamp(300.0, 540.0);
+-        let dh = (h - 18.0).clamp(245.0, 350.0);
+-        let dx = (w - dw) * 0.5;
+-        let dy = (h - dh) * 0.5;
+-        ui.rounded(dx, dy, dw, dh, 18.0, bg_card);
+-        ui.border(dx, dy, dw, dh, 18.0, border_c);
+-        ui.rounded(dx + 12.0, dy + 10.0, 26.0, 26.0, 8.0, accent_soft);
+-        ui.icon(
+-            if tc.settings.control_style == ControlStyle::Mcpe {
+-                Icon::SunriseLogo
+-            } else {
+-                Icon::MenuEquals
+-            },
+-            dx + 16.0,
+-            dy + 14.0,
+-            18.0,
+-            accent,
+-        );
+-        ui.text(
+-            Face::SemiBold,
+-            13.0,
+-            dx + 44.0,
+-            dy + 13.0,
+-            text_c,
+-            &format!(
+-                "{} Editor — Preset: {}",
+-                tc.settings.control_style.label(),
+-                tc.settings.preset_name
+-            ),
+-        );
+-
+-        let resume_r = [dx + dw - 76.0, dy + 10.0, 62.0, 26.0];
+-        ui.rounded(
+-            resume_r[0],
+-            resume_r[1],
+-            resume_r[2],
+-            resume_r[3],
+-            8.0,
+-            bg_hi,
+-        );
+-        ui.border(
+-            resume_r[0],
+-            resume_r[1],
+-            resume_r[2],
+-            resume_r[3],
+-            8.0,
+-            border_c,
+-        );
+-        ui.centered_fit(Face::SemiBold, 10.5, resume_r, accent, "Resume");
+-
+-        // Row 1: Save Workflow & Reset to Default for Active System
+-        ui.text(
+-            Face::SemiBold,
+-            9.5,
+-            dx + 14.0,
+-            dy + 42.0,
+-            accent,
+-            &format!(
+-                "1. {} PRESET ACTIONS (STORAGE: controls/{}/)",
+-                tc.settings.control_style.section_title().to_uppercase(),
+-                tc.settings.control_style.storage_subdir()
+-            ),
+-        );
+-        let ey = dy + 56.0;
+-        let ew = (dw - 28.0 - 8.0) * 0.5;
+-        for (i, (title, primary)) in [
+-            ("Save Preset (Replace / Save As...)", true),
+-            ("Reset Canvas to Default Layout", false),
+-        ]
+-        .into_iter()
+-        .enumerate()
+-        {
+-            let rx = dx + 14.0 + i as f32 * (ew + 8.0);
+-            ui.rounded(rx, ey, ew, 30.0, 8.0, if primary { accent } else { bg_hi });
+-            ui.border(
+-                rx,
+-                ey,
+-                ew,
+-                30.0,
+-                8.0,
+-                if primary { accent } else { border_c },
+-            );
+-            ui.centered_fit(
+-                Face::SemiBold,
+-                10.0,
+-                [rx + 4.0, ey, ew - 8.0, 30.0],
+-                if primary { accent_fg } else { text_c },
+-                title,
+-            );
+-        }
+-
+-        // Row 2: Presets belonging to this control system ONLY
+-        ui.text(
+-            Face::SemiBold,
+-            9.5,
+-            dx + 14.0,
+-            ey + 36.0,
+-            accent,
+-            &format!(
+-                "2. LOAD {} PRESET",
+-                tc.settings.control_style.label().to_uppercase()
+-            ),
+-        );
+-        let py = ey + 50.0;
+-        let presets = crate::android_controls::Settings::list_presets(
+-            std::path::Path::new("."),
+-            tc.settings.control_style,
+-        );
+-        let max_show = presets.len().clamp(1, 5);
+-        let pw = (dw - 28.0 - 4.0 * (max_show as f32 - 1.0)) / max_show as f32;
+-        for (i, meta) in presets.iter().take(max_show).enumerate() {
+-            let rx = dx + 14.0 + i as f32 * (pw + 4.0);
+-            let active = tc.settings.preset_id.eq_ignore_ascii_case(&meta.id);
+-            ui.rounded(
+-                rx,
+-                py,
+-                pw,
+-                28.0,
+-                7.0,
+-                if active { accent_soft } else { bg_hi },
+-            );
+-            ui.border(
+-                rx,
+-                py,
+-                pw,
+-                28.0,
+-                7.0,
+-                if active { accent } else { border_c },
+-            );
+-            ui.centered_fit(
+-                Face::SemiBold,
+-                9.5,
+-                [rx + 3.0, py, pw - 6.0, 28.0],
+-                if active { accent } else { text_c },
+-                &meta.name,
+-            );
+-        }
+-
+-        // Row 3: Global Editor & Movement Options
+-        ui.text(
+-            Face::SemiBold,
+-            9.5,
+-            dx + 14.0,
+-            py + 36.0,
+-            accent,
+-            "3. MOVEMENT, JOYSTICK AREA & GRID SNAP",
+-        );
+-        let gy = py + 50.0;
+-        let gw = (dw - 28.0 - 12.0) / 4.0;
+-        let move_lbl = match tc.settings.mode {
+-            crate::android_controls::Mode::Dpad => "Move: D-Pad",
+-            crate::android_controls::Mode::Crosshair => "Move: Joystick",
+-            crate::android_controls::Mode::Tap => "Move: Tap Stick",
+-        };
+-        let area_lbl = match tc.settings.joystick_style.move_area {
+-            JoystickMoveArea::MidBottomLeft => "Area: Mid-Left",
+-            JoystickMoveArea::RightSideAnywhere => "Area: Right Side",
+-            JoystickMoveArea::AbsoluteFixed => "Area: Fixed",
+-            JoystickMoveArea::FollowFinger => "Area: Follow",
+-        };
+-        for (i, (lbl, on)) in [
+-            (move_lbl, true),
+-            (area_lbl, true),
+-            (
+-                if tc.settings.snap_to_grid {
+-                    "Grid Snap: ON"
+-                } else {
+-                    "Grid Snap: OFF"
+-                },
+-                tc.settings.snap_to_grid,
+-            ),
+-            (
+-                if ed.show_hidden {
+-                    "Hidden: SHOWN"
+-                } else {
+-                    "Hidden: HIDE"
+-                },
+-                ed.show_hidden,
+-            ),
+-        ]
+-        .into_iter()
+-        .enumerate()
+-        {
+-            let rx = dx + 14.0 + i as f32 * (gw + 4.0);
+-            ui.rounded(rx, gy, gw, 28.0, 7.0, if on { accent_soft } else { bg_hi });
+-            ui.border(rx, gy, gw, 28.0, 7.0, if on { accent } else { border_c });
+-            ui.centered_fit(
+-                Face::Medium,
+-                9.5,
+-                [rx + 3.0, gy, gw - 6.0, 28.0],
+-                if on { accent } else { text_c },
+-                lbl,
+-            );
+-        }
+-    }
+-
++        dock::SaveSheet::new(w, h).draw(&mut ui, ed, &tc.settings);
++    } else if ed.menu_open {
++        dock::Manager::new(w, h, ed.manager_presets.len()).draw(&mut ui, ed, &tc.settings);
++    }
+     ui.finish();
+ }
+ 
+@@ -6919,6 +6246,8 @@
+     use crate::android_controls::{
+         Control, ControlStyle, CustomButton, EditorDragKind, Mode, PickerStep,
+     };
++    use crate::android_controls::editor::EditorPrompt;
++    use editor_dock::{self as dock, tr};
+     let ui = crate::android_control_theme::Ui::mobile(a, b, (0.0, 0.0));
+     let (w, h) = (ui.w, ui.h);
+     let p = [point[0] * w, point[1] * h];
+@@ -6938,13 +6267,10 @@
+             {
+                 match kind {
+                     EditorDragKind::FloatingPod { offset, mut moved } => {
+-                        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
+-                        let cur_x = (tc.settings.floating_menu_pos[0] * w)
+-                            .clamp(8.0, (w - pod_w - 8.0).max(8.0));
+-                        let cur_y =
+-                            (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - 54.0).max(6.0));
+-                        let nx = (p[0] - offset[0]).clamp(8.0, (w - pod_w - 8.0).max(8.0));
+-                        let ny = (p[1] - offset[1]).clamp(6.0, (h - 54.0).max(6.0));
++                        let pod = dock::Dock::new(w, h, tc.settings.floating_menu_pos, ed.pod_expanded);
++                        let [cur_x, cur_y, _, _] = pod.bounds;
++                        let nx = (p[0] - offset[0]).clamp(8.0, pod.max_x);
++                        let ny = (p[1] - offset[1]).clamp(6.0, pod.max_y);
+                         if (nx - cur_x).hypot(ny - cur_y) > 4.0 {
+                             moved = true;
+                         }
+@@ -6958,9 +6284,17 @@
+                             ed.active_drag = None;
+                             if !moved {
+                                 ed.menu_open = !ed.menu_open;
++                                if ed.menu_open {
++                                    // Never scan the profile directory on a paint frame.
++                                    ed.manager_presets = crate::android_controls::Settings::list_presets(
++                                        std::path::Path::new("."), tc.settings.control_style,
++                                    );
++                                    ed.manager_presets.truncate(5);
++                                }
+                                 ed.props_open = false;
++                            } else {
++                                let _ = tc.settings.save();
+                             }
+-                            let _ = tc.settings.save();
+                         } else {
+                             ed.active_drag =
+                                 Some((drag_id, EditorDragKind::FloatingPod { offset, moved }));
+@@ -7135,32 +6469,63 @@
+             return false;
+         }
+ 
+-        // 1a. If Unsaved Changes Back Confirmation Modal is open:
++        // Confirming reset and discard never shares a hit target with its trigger.
++        if let Some(prompt) = ed.prompt {
++            let frame = dock::Prompt::new(w, h);
++            let confirm = frame.second;
++            let cancel = frame.first;
++            if inside(cancel) || inside(frame.close) || !inside(frame.bounds) {
++                ed.prompt = None;
++                tc.clicked = true;
++            } else if inside(confirm) {
++                ed.prompt = None;
++                tc.clicked = true;
++                if prompt == EditorPrompt::Discard {
++                    let style = tc.settings.control_style;
++                    let id = tc.settings.preset_id.clone();
++                    tc.settings.select_preset(std::path::Path::new("."), style, &id);
++                    return true;
++                }
++                push_undo_snapshot(&mut ed, &tc.settings);
++                let defaults = crate::android_controls::Settings::default_for_style(tc.settings.control_style);
++                tc.settings.layouts = defaults.layouts;
++                tc.settings.custom_buttons = defaults.custom_buttons;
++                tc.settings.button_visibility = defaults.button_visibility;
++                tc.settings.joystick_style = defaults.joystick_style;
++                clamp_editor_custom_selection(&mut ed, &tc.settings);
++                ed.status_msg = Some(tr("Layout reset. Undo is available.", "Раскладка сброшена. Можно отменить.").into());
++                ed.menu_open = false;
++            }
++            return false;
++        }
++
+         if ed.back_confirm_open {
+-            let dw = (w - 36.0).clamp(290.0, 430.0);
+-            let dh = 178.0;
+-            let dx = (w - dw) * 0.5;
+-            let dy = (h - dh) * 0.5;
+-            let bw = (dw - 44.0) * 0.5;
+-            let by = dy + dh - 50.0;
+-            let save_r = [dx + 18.0, by, bw, 36.0];
+-            let back_r = [dx + 26.0 + bw, by, bw, 36.0];
++            let frame = dock::Prompt::new(w, h);
++            let save_r = frame.second;
++            let back_r = frame.first;
+             if inside(save_r) {
+                 if tc.settings.is_default_preset() {
+                     ed.back_confirm_open = false;
+                     ed.save_dialog_open = true;
+                     ed.editing_save_desc = false;
+                     if ed.save_name_input.trim().is_empty() {
+-                        ed.save_name_input = format!("{} Custom", tc.settings.preset_name);
++                        ed.save_name_input = tr("My layout", "Моя раскладка").to_owned();
+                     }
+                     if ed.save_desc_input.trim().is_empty() {
+-                        ed.save_desc_input = tc.settings.preset_description.clone();
++                        ed.save_desc_input = dock::preset_description(&tc.settings);
+                     }
+                     tc.clicked = true;
+                     return false;
+                 }
+-                let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
+-                let _ = tc.settings.save();
++                let mut next = tc.settings.clone();
++                if next.save_replace_preset(std::path::Path::new(".")).is_err() {
++                    ed.error = Some(tr("Could not save layout", "Не удалось сохранить").into());
++                    ed.back_confirm_open = false;
++                    ed.save_dialog_open = true;
++                    tc.clicked = true;
++                    return false;
++                }
++                tc.settings = next;
+                 tc.clicked = true;
+                 return true;
+             }
+@@ -7170,7 +6535,7 @@
+                 tc.clicked = true;
+                 return true;
+             }
+-            if !inside([dx, dy, dw, dh]) {
++            if inside(frame.close) || !inside(frame.bounds) {
+                 ed.back_confirm_open = false;
+                 tc.clicked = true;
+             }
+@@ -7179,55 +6544,53 @@
+ 
+         // 1b. If Save Dialog is open (Option A: Replace existing / Option B: Create new preset as...)
+         if ed.save_dialog_open {
+-            let dw = (w - 24.0).clamp(310.0, 520.0);
+-            let dh = (h - 14.0).clamp(250.0, 360.0);
+-            let dx = (w - dw) * 0.5;
+-            let dy = (h - dh) * 0.5;
+-
+-            // Cancel button -> back to editor
+-            if inside([dx + dw - 76.0, dy + 8.0, 62.0, 24.0]) || !inside([dx, dy, dw, dh]) {
++            let sheet = dock::SaveSheet::new(w, h);
++            if inside(sheet.close) || !inside(sheet.bounds) {
+                 ed.save_dialog_open = false;
++                ed.keyboard_request = false;
++                ed.editing_save_name = false;
++                ed.editing_save_desc = false;
++                ed.error = None;
+                 tc.clicked = true;
+                 return false;
+             }
+-            // Discard & Exit -> reload saved preset from disk and exit editor
+-            if inside([dx + dw - 166.0, dy + 8.0, 84.0, 24.0]) {
+-                let cur_style = tc.settings.control_style;
+-                let cur_id = tc.settings.preset_id.clone();
+-                tc.settings
+-                    .select_preset(std::path::Path::new("."), cur_style, &cur_id);
++            if inside(sheet.discard) {
++                ed.prompt = Some(EditorPrompt::Discard);
++                tc.clicked = true;
++                return false;
++            }
++
++            // Option A: Replace existing preset
++            let is_def = tc.settings.is_default_preset();
++            if inside(sheet.replace) {
++                if is_def {
++                    ed.error = Some(tr("Create a new layout instead", "Создайте свою раскладку").into());
++                    tc.clicked = true;
++                    return false;
++                }
++                let mut next = tc.settings.clone();
++                if next.save_replace_preset(std::path::Path::new(".")).is_err() {
++                    ed.error = Some(tr("Could not save layout", "Не удалось сохранить").into());
++                    ed.back_confirm_open = false;
++                    ed.save_dialog_open = true;
++                    tc.clicked = true;
++                    return false;
++                }
++                tc.settings = next;
+                 tc.clicked = true;
+                 return true;
+             }
+ 
+-            // Option A: Replace existing preset
+-            let is_def = tc.settings.is_default_preset();
+-            if inside([dx + 14.0, dy + 38.0, dw - 28.0, 44.0]) {
+-                if is_def {
+-                    ed.status_msg = Some(
+-                        "Default preset is protected and cannot be replaced. Create a new preset below."
+-                            .into(),
+-                    );
+-                    tc.clicked = true;
+-                    return false;
+-                }
+-                let _ = tc.settings.save_replace_preset(std::path::Path::new("."));
+-                let _ = tc.settings.save();
+-                tc.clicked = true;
+-                return true;
+-            }
+-
+             // Option B: Focus Name vs Description input
+-            let iy = dy + 100.0;
+-            let nw = (dw - 28.0 - 8.0) * 0.44;
+-            let desc_w = (dw - 28.0 - 8.0) - nw;
+-            if inside([dx + 14.0, iy, nw, 46.0]) {
++            if inside(sheet.name) {
++                ed.error = None;
+                 ed.editing_save_desc = false;
+                 ed.keyboard_request = true;
+                 tc.clicked = true;
+                 return false;
+             }
+-            if inside([dx + 14.0 + nw + 8.0, iy, desc_w, 46.0]) {
++            if inside(sheet.description) {
++                ed.error = None;
+                 ed.editing_save_desc = true;
+                 ed.keyboard_request = true;
+                 tc.clicked = true;
+@@ -7235,21 +6598,24 @@
+             }
+ 
+             // Option B: Create New Preset & Save
+-            if inside([dx + 14.0, dy + dh - 34.0, dw - 28.0, 26.0]) {
++            if inside(sheet.create) {
+                 let name = if ed.save_name_input.trim().is_empty() {
+-                    format!("{} Custom", tc.settings.preset_name)
++                    tr("My layout", "Моя раскладка").to_owned()
+                 } else {
+                     ed.save_name_input.trim().to_owned()
+                 };
+                 let desc = if ed.save_desc_input.trim().is_empty() {
+-                    format!("Custom {} layout", tc.settings.control_style.label())
++                    tr("Touch controls", "Сенсорное управление").to_owned()
+                 } else {
+                     ed.save_desc_input.trim().to_owned()
+                 };
+-                let _ = tc
+-                    .settings
+-                    .save_new_preset(std::path::Path::new("."), &name, &desc);
+-                let _ = tc.settings.save();
++                let mut next = tc.settings.clone();
++                if next.save_new_preset(std::path::Path::new("."), &name, &desc).is_err() {
++                    ed.error = Some(tr("Could not save. Check the name.", "Не сохранено. Проверьте имя.").into());
++                    tc.clicked = true;
++                    return false;
++                }
++                tc.settings = next;
+                 tc.clicked = true;
+                 return true;
+             }
+@@ -7279,7 +6645,7 @@
+                     if inside([dx + 16.0, dy + 138.0, dw - 32.0, 34.0]) {
+                         ed.keyboard_request = true;
+                         ed.status_msg =
+-                            Some("Press any key on your keyboard to bind it to this slot.".into());
++                            Some(tr("Press a key to assign it.", "Нажмите нужную клавишу.").into());
+                         tc.clicked = true;
+                         return false;
+                     }
+@@ -7387,9 +6753,9 @@
+                             }
+                             ed.picker_step = PickerStep::None;
+                             ed.status_msg = Some(if is_mcpe {
+-                                format!("Bound '{lbl}' (exclusive — keyboard binding cleared).")
++                                format!("{}: {}", tr("Assigned", "Назначено"), dock::binding(tok, lbl))
+                             } else {
+-                                format!("Assigned '{lbl}' to Event Slot #{}.", event_slot + 1)
++                                format!("{} {}: {}", tr("Action", "Действие"), event_slot + 1, dock::binding(tok, lbl))
+                             });
+                             tc.clicked = true;
+                             return false;
+@@ -7403,23 +6769,16 @@
+ 
+         // 3. If Component Property Inspector Dialog is open (Studio Layout matching `90511.png`):
+         if ed.props_open {
+-            let dw = (w - 16.0).clamp(350.0, 640.0);
+-            let dh = (h - 12.0).clamp(256.0, 384.0);
+-            let dx = (w - dw) * 0.5;
+-            let dy = (h - dh) * 0.5;
+-
+-            // Close via top-left [X] button, top-right [✓ Done] button, or outside tap
+-            if inside([dx + 12.0, dy + 9.0, 26.0, 26.0])
+-                || inside([dx + dw - 74.0, dy + 9.0, 62.0, 26.0])
+-                || !inside([dx, dy, dw, dh])
+-            {
++            let inspector = dock::Inspector::new(w, h);
++            let [dx, dy, dw, dh] = inspector.bounds;
++            if inside(inspector.back) || inside(inspector.done) || !inside(inspector.bounds) {
+                 ed.props_open = false;
+                 let _ = tc.settings.save();
+                 tc.clicked = true;
+                 return false;
+             }
+             // Center-Snap via telemetry pill OR [⛶] button
+-            if inside([dx + dw - 244.0, dy + 9.0, 164.0, 26.0]) {
++            if inside(inspector.snap) {
+                 push_undo_snapshot(&mut ed, &tc.settings);
+                 let mode_idx = tc.settings.mode.index();
+                 if let Some(idx) = ed.selected_custom {
+@@ -7430,7 +6789,7 @@
+                     let slot = tc.settings.slot(c);
+                     tc.settings.layouts[mode_idx][slot].center[0] = 0.5;
+                 }
+-                ed.status_msg = Some("Centered component horizontally (X = 50%).".into());
++                ed.status_msg = Some(tr("Centered horizontally", "По центру экрана").into());
+                 let _ = tc.settings.save();
+                 tc.clicked = true;
+                 return false;
+@@ -7439,21 +6798,22 @@
+             // Full-Width Workspace & Top 3-Segment Pill Bar clicks
+             let wx = dx + 14.0;
+             let ww = dw - 28.0;
+-            let tab_y = dy + 46.0;
++            let tab_y = dy + 51.0;
++            let tab_h = inspector.tab_height();
+             let tab_w = (ww - 8.0) / 3.0;
+             for ti in 0..3 {
+                 let tx = wx + 2.0 + ti as f32 * (tab_w + 2.0);
+-                if inside([tx, tab_y - 2.0, tab_w, 28.0]) {
++                if inside([tx, tab_y - 2.0, tab_w, tab_h + 4.0]) {
+                     ed.props_tab = ti;
+                     tc.clicked = true;
+                     return false;
+                 }
+             }
+ 
+-            let box_y = dy + 80.0;
+-            let box_h = dh - 92.0;
++            let box_y = dy + 56.0 + tab_h;
++            let box_h = dh - 68.0 - tab_h;
+             let body_y = box_y + 10.0;
+-            let preview_w = 88.0;
++            let preview_w = (ww * 0.18).clamp(52.0, 88.0);
+             let cards_area_w = ww - preview_w - 30.0;
+             let cw3 = (cards_area_w - 16.0) / 3.0;
+ 
+@@ -7506,12 +6866,9 @@
+                             return false;
+                         }
+                         let sw_y = cards_y + card_h + 8.0;
+-                        let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
+-                        let sw_d = 20.0;
+-                        let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
++                        let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
+                         for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                            let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
+-                            if inside([sx, sw_row_y, sw_d, sw_d]) {
++                            if inside(sw.chips[i]) {
+                                 push_undo_snapshot(&mut ed, &tc.settings);
+                                 tc.settings.joystick_style.stick_color = *col;
+                                 let _ = tc.settings.save();
+@@ -7519,13 +6876,7 @@
+                                 return false;
+                             }
+                         }
+-                        let act_w = 152.0f32.min(ww * 0.34);
+-                        if inside([
+-                            wx + ww - act_w - 22.0,
+-                            sw_y + (sw_card_h - 28.0) * 0.5,
+-                            act_w,
+-                            28.0,
+-                        ]) {
++                        if inside(sw.actions[0]) {
+                             push_undo_snapshot(&mut ed, &tc.settings);
+                             let cur = COLOR_SWATCHES
+                                 .iter()
+@@ -7582,12 +6933,9 @@
+                             }
+                         }
+                         let sw_y = cards_y + card_h + 8.0;
+-                        let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
+-                        let sw_d = 20.0;
+-                        let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
++                        let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
+                         for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                            let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
+-                            if inside([sx, sw_row_y, sw_d, sw_d]) {
++                            if inside(sw.chips[i]) {
+                                 push_undo_snapshot(&mut ed, &tc.settings);
+                                 tc.settings.joystick_style.base_color = *col;
+                                 let _ = tc.settings.save();
+@@ -7595,13 +6943,7 @@
+                                 return false;
+                             }
+                         }
+-                        let act_w = 152.0f32.min(ww * 0.34);
+-                        if inside([
+-                            wx + ww - act_w - 22.0,
+-                            sw_y + (sw_card_h - 28.0) * 0.5,
+-                            act_w,
+-                            28.0,
+-                        ]) {
++                        if inside(sw.actions[0]) {
+                             push_undo_snapshot(&mut ed, &tc.settings);
+                             let cur = COLOR_SWATCHES
+                                 .iter()
+@@ -7667,7 +7009,7 @@
+                             tc.settings.apply_visibility_preset_all();
+                             let _ = tc.settings.save();
+                             ed.status_msg =
+-                                Some("Applied preset visibility to all controls.".into());
++                                Some(tr("Visibility applied to all controls", "Видимость применена ко всем кнопкам").into());
+                             tc.clicked = true;
+                             return false;
+                         }
+@@ -7741,7 +7083,7 @@
+                                         }
+                                         ed.editing_label = true;
+                                         ed.keyboard_request = true;
+-                                        ed.status_msg = Some("Type the label, then press Enter. Empty = default name.".into());
++                                        ed.status_msg = Some(tr("Enter a label or clear to reset.", "Введите подпись или сотрите для сброса.").into());
+                                     }
+                                 }
+                             }
+@@ -7762,12 +7104,9 @@
+                         return false;
+                     }
+                     let sw_y = cards_y + card_h + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, true);
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
+-                        if inside([sx, sw_row_y, sw_d, sw_d]) {
++                        if inside(sw.chips[i]) {
+                             push_undo_snapshot(&mut ed, &tc.settings);
+                             let c_val = *col;
+                             mutate_placement(tc, &ed, &move |pl| pl.button_color = c_val);
+@@ -7776,10 +7115,7 @@
+                             return false;
+                         }
+                     }
+-                    let act_w = 158.0f32.min(ww * 0.36);
+-                    let act_x = wx + ww - act_w - 20.0;
+-                    let half_h = (sw_card_h - 14.0) * 0.5;
+-                    if inside([act_x, sw_y + 5.0, act_w, half_h]) {
++                    if inside(sw.actions[0]) {
+                         push_undo_snapshot(&mut ed, &tc.settings);
+                         mutate_placement(tc, &ed, &|pl| {
+                             let idx = COLOR_SWATCHES
+@@ -7794,7 +7130,7 @@
+                         tc.clicked = true;
+                         return false;
+                     }
+-                    if inside([act_x, sw_y + 9.0 + half_h, act_w, half_h]) {
++                    if inside(sw.actions[1]) {
+                         push_undo_snapshot(&mut ed, &tc.settings);
+                         mutate_placement(tc, &ed, &|pl| {
+                             let idx = COLOR_SWATCHES
+@@ -7871,12 +7207,9 @@
+                         return false;
+                     }
+                     let sw_y = cards_y + 74.0 + 8.0;
+-                    let sw_card_h = (box_y + box_h - sw_y - 10.0).clamp(48.0, 62.0);
+-                    let sw_d = 20.0;
+-                    let sw_row_y = sw_y + sw_card_h - sw_d - 7.0;
++                    let sw = dock::ColorStrip::new(wx, ww, sw_y, box_y + box_h - sw_y - 10.0, false);
+                     for (i, (col, _)) in COLOR_SWATCHES.iter().enumerate() {
+-                        let sx = wx + 22.0 + i as f32 * (sw_d + 6.0);
+-                        if inside([sx, sw_row_y, sw_d, sw_d]) {
++                        if inside(sw.chips[i]) {
+                             push_undo_snapshot(&mut ed, &tc.settings);
+                             let c_val = *col;
+                             mutate_placement(tc, &ed, &move |pl| pl.stroke_color = c_val);
+@@ -7885,13 +7218,7 @@
+                             return false;
+                         }
+                     }
+-                    let act_w = 152.0f32.min(ww * 0.34);
+-                    if inside([
+-                        wx + ww - act_w - 22.0,
+-                        sw_y + (sw_card_h - 28.0) * 0.5,
+-                        act_w,
+-                        28.0,
+-                    ]) {
++                    if inside(sw.actions[0]) {
+                         push_undo_snapshot(&mut ed, &tc.settings);
+                         mutate_placement(tc, &ed, &|pl| {
+                             pl.shape = 0;
+@@ -8011,7 +7338,7 @@
+                         push_undo_snapshot(&mut ed, &tc.settings);
+                         tc.settings.apply_visibility_preset_all();
+                         let _ = tc.settings.save();
+-                        ed.status_msg = Some("Applied preset visibility to all controls.".into());
++                        ed.status_msg = Some(tr("Visibility applied to all controls", "Видимость применена ко всем кнопкам").into());
+                         tc.clicked = true;
+                         return false;
+                     }
+@@ -8022,89 +7349,70 @@
+ 
+         // 4. If Main Control Manager Dialog is open:
+         if ed.menu_open {
+-            let dw = (w - 24.0).clamp(300.0, 540.0);
+-            let dh = (h - 18.0).clamp(245.0, 350.0);
+-            let dx = (w - dw) * 0.5;
+-            let dy = (h - dh) * 0.5;
+-            if inside([dx + dw - 76.0, dy + 10.0, 62.0, 26.0]) || !inside([dx, dy, dw, dh]) {
++            let manager = dock::Manager::new(w, h, ed.manager_presets.len());
++            if inside(manager.close) || !inside(manager.bounds) {
+                 ed.menu_open = false;
+                 tc.clicked = true;
+                 return false;
+             }
+-            let ey = dy + 56.0;
+-            let ew = (dw - 28.0 - 8.0) * 0.5;
+-            // Button 1: Open Save Preset Dialog
+-            if inside([dx + 14.0, ey, ew, 30.0]) {
++            if inside(manager.actions[0]) {
++                ed.error = None;
+                 ed.menu_open = false;
+                 ed.save_dialog_open = true;
+                 ed.editing_save_desc = false;
+                 ed.save_name_input = if tc.settings.is_default_preset() {
+-                    format!("{} Custom", tc.settings.preset_name)
++                    tr("My layout", "Моя раскладка").to_owned()
+                 } else {
+                     tc.settings.preset_name.clone()
+                 };
+-                ed.save_desc_input = tc.settings.preset_description.clone();
++                ed.save_desc_input = dock::preset_description(&tc.settings);
+                 tc.clicked = true;
+                 return false;
+             }
+-            // Button 2: Reset Canvas to Default Layout of active system (without overwriting Default on disk)
+-            if inside([dx + 14.0 + ew + 8.0, ey, ew, 30.0]) {
+-                push_undo_snapshot(&mut ed, &tc.settings);
+-                let cur_style = tc.settings.control_style;
+-                let cur_id = tc.settings.preset_id.clone();
+-                let cur_name = tc.settings.preset_name.clone();
+-                let cur_desc = tc.settings.preset_description.clone();
+-                let active_mcpe = tc.settings.active_mcpe_preset.clone();
+-                let active_goy = tc.settings.active_goy_preset.clone();
+-                let fresh = crate::android_controls::Settings::default_for_style(cur_style);
+-                tc.settings.layouts = fresh.layouts;
+-                tc.settings.custom_buttons = fresh.custom_buttons;
+-                tc.settings.button_visibility = fresh.button_visibility;
+-                tc.settings.joystick_style = fresh.joystick_style;
+-                tc.settings.preset_id = cur_id;
+-                tc.settings.preset_name = cur_name;
+-                tc.settings.preset_description = cur_desc;
+-                tc.settings.active_mcpe_preset = active_mcpe;
+-                tc.settings.active_goy_preset = active_goy;
+-                clamp_editor_custom_selection(&mut ed, &tc.settings);
+-                ed.status_msg = Some(format!(
+-                    "Reset editor canvas to {} Default layout.",
+-                    cur_style.label()
+-                ));
++            if inside(manager.actions[1]) {
++                ed.prompt = Some(EditorPrompt::Reset);
+                 tc.clicked = true;
+                 return false;
+             }
+-
+-            let py = ey + 50.0;
+-            let presets = crate::android_controls::Settings::list_presets(
+-                std::path::Path::new("."),
+-                tc.settings.control_style,
+-            );
+-            let max_show = presets.len().clamp(1, 5);
+-            let pw = (dw - 28.0 - 4.0 * (max_show as f32 - 1.0)) / max_show as f32;
+-            for (i, meta) in presets.iter().take(max_show).enumerate() {
+-                let rx = dx + 14.0 + i as f32 * (pw + 4.0);
+-                if inside([rx, py, pw, 28.0]) {
++            for i in 0..ed.manager_presets.len().min(5) {
++                if inside(manager.presets[i]) {
++                    let meta = ed.manager_presets[i].clone();
++                    if tc.settings.preset_id.eq_ignore_ascii_case(&meta.id) {
++                        // A second tap on the active chip must not reload over edits.
++                        tc.clicked = true;
++                        return false;
++                    }
++                    // A removed preset must not silently activate the default instead.
++                    let current = crate::android_controls::Settings::list_presets(
++                        std::path::Path::new("."), tc.settings.control_style,
++                    );
++                    if !current.iter().any(|entry| entry.id == meta.id) {
++                        ed.manager_presets = current;
++                        ed.manager_presets.truncate(5);
++                        tc.clicked = true;
++                        return false;
++                    }
+                     push_undo_snapshot(&mut ed, &tc.settings);
+                     tc.settings.select_preset(
+-                        std::path::Path::new("."),
+-                        tc.settings.control_style,
+-                        &meta.id,
++                        std::path::Path::new("."), tc.settings.control_style, &meta.id,
+                     );
+                     clamp_editor_custom_selection(&mut ed, &tc.settings);
+                     ed.save_name_input = tc.settings.preset_name.clone();
+-                    ed.save_desc_input = tc.settings.preset_description.clone();
+-                    ed.status_msg = Some(format!("Loaded preset '{}'.", meta.name));
++                    ed.save_desc_input = dock::preset_description(&tc.settings);
++                    ed.status_msg = Some(format!("{}: {}", tr("Layout", "Раскладка"), meta.name));
+                     tc.clicked = true;
+                     return false;
+                 }
+             }
+ 
+-            let gy = py + 50.0;
+-            let gw = (dw - 28.0 - 12.0) / 4.0;
+-            for i in 0..4 {
+-                let rx = dx + 14.0 + i as f32 * (gw + 4.0);
+-                if inside([rx, gy, gw, 28.0]) {
++            for (i, target) in manager.toggles.into_iter().enumerate() {
++                if inside(target) {
++                    if i == 3 {
++                        // This visibility aid belongs to the canvas, not the saved layout.
++                        ed.show_hidden = !ed.show_hidden;
++                        tc.clicked = true;
++                        return false;
++                    }
+                     push_undo_snapshot(&mut ed, &tc.settings);
+                     match i {
+                         0 => {
+@@ -8118,8 +7426,7 @@
+                             tc.settings.joystick_style.move_area =
+                                 tc.settings.joystick_style.move_area.next()
+                         }
+-                        2 => tc.settings.snap_to_grid = !tc.settings.snap_to_grid,
+-                        _ => ed.show_hidden = !ed.show_hidden,
++                        _ => tc.settings.snap_to_grid = !tc.settings.snap_to_grid,
+                     }
+                     let _ = tc.settings.save();
+                     tc.clicked = true;
+@@ -8129,12 +7436,9 @@
+             return false;
+         }
+ 
+-        // 5. Check Larger Material You 3 Moveable Floating Menu Pod (356x48dp)
+-        let pod_w = if ed.pod_expanded { 356.0 } else { 52.0 };
+-        let pod_h = 48.0;
+-        let pod_x = (tc.settings.floating_menu_pos[0] * w).clamp(8.0, (w - pod_w - 8.0).max(8.0));
+-        let pod_y = (tc.settings.floating_menu_pos[1] * h).clamp(6.0, (h - pod_h - 6.0).max(6.0));
+-        if inside([pod_x, pod_y, 48.0, pod_h]) {
++        let pod = dock::Dock::new(w, h, tc.settings.floating_menu_pos, ed.pod_expanded);
++        let [pod_x, pod_y, _, _] = pod.bounds;
++        if inside(pod.grip) {
+             ed.active_drag = Some((
+                 id,
+                 EditorDragKind::FloatingPod {
+@@ -8145,11 +7449,9 @@
+             tc.clicked = true;
+             return false;
+         }
+-        if ed.pod_expanded && inside([pod_x, pod_y, pod_w, pod_h]) {
+-            let widths = [42.0, 42.0, 72.0, 64.0, 68.0];
+-            let mut ix = pod_x + 50.0;
+-            for (btn_i, iw) in widths.into_iter().enumerate() {
+-                if inside([ix, pod_y + 5.0, iw, 38.0]) {
++        if ed.pod_expanded && inside(pod.bounds) {
++            for (btn_i, target) in pod.keys.into_iter().enumerate() {
++                if inside(target) {
+                     match btn_i {
+                         0 => {
+                             // Undo
+@@ -8158,7 +7460,7 @@
+                                 tc.settings = prev;
+                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
+                                 let _ = tc.settings.save();
+-                                ed.status_msg = Some("Undid last change.".into());
++                                ed.status_msg = Some(tr("Change undone", "Изменение отменено").into());
+                             }
+                         }
+                         1 => {
+@@ -8168,7 +7470,7 @@
+                                 tc.settings = next;
+                                 clamp_editor_custom_selection(&mut ed, &tc.settings);
+                                 let _ = tc.settings.save();
+-                                ed.status_msg = Some("Redid change.".into());
++                                ed.status_msg = Some(tr("Change restored", "Изменение возвращено").into());
+                             }
+                         }
+                         2 => {
+@@ -8200,23 +7502,24 @@
+                         }
+                         _ => {
+                             // Open Save Dialog (Option A: Replace / Option B: Create New Preset)
++                            ed.error = None;
+                             ed.save_dialog_open = true;
+                             ed.menu_open = false;
+                             ed.props_open = false;
+                             ed.editing_save_desc = false;
+                             ed.save_name_input = if tc.settings.is_default_preset() {
+-                                format!("{} Custom", tc.settings.preset_name)
++                                tr("My layout", "Моя раскладка").to_owned()
+                             } else {
+                                 tc.settings.preset_name.clone()
+                             };
+-                            ed.save_desc_input = tc.settings.preset_description.clone();
++                            ed.save_desc_input = dock::preset_description(&tc.settings);
+                         }
+                     }
+                     tc.clicked = true;
+                     return false;
+                 }
+-                ix += iw + 4.0;
+-            }
++            }
++            return false;
+         }
+ 
+         // 6. Check 8 Corner & Edge Resize Handles on currently selected component FIRST
+diff --git a/crates/sunrise-client-render/src/android_controls/editor.rs b/crates/sunrise-client-render/src/android_controls/editor.rs
+--- a/crates/sunrise-client-render/src/android_controls/editor.rs
++++ b/crates/sunrise-client-render/src/android_controls/editor.rs
+@@ -47,7 +47,17 @@
+     },
+ }
+ 
++/// Destructive editor-only actions always require a separate confirmation.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum EditorPrompt {
++    Reset,
++    Discard,
++}
++
+ pub struct Editor {
++    pub prompt: Option<EditorPrompt>,
++    /// Same first five presets for both paint and touch; refreshed on open.
++    pub manager_presets: Vec<PresetMeta>,
+     pub selected: Option<Control>,
+     pub option: Option<usize>,
+     pub apply_all: bool,
+@@ -113,6 +123,8 @@
+         self.clear();
+         let is_default = self.settings.is_default_preset();
+         self.editor = Some(Editor {
++            prompt: None,
++            manager_presets: Vec::new(),
+             selected: Some(Control::Move),
+             option: None,
+             apply_all: false,
+@@ -180,6 +192,9 @@
+         let Some(e) = self.editor.as_mut() else {
+             return true;
+         };
++        if e.prompt.take().is_some() {
++            return false;
++        }
+         if e.picker_step != PickerStep::None {
+             e.picker_step = PickerStep::None;
+             return false;
+@@ -194,6 +209,8 @@
+         }
+         if e.save_dialog_open {
+             e.save_dialog_open = false;
++            e.keyboard_request = false;
++            e.error = None;
+             e.editing_save_name = false;
+             e.editing_save_desc = false;
+             return false;
+diff --git a/crates/sunrise-client/src/android_editor_dock.rs b/crates/sunrise-client/src/android_editor_dock.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client/src/android_editor_dock.rs
+@@ -0,0 +1,469 @@
++//! Ink controls editor. Paint and touch both use the same dp boxes. This module
++//! owns only the editor chrome; the world controls retain their original sizes.
++use crate::{
++    android_control_theme::{Face, Icon, Ui, color::hex},
++    android_controls::{Control, Editor, JoystickMoveArea, Mode, Settings},
++    android_controls::editor::EditorPrompt,
++};
++
++pub(super) type BoxDp = [f32; 4];
++pub(super) const PANEL: u32 = hex(0x161827, 251);
++pub(super) const ROW: u32 = hex(0x282A40, 255);
++pub(super) const LINE: u32 = hex(0x44465D, 255);
++pub(super) const VIOLET: u32 = hex(0xC7B5FF, 255);
++pub(super) const ON_VIOLET: u32 = hex(0x291651, 255);
++pub(super) const MINT: u32 = hex(0x85E7CD, 255);
++pub(super) const TEXT: u32 = hex(0xF5F2FF, 255);
++pub(super) const MUTED: u32 = hex(0xC1BFD3, 255);
++pub(super) const DANGER: u32 = hex(0xFFB4B1, 255);
++const TEAL: u32 = hex(0x183D3B, 255);
++pub(super) const VIOLET_WASH: u32 = hex(0x393255, 255);
++
++pub(super) fn tr(en: &'static str, ru: &'static str) -> &'static str {
++    let code = crate::lang::code_snapshot();
++    if matches!(code.as_ref(), "ru_ru" | "ru" | "ru-RU") { ru } else { en }
++}
++
++pub(super) fn preset_description(s: &Settings) -> String {
++    if s.is_default_preset() {
++        tr("Touch controls", "Сенсорное управление").to_owned()
++    } else {
++        s.preset_description.clone()
++    }
++}
++
++pub(super) fn control(c: Control) -> &'static str {
++    use Control::*;
++    tr(c.name(), match c {
++        Move => "Движение", Sprint => "Бег", Jump => "Прыжок", Sneak => "Красться",
++        Attack => "Удар", Use => "Действие", Chat => "Чат", Pause => "Пауза",
++        Settings => "Управление", Inventory => "Инвентарь", Debug => "Отладка",
++        Perspective => "Камера", Offhand => "Смена рук", Shield => "Щит",
++    })
++}
++
++pub(super) fn zone(area: JoystickMoveArea) -> &'static str {
++    match area {
++        JoystickMoveArea::MidBottomLeft => tr("Lower left", "Слева внизу"),
++        JoystickMoveArea::RightSideAnywhere => tr("Right side", "Справа"),
++        JoystickMoveArea::AbsoluteFixed => tr("Fixed", "Фиксированная"),
++        JoystickMoveArea::FollowFinger => tr("Follow finger", "За пальцем"),
++    }
++}
++
++fn plate(ui: &mut Ui<'_>, [x, y, w, h]: BoxDp, r: f32, bg: u32) {
++    ui.rounded(x, y, w, h, r, bg);
++}
++
++fn shell(ui: &mut Ui<'_>, [x, y, w, h]: BoxDp) {
++    ui.fill(0.0, 0.0, ui.w, ui.h, hex(0x080A16, 144));
++    ui.rounded(x, y + 3.0, w, h, 22.0, hex(0x040411, 100));
++    ui.rounded(x, y, w, h, 22.0, PANEL);
++    ui.border(x, y, w, h, 22.0, LINE);
++}
++
++fn header(ui: &mut Ui<'_>, close: BoxDp, x: f32, icon: Icon, title: &str, subtitle: &str) {
++    let y = close[1];
++    let room = close[0] - x - 56.0;
++    ui.rounded(x, y + 4.0, 40.0, 40.0, 14.0, VIOLET_WASH);
++    ui.icon(icon, x + 9.0, y + 13.0, 22.0, MINT);
++    ui.text_clipped(Face::SemiBold, 17.0, x + 50.0, y + 1.0, room, TEXT, title);
++    ui.text_clipped(Face::Regular, 11.5, x + 50.0, y + 26.0, room, MUTED, subtitle);
++    ui.rounded(close[0] + 4.0, y + 4.0, 40.0, 40.0, 20.0, ROW);
++    ui.icon(Icon::Close, close[0] + 14.0, y + 14.0, 20.0, TEXT);
++}
++
++fn button(ui: &mut Ui<'_>, b: BoxDp, label: &str, bg: u32, fg: u32) {
++    plate(ui, b, 14.0, bg);
++    ui.centered_fit(Face::SemiBold, 13.0, b, fg, label);
++}
++
++pub(super) struct Dock {
++    pub bounds: BoxDp,
++    pub grip: BoxDp,
++    pub keys: [BoxDp; 5],
++    pub max_x: f32,
++    pub max_y: f32,
++}
++
++impl Dock {
++    pub fn new(w: f32, h: f32, pos: [f32; 2], expanded: bool) -> Self {
++        // Keep six independent targets even on a 320dp screen. In a narrower
++        // split window the strip folds without shrinking a touch target.
++        let wrap = expanded && w < 304.0;
++        let width = if !expanded { 48.0 } else if wrap {
++            (w - 16.0).clamp(144.0, 232.0)
++        } else {
++            (w - 16.0).clamp(288.0, 448.0)
++        };
++        let height = if wrap { 96.0 } else { 48.0 };
++        let max_x = (w - 8.0 - width).max(8.0);
++        let max_y = (h - 6.0 - height).max(6.0);
++        let x = (w * pos[0]).clamp(8.0, max_x);
++        let y = (h * pos[1]).clamp(6.0, max_y);
++        let first = if wrap { width / 3.0 } else { 48.0 };
++        let rest = if expanded && !wrap { (width - 144.0) / 3.0 } else { first };
++        let keys = std::array::from_fn(|i| {
++            if i < 2 { [x + (i + 1) as f32 * first, y, first, 48.0] }
++            else {
++                let left = if wrap { x } else { x + 144.0 };
++                [left + (i - 2) as f32 * rest, y + height - 48.0, rest, 48.0]
++            }
++        });
++        Self { bounds: [x, y, width, height], grip: [x, y, first, 48.0], keys, max_x, max_y }
++    }
++
++    pub fn draw(&self, ui: &mut Ui<'_>, ed: &Editor, settings: &Settings) {
++        let [x, y, width, height] = self.bounds;
++        ui.rounded(x, y + 3.0, width, height, 20.0, hex(0x040411, 140));
++        ui.rounded(x, y, width, height, 20.0, PANEL);
++        ui.border(x, y, width, height, 20.0, LINE);
++        let left = self.grip[0] + 0.5 * self.grip[2] - 20.0;
++        ui.rounded(left, y + 4.0, 40.0, 40.0, 16.0, VIOLET_WASH);
++        ui.icon(Icon::MenuEquals, left + 9.0, y + 13.0, 22.0, VIOLET);
++        if !ed.pod_expanded { return; }
++        let items = [
++            (Icon::Undo, "", !ed.undo_stack.is_empty()),
++            (Icon::Redo, "", !ed.redo_stack.is_empty()),
++            (Icon::Gear, tr("Edit", "Правка"), true),
++            (Icon::Plus, tr("Add", "Кнопка"), settings.custom_buttons.len() < 32),
++            (Icon::Check, tr("Save", "Готово"), true),
++        ];
++        for (i, (icon, label, active)) in items.into_iter().enumerate() {
++            let [bx, by, bw, _] = self.keys[i];
++            let fg = if !active { hex(0x767890, 255) } else if i == 4 { ON_VIOLET } else { TEXT };
++            if i >= 2 {
++                ui.rounded(bx + 2.0, by + 4.0, bw - 4.0, 40.0, 16.0,
++                    if i == 4 { VIOLET } else { ROW });
++            }
++            if label.is_empty() || bw < 80.0 {
++                ui.icon(icon, bx + (bw - 20.0) * 0.5, by + 14.0, 20.0, fg);
++            } else {
++                ui.icon(icon, bx + 9.0, by + 15.0, 18.0, fg);
++                ui.centered_fit(Face::SemiBold, 12.0, [bx + 27.0, by, bw - 33.0, 48.0], fg, label);
++            }
++        }
++    }
++}
++
++pub(super) struct Manager {
++    pub bounds: BoxDp,
++    pub close: BoxDp,
++    pub actions: [BoxDp; 2],
++    pub toggles: [BoxDp; 4],
++    pub presets: [BoxDp; 5],
++}
++
++impl Manager {
++    pub fn new(w: f32, h: f32, count: usize) -> Self {
++        let width = (w - 20.0).clamp(276.0, 536.0);
++        let height = (h - 16.0).clamp(272.0, 338.0);
++        let (x, y) = ((w - width) * 0.5, (h - height) * 0.5);
++        let pad = 14.0;
++        let room = width - 2.0 * pad;
++        let gap = ((height - 240.0) / 6.0).min(12.0);
++        let row = (height - 6.0 * gap) / 5.0;
++        let top = y + gap;
++        let n = count.clamp(1, 5) as f32;
++        let preset_gap = if width < 310.0 { 2.0 } else { 6.0 };
++        let item = (room - preset_gap * (n - 1.0)) / n;
++        let pair_w = (room - 8.0) * 0.5;
++        let pair = |i: usize, r: usize| [
++            x + pad + (i % 2) as f32 * (pair_w + 8.0),
++            top + r as f32 * (row + gap), pair_w, row
++        ];
++        Self {
++            bounds: [x, y, width, height],
++            close: [x + width - pad - 48.0, top, 48.0, 48.0],
++            actions: [pair(1, 4), pair(0, 4)],
++            toggles: std::array::from_fn(|i| pair(i, 2 + i / 2)),
++            presets: std::array::from_fn(|i| [
++                x + pad + i as f32 * (item + preset_gap), top + row + gap, item, row
++            ]),
++        }
++    }
++
++    pub fn draw(&self, ui: &mut Ui<'_>, ed: &Editor, s: &Settings) {
++        shell(ui, self.bounds);
++        let preset = if s.is_default_preset() { tr("Default", "Основная") } else { &s.preset_name };
++        let mode = match s.control_style {
++            crate::android_controls::ControlStyle::Mcpe => "MCPE",
++            crate::android_controls::ControlStyle::GoyControl => "GoyControl",
++        };
++        header(ui, self.close, self.actions[1][0], Icon::Gamepad, tr("Layout", "Раскладка"),
++            &format!("{mode}  ·  {preset}"));
++        for (i, preset) in ed.manager_presets.iter().take(5).enumerate() {
++            let [x, y, w, h] = self.presets[i];
++            let active = s.preset_id.eq_ignore_ascii_case(&preset.id);
++            let name = if preset.is_default { tr("Default", "Основная") } else { &preset.name };
++            let fg = if active { MINT } else { TEXT };
++            plate(ui, self.presets[i], 14.0, if active { TEAL } else { ROW });
++            let reserve = if active && w >= 108.0 { 20.0 } else { 0.0 };
++            if active {
++                ui.border(x, y, w, h, 14.0, MINT);
++                if reserve > 0.0 { ui.icon(Icon::Check, x + 10.0, y + h * 0.5 - 8.0, 16.0, MINT); }
++            }
++            ui.centered_fit(Face::SemiBold, if w < 80.0 { 11.0 } else { 12.5 },
++                [x + 4.0 + reserve, y, w - 8.0 - reserve, h], fg, name);
++        }
++        let movement = match s.mode {
++            Mode::Dpad => tr("D-pad", "Крестовина"),
++            Mode::Crosshair => tr("Joystick", "Джойстик"),
++            Mode::Tap => tr("Tap stick", "Касание"),
++        };
++        for (i, (title, value)) in [
++            (tr("Movement", "Движение"), movement),
++            (tr("Stick area", "Зона стика"), zone(s.joystick_style.move_area)),
++        ].into_iter().enumerate() {
++            let [x, y, w, h] = self.toggles[i];
++            plate(ui, self.toggles[i], 14.0, ROW);
++            ui.text_clipped(Face::Regular, 11.0, x + 12.0, y + h * 0.5 - 19.0, w - 35.0, MUTED, title);
++            ui.text_clipped(Face::SemiBold, 13.0, x + 12.0, y + h * 0.5 - 3.0, w - 36.0, VIOLET, value);
++            ui.icon(Icon::ArrowRight, x + w - 24.0, y + h * 0.5 - 8.0, 16.0, VIOLET);
++        }
++        for (i, (title, on)) in [
++            (tr("Snap to grid", "Привязка"), s.snap_to_grid),
++            (tr("Show hidden", "Скрытые"), ed.show_hidden),
++        ].into_iter().enumerate() {
++            let [x, y, w, h] = self.toggles[i + 2];
++            plate(ui, self.toggles[i + 2], 14.0, ROW);
++            let mid = y + h * 0.5;
++            let tx = x + w - 52.0;
++            ui.text_clipped(Face::Medium, if w < 165.0 { 11.5 } else { 13.0 },
++                x + 12.0, mid - 9.0, w - 69.0, TEXT, title);
++            // Match the native Settings switch: mint thumb and edge on a dark active track.
++            let ink = if on { MINT } else { hex(0xA6A6BD, 255) };
++            ui.rounded(tx, mid - 12.0, 42.0, 24.0, 12.0, ink);
++            ui.rounded(tx + 2.0, mid - 10.0, 38.0, 20.0, 10.0, if on { hex(0x204E4A, 255) } else { PANEL });
++            ui.rounded(tx + if on { 22.0 } else { 4.0 }, mid - 8.0, 16.0, 16.0, 8.0, ink);
++        }
++        button(ui, self.actions[0], tr("Save layout", "Сохранить"), VIOLET, ON_VIOLET);
++        button(ui, self.actions[1], tr("Reset layout", "Сбросить"), hex(0x3B2836, 255), DANGER);
++    }
++}
++
++pub(super) struct SaveSheet {
++    pub bounds: BoxDp,
++    pub close: BoxDp,
++    pub replace: BoxDp,
++    pub discard: BoxDp,
++    pub name: BoxDp,
++    pub description: BoxDp,
++    pub create: BoxDp,
++}
++
++impl SaveSheet {
++    pub fn new(w: f32, h: f32) -> Self {
++        let width = (w - 20.0).clamp(276.0, 504.0);
++        let height = (h - 16.0).clamp(232.0, 282.0);
++        let (x, y) = ((w - width) * 0.5, (h - height) * 0.5);
++        let left = x + 14.0;
++        let inside = width - 28.0;
++        let field_w = (inside - 8.0) * 0.5;
++        let gap = (height - 208.0) / 5.0;
++        let base = y + gap;
++        let text_y = base + 96.0 + gap * 2.0;
++        let bottom = text_y + 64.0 + gap;
++        Self {
++            bounds: [x, y, width, height],
++            close: [left + inside - 48.0, base, 48.0, 48.0],
++            replace: [left, base + 48.0 + gap, inside, 48.0],
++            name: [left, text_y, field_w, 64.0],
++            description: [left + field_w + 8.0, text_y, field_w, 64.0],
++            discard: [left, bottom, field_w, 48.0],
++            create: [left + field_w + 8.0, bottom, field_w, 48.0],
++        }
++    }
++
++    pub fn draw(&self, ui: &mut Ui<'_>, ed: &Editor, settings: &Settings) {
++        shell(ui, self.bounds);
++        let protected = settings.is_default_preset();
++        header(ui, self.close, self.name[0], Icon::Folder,
++            tr("Save layout", "Сохранение"),
++            ed.error.as_deref().unwrap_or_else(|| if protected { tr("Create a new preset", "Создайте свою раскладку") } else { &settings.preset_name }));
++        button(ui, self.replace, if protected { tr("Default layout is protected", "Основная защищена от замены") }
++            else { tr("Update this preset", "Обновить эту раскладку") },
++            if protected { ROW } else { VIOLET_WASH }, if protected { MUTED } else { VIOLET });
++        for (r, label, value, focus) in [
++            (self.name, tr("Name", "Название"), &ed.save_name_input, !ed.editing_save_desc),
++            (self.description, tr("Description", "Описание"), &ed.save_desc_input, ed.editing_save_desc),
++        ] {
++            let [x, y, w, h] = r;
++            ui.text_field(x, y, w, h, label, value, tr("Tap to type", "Введите текст"), focus);
++        }
++        button(ui, self.discard, tr("Discard", "Не сохранять"), ROW, DANGER);
++        button(ui, self.create, tr("Create new", "Создать"), VIOLET, ON_VIOLET);
++    }
++}
++
++pub(super) struct Prompt {
++    pub bounds: BoxDp,
++    pub close: BoxDp,
++    pub first: BoxDp,
++    pub second: BoxDp,
++}
++
++impl Prompt {
++    pub fn new(w: f32, h: f32) -> Self {
++        let width = (w - 24.0).clamp(272.0, 430.0);
++        let height = 172.0;
++        let x = (w - width) * 0.5;
++        let y = (h - height) * 0.5;
++        let half = (width - 36.0) * 0.5;
++        Self {
++            bounds: [x, y, width, height],
++            close: [x + width - 58.0, y + 8.0, 48.0, 48.0],
++            first: [x + 14.0, y + 110.0, half, 48.0],
++            second: [x + 22.0 + half, y + 110.0, half, 48.0],
++        }
++    }
++
++    pub fn draw(&self, ui: &mut Ui<'_>, prompt: Option<EditorPrompt>) {
++        shell(ui, self.bounds);
++        let [x, y, w, _] = self.bounds;
++        let (title, body, line2, first, second) = match prompt {
++            Some(EditorPrompt::Reset) => (
++                tr("Reset layout?", "Сбросить раскладку?"),
++                tr("Restore the standard buttons and stick.", "Вернутся исходные кнопки и стик."),
++                tr("You can undo this in the editor.", "Действие можно отменить в редакторе."),
++                tr("Reset", "Сбросить"), tr("Cancel", "Отмена")),
++            Some(EditorPrompt::Discard) => (
++                tr("Leave editor?", "Выйти из редактора?"),
++                tr("Reopen the saved preset and exit.", "Вернётся сохранённая раскладка."),
++                tr("Unsaved changes will be lost.", "Несохранённые изменения пропадут."),
++                tr("Exit", "Выйти"), tr("Cancel", "Отмена")),
++            None => (
++                tr("Save changes?", "Сохранить правки?"),
++                tr("The layout has changed.", "Раскладка изменилась."),
++                tr("Close this dialog to keep editing.", "Закройте окно, чтобы продолжить."),
++                tr("Save", "Сохранить"), tr("Discard", "Не сохранять")),
++        };
++        ui.text_clipped(Face::SemiBold, 16.0, x + 16.0, y + 20.0, w - 80.0, TEXT, title);
++        ui.icon(Icon::Close, self.close[0] + 14.0, self.close[1] + 14.0, 20.0, MUTED);
++        ui.text_clipped(Face::Regular, 12.5, x + 16.0, y + 56.0, w - 32.0, MUTED, body);
++        ui.text_clipped(Face::Regular, 12.5, x + 16.0, y + 76.0, w - 32.0, MUTED, line2);
++        if prompt.is_some() {
++            let (danger, cancel) = (self.second, self.first);
++            button(ui, danger, first, ROW, DANGER);
++            button(ui, cancel, second, VIOLET, ON_VIOLET);
++        } else {
++            button(ui, self.second, first, VIOLET, ON_VIOLET);
++            button(ui, self.first, second, ROW, DANGER);
++        }
++    }
++}
++
++/// Keep toolbar titles and telemetry disjoint even in the portrait inspector.
++pub(super) struct Inspector {
++    pub bounds: BoxDp,
++    pub back: BoxDp,
++    pub done: BoxDp,
++    pub snap: BoxDp,
++}
++
++impl Inspector {
++    pub fn new(w: f32, h: f32) -> Self {
++        let dw = (w - 16.0).clamp(284.0, 640.0);
++        let dh = (h - 12.0).clamp(272.0, 384.0);
++        let dx = (w - dw) * 0.5;
++        let dy = (h - dh) * 0.5;
++        let snap_w = if dw >= 518.0 { 180.0 } else { 48.0 };
++        Self {
++            bounds: [dx, dy, dw, dh],
++            back: [dx + 4.0, dy, 48.0, 48.0],
++            done: [dx + dw - 80.0, dy, 76.0, 48.0],
++            snap: [dx + dw - 80.0 - snap_w, dy, snap_w, 48.0],
++        }
++    }
++
++    pub fn tab_height(&self) -> f32 {
++        (self.bounds[3] - 274.0).clamp(24.0, 44.0)
++    }
++
++    pub fn header(&self, ui: &mut Ui<'_>, title: &str, subtitle: &str, telemetry: &str) {
++        let [x, y, _, _] = self.bounds;
++        ui.rounded(self.back[0] + 6.0, y + 6.0, 36.0, 36.0, 14.0, ROW);
++        ui.icon(Icon::Close, self.back[0] + 14.0, y + 14.0, 20.0, TEXT);
++        let room = self.snap[0] - x - 60.0;
++        ui.text_clipped(Face::SemiBold, 14.0, x + 54.0, y + 5.0, room, TEXT, title);
++        ui.text_clipped(Face::Regular, 10.5, x + 54.0, y + 26.0, room, MUTED,
++            if self.snap[2] == 48.0 { telemetry } else { subtitle });
++        let [tx, _, tw, _] = self.snap;
++        if tw > 48.0 {
++            ui.centered_fit(Face::Mono, 9.0, [tx, y, tw - 48.0, 48.0], MUTED, telemetry);
++        }
++        ui.rounded(tx + tw - 42.0, y + 6.0, 36.0, 36.0, 14.0, VIOLET_WASH);
++        ui.icon(Icon::Crosshair, tx + tw - 34.0, y + 14.0, 20.0, VIOLET);
++        button(ui, [self.done[0] + 2.0, y + 6.0, 66.0, 36.0], tr("Done", "Готово"), VIOLET, ON_VIOLET);
++    }
++}
++
++/// Space for all eight colours and one or two secondary actions. Narrow screens
++/// stack the actions instead of covering the last two chips; the same slots
++/// define both picking and paint, including the space between neighbouring dots.
++pub(super) struct ColorStrip {
++    pub bounds: BoxDp,
++    pub chips: [BoxDp; 8],
++    pub actions: [BoxDp; 2],
++}
++impl ColorStrip {
++    pub fn new(wx: f32, ww: f32, y: f32, room: f32, pair: bool) -> Self {
++        let w = ww - 24.0;
++        let x = wx + 12.0;
++        let h = room.clamp(48.0, 120.0);
++        let stack = w < 390.0 && h >= 96.0;
++        let primary = if stack { w - 16.0 } else { (w * 0.32).min(180.0) };
++        let slot = if stack { (w - 16.0) / 8.0 } else { (w - 24.0 - primary) / 8.0 };
++        let chip_h = if stack { h - 72.0 } else { h - 24.0 };
++        let chips = std::array::from_fn(|i|
++            [x + 8.0 + i as f32 * slot, y + 18.0, slot, chip_h]);
++        let right = x + w - primary - 8.0;
++        let actions = if stack && pair {
++            let item = (primary - 6.0) * 0.5;
++            [[right, y + h - 50.0, item, 44.0],
++             [right + item + 6.0, y + h - 50.0, item, 44.0]]
++        } else if pair {
++            let height = (h - 12.0) * 0.5;
++            [[right, y + 4.0, primary, height],
++             [right, y + h - 4.0 - height, primary, height]]
++        } else {
++            let height = (h - 10.0).min(44.0);
++            let top = if stack { y + h - 50.0 } else { y + (h - height) * 0.5 };
++            [[right, top, primary, height], [0.0; 4]]
++        };
++        Self { bounds: [x, y, w, h], chips, actions }
++    }
++}
++
++pub(super) fn visibility(ui: &mut Ui<'_>, x: f32, y: f32, width: f32, on: bool, label: &str) {
++    ui.rounded(x, y, 18.0, 18.0, 6.0, if on { MINT } else { PANEL });
++    if on {
++        ui.icon(Icon::Check, x + 2.0, y + 2.0, 14.0, TEAL);
++    } else {
++        ui.border(x, y, 18.0, 18.0, 6.0, MUTED);
++    }
++    ui.text_clipped(Face::Medium, 10.5, x + 23.0, y + 1.0, width - 34.0, TEXT, label);
++}
++
++/// Display-only names: the original event tokens remain the source of truth.
++pub(super) fn binding<'a>(token: &str, fallback: &'a str) -> &'a str {
++    if !matches!(crate::lang::code_snapshot().as_ref(), "ru_ru" | "ru" | "ru-RU") {
++        return fallback;
++    }
++    match token {
++        "" | "key.keyboard.unknown" => "Не задано",
++        "key.mouse.left" => "ЛКМ", "key.mouse.right" => "ПКМ", "key.mouse.middle" => "Колесо",
++        "key.mouse.4" => "Мышь 4", "key.mouse.5" => "Мышь 5",
++        "mouse.scroll.up" => "Прокрутить вверх", "mouse.scroll.down" => "Прокрутить вниз",
++        "mouse.virtual.toggle" => "Курсор", "mouse.look" => "Обзор мышью",
++        "action:key.attack" => "Удар", "action:key.use" => "Действие",
++        "action:key.jump" => "Прыжок", "action:key.sneak" => "Красться", "action:key.sprint" => "Бег",
++        "action:key.swapOffhand" => "Смена рук", "action:key.drop" => "Выбросить",
++        "action:key.inventory" => "Инвентарь", "action:key.pickItem" => "Выбрать блок",
++        "action:key.chat" => "Чат", "action:key.command" => "Команда",
++        "action:key.playerlist" => "Игроки", "action:key.toggleGui" => "Скрыть HUD",
++        "action:key.screenshot" => "Снимок", "action:key.debug.overlay" => "Отладка",
++        "action:key.togglePerspective" => "Камера", "action:key.advancements" => "Прогресс",
++        _ => fallback,
++    }
++}

@@ -1,0 +1,160 @@
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -987,7 +987,66 @@
+     pub const ON_ERROR: u32 = 0xFFDAD5;
+ 
+     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-    pub enum Button { Filled, Tonal, Outlined, Error, Switch(bool) }
++    pub enum Button {
++        Filled, Tonal, Outlined, Error, Switch(bool),
++        // Opt-in in-world roles. Keep the title, launcher and mod defaults as authored.
++        InkPrimary, InkTonal, InkSoft, InkError, InkSwitch(bool),
++    }
++
++    pub mod ink {
++        pub const SURFACE: u32 = 0x161827;
++        pub const ROW: u32 = 0x282A40;
++        pub const OUTLINE: u32 = 0x44465D;
++        pub const PRIMARY: u32 = 0xC7B5FF;
++        pub const ON_PRIMARY: u32 = 0x291651;
++        pub const MINT: u32 = 0x85E7CD;
++        pub const TEXT: u32 = 0xF5F2FF;
++        pub const MUTED: u32 = 0xC1BFD3;
++        pub const DANGER: u32 = 0xFFB4B1;
++
++        /// The same budget as material::shape (12 rim quads + at most 1 centre),
++        /// with straight chords instead of staircase strips. Each adjacent pair
++        /// shares endpoints; no texture, blur, per-frame trig or heap allocation.
++        pub fn shape(
++            batch: &mut super::HudBatch,
++            atlas: &super::HudAtlas,
++            [x, y, w, h]: [f32; 4],
++            radius: f32,
++            color: u32,
++        ) {
++            if w <= 0.0 || h <= 0.0 { return; }
++            let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
++            if r < 1.0 {
++                batch.fill(atlas, x, y, w, h, color);
++                return;
++            }
++            // (1 - cos a, 1 - sin a) at successive 15 degree steps.
++            const ARC: [(f32, f32); 7] = [
++                (0.0, 1.0), (0.034_074, 0.741_181), (0.133_975, 0.5),
++                (0.292_893, 0.292_893), (0.5, 0.133_975),
++                (0.741_181, 0.034_074), (1.0, 0.0),
++            ];
++            let row = |(dy, dx): (f32, f32)| (x + dx*r, x + w - dx*r, y + dy*r, y + h - dy*r);
++            let mut last = row(ARC[0]);
++            for &point in &ARC[1..] {
++                let (l0, r0, t0, b0) = last;
++                let (l1, r1, t1, b1) = row(point);
++                batch.fill_quad(atlas, [[l0,t0], [r0,t0], [r1,t1], [l1,t1]], color);
++                batch.fill_quad(atlas, [[l1,b1], [r1,b1], [r0,b0], [l0,b0]], color);
++                last = (l1, r1, t1, b1);
++            }
++            if h > r * 2.0 {
++                batch.fill(atlas, x, y + r, w, h - r * 2.0, color);
++            }
++        }
++    }
++
++    // Kept in sync with the label reservation, even when a mod resizes the control.
++    pub(crate) fn ink_track(w: f32, h: f32) -> Option<(f32, f32, f32)> {
++        let th = (h * 0.56).min(24.0).min(w * 0.22).floor();
++        (th >= 8.0).then(|| (th * 1.8, th, (h * 0.22).clamp(4.0, 12.0)))
++    }
++
+ 
+     pub const fn color(rgb: u32) -> u32 {
+         rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+@@ -1015,20 +1074,62 @@
+     }
+ 
+     fn colors(kind: Button, active: bool, hover: bool) -> (u32, u32) {
+-        if !active { return (CONTAINER, OUTLINE); }
++        if !active {
++            return match kind {
++                Button::InkPrimary | Button::InkTonal | Button::InkSoft |
++                Button::InkError | Button::InkSwitch(_) => (0x202236, 0x9494AA),
++                _ => (CONTAINER, OUTLINE),
++            };
++        }
+         match kind {
+             Button::Filled => (if hover { 0xC6FFD8 } else { PRIMARY }, ON_PRIMARY),
+             Button::Tonal | Button::Switch(_) => (if hover { TINT } else { HIGH }, ON_SURFACE),
+             Button::Outlined => (if hover { HIGH } else { SURFACE }, MUTED),
+             Button::Error => (if hover { 0x80504B } else { ERROR_CONTAINER }, ON_ERROR),
+-        }
+-    }
+-
+-    pub(super) fn button(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
++            Button::InkPrimary => (if hover { 0xDED2FF } else { ink::PRIMARY }, ink::ON_PRIMARY),
++            Button::InkTonal | Button::InkSwitch(_) => (
++                if hover { 0x3B3957 } else { ink::ROW }, ink::TEXT),
++            Button::InkSoft => (if hover { 0x463C6A } else { 0x342E51 }, 0xE2D9FF),
++            Button::InkError => (if hover { 0x5D3445 } else { 0x362634 }, ink::DANGER),
++        }
++    }
++
++    pub(crate) fn button(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
+                          kind: Button, state: super::ButtonVisualState, alpha: f32) -> u32 {
+         let (bg, label) = colors(kind, state.active, state.hovered || state.focused);
+         let [x, y, w, h] = rect;
+         let fade = |rgb| crate::widgets::scale_abgr_alpha(color(rgb), alpha);
++        if matches!(kind, Button::InkPrimary | Button::InkTonal | Button::InkSoft |
++                          Button::InkError | Button::InkSwitch(_)) {
++            use ink::shape;
++            let r = (h * 0.31).min(18.0);
++            if state.focused && state.active && w > 6.0 && h > 6.0 {
++                // Inset rings never enlarge or shift the target on focus.
++                let a = (h / 24.0).clamp(1.0, 2.0);
++                shape(batch, atlas, rect, r, fade(ink::MINT));
++                shape(batch, atlas, [x+a, y+a, w-2.0*a, h-2.0*a], r-a, fade(ink::SURFACE));
++                shape(batch, atlas, [x+2.0*a, y+2.0*a, w-4.0*a, h-4.0*a], r-2.0*a, fade(bg));
++            } else {
++                shape(batch, atlas, rect, r, fade(bg));
++            }
++            if let Button::InkSwitch(on) = kind
++                && let Some((tw, th, margin)) = ink_track(w, h)
++            {
++                let tx = x + w - margin - tw;
++                let ty = y + (h - th) * 0.5;
++                let bright = on && state.active;
++                let rim = if bright { ink::MINT } else { 0xA6A6BD };
++                let base = if bright { 0x204E4A } else { ink::SURFACE };
++                let k = (th / 12.0).clamp(1.0, 2.0);
++                shape(batch, atlas, [tx, ty, tw, th], th * 0.5, fade(rim));
++                shape(batch, atlas, [tx+k, ty+k, tw-2.0*k, th-2.0*k], th*0.5-k, fade(base));
++                let diameter = (th * if on { 0.66 } else { 0.5 }).floor();
++                let pad = (th - diameter) * 0.5;
++                let dx = if on { tw - pad - diameter } else { pad };
++                shape(batch, atlas, [tx+dx, ty+pad, diameter, diameter], diameter*0.5, fade(rim));
++            }
++            return label;
++        }
+         if state.focused || kind == Button::Outlined {
+             shape(batch, atlas, rect, h * 0.5,
+                   fade(if state.focused { PRIMARY } else { OUTLINE }));
+@@ -1069,7 +1170,9 @@
+ 
+         #[test]
+         fn material_button_roles_keep_text_contrast() {
+-            for kind in [Button::Filled, Button::Tonal, Button::Outlined, Button::Error] {
++            for kind in [Button::Filled, Button::Tonal, Button::Outlined, Button::Error,
++                Button::InkPrimary, Button::InkTonal, Button::InkSoft, Button::InkError,
++                Button::InkSwitch(false), Button::InkSwitch(true)] {
+                 for hover in [false, true] {
+                     let (bg, fg) = colors(kind, true, hover);
+                     let (a,b) = (lum(bg),lum(fg));
+@@ -1379,6 +1482,9 @@
+     }
+     let trailing_width = match style.icon {
+         Some(ButtonIcon::Trailing { size, .. }) => Some(size),
++        _ if custom.is_none() && matches!(material, Some(material::Button::InkSwitch(_))) => {
++            material::ink_track(w, h).map(|(tw, _, margin)| tw + margin + 2.0)
++        }
+         _ if custom.is_none() && matches!(material, Some(material::Button::Switch(_))) => {
+             Some((w * 0.38).min(26.0) + 5.0)
+         }

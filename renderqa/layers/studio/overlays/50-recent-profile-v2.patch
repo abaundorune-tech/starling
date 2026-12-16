@@ -1,0 +1,1068 @@
+--- a/crates/sunrise-client-gameplay/src/game/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling.rs
+@@ -108,7 +108,10 @@
+     }
+     pub(super) fn platform_first_frame(&self) {
+         #[cfg(target_os = "android")]
+-        crate::android::first_frame_shown();
++        {
++            crate::android::first_frame_shown();
++            crate::android::playable_profile_shown();
++        }
+     }
+ }
+ 
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -534,6 +534,22 @@
+     });
+ }
+ 
++/// Deferred launcher history for the instance this process actually entered.
++static PLAYABLE_PROFILE: OnceLock<crate::ha_launcher::recent_profile::Pending> = OnceLock::new();
++
++/// Called when the game proper has presented its first frame, not by the
++/// launcher, setup, or loading screen that merely removes the splash.
++pub fn playable_profile_shown() {
++    use std::sync::atomic::{AtomicBool, Ordering};
++    static RECORDED: AtomicBool = AtomicBool::new(false);
++    if let Some(pending) = PLAYABLE_PROFILE.get()
++        && !RECORDED.swap(true, Ordering::Relaxed)
++        && let Err(error) = pending.playable(&crate::ha_launcher::recent_profile::private_home())
++    {
++        log::warn!("Launcher: could not remember the last successful profile: {error}");
++    }
++}
++
+ /// The game drew its first frame: the activity lets its window show, and the system's
+ /// starting window (the app icon) goes.
+ pub fn first_frame_shown() {
+@@ -1754,6 +1770,11 @@
+     };
+     let in_game = matches!(chosen, crate::ha_launcher::Start::Game(_));
+     IN_GAME.store(in_game, std::sync::atomic::Ordering::Relaxed);
++    if in_game
++        && let Some(pending) = crate::ha_launcher::recent_profile::Pending::capture(&folder, &home)
++    {
++        let _ = PLAYABLE_PROFILE.set(pending);
++    }
+     // A profile made since `game_folder` looked (the launcher makes its folder): its own folders
+     // stay out of the gallery from this start.
+     if home != folder
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -4,6 +4,7 @@
+     pages::{Action, button_rounded},
+ };
+ use crate::ha_launcher::catalog::RendererMode;
++use crate::ha_launcher::recent_profile::{CompactList, text as profile_text};
+ use crate::ha_launcher::client::android_display::DisplayOption;
+ use crate::ha_launcher::client::ui_theme::{Face, Ui, color::with_alpha};
+ 
+@@ -24,6 +25,7 @@
+     choices: Vec<(String, String, Action, bool)>,
+     /// Starling: a Delete at the right of a choice (a profile's), by its index.
+     deletes: Vec<Option<Action>>,
++    profile_list: bool,
+     pub scroll: f32,
+ }
+ impl Launcher {
+@@ -41,6 +43,7 @@
+             None
+         };
+         let c = &self.catalog.config;
++        let profile_list = matches!(kind, Kind::Profile);
+         let mut deletes = Vec::new();
+         let (title, help, choices) = match kind {
+             Kind::Display(option) => {
+@@ -191,11 +194,11 @@
+                     .map(|id| {
+                         (
+                             // As the Play page counts them: Profile 1 is the game folder (0).
+-                            format!("Profile {}", id + 1),
++                            format!("{} {}", profile_text("Profile", "Профиль"), id.saturating_add(1)),
+                             if id == 0 {
+-                                "Default profile".into()
++                                profile_text("Default profile", "Основной профиль").into()
+                             } else {
+-                                "Separate saves, mods and packs".into()
++                                profile_text("Separate saves, mods and packs", "Отдельные миры, моды и ресурсы").into()
+                             },
+                             Action::ChooseProfile(id),
+                             id == c.profile,
+@@ -204,15 +207,27 @@
+                     .collect();
+                 if let Some(id) = next {
+                     choices.push((
+-                        "Create profile".into(),
+-                        format!("Create Profile {}", id + 1),
++                        profile_text("Create profile", "Создать профиль").into(),
++                        format!("{} {}", profile_text("Create profile", "Создать профиль"), id.saturating_add(1)),
+                         Action::ChooseProfile(id),
+                         false,
+                     ));
+                 }
+-                (
+-                    "Choose profile",
+-                    "Each profile keeps its own game settings and saves.",
++                // Keep one explicit shortcut in the existing chooser; this
++                // also covers compact screens where the home card cannot split.
++                let text = crate::ha_launcher::recent_profile::text;
++                if let Some(profile) = self.quick_profile().filter(|p| p.matches(&self.home)) {
++                    choices.insert(0, (
++                        format!("{} {}", text("Play profile", "Запустить профиль"), profile.id.saturating_add(1)),
++                        text("Last successful launch", "Последний успешный запуск").into(),
++                        Action::PlayRecentProfile,
++                        false,
++                    ));
++                    deletes.insert(0, None);
++                }
++                (
++                    text("Choose profile", "Выбрать профиль"),
++                    text("Each profile keeps its own game settings and saves.", "У каждого профиля свои настройки и миры."),
+                     choices,
+                 )
+             }
+@@ -289,12 +304,24 @@
+                 )
+             }
+         };
++        if profile_list {
++            // Profile choices may launch the game. A chooser transition starts
++            // on Cancel and invalidates previous hit areas and drag gestures.
++            self.focus = None;
++            self.pending_focus = Some(Action::Dismiss);
++            self.targets.clear();
++            self.list_targets.clear();
++            self.list_view = None;
++            self.mouse_down = false;
++            self.drag = None;
++        }
+         self.chooser = Some(Chooser {
+             title,
+             help,
+             choices,
+             deletes,
+             device,
++            profile_list,
+             scroll: 0.0,
+         });
+     }
+@@ -315,6 +342,7 @@
+                 ("Cancel".into(), String::new(), Action::Dismiss, true),
+             ],
+             deletes: Vec::new(),
++            profile_list: false,
+             scroll: 0.0,
+         }
+     }
+@@ -322,28 +350,40 @@
+     /// Cancel goes back to the profiles.
+     pub(super) fn confirm_delete_profile(id: u32) -> Self {
+         Self {
+-            title: "Delete profile?",
+-            help: "Deletes its worlds, mods, packs and settings. This cannot be undone.",
+-            device: Some(format!("Profile {}", id + 1)),
++            title: profile_text("Delete profile?", "Удалить профиль?"),
++            help: profile_text(
++                "Deletes its worlds, mods, packs and settings. This cannot be undone.",
++                "Миры, моды, ресурсы и настройки будут удалены безвозвратно.",
++            ),
++            device: Some(format!("{} {}", profile_text("Profile", "Профиль"), id.saturating_add(1))),
+             choices: vec![
+                 (
+-                    "Delete".into(),
+-                    format!("Delete Profile {} for good", id + 1),
++                    profile_text("Delete", "Удалить").into(),
++                    format!("{} {}", profile_text("Delete profile", "Удалить профиль"), id.saturating_add(1)),
+                     Action::ConfirmDeleteProfile(id),
+                     false,
+                 ),
+                 (
+-                    "Cancel".into(),
+-                    "Back to the profiles".into(),
++                    profile_text("Cancel", "Отмена").into(),
++                    profile_text("Back to the profiles", "Назад к профилям").into(),
+                     Action::Profile,
+                     true,
+                 ),
+             ],
+             deletes: Vec::new(),
++            profile_list: true,
+             scroll: 0.0,
+         }
+     }
+-    pub(super) fn navigation(&self, width: f32) -> Vec<([f32; 4], Action)> {
++    pub(super) fn navigation(&self, width: f32, height: f32, animation: f32)
++        -> Vec<([f32; 4], Action)>
++    {
++        if self.profile_list && height < 320.0 {
++            let layout = CompactList::new(width, height, animation);
++            return self.choices.iter().enumerate()
++                .map(|(i, (_, _, action, _))| (layout.row(i, self.scroll), *action))
++                .collect();
++        }
+         self.choices
+             .iter()
+             .enumerate()
+@@ -360,7 +400,10 @@
+             })
+             .collect()
+     }
+-    pub(super) fn viewport(&self, height: f32) -> [f32; 3] {
++    pub(super) fn viewport(&self, width: f32, height: f32, animation: f32) -> [f32; 3] {
++        if self.profile_list && height < 320.0 {
++            return CompactList::new(width, height, animation).viewport(self.choices.len());
++        }
+         [
+             137.0,
+             height - 100.0,
+@@ -369,6 +412,10 @@
+     }
+     pub fn draw(&mut self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, modal_anim: f32) {
+         let (w, h) = (ui.w, ui.h);
++        if self.profile_list && h < 320.0 {
++            self.draw_compact(ui, targets, modal_anim);
++            return;
++        }
+         let theme = crate::ha_launcher::client::ui_theme::active_theme();
+         let slide = (1.0 - modal_anim.clamp(0.0, 1.0)) * 16.0;
+         targets.clear();
+@@ -469,7 +516,7 @@
+                 let r = [w - 48.0 - 96.0, y + 17.0, 96.0, 40.0];
+                 ui.rounded(r[0], r[1], r[2], r[3], 10.0, with_alpha(theme.danger, 0.16));
+                 ui.border(r[0], r[1], r[2], r[3], 10.0, theme.danger);
+-                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, "Delete");
++                ui.centered_fit(Face::Medium, 14.0, r, theme.danger, profile_text("Delete", "Удалить"));
+                 if let Some(c) = ui.clip_rect(r) {
+                     targets.push((c, delete));
+                 }
+@@ -480,10 +527,53 @@
+             ui,
+             targets,
+             [32.0, h - 74.0, 160.0, 44.0],
+-            "Cancel",
++            if self.profile_list { profile_text("Cancel", "Отмена") } else { "Cancel" },
+             Action::Dismiss,
+             false,
+             10.0,
+         );
+     }
++
++    fn draw_compact(&mut self, ui: &mut Ui, targets: &mut Vec<([f32; 4], Action)>, animation: f32) {
++        let (w, h) = (ui.w, ui.h);
++        let geometry = CompactList::new(w, h, animation);
++        let theme = crate::ha_launcher::client::ui_theme::active_theme();
++        targets.clear();
++        ui.draw_theme_background(0.0, 0.0, w, h, &theme);
++        let heading = ui.fit_text(Face::SemiBold, 18.0, self.title, geometry.width);
++        ui.text(Face::SemiBold, 18.0, geometry.left, 5.0, theme.text_primary, &heading);
++        ui.hint_line(geometry.left, 29.0, geometry.width, self.help, theme.text_muted);
++        let viewport = geometry.viewport(self.choices.len());
++        self.scroll = self.scroll.clamp(0.0, viewport[2]);
++        ui.set_clip(Some([0.0, viewport[0], w, (viewport[1] - viewport[0]).max(1.0)]));
++        for (i, (name, detail, action, selected)) in self.choices.iter().enumerate() {
++            let [x, y, width, row_h] = geometry.row(i, self.scroll);
++            let Some(rect) = ui.clip_rect([x, y, width, row_h]) else {
++                continue;
++            };
++            let bg = if *selected { theme.surface_selected } else { theme.surface };
++            ui.rounded(x, y, width, row_h, 12.0, bg);
++            ui.border(x, y, width, row_h, 12.0, if *selected { theme.accent } else { theme.border });
++            let delete = self.deletes.get(i).copied().flatten();
++            let text_width = (width - if delete.is_some() { 96.0 } else { 22.0 }).max(8.0);
++            let title = ui.fit_text(Face::SemiBold, 13.0, name, text_width);
++            let subtitle = ui.fit_text(Face::Regular, 11.0, detail, text_width);
++            ui.text(Face::SemiBold, 13.0, x + 10.0, y + 5.0, theme.text_primary, &title);
++            ui.text(Face::Regular, 11.0, x + 10.0, y + 24.0, theme.text_muted, &subtitle);
++            targets.push((rect, *action));
++            if let Some(action) = delete {
++                let btn = [x + width - 78.0, y + 2.0, 70.0, 44.0];
++                ui.rounded(btn[0], btn[1], btn[2], btn[3], 12.0, with_alpha(theme.danger, 0.16));
++                ui.centered_fit(Face::Medium, 12.0, btn, theme.danger, profile_text("Delete", "Удалить"));
++                if let Some(rect) = ui.clip_rect(btn) {
++                    targets.push((rect, action));
++                }
++            }
++        }
++        ui.set_clip(None);
++        button_rounded(
++            ui, targets, [geometry.left, h - 49.0, 112.0, 44.0],
++            profile_text("Cancel", "Отмена"), Action::Dismiss, false, 12.0,
++        );
++    }
+ }
+--- a/crates/sunrise-client/src/ha_launcher/launch_board.rs
++++ b/crates/sunrise-client/src/ha_launcher/launch_board.rs
+@@ -564,8 +564,11 @@
+         }
+         self.targets.push((deck.play, Action::Play));
+ 
+-        let [x, y, w, h] = deck.profile;
+-        plate(ui, deck.profile, 20.0, theme.surface_bright);
++        let recent = self.quick_profile();
++        let (profile_card, quick_card) =
++            super::launch_surface::profile_tile_sections(deck.profile, recent.is_some());
++        let [x, y, w, h] = profile_card;
++        plate(ui, profile_card, 20.0, theme.surface_bright);
+         let fg = ink(theme.surface_bright, theme.text_primary);
+         let detail = ink(theme.surface_bright, theme.text_muted);
+         let profile = format!(
+@@ -584,13 +587,16 @@
+                 fg,
+                 &profile,
+             );
++            let compact_recent = recent.filter(|_| quick_card.is_none()).map(|profile| {
++                format!("{} {}", crate::ha_launcher::recent_profile::text("Recent:", "Недавний:"), profile.id.saturating_add(1))
++            });
+             line(
+                 ui,
+                 Face::Regular,
+                 11.5,
+                 [x + offset, y + h * 0.5 + 1.0, line_w, 18.0],
+                 detail,
+-                self.catalog.config.renderer.label(),
++                compact_recent.as_deref().unwrap_or_else(|| self.catalog.config.renderer.label()),
+             );
+         } else {
+             line(
+@@ -603,7 +609,18 @@
+             );
+         }
+         ui.icon(Icon::ChevronDown, x + w - 24.0, y + h * 0.5 - 7.0, 14.0, fg);
+-        self.targets.push((deck.profile, Action::Profile));
++        self.targets.push((profile_card, Action::Profile));
++        if let (Some(recent), Some(card)) = (recent, quick_card) {
++            let [x, y, w, h] = card;
++            let surface = theme.surface_selected;
++            let fg = ink(surface, theme.text_primary);
++            plate(ui, card, 20.0, surface);
++            ui.centered_fit(Face::SemiBold, 13.0, [x + 4.0, y + h * 0.5 - 17.0, w - 8.0, 18.0], fg,
++                crate::ha_launcher::recent_profile::text("Recent", "Недавний"));
++            let label = format!("{} {}", crate::ha_launcher::recent_profile::text("Play", "Играть"), recent.id.saturating_add(1));
++            ui.centered_fit(Face::Medium, 11.0, [x + 4.0, y + h * 0.5 + 1.0, w - 8.0, 16.0], fg, &label);
++            self.targets.push((card, Action::PlayRecentProfile));
++        }
+         if let Some([mode, motion]) = deck.switches {
+             let appearance = if theme.is_light {
+                 ThemeAppearance::Dark
+--- a/crates/sunrise-client/src/ha_launcher/launch_surface.rs
++++ b/crates/sunrise-client/src/ha_launcher/launch_surface.rs
+@@ -162,8 +162,36 @@
+     }
+ }
+ 
++/// Split the existing profile tile only when both controls remain comfortably
++/// tappable. On tighter split-screen geometry, the chooser provides the action.
++pub(super) fn profile_tile_sections([x, y, w, h]: Rect, recent: bool) -> (Rect, Option<Rect>) {
++    if !recent || w < 192.0 || h < 48.0 {
++        return ([x, y, w, h], None);
++    }
++    let right = (w * 0.41).clamp(84.0, 130.0);
++    ([x, y, w - right - 8.0, h], Some([x + w - right, y, right, h]))
++}
++
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn recent_shortcut_shares_wide_profile_card_and_falls_back_when_compact() {
++        for w in [112.0, 180.0, 192.0, 225.0, 320.0, 560.0] {
++            for h in [44.0, 48.0, 60.0, 82.0] {
++                let whole = [11.0, 22.0, w, h];
++                let (profile, quick) = super::profile_tile_sections(whole, true);
++                if let Some(quick) = quick {
++                    assert!(profile[2] >= 100.0 && quick[2] >= 84.0);
++                    assert!(profile[0] + profile[2] <= quick[0] - 8.0);
++                    assert_eq!(quick[0] + quick[2], whole[0] + whole[2]);
++                } else {
++                    assert!(w < 192.0 || h < 48.0);
++                    assert_eq!(profile, whole);
++                }
++                assert_eq!(super::profile_tile_sections(whole, false), (whole, None));
++            }
++        }
++    }
+     use super::*;
+     fn overlap([x, y, w, h]: Rect, [a, b, c, d]: Rect) -> bool {
+         x < a + c - 0.001 && a < x + w - 0.001 && y < b + d - 0.001 && b < y + h - 0.001
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -40,6 +40,8 @@
+     gui_loader: Option<std::thread::JoinHandle<std::result::Result<game::UiResources, String>>>,
+     pub(super) audio: Option<crate::ha_launcher::client::audio::Audio>,
+     menu_music: super::menu_music::Visibility,
++    recent_profile: Option<super::recent_profile::Recent>,
++    pending_recent: Option<super::recent_profile::Recent>,
+     cursor: (f64, f64),
+     mouse_down: bool,
+     feedback: Option<(pages::Action, Instant)>,
+@@ -132,6 +134,8 @@
+             }
+         });
+         let mut catalog = Catalog::new(&home);
++        let recent_profile =
++            super::recent_profile::Recent::load(&super::recent_profile::private_home(), &home);
+         if crate::ha_launcher::diagnostics::previous_unclean(&home) {
+             catalog.status = crate::ha_launcher::diagnostics::summary(&home);
+         }
+@@ -194,6 +198,8 @@
+             gui_loader: None,
+             audio: None,
+             menu_music: Default::default(),
++            recent_profile,
++            pending_recent: None,
+             cursor: (0.0, 0.0),
+             mouse_down: false,
+             feedback: None,
+@@ -239,6 +245,7 @@
+         log::error!("{error}");
+         self.launching = false;
+         self.launch_pending_tick = false;
++        self.pending_recent = None;
+         crate::ha_launcher::diagnostics::record_error(&error.to_string());
+         self.error = Some(error.to_string());
+         let _ = std::fs::write(self.home.join("android-error.txt"), error.to_string());
+@@ -423,7 +430,46 @@
+         }
+     }
+ 
++    pub(super) fn quick_profile(&self) -> Option<super::recent_profile::Recent> {
++        self.recent_profile
++            .filter(|target| target.id != self.catalog.config.profile)
++    }
++
++    fn forget_recent(&mut self, profile: u32) {
++        if self.recent_profile.is_some_and(|target| target.id == profile) {
++            self.recent_profile = None;
++        }
++        if let Err(error) =
++            super::recent_profile::Recent::forget(&super::recent_profile::private_home(), profile)
++        {
++            log::warn!("Launcher: could not remove old profile shortcut: {error}");
++        }
++    }
++
++    fn missing_recent(&mut self, profile: u32) {
++        self.forget_recent(profile);
++        self.catalog.status = super::recent_profile::text(
++            "That recent profile no longer exists.",
++            "Недавний профиль больше недоступен.",
++        ).into();
++    }
++
++    fn play_recent(&mut self) -> Result<()> {
++        let Some(profile) = self.quick_profile() else {
++            return Ok(());
++        };
++        if !profile.matches(&self.home) {
++            self.missing_recent(profile.id);
++            return Ok(());
++        }
++        self.request_play(Some(profile))
++    }
++
+     fn action(&mut self, _events: &ActiveEventLoop) -> Result<()> {
++        self.request_play(None)
++    }
++
++    fn request_play(&mut self, recent: Option<super::recent_profile::Recent>) -> Result<()> {
+         if self.exit_confirmation
+             || self.setup_destination_open
+             || self.chooser.is_some()
+@@ -453,7 +499,15 @@
+             self.login.visible = true;
+             return Ok(());
+         }
+-        if !crate::ha_launcher::client::official_install::ready(&self.home)
++        let installed = crate::ha_launcher::client::official_install::ready(&self.home);
++        if recent.is_some() && !installed {
++            self.error = Some(super::recent_profile::text(
++                "Game files are missing. Use Play to set up the game.",
++                "Не хватает файлов игры. Используй «Играть» для настройки.",
++            ).into());
++            return Ok(());
++        }
++        if !installed
+             && matches!(
+                 self.catalog.config.onboarding,
+                 crate::ha_launcher::catalog::OnboardingState::Unseen
+@@ -471,6 +525,7 @@
+         self.launching = true;
+         self.sync_menu_music(); // silence the menu before the Java/game handoff
+         self.error = None;
++        self.pending_recent = recent;
+         self.launch_pending_tick = true;
+         if let Some(window) = &self.window {
+             window.request_redraw();
+@@ -479,14 +534,55 @@
+     }
+ 
+     fn launch_game(&mut self) -> Result<()> {
++        let Some(profile) = self.pending_recent.take() else {
++            return self.launch_selected_game(None);
++        };
++        if !profile.matches(&self.home) {
++            self.missing_recent(profile.id);
++            self.launching = false;
++            return Ok(());
++        }
++
++        // Defer choosing the other profile until all normal Play gates passed.
++        // Restore the selection if the synchronous restart handoff fails.
++        let previous = self.catalog.config.clone();
++        self.catalog.config.select_profile(&self.home, profile.id);
++        let result = self.launch_selected_game(Some(profile));
++        if result.is_err() {
++            self.catalog.config = previous;
++            if let Err(error) = self.catalog.config.save(&self.home) {
++                log::warn!("Launcher: could not restore the previous profile selection: {error}");
++            }
++        }
++        result
++    }
++
++    fn launch_selected_game(&mut self, recent: Option<super::recent_profile::Recent>) -> Result<()> {
+         let installed = crate::ha_launcher::client::official_install::ready(&self.home);
++        if let Some(target) = recent {
++            if !target.matches(&self.home) {
++                self.missing_recent(target.id);
++                return Err(super::recent_profile::text(
++                    "The recent profile was removed before launch.",
++                    "Недавний профиль удалён перед запуском.",
++                ).into());
++            }
++            if !installed {
++                return Err(super::recent_profile::text(
++                    "Game files are no longer available.",
++                    "Файлы игры больше недоступны.",
++                ).into());
++            }
++        }
+         crate::ha_launcher::configure_input_mode(self.catalog.config.input_host);
+         crate::ha_launcher::platform::hide();
+         self.catalog.config.save(&self.home)?;
+         if installed {
+             self.catalog.config.apply_experimental_to_game(&self.home);
+             let game_home = self.catalog.config.game_home(&self.home);
+-            std::fs::create_dir_all(&game_home)?;
++            if recent.is_none() {
++                std::fs::create_dir_all(&game_home)?;
++            }
+             // Migrate the earlier launcher preset once; subsequent edits belong to Key Binds.
+             let keypad_path = game_home.join("sunrise-keypad.json");
+             if self.catalog.config.keypad_controls && !keypad_path.exists() {
+@@ -627,7 +723,11 @@
+                         winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter)
+                     )
+                 {
+-                    self.activate(events)
++                    if self.focused_action().is_some() {
++                        self.activate(events)
++                    } else {
++                        Ok(())
++                    }
+                 } else {
+                     self.type_key(event);
+                     Ok(())
+@@ -799,6 +899,9 @@
+             }
+         }
+         for b in pressed {
++            if b == Button::South && self.focused_action().is_none() {
++                continue;
++            }
+             let direction = match b {
+                 Button::DPadUp => Some(NamedKey::ArrowUp),
+                 Button::DPadDown => Some(NamedKey::ArrowDown),
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -282,6 +282,7 @@
+     Next,
+     Previous,
+     Profile,
++    PlayRecentProfile,
+     Logs,
+     RecordPerformance,
+     ExportPerformance,
+@@ -1814,8 +1815,8 @@
+         }
+         if let Some(chooser) = &mut self.chooser {
+             chooser.draw(&mut ui, &mut self.targets, self.anim.modal_anim);
+-            self.list_targets = chooser.navigation(ui.w);
+-            self.list_view = Some(chooser.viewport(ui.h));
++            self.list_targets = chooser.navigation(ui.w, ui.h, self.anim.modal_anim);
++            self.list_view = Some(chooser.viewport(ui.w, ui.h, self.anim.modal_anim));
+         }
+         if let Some([top, bottom, maximum]) = self.list_view
+             && maximum > 0.0
+@@ -5077,27 +5078,31 @@
+         }
+     }
+ 
++    pub(super) fn focused_action(&self) -> Option<Action> {
++        crate::ha_launcher::recent_profile::navigation_target(
++            self.focus, self.pending_focus.is_some(), &self.targets,
++        ).map(|(_, action)| action)
++    }
++
+     pub(super) fn activate(&mut self, events: &ActiveEventLoop) -> Result<()> {
+         let (Some(r), Some(gui)) = (&self.renderer, &self.gui) else {
+             return Ok(());
+         };
+         let mut b = HudBatch::scratch([r.config.width, r.config.height]);
+         let ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
+-        let p = self.focus.and_then(|index| self.targets.get(index)).map_or(
+-            [
+-                self.cursor.0 as f32 / ui.density,
+-                self.cursor.1 as f32 / ui.density,
+-            ],
+-            |([x, y, w, h], _)| [x + w / 2.0, y + h / 2.0],
+-        );
+-        let action = self
+-            .targets
+-            .iter()
+-            .rev()
+-            .find(|([x, y, w, h], _)| {
+-                (*x..*x + *w).contains(&p[0]) && (*y..*y + *h).contains(&p[1])
+-            })
+-            .map(|(_, a)| *a);
++        let p = [
++            self.cursor.0 as f32 / ui.density,
++            self.cursor.1 as f32 / ui.density,
++        ];
++        // Spatial focus selects its action directly. Pointer dispatch still
++        // respects the stacking order (e.g. Delete over a profile card).
++        let action = self.focused_action().or_else(|| {
++            self.targets.iter().rev()
++                .find(|([x, y, w, h], _)| {
++                    (*x..*x + *w).contains(&p[0]) && (*y..*y + *h).contains(&p[1])
++                })
++                .map(|(_, action)| *action)
++        });
+         if crate::ha_launcher::documents::busy() {
+             return Ok(());
+         }
+@@ -5955,6 +5960,10 @@
+                 self.catalog.search(&self.home);
+             }
+             Some(Action::Profile) => self.open_chooser(chooser::Kind::Profile),
++            Some(Action::PlayRecentProfile) => {
++                self.chooser = None;
++                self.play_recent()?;
++            }
+             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
+             Some(Action::RenderScale) => self.open_chooser(chooser::Kind::RenderScale),
+             Some(Action::ChooseRenderScale(scale)) => {
+@@ -6004,6 +6013,9 @@
+                     {
+                         self.catalog.status =
+                             format!("Profile {} was not deleted: {e}", profile + 1);
++                    }
++                    if !dir.is_dir() {
++                        self.forget_recent(profile);
+                     }
+                     if self.catalog.config.profile == profile {
+                         self.catalog.config.select_profile(&self.home, 0);
+--- a/crates/sunrise-client/src/ha_launcher/mod.rs
++++ b/crates/sunrise-client/src/ha_launcher/mod.rs
+@@ -23,6 +23,7 @@
+ pub mod gallery;
+ pub mod launcher;
+ mod menu_music;
++pub(super) mod recent_profile;
+ pub mod native_ime;
+ pub mod platform;
+ pub mod search_queue;
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/recent_profile.rs
+@@ -0,0 +1,390 @@
++//! Only a successfully rendered game, not a Play tap or setup/loading frame,
++//! may replace the launcher shortcut. The record never stores paths or accounts.
++use std::{
++    fs::{self, File},
++    io::{self, Read},
++    os::unix::fs::MetadataExt,
++    path::{Path, PathBuf},
++    time::UNIX_EPOCH,
++};
++
++const LAST: &str = "launcher-last-profile-v1";
++const MAX_RECORD_BYTES: u64 = 256;
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct Directory {
++    dev: u64,
++    ino: u64,
++    created: u128,
++}
++
++impl Directory {
++    fn read(path: &Path) -> Option<Self> {
++        let metadata = fs::symlink_metadata(path).ok()?;
++        if !metadata.is_dir() {
++            return None;
++        }
++        let created = metadata
++            .created()
++            .ok()
++            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
++            .map_or(0, |time| time.as_nanos());
++        Some(Self {
++            dev: metadata.dev(),
++            ino: metadata.ino(),
++            created,
++        })
++    }
++
++    fn from_record(words: &mut std::str::SplitAsciiWhitespace<'_>) -> Option<Self> {
++        Some(Self {
++            dev: words.next()?.parse().ok()?,
++            ino: words.next()?.parse().ok()?,
++            created: words.next()?.parse().ok()?,
++        })
++    }
++}
++
++/// A directory identity, not merely the profile slot. Deleting a profile must
++/// not turn a different profile later created in that slot into a shortcut.
++#[derive(Clone, Copy)]
++pub(crate) struct Recent {
++    pub(crate) id: u32,
++    root: Directory,
++    profile: Directory,
++}
++
++fn path(home: &Path, id: u32) -> PathBuf {
++    if id == 0 {
++        home.to_path_buf()
++    } else {
++        home.join("profiles").join(format!("profile-{id}"))
++    }
++}
++
++impl Recent {
++    fn read_identity(home: &Path, id: u32) -> Option<Self> {
++        let root = Directory::read(home)?;
++        let profile = if id == 0 {
++            root
++        } else {
++            // Do not turn either a redirected profile root or a symlinked
++            // profile into an automatic shortcut target.
++            Directory::read(&home.join("profiles"))?;
++            Directory::read(&path(home, id))?
++        };
++        Some(Self { id, root, profile })
++    }
++
++    pub(crate) fn matches(&self, home: &Path) -> bool {
++        Self::read_identity(home, self.id)
++            .is_some_and(|other| other.root == self.root && other.profile == self.profile)
++    }
++
++    fn read(private: &Path) -> Option<Self> {
++        let mut data = String::new();
++        File::open(private.join(LAST))
++            .ok()?
++            .take(MAX_RECORD_BYTES + 1)
++            .read_to_string(&mut data)
++            .ok()?;
++        if data.len() as u64 > MAX_RECORD_BYTES {
++            return None;
++        }
++        let mut words = data.split_ascii_whitespace();
++        let id = words.next()?.parse().ok()?;
++        let root = Directory::from_record(&mut words)?;
++        let profile = Directory::from_record(&mut words)?;
++        words.next().is_none().then_some(Self { id, root, profile })
++    }
++
++    pub(crate) fn load(private: &Path, home: &Path) -> Option<Self> {
++        Self::read(private).filter(|record| record.matches(home))
++    }
++
++    pub(crate) fn forget(private: &Path, profile: u32) -> io::Result<()> {
++        if Self::read(private).is_some_and(|record| record.id == profile) {
++            match fs::remove_file(private.join(LAST)) {
++                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
++                result => result,
++            }
++        } else {
++            Ok(())
++        }
++    }
++
++    fn write(&self, private: &Path) -> io::Result<()> {
++        let data = format!(
++            "{} {} {} {} {} {} {}\n",
++            self.id, self.root.dev, self.root.ino, self.root.created,
++            self.profile.dev, self.profile.ino, self.profile.created,
++        );
++        let temporary = private.join("launcher-last-profile-v1.tmp");
++        fs::write(&temporary, data)?;
++        fs::rename(temporary, private.join(LAST))
++    }
++}
++
++/// Capturing the launch target performs no write. A failed launch simply loses
++/// its Pending record with the game process; the previous successful one stays.
++pub(crate) struct Pending {
++    home: PathBuf,
++    target: Recent,
++}
++
++impl Pending {
++    pub(crate) fn capture(home: &Path, launched: &Path) -> Option<Self> {
++        let id = if launched == home {
++            0
++        } else {
++            let id: u32 = launched
++                .strip_prefix(home.join("profiles"))
++                .ok()?
++                .to_str()?
++                .strip_prefix("profile-")?
++                .parse()
++                .ok()?;
++            if id == 0 || path(home, id) != launched {
++                return None;
++            }
++            id
++        };
++        Some(Self {
++            home: home.to_path_buf(),
++            target: Recent::read_identity(home, id)?,
++        })
++    }
++
++    pub(crate) fn playable(&self, private: &Path) -> io::Result<()> {
++        if self.target.matches(&self.home) {
++            self.target.write(private)?;
++        }
++        Ok(())
++    }
++}
++
++#[cfg(target_os = "android")]
++pub(crate) fn private_home() -> PathBuf {
++    crate::android::android_app()
++        .internal_data_path()
++        .unwrap_or_else(|| PathBuf::from("/data/local/tmp/sunrise"))
++}
++
++#[cfg(target_os = "android")]
++pub(crate) fn text(en: &'static str, ru: &'static str) -> &'static str {
++    static RUSSIAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    if *RUSSIAN.get_or_init(|| {
++        crate::android::android_app().config().language().as_deref() == Some("ru")
++    }) {
++        ru
++    } else {
++        en
++    }
++}
++
++/// One compact geometry drives touch hitboxes, D-pad targets and scrolling.
++pub(crate) struct CompactList {
++    pub(crate) left: f32,
++    pub(crate) width: f32,
++    pub(crate) top: f32,
++    pub(crate) bottom: f32,
++}
++
++impl CompactList {
++    const CARD: f32 = 48.0;
++    const STEP: f32 = 54.0;
++
++    pub(crate) fn new(w: f32, h: f32, animation: f32) -> Self {
++        Self {
++            left: 12.0,
++            width: w - 24.0,
++            top: 50.0 + (1.0 - animation.clamp(0.0, 1.0)) * 4.0,
++            bottom: h - 54.0,
++        }
++    }
++
++    pub(crate) fn row(&self, index: usize, scroll: f32) -> [f32; 4] {
++        [self.left, self.top + index as f32 * Self::STEP - scroll, self.width, Self::CARD]
++    }
++
++    pub(crate) fn viewport(&self, count: usize) -> [f32; 3] {
++        let content = if count == 0 { 0.0 } else { (count - 1) as f32 * Self::STEP + Self::CARD };
++        [self.top, self.bottom, (content - (self.bottom - self.top)).max(0.0)]
++    }
++}
++
++/// Keyboard/controller confirmation must have a current deliberate or
++/// explicitly initialized focus. It must not fall through to a stale pointer.
++pub(crate) fn navigation_target<T: Copy>(
++    focus: Option<usize>, pending: bool, targets: &[T],
++) -> Option<T> {
++    if pending { return None; }
++    focus.and_then(|index| targets.get(index)).copied()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::time::SystemTime;
++
++    struct Fixture {
++        root: PathBuf,
++        home: PathBuf,
++        private: PathBuf,
++    }
++
++    impl Fixture {
++        fn new() -> Self {
++            let serial = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
++            let root = std::env::temp_dir().join(format!(
++                "starling-recent-{}-{serial}", std::process::id(),
++            ));
++            let home = root.join("game");
++            let private = root.join("private");
++            fs::create_dir_all(&home).unwrap();
++            fs::create_dir(&private).unwrap();
++            Self { root, home, private }
++        }
++
++        fn profile(&self, id: u32) -> PathBuf {
++            let p = path(&self.home, id);
++            fs::create_dir_all(&p).unwrap();
++            p
++        }
++
++        fn last(&self) -> Option<u32> {
++            Recent::load(&self.private, &self.home).map(|p| p.id)
++        }
++    }
++
++    impl Drop for Fixture {
++        fn drop(&mut self) {
++            let _ = fs::remove_dir_all(&self.root);
++        }
++    }
++
++    #[test]
++    fn only_a_real_success_replaces_the_record() {
++        let f = Fixture::new();
++        let profile = f.profile(7);
++        let pending = Pending::capture(&f.home, &profile).unwrap();
++        assert_eq!(f.last(), None);
++        pending.playable(&f.private).unwrap();
++        assert_eq!(f.last(), Some(7));
++        Pending::capture(&f.home, &f.home).unwrap().playable(&f.private).unwrap();
++        assert_eq!(f.last(), Some(0));
++    }
++
++    #[test]
++    fn failed_launch_keeps_the_previous_success() {
++        let f = Fixture::new();
++        Pending::capture(&f.home, &f.profile(1))
++            .unwrap().playable(&f.private).unwrap();
++        let _failed = Pending::capture(&f.home, &f.profile(2)).unwrap();
++        assert_eq!(f.last(), Some(1));
++    }
++
++    #[test]
++    fn removed_or_replaced_profile_is_not_a_valid_target() {
++        let f = Fixture::new();
++        let profile = f.profile(3);
++        let pending = Pending::capture(&f.home, &profile).unwrap();
++        pending.playable(&f.private).unwrap();
++        let cached = Recent::load(&f.private, &f.home).unwrap();
++        fs::rename(&profile, f.root.join("removed")).unwrap();
++        assert_eq!(f.last(), None);
++        assert!(!cached.matches(&f.home));
++        assert!(!profile.exists());
++        fs::create_dir(&profile).unwrap();
++        assert_eq!(f.last(), None);
++        assert!(!cached.matches(&f.home));
++    }
++
++    #[test]
++    fn deleted_during_boot_never_becomes_last() {
++        let f = Fixture::new();
++        Pending::capture(&f.home, &f.home).unwrap().playable(&f.private).unwrap();
++        let profile = f.profile(3);
++        let pending = Pending::capture(&f.home, &profile).unwrap();
++        fs::remove_dir(profile).unwrap();
++        pending.playable(&f.private).unwrap();
++        assert_eq!(f.last(), Some(0));
++    }
++
++    #[test]
++    fn changing_roots_or_corrupting_private_marker_is_safe() {
++        let f = Fixture::new();
++        Pending::capture(&f.home, &f.profile(1)).unwrap().playable(&f.private).unwrap();
++        let other = Fixture::new();
++        other.profile(1);
++        assert!(Recent::load(&f.private, &other.home).is_none());
++        assert!(Pending::capture(&f.home, &other.profile(1)).is_none());
++        fs::write(f.private.join(LAST), "not an identity").unwrap();
++        assert_eq!(f.last(), None);
++    }
++
++    #[test]
++    fn repeated_confirm_during_profile_transition_can_never_launch_without_focus() {
++        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
++        enum Target { SearchProfiles, Cancel, Recent, Play }
++        let search = [Target::SearchProfiles];
++        let chooser = [Target::Recent, Target::Cancel];
++        let home = [Target::Play, Target::Recent];
++        // First A selects the search result. Held/duplicate A or Enter before
++        // the modal frame cannot use stale cursor/old focus on the new list.
++        assert_eq!(navigation_target(Some(0), false, &search), Some(Target::SearchProfiles));
++        assert_eq!(navigation_target(Some(0), true, &chooser), None);
++        // Modal focus is Cancel, never the first list row under the old pointer.
++        assert_eq!(navigation_target(Some(1), false, &chooser), Some(Target::Cancel));
++        // Releasing and pressing again after Cancel cannot activate Main Play.
++        assert_eq!(navigation_target(None, false, &home), None);
++        assert_eq!(navigation_target(None, false, &home), None);
++        assert_eq!(navigation_target(Some(4), false, &home), None);
++        // A new chooser entry followed by explicit D-pad navigation and Select.
++        assert_eq!(navigation_target(None, true, &chooser), None);
++        assert_eq!(navigation_target(Some(1), false, &chooser), Some(Target::Cancel));
++        assert_eq!(navigation_target(Some(0), false, &chooser), Some(Target::Recent));
++    }
++
++    #[test]
++    fn oversized_marker_with_valid_prefix_is_rejected() {
++        let f = Fixture::new();
++        Pending::capture(&f.home, &f.home).unwrap().playable(&f.private).unwrap();
++        let marker = f.private.join(LAST);
++        let mut data = fs::read(&marker).unwrap();
++        data.resize(MAX_RECORD_BYTES as usize, b' ');
++        // The entire valid record plus whitespace is within the cap.
++        fs::write(&marker, &data).unwrap();
++        assert_eq!(f.last(), Some(0));
++        // A byte beyond the limit is not silently discarded.
++        data.extend_from_slice(b"malformed");
++        fs::write(&marker, data).unwrap();
++        assert_eq!(f.last(), None);
++    }
++
++    #[test]
++    fn compact_profile_chooser_keeps_a_whole_first_action_and_scrolls() {
++        for h in [160.0, 180.0, 200.0, 240.0, 319.0] {
++            for animation in [0.0, 0.4, 1.0] {
++                let menu = CompactList::new(220.0, h, animation);
++                let first = menu.row(0, 0.0);
++                assert!(first[2] >= 180.0 && first[3] >= 48.0);
++                assert!(first[1] + first[3] <= menu.bottom);
++                let scroll_max = menu.viewport(8)[2];
++                assert!(scroll_max > 0.0);
++                let last = menu.row(7, scroll_max);
++                assert!(last[1] >= menu.top && last[1] + last[3] <= menu.bottom);
++            }
++        }
++    }
++
++    #[test]
++    fn explicit_delete_forgets_its_own_slot_only() {
++        let f = Fixture::new();
++        Pending::capture(&f.home, &f.profile(2)).unwrap().playable(&f.private).unwrap();
++        Recent::forget(&f.private, 1).unwrap();
++        assert_eq!(f.last(), Some(2));
++        Recent::forget(&f.private, 2).unwrap();
++        assert_eq!(f.last(), None);
++    }
++}

@@ -1,0 +1,18 @@
+{
+  "manifest": "1f8f3fbc4d40ee135c8c224ec916cd2e7a355f2c2cd85b412f266eb8239e190a",
+  "source_before": {
+    "crates/sunrise-client-render/src/streaming.rs": "1ebd923576964eeb08fdea469938dcfe00b90d79dcc4fef31dc0de25825a304f",
+    "crates/sunrise-client-gameplay/src/game/world/world_update.rs": "dddc98a70b3a9f1c9920ad3f3f936ee60684afbe2eba63420dd245a921440113",
+    "crates/sunrise-client-render/src/gfx/section_upload.rs": "072b6f22e35573eeff760033bd06ba09d043cba2a397b0f3663e578db5491bfe"
+  },
+  "source_after": {
+    "crates/sunrise-client-render/src/streaming.rs": "de500722cf6a115441640053a20e996fbdbb8a4d150cc0e1aa1fde2923597242",
+    "crates/sunrise-client-gameplay/src/game/world/world_update.rs": "8e4364fea07c2109e8921049c6fabfb36dca215b9d461d919af164f5f66bbed1",
+    "crates/sunrise-client-render/src/gfx/section_upload.rs": "7f872636f8a2368c4bcee39f3c60c8bca380bf536a92856bc8b1f95da0804a2b"
+  },
+  "sha256": "91dbce8b88b1a39772fc27cd28380f215e3ebd18542d6085fb7e969a1e15da25",
+  "rollback": "exact bytes",
+  "merged": "3cd0709f5fb8e1646a21d286b2f2c69dfef392f67e83f1d324860500593387c9",
+  "files": 18781,
+  "unchanged": 18778
+}

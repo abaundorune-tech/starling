@@ -1,0 +1,304 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs b/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/tick_client.rs
+@@ -256,7 +256,7 @@
+         }
+         #[cfg(target_os = "android")]
+         if let Some(mirror) = self.client.multiaccount_mirror {
+-            let ready = playing && self.remote_movement_ready();
++            let ready = playing && !self.screen_over_playing() && self.remote_movement_ready();
+             let mirror = crate::game::client_side::multiaccount_mirror::gated(mirror, ready);
+             keys.forward = mirror.forward;
+             keys.backward = mirror.backward;
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+@@ -89,7 +89,10 @@
+ 
+     pub(in crate::game) fn baritone_busy(&self) -> bool {
+         self.client.multiaccount_bot.job.is_some() || self.client.multiaccount_bot.follow.is_some()
+-            || self.client.multiaccount_bot.pending.iter().any(|(_, command)| command.changes_movement())
++            // The chat form of Follow may still fail to resolve a target.
++            // Keep Mirror until the game accepts and owns the follow task.
++            || self.client.multiaccount_bot.pending.iter().any(|(_, command)|
++                command.changes_movement() && !matches!(command, Command::Follow(_) | Command::FollowTarget { .. }))
+             || self.agent_busy()
+     }
+ 
+@@ -97,7 +100,8 @@
+         std::mem::take(&mut self.client.multiaccount_bot.reports)
+     }
+ 
+-    /// Stop before advancing input when a reconnect replaces the target session.
++    /// Neutralise follow input before advancing the agent. Temporary overlays,
++    /// missing chunks and untracked targets pause, not erase, the follow intent.
+     pub(in crate::game) fn guard_baritone_session(&mut self) {
+         let session = self.client.remote.as_ref().map(|remote| remote.session.serial());
+         if self.client.multiaccount_bot.job.as_ref().is_some_and(|job| job.session != session)
+@@ -109,6 +113,15 @@
+             }
+             self.client.multiaccount_bot.follow = None;
+             self.baritone_report(line("starling.baritone.interrupted", None));
++        }
++        if self.client.multiaccount_bot.job.as_ref().is_some_and(|job| matches!(job.work, Work::Follow))
++            && self.client.multiaccount_bot.follow.as_ref().is_some_and(|follow|
++                self.client.title.0.is_some() || self.client.screen != Screen::Playing
++                    || self.screen_over_playing()
++                    || self.client.remote.as_ref().is_none_or(|remote| remote.level_key != follow.level)
++                    || !self.remote_movement_ready() || self.follow_position(follow.uuid).is_none())
++        {
++            self.stop_follow_motion();
+         }
+     }
+ 
+@@ -121,11 +134,10 @@
+                     let success = value.get("error").is_none() && value.get("ok").and_then(|v| v.as_bool()) == Some(true);
+                     match job.work {
+                         Work::Follow => {
++                            let playing = self.client.screen == Screen::Playing && !self.screen_over_playing();
+                             if let Some(follow) = &mut self.client.multiaccount_bot.follow {
+                                 if success { follow.failures = 0; }
+-                                else if self.client.screen == Screen::Playing && self.client.book.is_none()
+-                                    && self.client.sign_edit.is_none()
+-                                { follow.failures = follow.failures.saturating_add(1); }
++                                else if playing { follow.failures = follow.failures.saturating_add(1); }
+                             }
+                         }
+                         Work::Mine { block, left } if success && left > 1 => self.start_baritone_mine(block, left - 1, event_loop),
+@@ -168,7 +180,11 @@
+                     };
+                     let mut matches = self.remote_player_names().into_iter()
+                         .filter(|(_, other)| other.eq_ignore_ascii_case(&name))
+-                        .filter_map(|(id, other)| self.remote_player_uuid(id).map(|uuid| (uuid, other)));
++                        .filter_map(|(id, other)| {
++                            let uuid = self.remote_player_uuid(id)?;
++                            self.follow_position(uuid)?;
++                            Some((uuid, other))
++                        });
+                     let first = matches.next();
+                     let unique = matches.next().is_none();
+                     if let Some((uuid, name)) = first.filter(|_| unique) {
+@@ -222,6 +238,9 @@
+             self.baritone_report(line("starling.baritone.follow_unknown", Some(name)));
+             return;
+         };
++        // This is the first point at which a chat Follow can take over
++        // movement. Release the sampled mirror before the next game tick.
++        self.client.multiaccount_mirror = None;
+         self.client.multiaccount_bot.follow = Some(Follow { uuid, name: name.clone(),
+             session: remote.session.serial(), level: remote.level_key,
+             policy: Policy::new(Instant::now()), failures: 0, waiting_for_chunks: false });
+@@ -287,9 +306,7 @@
+         }
+         // Menus, chat and the account dashboard are temporary; never count
+         // their idle time as loss of the target or leave movement held.
+-        if self.client.screen != Screen::Playing || self.dialog_open()
+-            || self.client.book.is_some() || self.client.sign_edit.is_some()
+-        {
++        if self.client.screen != Screen::Playing || self.screen_over_playing() {
+             self.stop_follow_motion();
+             follow.policy = Policy::new(Instant::now());
+             self.client.multiaccount_bot.follow = Some(follow);
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+@@ -16,11 +16,14 @@
+ /// from the local pause/dashboard without dismissing any server dialog.
+ fn park_for_background(game: &mut ClientGame<'_>) {
+     game.close_local_multiaccount_dialog();
+-    if game.client.screen == super::Screen::Paused && !game.dialog_open() {
++    if game.client.screen == super::Screen::Paused && !game.screen_over_playing() {
+         game.set_screen(super::Screen::Playing);
+     }
+     game.client.focus_lost = None;
++    game.touch_release_all();
++    game.client.physical_keys.clear();
+     game.clear_device_keys();
++    game.client.multiaccount_input = None;
+     game.capture(false);
+ }
+ 
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -3,7 +3,7 @@
+ //! A prepared identity is not an online session. The disposable Android
+ //! integration still needs a global-state audit before it can be released.
+ use super::multiaccount_state::{Command, Failure, State, Status};
+-use std::{collections::{BTreeMap, VecDeque}, time::{Duration, Instant}};
++use std::{collections::BTreeMap, time::{Duration, Instant}};
+ use sunrise_client::multiaccount_authorize::{Authorizer, Error as AuthError, Identity, Pending};
+ 
+ const MAX_HELPERS: usize = 16;
+@@ -204,6 +204,16 @@
+         }
+     }
+ 
++    /// Report a rejected target without sending any command to the server.
++    fn report_untracked(state: &mut State, name: String) {
++        if state.reports.len() < 64 {
++            state.reports.push_back(sunrise_client::text::Text::translate(
++                "starling.baritone.follow_unknown",
++                &[sunrise_client::text::Text::literal(name)],
++            ));
++        }
++    }
++
+     /// Processes only session commands. The caller retains other commands for
+     /// the movement and renderer owners; nothing silently treats them as done.
+     pub(in crate::game) fn tick<F: Factory<Session = S>>(
+@@ -231,9 +241,22 @@
+             self.stop(&key, state);
+             state.status.insert(key, Status::Failed(Failure::ResourcesChanged));
+         }
+-        let mut remaining = VecDeque::new();
+         while let Some(command) = state.commands.pop_front() {
+             if !command.belongs_to(Some(current)) { continue; }
++            // Do not skip over a display-owned command. The rest of the queue
++            // still belongs after that view, election, or surface recovery.
++            let needs_display = match &command {
++                Command::View { .. } | Command::ViewInventory { .. } | Command::Promote { .. } => true,
++                Command::Stop { key, .. } => state.leader_key.as_deref() != Some(key.as_str())
++                    && matches!(self.entries.get(key), Some(Entry::Running { session, .. }) if session.visible()),
++                Command::StopAll { .. } => state.leader_key.is_some() || self.entries.values().any(|entry|
++                    matches!(entry, Entry::Running { session, .. } if session.visible())),
++                _ => false,
++            };
++            if needs_display {
++                state.commands.push_front(command);
++                break;
++            }
+             match command {
+                 Command::Start { key, leader, address } => self.queue(state, ctx, key, leader, address, false),
+                 Command::Create { name, leader, address } => {
+@@ -257,6 +280,14 @@
+                     if let super::multiaccount_baritone::Command::MirrorTarget { uuid } = command {
+                         self.toggle_mirror(&key, uuid, current, ctx);
+                     } else {
++                        // An implicit chat target names the window player at
++                        // click time. Do not revive it after a view handoff.
++                        if let super::multiaccount_baritone::Command::FollowTarget { uuid, name } = &command
++                            && ctx.source_uuid != Some(*uuid)
++                        {
++                            Self::report_untracked(state, name.clone());
++                            continue;
++                        }
+                         if matches!(command, super::multiaccount_baritone::Command::Stop) {
+                             self.stop_mirror(&key);
+                         }
+@@ -267,32 +298,63 @@
+                 }
+                 Command::SelectFollowTarget { key, target, .. } => {
+                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+-                        && session.online()
+-                        && session.valid_target(Some(target.clone_session), target.uuid, &target.name)
++                        && session.online() && !session.visible()
+                     {
+-                        if session.following() { session.follow(Some((target.uuid, target.name.clone()))); }
+-                        state.follow_targets.insert(key, target);
++                        if session.valid_target(Some(target.clone_session), target.uuid, &target.name) {
++                            if session.following() { session.follow(Some((target.uuid, target.name.clone()))); }
++                            state.follow_targets.insert(key, target);
++                        } else {
++                            Self::report_untracked(state, target.name.clone());
++                            if !session.following() {
++                                // Retain explicit intent, not authorisation to move:
++                                // a Follow click may already be queued for this target.
++                                state.follow_targets.insert(key, target);
++                            }
++                        }
+                     }
+                 }
+                 Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Mirror, uuid, .. } => {
+                     self.toggle_mirror(&key, uuid, current, ctx);
+                 }
+                 Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Follow, uuid, name, target_session, .. } => {
+-                    self.stop_mirror(&key);
+-                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+-                        && session.online()
++                    // A selection processed earlier in this queue takes precedence
++                    // over the copy the button carried at click time.
++                    let (uuid, name, target_session) = match state.follow_targets.get(&key) {
++                        Some(target) => (target.uuid, target.name.clone(), Some(target.clone_session)),
++                        None => (uuid, name, target_session),
++                    };
++                    let start = if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
++                        && session.online() && !session.visible()
+                     {
+-                        if session.following() { session.follow(None); }
+-                        else if super::multiaccount_follow::can_start(
++                        if session.following() {
++                            session.follow(None);
++                            false
++                        } else if super::multiaccount_follow::can_start(
+                             target_session, uuid, ctx.source_uuid.zip(ctx.source_serial),
+                             || session.valid_target(target_session, uuid, &name),
+-                        ) { session.follow(Some((uuid, name))); }
+-                    }
+-                }
+-                other => remaining.push_back(other),
++                        ) {
++                            true
++                        } else {
++                            Self::report_untracked(state, name.clone());
++                            false
++                        }
++                    } else { false };
++                    if start {
++                        // Rejecting a target must not cancel the current mirror.
++                        self.stop_mirror(&key);
++                        if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) {
++                            session.follow(Some((uuid, name)));
++                        }
++                    }
++                }
++                Command::View { .. } | Command::ViewInventory { .. } | Command::Promote { .. } =>
++                    unreachable!("deferred to display owner"),
++                Command::ToggleMovement { key, requested: super::multiaccount_movement::Mode::Off, .. } => {
++                    self.stop_mirror(&key);
++                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) { session.follow(None); }
++                }
+             }
+         }
+-        state.commands = remaining;
+         // A mirror lease is tied to both connections. Missing/inactive source
+         // samples are sent as neutral input; a replaced session ends the lease.
+         let bindings: Vec<_> = self.mirrors.iter().map(|(key, value)| (key.clone(), *value)).collect();
+@@ -308,7 +370,9 @@
+             };
+             if !valid { self.stop_mirror(&key); }
+         }
+-        let mut wake = None::<Instant>;
++        // A queued display/stop command needs a near-term turn even if the
++        // preceding session operation removed the final helper.
++        let mut wake = (!state.commands.is_empty()).then_some(now + Duration::from_millis(1));
+         let selected = state.dashboard_key.clone();
+         state.snapshots.retain(|key, _| selected.as_deref() == Some(key.as_str()));
+         let update_snapshot = self.snapshot_at.is_none_or(|at| now.saturating_duration_since(at) >= Duration::from_secs(1));
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+@@ -36,8 +36,7 @@
+     let (uuid, serial) = (remote.profile, remote.session.serial());
+     let ready = !game.client.multiaccount_background && game.client.focused && game.client.title.0.is_none()
+         && game.common.player.is_some() && game.client.screen == super::Screen::Playing
+-        && !game.dialog_open() && game.client.book.is_none() && game.client.sign_edit.is_none()
+-        && game.remote_movement_ready();
++        && !game.screen_over_playing() && game.remote_movement_ready();
+     let movement = game.client.multiaccount_input
+         .filter(|(source, at, _)| *source == serial && now.saturating_duration_since(*at) <= std::time::Duration::from_millis(250))
+         .map_or_else(Default::default, |(_, _, movement)| super::multiaccount_mirror::gated(movement, ready));
+@@ -329,8 +328,11 @@
+             }
+         }
+         let visible = self.display.visible();
+-        let stop_visible = remaining.iter().any(|command| command.belongs_to(leader) && match command {
+-            Command::Stop { key, .. } => visible == Some(key.as_str()),
++        // Later stops must not recover the surface before earlier queued views
++        // or leadership changes have run. The manager defers until this step.
++        let stop_visible = remaining.front().is_some_and(|command| command.belongs_to(leader) && match command {
++            Command::Stop { key, .. } => visible == Some(key.as_str())
++                && host.client.multiaccount.leader_key.as_deref() != Some(key.as_str()),
+             Command::StopAll { .. } => visible.is_some(),
+             _ => false,
+         });

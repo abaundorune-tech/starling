@@ -1,0 +1,141 @@
+{
+  "source": "505ec9a8d9f1fe7e5bd2bb5ce0a0e77cf706aae429382addb4ccb962a4f8fd7f",
+  "merged": "1f8f3fbc4d40ee135c8c224ec916cd2e7a355f2c2cd85b412f266eb8239e190a",
+  "base_files": 18777,
+  "merged_files": 18781,
+  "unchanged_files": 18764,
+  "touched_files": 17,
+  "patches": [
+    {
+      "file": "01-style.patch",
+      "sha256": "44e7cdd0b70c958bf26f8d4192832af01dd16e2bcbe0f585a6b20af92ebe253a",
+      "bytes": 7799,
+      "paths": [
+        "crates/sunrise-client-render/src/ui.rs"
+      ]
+    },
+    {
+      "file": "02-pause.patch",
+      "sha256": "a0beef007f6d5d5e5d64bd3103c38575bccd644feded0941a08c143cbdb85153",
+      "bytes": 22073,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/interface/screens.rs",
+        "crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs",
+        "crates/sunrise-client-gameplay/src/game/interface/screen_build.rs"
+      ]
+    },
+    {
+      "file": "03-settings.patch",
+      "sha256": "7ed4b5d752a4b0718ab6430bf2bc31e102958a140d5f94e924d30ef2af1986fa",
+      "bytes": 50105,
+      "paths": [
+        "crates/starling-platform/assets/lang/en_us.json",
+        "crates/starling-platform/assets/lang/ru_ru.json",
+        "crates/sunrise-client-render/src/options_ui.rs",
+        "crates/sunrise-client-render/src/options_ui/draw.rs",
+        "crates/sunrise-client-render/src/options_ui/ink.rs",
+        "crates/sunrise-client-render/src/options_ui/layout.rs",
+        "crates/sunrise-client-render/src/ui.rs"
+      ]
+    },
+    {
+      "file": "04-clones.patch",
+      "sha256": "ace717fb07003e24b2e34f257610d9bddc727d7e45a497e84a9f2ff83932514a",
+      "bytes": 33642,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/interface/dialogs.rs",
+        "crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs"
+      ]
+    },
+    {
+      "file": "05-touch.patch",
+      "sha256": "88fe1d21be2c44195941f3c5a52b3e0288ba14f6a539a21471be83ccc7dfb417",
+      "bytes": 138901,
+      "paths": [
+        "crates/sunrise-client/src/android_control_ui.rs",
+        "crates/sunrise-client-render/src/android_controls/editor.rs",
+        "crates/sunrise-client/src/android_editor_dock.rs"
+      ]
+    },
+    {
+      "file": "06-hud.patch",
+      "sha256": "2c71efec74e6fa1c208ba73c930143cef91126f92ce990d82f93a2e9e2d068f4",
+      "bytes": 6653,
+      "paths": [
+        "crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs",
+        "crates/sunrise-client-render/src/hud/atlas_pack.rs"
+      ]
+    }
+  ],
+  "reverse_and_reapply": "byte-exact",
+  "files": {
+    "crates/starling-platform/assets/lang/en_us.json": {
+      "before": "ba8625fe2f79e5f36e9b597794a17ef20ba47a1e192c8a65b27fab5298eae0c9",
+      "after": "1abfcde065ee6bdcac89bbb9781152966bd43c17c96d27cc7a2c00e0efb8097b"
+    },
+    "crates/starling-platform/assets/lang/ru_ru.json": {
+      "before": "ba2acbbf6f42428c3a68d1b46664e76ff4b03b0b8b008a500f046931aaba83a8",
+      "after": "d679eae47714b42a70fbe08d02cf064762adb3f7f1eb7ec71c8859d22eef88a9"
+    },
+    "crates/sunrise-client-gameplay/src/game/interface/dialogs.rs": {
+      "before": "e43d83f544c9fb8283fef215d76a83b602d7e200bb7679497f1a818a683c4361",
+      "after": "6120e2f5611735c6cd3283b465e925cfc15d45a4235247ec87aee18e9de08654"
+    },
+    "crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs": {
+      "before": null,
+      "after": "f49041907ae09321054864c0145ac42bb4c8e33ebe9387391ea361d9528ac19e"
+    },
+    "crates/sunrise-client-gameplay/src/game/interface/screen_build.rs": {
+      "before": "fb4dfcbde07f982649c3eff10445c3351b7eadd317b4bfc4f794d162f1f64750",
+      "after": "a31ceeb780b30492e5f7875924a8c7b75be75ec4da6c8fae5ec6e30606718e05"
+    },
+    "crates/sunrise-client-gameplay/src/game/interface/screens.rs": {
+      "before": "18656d143719d45742ddfd0097de650edab153ff3cdf02c429f5275c896b1fcb",
+      "after": "67e2002f40786b3bcfd58c3383450a7bc7c9ef3365faf11f03f576f4384de84c"
+    },
+    "crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs": {
+      "before": "14c18d5041705fa3f2d8a78604216e14f798b359d01b6e0fd428015bca86ab1a",
+      "after": "2f521cf1a42ff234b6593d33664031868d0af2293c03b84d31a0fba4bd6ee08e"
+    },
+    "crates/sunrise-client-render/src/android_controls/editor.rs": {
+      "before": "8927b9e810d749641739e68de190703f17b28a5865ac2d7df5ff5bfb6ee18e2d",
+      "after": "4f7a0cd968ea7099e709b48cb66e74e8cd471cab04f77e0430c088c3a4a9a6b6"
+    },
+    "crates/sunrise-client-render/src/hud/atlas_pack.rs": {
+      "before": "3062c0d43819bee47a00aeb2c2ad342af5d55e90c104093d61992e88cb0a2630",
+      "after": "90de66a08f67990faa50f7f33293061b8bb2f38fb32157245e585d8afb306dc7"
+    },
+    "crates/sunrise-client-render/src/hud/atlas_pack/starling_bar.rs": {
+      "before": null,
+      "after": "679c0ee5c8374414f409b06cb33448d305ffa0fc7459d26cefbe1af12e5d4388"
+    },
+    "crates/sunrise-client-render/src/options_ui.rs": {
+      "before": "be42e91748a2d183cae20ef7a81b5ef8925ce15d6a70d7725b78f19824808e0e",
+      "after": "3a2644eae95a559222736dd07d38f1bfb8f56a9d731911bcafe5c3b236d4ea36"
+    },
+    "crates/sunrise-client-render/src/options_ui/draw.rs": {
+      "before": "8c6428d150e291a2bd7fbc01c71973683e5a273d4187a50cc66cb50f12df76ee",
+      "after": "7a33daf21e054bd510552117299cddd4e59b5cfcb2ec51ecfbb32d5c44de33cc"
+    },
+    "crates/sunrise-client-render/src/options_ui/ink.rs": {
+      "before": null,
+      "after": "d0847de09df534cad790bb621dec8caefd5a6f89c8c75fa0100b7cdb51b02124"
+    },
+    "crates/sunrise-client-render/src/options_ui/layout.rs": {
+      "before": "80232e04ddd5e54375cbdc269dda3a5fe4083b2d5d20f960c78c6088df84b69f",
+      "after": "9477eec26748886097e43f41f270adc1869784a822cedaf49eaf31ca72b84b34"
+    },
+    "crates/sunrise-client-render/src/ui.rs": {
+      "before": "f5ae2358028f3d3a3488c3a2d06aeb0d0998697ce48c2abc9d8a275d42c5ff63",
+      "after": "d84ffa6c6b67acdfc73286db99a39566d5d77e437b596492fbd579dd03ecf313"
+    },
+    "crates/sunrise-client/src/android_control_ui.rs": {
+      "before": "8e5cb958e0323ba639612371f435fefa0122aea4115aeb9492a7b23df4015091",
+      "after": "e13b4b06740c665c150a1ee2fe7d9fe3860c3d3caeae37f29a138803aee7cd0e"
+    },
+    "crates/sunrise-client/src/android_editor_dock.rs": {
+      "before": null,
+      "after": "f9124f45918868b073f499ade15e91c114e13b09fd6aa4762e86481b8a16d4d1"
+    }
+  }
+}

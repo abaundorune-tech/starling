@@ -1,0 +1,38 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -323,7 +323,7 @@
+                         Some(target) => (target.uuid, target.name.clone(), Some(target.clone_session)),
+                         None => (uuid, name, target_session),
+                     };
+-                    let start = if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
++                    let started = if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                         && session.online() && !session.visible()
+                     {
+                         if session.following() {
+@@ -333,19 +333,16 @@
+                             target_session, uuid, ctx.source_uuid.zip(ctx.source_serial),
+                             || session.valid_target(target_session, uuid, &name),
+                         ) {
+-                            true
++                            // A full queue or an unavailable session turn can reject
++                            // Follow. Keep the current mirror until admission succeeds.
++                            session.follow(Some((uuid, name)));
++                            session.following()
+                         } else {
+-                            Self::report_untracked(state, name.clone());
++                            Self::report_untracked(state, name);
+                             false
+                         }
+                     } else { false };
+-                    if start {
+-                        // Rejecting a target must not cancel the current mirror.
+-                        self.stop_mirror(&key);
+-                        if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) {
+-                            session.follow(Some((uuid, name)));
+-                        }
+-                    }
++                    if started { self.stop_mirror(&key); }
+                 }
+                 Command::View { .. } | Command::ViewInventory { .. } | Command::Promote { .. } =>
+                     unreachable!("deferred to display owner"),

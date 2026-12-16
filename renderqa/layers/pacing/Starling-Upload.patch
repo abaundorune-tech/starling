@@ -1,0 +1,200 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/world/world_update.rs b/crates/sunrise-client-gameplay/src/game/world/world_update.rs
+--- a/crates/sunrise-client-gameplay/src/game/world/world_update.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/world_update.rs
+@@ -4,6 +4,41 @@
+ use super::*;
+ 
+ impl crate::game::ClientGame<'_> {
++    /// A moving view or a packet backlog can count as arriving even after joining.
++    /// Keep the established loading policy for joins, portals and previews.
++    #[cfg(target_os = "android")]
++    fn pace_playing_uploads(&self) -> bool {
++        self.client.screen == Screen::Playing
++            && self.client.focused
++            && !self.common.pause
++            && self.client.world_renderer_ready
++            && !self.common.options.headless
++            && !self.common.options.offscreen
++            && self.client.window.0.is_some()
++            && !self.client.multiaccount_background
++            && self.client.multiaccount_preview_next.is_none()
++            && self.common.player.is_some()
++            && self.common.container.is_none()
++            && self.client.pending_entry.0.is_none()
++            && self.client.integrated_starting.is_none()
++            && self.client.pending_save.0.is_none()
++            && self.client.reload_overlay.is_none()
++            && self.client.pack_reload.0.is_none()
++            && !self.client.pending_pack_reload
++            && self
++                .client
++                .remote
++                .as_ref()
++                .is_some_and(|r| r.loaded_sent && !r.level_load.is_active())
++            && !self.screen_over_playing()
++            && self
++                .client
++                .renderer
++                .0
++                .as_ref()
++                .is_some_and(|r| r.foreground_gles_lite())
++    }
++
+     /// Foreground packet polling shared by the world and title frame paths.
+     /// Packet handlers can mutate render and UI state; this must not be called
+     /// on a detached Android surface until those handlers have been audited.
+@@ -186,14 +221,33 @@
+         // this function. Cheap: trigonometry on one angle, or None when the
+         // view is not zoomed.
+         let lod_aim = camera_pos.and_then(|camera| self.lod_aim(camera));
++        #[cfg(target_os = "android")]
++        let pace_lite = (uploads.len() > 1 || !self.client.pending_uploads.0.is_empty())
++            && self.pace_playing_uploads();
++        #[cfg(not(target_os = "android"))]
++        let pace_lite = false;
++        // A paused or unfocused frame can still see work deferred during play.
++        #[cfg(target_os = "android")]
++        let validate_lite = !self.client.pending_uploads.0.is_empty()
++            && self
++                .client
++                .renderer
++                .0
++                .as_ref()
++                .is_some_and(|r| r.uses_gles_lite());
++        #[cfg(not(target_os = "android"))]
++        let validate_lite = false;
+         if let Some(renderer) = self.client.renderer.0.as_mut() {
+             let g = &self.client.settings.sunrise;
+             let budgeted = g.chunk_updates > 0 || g.upload_budget_kib > 0;
++            let pace_lite = pace_lite && !budgeted;
+             let mut raw_flight = self.client.flight.0.as_mut().filter(|flight| flight.raw);
+             // The meshes, once copied, are freed by a worker (`MeshStreamer::free`).
+             if !budgeted
+                 && self.client.pending_uploads.0.is_empty()
+                 && uploads.len() <= AUTO_UPLOADS_AT_ONCE
++                // Reuse nearest-first admission rather than spilling an unsorted suffix.
++                && (!pace_lite || uploads.len() <= 1)
+             {
+                 sunrise_level::spans::time("upload", || {
+                     for upload in &uploads {
+@@ -219,12 +273,19 @@
+                 let pending = &mut self.client.pending_uploads.0;
+                 let order_span = sunrise_level::spans::guard("order_uploads");
+                 let fresh: sunrise_level::fast_hash::FxHashSet<(i32, i32, i32)> =
+-                    uploads.iter().map(|upload| upload.key).collect();
++                    if pending.is_empty() {
++                        Default::default()
++                    } else {
++                        uploads.iter().map(|upload| upload.key).collect()
++                    };
+                 let current = |upload: &sunrise_client_render::streaming::MeshUpload| {
+-                    self.common
+-                        .world
+-                        .chunks
+-                        .contains_key(&(upload.key.0, upload.key.2))
++                    (!(pace_lite || validate_lite)
++                        || self.client.streaming.is_current_upload(upload))
++                        && self
++                            .common
++                            .world
++                            .chunks
++                            .contains_key(&(upload.key.0, upload.key.2))
+                         && self
+                             .client
+                             .streaming
+@@ -244,6 +305,11 @@
+                 let priority = |upload: &sunrise_client_render::streaming::MeshUpload| {
+                     std::cmp::Reverse(far(&upload.key))
+                 };
++                let waiting = pending.len();
++                let small_batch = pace_lite
++                    && !uploads.is_empty()
++                    && uploads.len() <= AUTO_UPLOADS_AT_ONCE;
++                let drain = pace_lite && uploads.is_empty() && waiting >= AUTO_UPLOADS_AT_ONCE;
+                 let work = order_uploads(
+                     pending,
+                     &mut uploads,
+@@ -251,6 +317,11 @@
+                     self.client.pending_uploads_order == order,
+                     priority,
+                 );
++                // The freshly drained vector already fits the small batch. Reuse its
++                // allocation for worker recycling rather than allocating another Vec.
++                if pace_lite && spent.is_empty() && pending.len() <= uploads.capacity() {
++                    spent = uploads;
++                }
+                 self.client.pending_uploads_order = order;
+                 drop(order_span);
+                 let (limit, budget) = if budgeted {
+@@ -262,12 +333,23 @@
+                     (0, 0)
+                 };
+                 let (mut count, mut bytes) = (0, 0u64);
+-                // Without the player's budgets, uploads stop once they took this
+-                // frame's share (`UploadPace::budget`: a quarter of the recent frame
+-                // time, more with a backlog, at most 2 ms; at least one goes): a burst
+-                // of finished meshes spreads over frames, nearest first.
+-                let auto =
+-                    (!budgeted).then(|| self.client.upload_pace.budget(pending.len(), arriving));
++                // Soft CPU admission only: never interrupt an upload. Under sustained
++                // small arrivals, add a quarter-share, half with a full batch waiting,
++                // or the join allowance with two. A quiet frame drains a full waiting
++                // batch with a quarter extra so alternating bursts cannot stall it.
++                let auto = (!budgeted).then(|| {
++                    let boost = (arriving && (!small_batch || waiting > 0))
++                        || (small_batch && waiting >= 2 * AUTO_UPLOADS_AT_ONCE);
++                    let time = self.client.upload_pace.budget(pending.len(), boost);
++                    if boost || waiting == 0 || !(small_batch || drain) {
++                        return time;
++                    }
++                    if small_batch && waiting >= AUTO_UPLOADS_AT_ONCE {
++                        time + time / 2
++                    } else {
++                        time + time / 4
++                    }
++                });
+                 let started = Instant::now();
+                 let upload_span = sunrise_level::spans::guard("upload_queue");
+                 while let Some(upload) = pending.last() {
+diff --git a/crates/sunrise-client-render/src/gfx/section_upload.rs b/crates/sunrise-client-render/src/gfx/section_upload.rs
+--- a/crates/sunrise-client-render/src/gfx/section_upload.rs
++++ b/crates/sunrise-client-render/src/gfx/section_upload.rs
+@@ -176,6 +176,22 @@
+ }
+ 
+ impl Renderer {
++    /// Match the live backend and shader, not a pending settings change.
++    #[cfg(target_os = "android")]
++    pub fn uses_gles_lite(&self) -> bool {
++        self.gles_lite && self.info.backend == wgpu::Backend::Gl
++    }
++
++    /// Only a live, drawable window can opt into foreground admission.
++    #[cfg(target_os = "android")]
++    pub fn foreground_gles_lite(&self) -> bool {
++        self.uses_gles_lite()
++            && self.surface.is_some()
++            && !self.suspended
++            && !self.detached
++            && !self.surface_unconfigured
++    }
++
+     /// Whether `upload_mesh` puts `mesh`'s solid quads in the compact layout: where the
+     /// mesher made it and the passes read it (`packed_quads`).
+     fn uploads_packed(&self, mesh: &SectionMesh) -> bool {
+diff --git a/crates/sunrise-client-render/src/streaming.rs b/crates/sunrise-client-render/src/streaming.rs
+--- a/crates/sunrise-client-render/src/streaming.rs
++++ b/crates/sunrise-client-render/src/streaming.rs
+@@ -535,6 +535,12 @@
+         }
+         Some(Arc::new(region))
+     }
++    /// A deferred mesh can outlive an unload and reload at the same coordinates.
++    /// Its accepted sequence survives only for that column lifetime.
++    pub fn is_current_upload(&self, upload: &MeshUpload) -> bool {
++        self.compile_started.get(&upload.key) == Some(&upload.seq)
++    }
++
+     /// Revalidate at publication: the accepted sequence identifies the section's lifetime
+     /// (unload removes it) and policy/resource generation (reload clears it). A newer compile,
+     /// or dirtiness waiting to start one, invalidates all earlier halo decisions.

@@ -1,0 +1,1045 @@
+diff --git a/crates/starling-platform/assets/lang/en_us.json b/crates/starling-platform/assets/lang/en_us.json
+index b9d0555..9043503 100644
+--- a/crates/starling-platform/assets/lang/en_us.json
++++ b/crates/starling-platform/assets/lang/en_us.json
+@@ -63,6 +63,78 @@
+   "Full Stats": "Full Stats",
+   "starling.credits.founders": "Starling, formerly Horizon Android, by JuanLuci and Vasysik",
+   "starling.credits.horizon": "Built on Horizon by Ludovic Marie and the Horizon contributors, MIT License",
++  "starling.ink.settings.main": "Settings",
++  "starling.ink.settings.video": "Graphics",
++  "starling.ink.settings.sound": "Audio",
++  "starling.ink.settings.controls": "Controls",
++  "starling.ink.settings.advanced": "Advanced",
++  "starling.ink.settings.mods": "Mods",
++  "starling.ink.settings.skin": "Skin",
++  "starling.ink.settings.online": "Online",
++  "starling.ink.settings.language": "Language",
++  "starling.ink.settings.chat": "Chat",
++  "starling.ink.settings.packs": "Resource packs",
++  "starling.ink.settings.accessibility": "Accessibility",
++  "starling.ink.settings.credits": "Credits & rights",
++  "starling.ink.settings.touch": "Touch controls",
++  "starling.ink.settings.keys": "Key binds",
++  "starling.ink.settings.mouse": "Mouse",
++  "starling.ink.settings.layout": "Layout",
++  "starling.ink.settings.layout_hint": "Edit on-screen buttons",
++  "starling.ink.settings.controller": "Controller settings",
++  "starling.ink.settings.bedrock": "Bedrock inventory",
++  "starling.ink.settings.music": "Music",
++  "starling.ink.settings.limit": "Cap: %s FPS",
++  "starling.ink.settings.unlimited": "Uncapped FPS",
++  "starling.ink.settings.master": "Master: %s%%",
++  "starling.ink.settings.auto": "Auto",
++  "starling.ink.settings.touch_device": "Touch",
++  "starling.ink.settings.keyboard_mouse": "Keyboard & mouse",
++  "starling.ink.settings.pad": "Controller",
++  "starling.ink.settings.left": "Left",
++  "starling.ink.settings.right": "Right",
++  "starling.ink.settings.button": "Button",
++  "starling.ink.settings.sneak": "Sneak",
++  "starling.ink.settings.crosshair": "Joystick & crosshair",
++  "starling.ink.settings.tap": "Joystick & tap",
++  "starling.ink.settings.dpad_tap": "D-pad & tap",
++  "starling.ink.settings.dpad_target": "D-pad & crosshair",
++  "starling.ink.settings.no_results": "No matching settings",
++  "Input device": "Input device",
++  "Control scheme": "Control scheme",
++  "Touch gestures": "Touch gestures",
++  "Control hub button": "Control hub button",
++  "UI vibration": "UI vibration",
++  "Gameplay vibration": "Gameplay vibration",
++  "Look while interacting": "Look while interacting",
++  "360-degree movement": "360-degree movement",
++  "Touch circle size": "Touch circle size",
++  "Attack indicator side": "Attack indicator side",
++  "Touch sensitivity": "Touch sensitivity",
++  "Horizontal sensitivity": "Horizontal sensitivity",
++  "Vertical sensitivity": "Vertical sensitivity",
++  "Virtual Mouse Button": "Virtual Mouse Button",
++  "Keyboard Button": "Keyboard Button",
++  "Swap hands button": "Swap hands button",
++  "Raise shield with": "Raise shield with",
++  "Control button size": "Control button size",
++  "Interact button": "Interact button",
++  "Left handed": "Left handed",
++  "Sprint button": "Sprint button",
++  "Toggle sprint button": "Toggle sprint button",
++  "Controls in inventory": "Controls in inventory",
++  "Dynamic joystick": "Dynamic joystick",
++  "Dynamic joystick width": "Dynamic joystick width",
++  "Dynamic joystick height": "Dynamic joystick height",
++  "Gyroscope aiming": "Gyroscope aiming",
++  "Gyroscope sensitivity": "Gyroscope sensitivity",
++  "Swap jump / sneak": "Swap jump / sneak",
++  "Auto Sprint": "Auto Sprint",
++  "Avoid camera cutout": "Avoid camera cutout",
++  "Movement & Look Sensitivity": "Movement & Look Sensitivity",
++  "Control Hub & Feedback": "Control Hub & Feedback",
++  "HUD Buttons & Layout": "HUD Buttons & Layout",
++  "Joystick, Actions & Gyroscope": "Joystick, Actions & Gyroscope",
+   "starling.diagnostics.title": "Diagnostics",
+   "starling.diagnostics.notice": "Reports stay on this device. Review before sharing.",
+   "starling.diagnostics.export": "Export diagnostic ZIP",
+diff --git a/crates/starling-platform/assets/lang/ru_ru.json b/crates/starling-platform/assets/lang/ru_ru.json
+index c971ba4..5cf437d 100644
+--- a/crates/starling-platform/assets/lang/ru_ru.json
++++ b/crates/starling-platform/assets/lang/ru_ru.json
+@@ -6,6 +6,78 @@
+   "Shortcut": "Сочетание клавиш",
+   "starling.credits.founders": "Starling, ранее Horizon Android, от JuanLuci и Vasysik",
+   "starling.credits.sunrise": "На основе Sunrise от Ludovic Marie и участников Sunrise, лицензия MIT",
++  "starling.ink.settings.main": "Настройки",
++  "starling.ink.settings.video": "Графика",
++  "starling.ink.settings.sound": "Звук",
++  "starling.ink.settings.controls": "Управление",
++  "starling.ink.settings.advanced": "Расширенные",
++  "starling.ink.settings.mods": "Моды",
++  "starling.ink.settings.skin": "Скин",
++  "starling.ink.settings.online": "Сетевая игра",
++  "starling.ink.settings.language": "Язык",
++  "starling.ink.settings.chat": "Чат",
++  "starling.ink.settings.packs": "Ресурспаки",
++  "starling.ink.settings.accessibility": "Доступность",
++  "starling.ink.settings.credits": "Авторы и права",
++  "starling.ink.settings.touch": "Сенсорный ввод",
++  "starling.ink.settings.keys": "Клавиши",
++  "starling.ink.settings.mouse": "Мышь",
++  "starling.ink.settings.layout": "Раскладка",
++  "starling.ink.settings.layout_hint": "Изменить кнопки на экране",
++  "starling.ink.settings.controller": "Настройки геймпада",
++  "starling.ink.settings.bedrock": "Инвентарь Bedrock",
++  "starling.ink.settings.music": "Музыка",
++  "starling.ink.settings.limit": "Лимит: %s FPS",
++  "starling.ink.settings.unlimited": "Без лимита FPS",
++  "starling.ink.settings.master": "Общая: %s%%",
++  "starling.ink.settings.auto": "Автоматически",
++  "starling.ink.settings.touch_device": "Сенсорный экран",
++  "starling.ink.settings.keyboard_mouse": "Клавиатура и мышь",
++  "starling.ink.settings.pad": "Геймпад",
++  "starling.ink.settings.left": "Слева",
++  "starling.ink.settings.right": "Справа",
++  "starling.ink.settings.button": "Кнопкой",
++  "starling.ink.settings.sneak": "При приседании",
++  "starling.ink.settings.crosshair": "Джойстик и прицел",
++  "starling.ink.settings.tap": "Джойстик и касание",
++  "starling.ink.settings.dpad_tap": "Крестовина и касание",
++  "starling.ink.settings.dpad_target": "Крестовина и прицел",
++  "starling.ink.settings.no_results": "Настройки не найдены",
++  "Input device": "Устройство ввода",
++  "Control scheme": "Схема управления",
++  "Touch gestures": "Жесты прицела",
++  "Control hub button": "Кнопка панели",
++  "UI vibration": "Вибрация в меню",
++  "Gameplay vibration": "Вибрация в игре",
++  "Look while interacting": "Обзор при действии",
++  "360-degree movement": "Движение на 360°",
++  "Touch circle size": "Размер круга касания",
++  "Attack indicator side": "Индикатор атаки",
++  "Touch sensitivity": "Чувствительность",
++  "Horizontal sensitivity": "По горизонтали",
++  "Vertical sensitivity": "По вертикали",
++  "Virtual Mouse Button": "Кнопка мыши",
++  "Keyboard Button": "Кнопка клавиатуры",
++  "Swap hands button": "Смена руки",
++  "Raise shield with": "Поднять щит",
++  "Control button size": "Размер кнопок",
++  "Interact button": "Кнопка действия",
++  "Left handed": "Для левшей",
++  "Sprint button": "Кнопка бега",
++  "Toggle sprint button": "Бег по нажатию",
++  "Controls in inventory": "Кнопки в инвентаре",
++  "Dynamic joystick": "Плавающий джойстик",
++  "Dynamic joystick width": "Ширина зоны джойстика",
++  "Dynamic joystick height": "Высота зоны джойстика",
++  "Gyroscope aiming": "Прицел гироскопом",
++  "Gyroscope sensitivity": "Чувствительность гироскопа",
++  "Swap jump / sneak": "Прыжок и приседание наоборот",
++  "Auto Sprint": "Автобег",
++  "Avoid camera cutout": "Обход выреза камеры",
++  "Movement & Look Sensitivity": "Движение и обзор",
++  "Control Hub & Feedback": "Панель и отклик",
++  "HUD Buttons & Layout": "Кнопки на экране",
++  "Joystick, Actions & Gyroscope": "Джойстик и гироскоп",
+   "starling.diagnostics.title": "Диагностика",
+   "starling.diagnostics.notice": "Отчёты локальные. Проверьте перед отправкой.",
+   "starling.diagnostics.export": "Экспортировать диагностический ZIP",
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 5bcc272..c50b637 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -3,6 +3,7 @@
+ //! Language and Resource Packs, laid out like vanilla's HeaderAndFooter /
+ //! OptionsList screens and drawn with the shared widgets.
+ mod draw;
++pub(crate) mod ink;
+ mod input_resolver;
+ mod starling;
+ #[allow(unused_imports)]
+@@ -3124,6 +3125,9 @@ impl OptionsUi {
+         }
+     }
+     fn scrollbar_x(&self, width: f32) -> f32 {
++        if ink::enabled(self.in_world, self.page()) {
++            return ink::bar_x(width);
++        }
+         if let Some((left, preview, list)) = self.wardrobe_columns(width) {
+             return left + preview + 12.0 + list + 4.0;
+         }
+@@ -3135,6 +3139,11 @@ impl OptionsUi {
+             }
+     }
+     fn filter_option_rows(&self, rows: Vec<Row>) -> Vec<Row> {
++        // The parent Controls page keeps its query. It must not hide Touch rows, which
++        // have no search field to clear the filter.
++        if self.page() == Page::Touch && ink::enabled(self.in_world, self.page()) {
++            return rows;
++        }
+         let query = self.settings_search.value.to_lowercase();
+         if query.is_empty() {
+             return rows;
+@@ -4087,7 +4096,9 @@ impl OptionsUi {
+             return;
+         }
+         // OptionsList rows are 310 wide, KeyBindsList's 340.
+-        let half = if self.page() == Page::KeyBinds {
++        let half = if ink::enabled(self.in_world, self.page()) {
++            ink::body(w).1 * 0.5
++        } else if self.page() == Page::KeyBinds {
+             170.0
+         } else {
+             155.0
+@@ -5833,7 +5844,8 @@ impl OptionsUi {
+         // Gather focusables on the current page, respecting active engine input overrides.
+         let layout = self.built_layout(s, self.size.0, self.size.1);
+         let (widgets, top, bottom, content) = layout.parts();
+-        let has_search = (self.page() == Page::Language) || self.settings_search_active();
++        let has_search = self.page() == Page::Language || self.settings_search_active()
++            || (ink::enabled(self.in_world, self.page()) && ink::has_search(self.page()));
+         let mut focusables: Vec<(FocusId, [f32; 4], bool, i32)> = Vec::new();
+         let mut counts: std::collections::HashMap<(String, crate::widgets::WidgetBucket), u32> =
+             std::collections::HashMap::new();
+@@ -6216,7 +6228,15 @@ impl OptionsUi {
+                         Act::ImportCape => self.skin.actions.push(SkinAction::PickCape),
+                         Act::FetchCapes => self.skin.actions.push(SkinAction::LoadAccountCapes),
+                         Act::ActivateCape(id) => self.stage_account_cape(id),
+-                        // Starling's pages answer taps only.
++                        // The same native actions as a tap, after the active/focus gate above.
++                        Act::TouchLayout if ink::enabled(self.in_world, self.page()) => {
++                            events.push(Event::TouchLayout);
++                        }
++                        Act::BedrockInventory if ink::enabled(self.in_world, self.page()) => {
++                            let on = !s.extras.bedrock_inventory();
++                            s.extras.set_bedrock_inventory(on);
++                        }
++                        // Other Starling pages answer taps only.
+                         Act::CustomButtons
+                         | Act::CustomAdd
+                         | Act::CustomEdit(_)
+diff --git a/crates/sunrise-client-render/src/options_ui/draw.rs b/crates/sunrise-client-render/src/options_ui/draw.rs
+index 55403e1..d6d7621 100644
+--- a/crates/sunrise-client-render/src/options_ui/draw.rs
++++ b/crates/sunrise-client-render/src/options_ui/draw.rs
+@@ -77,9 +77,13 @@ impl OptionsUi {
+             let layout = self.built_layout(s, w, h);
+             let (_, top, bottom, _) = layout.parts();
+             self.size = (w, h);
+-            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
+-            if bottom > top {
+-                ui::list_background(batch, atlas, top, bottom, in_world);
++            if ink::enabled(in_world, page) {
++                ink::backdrop(batch, atlas);
++            } else {
++                ui::menu_background(batch, atlas, 0.0, 0.0, w, h, in_world);
++                if bottom > top {
++                    ui::list_background(batch, atlas, top, bottom, in_world);
++                }
+             }
+             FrameDraw::Standard(layout)
+         };
+@@ -304,6 +308,7 @@ impl OptionsUi {
+         let in_world = self.in_world;
+         let (widgets, top, bottom, content) = layout.parts();
+         let list = bottom > top;
++        let use_ink = ink::enabled(in_world, page);
+         let visible = |wd: &Widget| !wd.list || (wd.y < bottom && wd.y + wd.h > top);
+         // The list's narration: the language list is an ObjectSelectionList,
+         // the others ContainerObjectSelectionLists whose rows' widgets are
+@@ -373,6 +378,12 @@ impl OptionsUi {
+                         Some(icon) => {
+                             ui::sprite_sized(batch, atlas, icon, wd.x, wd.y, wd.w, wd.h, u32::MAX)
+                         }
++                        None if use_ink => ink::button(
++                            batch, atlas, s, wd, label, act, self.stack.len() > 1,
++                            ui::ButtonVisualState {
++                                active: *active, hovered: pointer_over, focused: is_focused,
++                            },
++                        ),
+                         None if let Some(on) = match act {
+                             Act::ToggleMod(i) => Some(s.mods.is_on(*i)),
+                             Act::NativeSetting(i, j) => s.mods.installed.get(*i)
+@@ -434,12 +445,10 @@ impl OptionsUi {
+                 WKind::Slider { label, value, opt } => {
+                     let dragging = self.dragging == Some(*opt);
+                     let shown = self.slider_shown(*opt, *value);
+-                    ui::slider_ext(
++                    ui::slider_rect_ext(
+                         batch,
+                         atlas,
+-                        wd.x,
+-                        wd.y,
+-                        wd.w,
++                        [wd.x, wd.y, wd.w, wd.h],
+                         label,
+                         shown,
+                         hover || dragging,
+@@ -447,6 +456,7 @@ impl OptionsUi {
+                         self.can_change_value && is_focused,
+                         true,
+                         dragging,
++                        use_ink,
+                     );
+                     crate::widgets::last_narratable(|n| {
+                         narrate_widget(n, s, wd, hover, list_key, framebuffer);
+@@ -459,6 +469,15 @@ impl OptionsUi {
+                 } => {
+                     if text.is_empty() {
+                         batch.fill(atlas, wd.x, wd.y, wd.w, wd.h, *color);
++                    } else if use_ink {
++                        if wd.list && *color == u32::MAX {
++                            crate::widgets::narratable(|| {
++                                crate::widgets::Narratable::text(text.plain(), [wd.x, wd.y, wd.w, wd.h])
++                                    .key(crate::widgets::key_of(&(list_key, wd.row)))
++                                    .child_of(list_key, wd.row)
++                            });
++                        }
++                        ink::heading(batch, atlas, s, page, wd, &text.plain());
+                     } else if *centered {
+                         let tw = atlas.font.width_text(text);
+                         // A list's header row (OptionsList.HeaderEntry,
+@@ -524,7 +543,14 @@ impl OptionsUi {
+                 batch.clip_since(start, 0.0, top, w, bottom);
+             }
+         }
+-        if list {
++        if list && use_ink {
++            ink::scrollbar(batch, atlas, top, bottom, content, self.scroll);
++            if ink::has_search(page) && !self.settings_search.value.is_empty()
++                && !widgets.iter().any(|wd| wd.list)
++            {
++                ink::empty_results(batch, atlas, top, bottom);
++            }
++        } else if list {
+             ui::separators(batch, atlas, top, bottom, in_world);
+             let sx = self.scrollbar_x(w);
+             ui::scrollbar(batch, atlas, sx, top, bottom, content, self.scroll);
+@@ -587,7 +613,11 @@ impl OptionsUi {
+             if self.focus == Some(FocusId::Search) {
+                 search.focused = true;
+             }
+-            search.draw(batch, atlas, None);
++            if use_ink {
++                search.draw_settings_search(batch, atlas);
++            } else {
++                search.draw(batch, atlas, None);
++            }
+             let hint = "sunrise.options.search";
+             // Sunrise's search box sits in the header, before the list.
+             crate::widgets::last_narratable(|n| {
+@@ -596,7 +626,9 @@ impl OptionsUi {
+                     *message = tr(hint).plain();
+                 }
+             });
+-            if search.value.is_empty() && !search.focused {
++            if use_ink && search.value.is_empty() && !search.focused {
++                ink::search_hint(batch, atlas, &search, &tr(hint).plain());
++            } else if search.value.is_empty() && !search.focused {
+                 batch.text_styled(
+                     atlas,
+                     &tr(hint).with_color(text::GRAY).italic(),
+diff --git a/crates/sunrise-client-render/src/options_ui/ink.rs b/crates/sunrise-client-render/src/options_ui/ink.rs
+new file mode 100644
+index 0000000..eb162a5
+--- /dev/null
++++ b/crates/sunrise-client-render/src/options_ui/ink.rs
+@@ -0,0 +1,496 @@
++//! Starling in-world settings. Reflow the canonical vanilla descriptors, never instantiate
++//! a second control tree: input, focus, narration, mod keys and save/reload use the same rows.
++use super::*;
++use ui::material::{self, Button, color, ink as tone, ink::shape};
++use ui::ButtonVisualState;
++
++pub(super) fn enabled(in_world: bool, page: Page) -> bool {
++    ON_A_PHONE && in_world
++        && matches!(page, Page::Main | Page::Video | Page::Sound | Page::Controls | Page::Touch)
++}
++
++pub(super) fn has_search(page: Page) -> bool {
++    matches!(page, Page::Video | Page::Controls)
++}
++
++// Leave the Android menu utilities (y=3..23) and the rail outside every interactive rect.
++const PANEL_Y: f32 = 26.0;
++const HEADER_Y: f32 = PANEL_Y + 5.0;
++const HIT: f32 = 48.0;
++const GAP: f32 = 6.0;
++
++pub(super) fn body(width: f32) -> (f32, f32) {
++    let w = (width - 40.0).clamp(HIT, 736.0);
++    (((width - w) * 0.5).floor(), w)
++}
++
++pub(super) fn bar_x(width: f32) -> f32 {
++    let (left, w) = body(width);
++    left + w + 4.0
++}
++
++fn priority(widget: &Widget) -> u8 {
++    match widget.kind {
++        WKind::Text { .. } => 0,
++        WKind::Button { act: Act::Push(Page::Video), .. } => 1,
++        WKind::Button { act: Act::Push(Page::Sound), .. } => 2,
++        WKind::Slider { opt: Opt::Fov, .. } => 3,
++        WKind::Button { act: Act::Push(Page::Controls), .. } => 4,
++        WKind::Button { act: Act::Push(Page::Sunrise), .. } => 5,
++        WKind::Button { act: Act::Push(Page::NativeGame), .. } => 6,
++        WKind::Button { act: Act::Push(Page::Diagnostics), .. } => 8,
++        WKind::Button { act: Act::Push(Page::Credits), .. } => 9,
++        WKind::Button { act: Act::Done, .. } => 10,
++        _ => 7,
++    }
++}
++
++fn place(wd: &mut Widget, [x, y, w, h]: [f32; 4]) {
++    (wd.x, wd.y, wd.w, wd.h) = (x, y, w, h);
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(super) fn reflow(
++    page: Page, widgets: &mut [Widget], rows: &mut ListRows, search: &mut ui::EditBox,
++    width: f32, height: f32, scroll: f32, virtual_mouse: bool,
++) -> (f32, f32, f32) {
++    let (x, w) = body(width);
++    // When enabled, the virtual mouse owns the bottom-right 48x46 menu pocket.
++    // Keep its buttons above neither a slider endpoint nor the list's last reachable row.
++    let safe_height = height - if virtual_mouse { 44.0 } else { 0.0 };
++    let main = page == Page::Main;
++    if main {
++        widgets.sort_by_key(priority);
++    } else if page == Page::Touch
++        && let Some(i) = widgets.iter().position(|wd|
++            matches!(wd.kind, WKind::Button { act: Act::TouchLayout, .. }))
++        && i > 1
++    {
++        // The editor is a primary touch destination, not a setting at the bottom of the list.
++        widgets[1..=i].rotate_right(1);
++    }
++    let done_w = (w * 0.24).clamp(74.0, 100.0);
++    let done_x = x + w - done_w;
++    let mut title_w = done_x - x - GAP;
++    let mut top = HEADER_Y + HIT + GAP;
++    if has_search(page) {
++        // Keep the search field in the header on wide screens and below it on phones.
++        // Narrow, abnormally short mod viewports must still leave room for the scrollbar.
++        let inline = w >= 460.0 || safe_height < 225.0;
++        if inline {
++            title_w = (title_w * 0.48).floor();
++            search.x = x + title_w + GAP;
++            search.y = HEADER_Y;
++            search.width = done_x - GAP - search.x;
++        } else {
++            search.x = x;
++            search.y = top;
++            search.width = w;
++            top += HIT + GAP;
++        }
++        search.height = HIT;
++    }
++    let end = widgets.len().saturating_sub(1);
++    place(&mut widgets[0], [x, HEADER_Y, title_w, HIT]);
++    place(&mut widgets[end], [done_x, HEADER_Y, done_w, HIT]);
++    let mut i = 1;
++    // The restart-required notice is a real, non-scrolling widget. Never cover it with search.
++    if page == Page::Video && i < end && !widgets[i].list
++        && matches!(widgets[i].kind, WKind::Text { .. })
++    {
++        place(&mut widgets[i], [x, top, w, 18.0]);
++        i += 1;
++        top += 20.0;
++    }
++    let bottom = (safe_height - 12.0).max(top + HIT);
++    let mut y = top - scroll;
++    let wide = w >= 546.0;
++    let roomy = height >= 600.0;
++    let columns = if wide { 4 } else if w >= 430.0 { 3 } else { 2 };
++    rows.bands.clear();
++    while i < end {
++        let heading = matches!(widgets[i].kind, WKind::Text { .. });
++        let (count, row_h) = if main {
++            match priority(&widgets[i]) {
++                1 => (if wide { 3 } else { 2 }, if roomy { 86.0 } else { 60.0 }),
++                3 => (1, if roomy { 58.0 } else { HIT }),
++                _ => (columns, if roomy { 66.0 } else { HIT }),
++            }
++        } else if heading {
++            (1, 23.0)
++        } else {
++            // Do not merge unrelated rows or reorder results after a search.
++            let paired = i + 1 < end && widgets[i + 1].row == widgets[i].row;
++            let short = page == Page::Sound
++                && matches!(widgets[i].kind, WKind::Slider { opt: Opt::Volume(_), .. });
++            let two = paired && (w >= 410.0 || (short && w >= 310.0));
++            (if two { 2 } else { 1 }, if roomy { 54.0 } else { HIT })
++        };
++        let count = count.min(end - i);
++        let unit = (w + GAP) / count as f32;
++        for (c, wd) in widgets[i..i+count].iter_mut().enumerate() {
++            let left = (c as f32 * unit).round();
++            let right = ((c + 1) as f32 * unit).round() - GAP;
++            place(wd, [x + left, y, right - left, row_h]);
++            wd.list = true;
++            wd.row = rows.bands.len();
++        }
++        rows.bands.push([y, y + row_h]);
++        y += row_h + GAP;
++        i += count;
++    }
++    (top, bottom, (y + scroll - top - GAP).max(0.0))
++}
++
++pub(super) fn backdrop(batch: &mut HudBatch, atlas: &HudAtlas) {
++    let (x, w) = body(batch.width);
++    let h = batch.height - PANEL_Y - 4.0;
++    batch.fill(atlas, 0.0, 0.0, batch.width, batch.height, rgba(8, 10, 22, 143));
++    shape(batch, atlas, [x-14.0, PANEL_Y, w+28.0, h], 22.0, color(tone::OUTLINE));
++    shape(batch, atlas, [x-13.0, PANEL_Y+1.0, w+26.0, h-2.0], 21.0, color(tone::SURFACE));
++}
++
++pub(super) fn scrollbar(
++    batch: &mut HudBatch, atlas: &HudAtlas, top: f32, bottom: f32, content: f32, scroll: f32,
++) {
++    if let Some((y, bar)) = ui::scrollbar_thumb(top, bottom, content, scroll) {
++        let x = bar_x(batch.width);
++        crate::widgets::scroll_area([0.0, top, x+6.0, bottom-top], scroll, content-(bottom-top));
++        shape(batch, atlas, [x+1.0, top, 3.0, bottom-top], 1.5, color(tone::ROW));
++        shape(batch, atlas, [x+1.0, y, 3.0, bar], 1.5, color(tone::PRIMARY));
++    }
++}
++
++// One atlas-measured line. Do not rely on special Unicode arrows or a particular resource pack.
++// Negative alignment = left; zero = centered; positive = right.
++fn line(
++    batch: &mut HudBatch, atlas: &HudAtlas, [x, cy, room]: [f32; 3],
++    text: &str, scale: f32, tint: u32, align: i8,
++) {
++    if room < 12.0 || text.is_empty() { return; }
++    let scale = scale.min((room / atlas.font.width(text).max(1.0)).max(1.0));
++    let fit = crate::hud_kit::fit::ellipsize(atlas, text, room / scale);
++    let space = (room - atlas.font.width(&fit) * scale).max(0.0);
++    let x = (x + if align == 0 { space * 0.5 } else if align > 0 { space } else { 0.0 }).floor();
++    let y = (cy - 4.0 * scale).floor();
++    let start = batch.vertices.len();
++    batch.text(atlas, &fit, x, y, tint, false);
++    if scale != 1.0 {
++        batch.scale_since(start, x, y, scale, scale);
++    }
++}
++
++// Tiny inline pictograms in the client's own pixel idiom. Each run uses one atlas fill.
++// No textures, network, shaders, timers or extra render passes.
++fn symbol(
++    batch: &mut HudBatch, atlas: &HudAtlas, x: f32, cy: f32,
++    bits: [u8; 7], step: f32, tint: u32,
++) {
++    for (row, mut mask) in bits.into_iter().enumerate() {
++        while mask != 0 {
++            let start = mask.trailing_zeros();
++            let n = (mask >> start).trailing_ones();
++            let left = 7 - start - n;
++            batch.fill(atlas, x + left as f32 * step, cy + (row as f32 - 3.5)*step,
++                       n as f32 * step, step, tint);
++            mask &= !(((1_u8 << n) - 1) << start);
++        }
++    }
++}
++
++fn pictogram(page: Page) -> [u8; 7] {
++    match page {
++        Page::Video => [127,65,65,65,127,8,62],
++        Page::Sound => [8,42,42,127,42,42,8],
++        Page::Controls => [0,62,81,123,85,99,0],
++        Page::Touch => [16,16,22,55,127,62,30],
++        Page::KeyBinds => [0,127,85,65,93,127,0],
++        Page::Mouse => [28,42,42,62,34,34,28],
++        Page::Sunrise => [16,127,16,2,127,2,0],
++        Page::NativeGame => [54,54,0,0,54,54,0],
++        Page::Skin => [28,34,34,28,0,62,65],
++        Page::Online => [28,42,73,127,73,42,28],
++        Page::Language => [32,122,34,84,12,30,18],
++        Page::Chat => [127,65,93,65,127,32,64],
++        Page::Packs => [8,54,65,62,65,62,0],
++        Page::Accessibility => [8,0,127,8,8,20,34],
++        Page::Diagnostics => [0,8,20,85,34,0,0],
++        Page::Credits => [8,0,24,8,8,28,0],
++        Page::Music => [15,9,9,9,57,51,3],
++        _ => [8,8,28,127,28,8,8],
++    }
++}
++
++fn compact(s: &Settings, page: Page, original: &str) -> String {
++    if !s.language.starts_with("ru") && !s.language.starts_with("en") {
++        return original.to_owned();
++    }
++    let key = match page {
++        Page::Main => "starling.ink.settings.main",
++        Page::Video => "starling.ink.settings.video",
++        Page::Sound => "starling.ink.settings.sound",
++        Page::Controls => "starling.ink.settings.controls",
++        Page::Sunrise => "starling.ink.settings.advanced",
++        Page::NativeGame => "starling.ink.settings.mods",
++        Page::Skin => "starling.ink.settings.skin",
++        Page::Online => "starling.ink.settings.online",
++        Page::Language => "starling.ink.settings.language",
++        Page::Chat => "starling.ink.settings.chat",
++        Page::Packs => "starling.ink.settings.packs",
++        Page::Accessibility => "starling.ink.settings.accessibility",
++        Page::Diagnostics => "starling.diagnostics.title",
++        Page::Credits => "starling.ink.settings.credits",
++        Page::Touch => "starling.ink.settings.touch",
++        Page::Mouse => "starling.ink.settings.mouse",
++        Page::KeyBinds => "starling.ink.settings.keys",
++        Page::Music => "starling.ink.settings.music",
++        _ => return original.to_owned(),
++    };
++    lang::get_or(key, original)
++}
++
++// Touch labels are literal English in the canonical table. Translate the visible caption
++// without changing the engine key, search term, saved setting or the mod override target.
++fn caption<'a>(name: &'a str) -> std::borrow::Cow<'a, str> {
++    if lang::has(name) { lang::get(name).into() } else { name.into() }
++}
++
++fn display_value(value: &str) -> std::borrow::Cow<'_, str> {
++    let key = match value {
++        "Auto" => "starling.ink.settings.auto",
++        "Touch" => "starling.ink.settings.touch_device",
++        "Keyboard & Mouse" => "starling.ink.settings.keyboard_mouse",
++        "Controller" => "starling.ink.settings.pad",
++        "Left" => "starling.ink.settings.left",
++        "Right" => "starling.ink.settings.right",
++        "Sneak" => "starling.ink.settings.sneak",
++        "Button" => "starling.ink.settings.button",
++        "Joystick & aim crosshair" => "starling.ink.settings.crosshair",
++        "Joystick & tap to interact" => "starling.ink.settings.tap",
++        "D-Pad & tap to interact" => "starling.ink.settings.dpad_tap",
++        "D-Pad & aim crosshair" => "starling.ink.settings.dpad_target",
++        _ => return value.into(),
++    };
++    lang::get_or(key, value).into()
++}
++
++pub(super) fn empty_results(batch: &mut HudBatch, atlas: &HudAtlas, top: f32, bottom: f32) {
++    let (x, w) = body(batch.width);
++    let hint = lang::get("starling.ink.settings.no_results");
++    line(batch, atlas, [x, (top+bottom)*0.5, w], &hint, 1.4, color(tone::MUTED), 0);
++}
++
++pub(super) fn heading(
++    batch: &mut HudBatch, atlas: &HudAtlas, s: &Settings, page: Page, wd: &Widget, text: &str,
++) {
++    let (x, y, w, h) = (wd.x, wd.y, wd.w, wd.h);
++    let cy = y + h * 0.5;
++    if wd.list {
++        shape(batch, atlas, [x+4.0, cy-6.0, 4.0, 12.0], 2.0, color(tone::MINT));
++        line(batch, atlas, [x+16.0, cy, w-20.0], text, 1.4, color(tone::MINT), -1);
++    } else if h < HIT {
++        line(batch, atlas, [x+4.0, cy, w-8.0], text, 1.2, color(tone::DANGER), -1);
++    } else {
++        let value = compact(s, page, text);
++        let gap = if w >= 138.0 { 42.0 } else { 0.0 };
++        if gap > 0.0 {
++            shape(batch, atlas, [x, cy-17.0, 34.0, 34.0], 12.0, color(0x342E51));
++            symbol(batch, atlas, x+10.0, cy, pictogram(page), 2.0, color(tone::MINT));
++        }
++        line(batch, atlas, [x+gap, cy-11.0, w-gap], "STARLING", 1.0, color(tone::PRIMARY), -1);
++        line(batch, atlas, [x+gap, cy+6.0, w-gap], &value, 2.0, color(tone::TEXT), -1);
++    }
++}
++
++fn switch(s: &Settings, act: &Act) -> Option<bool> {
++    if matches!(act, Act::BedrockInventory) { return Some(s.extras.bedrock_inventory()); }
++    let Act::Cycle(opt) = act else { return None };
++    Some(match opt {
++        Opt::Vsync => s.vsync,
++        Opt::AutoJump => s.auto_jump,
++        Opt::QuitShortcuts => s.quit_shortcuts,
++        Opt::OperatorItemsTab => s.operator_items_tab,
++        Opt::StickPrompt => s.controller.stick_prompt,
++        Opt::PadVibration => s.controller.vibration,
++        Opt::AndroidGyroscope => s.touch.gyroscope,
++        Opt::TouchAnalog => s.touch.analog_movement,
++        Opt::TouchInteract => s.touch.contextual_interact,
++        Opt::TouchMouseButton => s.touch.virtual_mouse_enabled,
++        Opt::TouchKeyboardButton => s.touch.keyboard_button,
++        Opt::TouchOffhand => s.touch.offhand_button,
++        Opt::TouchLeftHand => s.touch.left_handed,
++        Opt::TouchSprintButton => s.touch.sprint_button,
++        Opt::TouchSprintToggle => s.touch.sprint_toggle,
++        Opt::TouchInventoryControls => s.touch.inventory_controls,
++        Opt::TouchDynamicJoystick => s.touch.dynamic_joystick,
++        Opt::TouchCrosshairGestures => s.touch.crosshair_gestures,
++        Opt::TouchControlHub => s.touch.show_control_hub,
++        Opt::TouchUiVibration => s.touch.ui_vibrate,
++        Opt::TouchGameVibration => s.touch.vibrate,
++        Opt::TouchAttackButtonLook => s.touch.attack_button_look,
++        Opt::TouchSwapJumpSneak => s.touch.swap_jump_sneak,
++        Opt::TouchAutoSprint => s.touch.sprint_with_joystick,
++        Opt::TouchAvoidCutout => s.touch.avoid_cutout,
++        Opt::SmoothLighting => s.smooth_lighting,
++        Opt::EntityShadows => s.entity_shadows,
++        Opt::Vignette => s.vignette,
++        Opt::Autosave => s.autosave_indicator,
++        Opt::CutoutLeaves => s.cutout_leaves,
++        Opt::ImprovedTransparency => s.improved_transparency,
++        Opt::ShowSubtitles => s.show_subtitles,
++        Opt::DirectionalAudio => s.file.bool("directionalAudio"),
++        _ => return None, // A preset, frequency or mode remains a cycle button.
++    })
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(super) fn button(
++    batch: &mut HudBatch, atlas: &HudAtlas, s: &Settings, wd: &Widget, label: &Text, act: &Act,
++    nested: bool, state: ButtonVisualState,
++) {
++    let rect = [wd.x, wd.y, wd.w, wd.h];
++    let role = match act {
++        Act::Done if nested => Button::InkTonal,
++        Act::Done => Button::InkPrimary,
++        Act::TouchLayout | Act::Push(Page::Touch) => Button::InkSoft,
++        Act::Push(Page::Video | Page::Sound) => Button::InkSoft,
++        _ => switch(s, act).map_or(Button::InkTonal, Button::InkSwitch),
++    };
++    ui::button_core_ext(
++        batch, atlas, rect, label, state,
++        ui::ButtonStyle { material: Some(role), ..ui::ButtonStyle::default() },
++        |r| {
++            // Keep the canonical gui.done key for mods, but read the action on screen.
++            let plain = label.plain();
++            let spoken = if nested && matches!(act, Act::Done) {
++                lang::get_or("gui.back", &plain)
++            } else {
++                plain
++            };
++            crate::widgets::Narratable::button(spoken, r, state.active)
++                .hovered(state.hovered || state.focused)
++        },
++        Some(&mut |b, a| {
++            let tint = color(material::button(b, a, rect, role, state, 1.0));
++            let text = label.plain();
++            let [x, y, w, h] = rect;
++            let cy = y + h * 0.5;
++            let muted = color(if state.active { tone::MUTED } else { 0x9494AA });
++            match act {
++                Act::Done => {
++                    let visible = if nested { lang::get_or("gui.back", &text) } else { text };
++                    line(b, a, [x+5.0, cy, w-10.0], &visible, 1.4, tint, 0);
++                }
++                Act::TouchLayout => {
++                    symbol(b, a, x+14.0, cy, pictogram(Page::Controls), 2.5, color(tone::MINT));
++                    let title = lang::get_or("starling.ink.settings.layout", &text);
++                    let hint = lang::get("starling.ink.settings.layout_hint");
++                    line(b, a, [x+44.0, cy-8.0, w-64.0], &title, 1.4, tint, -1);
++                    line(b, a, [x+44.0, cy+10.0, w-64.0], &hint, 1.15, muted, -1);
++                    symbol(b, a, x+w-16.0, cy, [0,16,8,4,8,16,0], 1.5, muted);
++                }
++                Act::ControllerSettings => {
++                    let title = lang::get_or("starling.ink.settings.controller", &text);
++                    line(b, a, [x+12.0, cy, w-24.0], &title, 1.35, tint, -1);
++                }
++                Act::Push(page) => {
++                    let hero = matches!(page, Page::Video | Page::Sound);
++                    let accent = color(if !state.active { tone::MUTED }
++                                       else if *page == Page::Sound { tone::MINT }
++                                       else { tone::PRIMARY });
++                    let stacked = hero && h >= 80.0;
++                    let pad = if stacked { 14.0 } else { 36.0 };
++                    symbol(b, a, x+12.0, if stacked { y+19.0 } else { cy },
++                           pictogram(*page), if hero { 2.5 } else { 2.0 }, accent);
++                    symbol(b, a, x+w-16.0, if stacked { y+19.0 } else { cy },
++                           [0,16,8,4,8,16,0], 1.5, muted);
++                    let value = compact(s, *page, &text);
++                    let mid = if stacked { y+44.0 } else if hero { cy-9.0 } else { cy };
++                    let room = w-pad-if stacked { 10.0 } else { 20.0 };
++                    line(b, a, [x+pad, mid, room], &value, if hero { 1.7 } else { 1.35 }, tint, -1);
++                    if hero {
++                        let status = if *page == Page::Video {
++                            if s.max_fps >= 260 {
++                                lang::get_or("starling.ink.settings.unlimited", "FPS ∞")
++                            } else {
++                                lang::tr("starling.ink.settings.limit", &[&s.max_fps])
++                            }
++                        } else {
++                            let level = (s.master_volume * 100.0) as i32;
++                            lang::tr("starling.ink.settings.master", &[&level])
++                        };
++                        line(b, a, [x+pad, mid+19.0, room], &status, 1.2, accent, -1);
++                    }
++                }
++                _ => {
++                    let (name, value) = text.rsplit_once(": ").unwrap_or((&text, ""));
++                    let name = if matches!(act, Act::BedrockInventory) {
++                        lang::get_or("starling.ink.settings.bedrock", name).into()
++                    } else { caption(name) };
++                    if let Button::InkSwitch(_) = role
++                        && let Some((track, _, pad)) = material::ink_track(w, h)
++                    {
++                        let room = w - track - pad - 20.0;
++                        line(b, a, [x+12.0, cy, room], &name, 1.35, tint, -1);
++                    } else if !value.is_empty() {
++                        let value = display_value(value);
++                        line(b, a, [x+12.0, cy-9.0, w-24.0], &name, 1.25, muted, -1);
++                        let accent = if state.active { color(tone::PRIMARY) } else { muted };
++                        line(b, a, [x+12.0, cy+8.0, w-24.0], &value, 1.4, accent, -1);
++                    } else {
++                        line(b, a, [x+12.0, cy, w-24.0], &text, 1.35, tint, -1);
++                    }
++                }
++            }
++        }),
++    );
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn slider(
++    batch: &mut HudBatch, atlas: &HudAtlas, [x,y,w,h]: [f32; 4], label: &str,
++    value: f32, state: ButtonVisualState, adjusting: bool, alpha: f32, override_color: Option<u32>,
++) {
++    let fade = |abgr| crate::widgets::scale_abgr_alpha(abgr, alpha);
++    let rgb = |c| fade(color(c));
++    let label_tint = override_color.map(fade).unwrap_or_else(||
++        rgb(if state.active { tone::TEXT } else { tone::MUTED }));
++    let accent = if !state.active { rgb(tone::MUTED) }
++        else if adjusting { rgb(tone::MINT) } else { rgb(tone::PRIMARY) };
++    material::button(batch, atlas, [x,y,w,h], Button::InkTonal, state, alpha);
++    let cy = y + h * 0.33;
++    let room = w - 24.0;
++    if let Some((name, status)) = label.rsplit_once(": ") {
++        let right = (atlas.font.width(status) * 1.32 + 3.0).min(room * 0.46);
++        line(batch, atlas, [x+12.0, cy, room-right-6.0], &caption(name), 1.33, label_tint, -1);
++        line(batch, atlas, [x+w-12.0-right, cy, right], status, 1.32, rgb(tone::MINT), 1);
++    } else {
++        line(batch, atlas, [x+12.0, cy, room], label, 1.33, label_tint, -1);
++    }
++    // Same center as ui::slider_value and the control socket. Only the thumb grows.
++    let center = x + 4.0 + value.clamp(0.0, 1.0) * (w - 8.0);
++    let ty = y + h - 13.0;
++    shape(batch, atlas, [x+6.0, ty-2.0, w-12.0, 4.0], 2.0, rgb(tone::OUTLINE));
++    shape(batch, atlas, [x+6.0, ty-2.0, (center-x-6.0).max(0.0), 4.0], 2.0, accent);
++    let size = if adjusting { 18.0 } else { 14.0 };
++    shape(batch, atlas, [center-4.0, ty-size*0.5-1.0, 8.0, size+2.0], 4.0, rgb(tone::SURFACE));
++    shape(batch, atlas, [center-3.0, ty-size*0.5, 6.0, size], 3.0, accent);
++}
++
++pub(crate) fn search_plate(
++    batch: &mut HudBatch, atlas: &HudAtlas, field: &ui::EditBox, focused: bool, alpha: f32,
++) {
++    let (x, y, w, h) = (field.x, field.y, field.width, field.height);
++    let edge = if focused { tone::MINT } else { tone::OUTLINE };
++    let tint = |rgb| crate::widgets::scale_abgr_alpha(color(rgb), alpha);
++    shape(batch, atlas, [x, y, w, h], 15.0, tint(edge));
++    shape(batch, atlas, [x+1.0, y+1.0, w-2.0, h-2.0], 14.0, tint(tone::ROW));
++}
++
++pub(super) fn search_hint(
++    batch: &mut HudBatch, atlas: &HudAtlas, field: &ui::EditBox, hint: &str,
++) {
++    let cy = field.y + field.height * 0.5;
++    symbol(batch, atlas, field.x+12.0, cy, [56,68,68,68,58,4,2], 2.0, color(tone::PRIMARY));
++    line(batch, atlas, [field.x+36.0, cy, field.width-44.0], hint, 1.25, color(tone::MUTED), -1);
++}
+diff --git a/crates/sunrise-client-render/src/options_ui/layout.rs b/crates/sunrise-client-render/src/options_ui/layout.rs
+index 01aba4b..9b0f065 100644
+--- a/crates/sunrise-client-render/src/options_ui/layout.rs
++++ b/crates/sunrise-client-render/src/options_ui/layout.rs
+@@ -134,6 +134,9 @@ impl OptionsUi {
+         if matches!(page, Page::Video | Page::Controls | Page::KeyBinds) {
+             self.settings_search.x = cx - 100.0;
+             self.settings_search.y = 17.0;
++            // Undo the wider in-world display field before opening Key Binds or the title UI.
++            self.settings_search.width = 200.0;
++            self.settings_search.height = 15.0;
+         }
+         let done = |y: f32| button(cx - 100.0, y, 200.0, tr("gui.done"), Act::Done);
+         // (list top, list bottom, content height)
+@@ -1020,6 +1023,12 @@ impl OptionsUi {
+                 }
+             }
+         }
++        if ink::enabled(self.in_world, page) {
++            (top, bottom, content) = ink::reflow(
++                page, &mut out, &mut rows, &mut self.settings_search, w, h, self.scroll,
++                s.touch.virtual_mouse_enabled,
++            );
++        }
+         // Layout may change the offset (language centering), or the list may
+         // shrink after a resize/search. Correct the rows in this same frame.
+         let previous_scroll = self.scroll;
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+index eab6e6f..0dc03b0 100644
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -1219,6 +1219,22 @@ fn button_core(
+     state: ButtonVisualState,
+     style: ButtonStyle<'_>,
+     narration: impl FnOnce([f32; 4]) -> crate::widgets::Narratable,
++) {
++    button_core_ext(batch, atlas, rect, label, state, style, narration, None);
++}
++
++// Optional paint runs only on a native, unmodified widget. A mod's replacement, sprite,
++// opacity, hidden state and narrated label still take the normal resolution path.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn button_core_ext(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    rect: [f32; 4],
++    label: &Text,
++    state: ButtonVisualState,
++    style: ButtonStyle<'_>,
++    narration: impl FnOnce([f32; 4]) -> crate::widgets::Narratable,
++    paint: Option<&mut dyn FnMut(&mut HudBatch, &HudAtlas)>,
+ ) {
+     let resolved = crate::widgets::resolve_engine_widget(crate::widgets::EngineWidgetInput {
+         bucket: crate::widgets::WidgetBucket::Button,
+@@ -1233,7 +1249,18 @@ fn button_core(
+     match resolved {
+         crate::widgets::ResolvedEngineWidget::Skip => {}
+         crate::widgets::ResolvedEngineWidget::Unchanged => {
+-            button_draw_resolved(batch, atlas, rect, label, state, style, narration);
++            if let Some(paint) = paint {
++                let plain = label.plain();
++                crate::widgets::record(&plain, rect, state.active);
++                if state.active && plain.trim().is_empty() {
++                    crate::widgets::target(rect);
++                }
++                crate::widgets::narratable(|| narration(rect));
++                crate::widgets::widget_cursor(state.hovered, state.active);
++                paint(batch, atlas);
++            } else {
++                button_draw_resolved(batch, atlas, rect, label, state, style, narration);
++            }
+         }
+         crate::widgets::ResolvedEngineWidget::Draw(props) => {
+             let props_active = props.active;
+@@ -1453,7 +1480,27 @@ pub fn slider_ext(
+     active: bool,
+     dragging: bool,
+ ) {
+-    let orig_rect = [x, y, w, 20.0];
++    slider_rect_ext(
++        batch, atlas, [x, y, w, 20.0], label, value, hover, focused, can_change_value,
++        active, dragging, false,
++    );
++}
++
++// The full target is also the rectangle exported to the controller and mod widgets.
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn slider_rect_ext(
++    batch: &mut HudBatch,
++    atlas: &HudAtlas,
++    orig_rect: [f32; 4],
++    label: &Text,
++    value: f32,
++    hover: bool,
++    focused: bool,
++    can_change_value: bool,
++    active: bool,
++    dragging: bool,
++    ink: bool,
++) {
+     let (
+         [x, y, w, h],
+         overridden_msg,
+@@ -1508,6 +1555,14 @@ pub fn slider_ext(
+         // A controller's D-pad can focus it (Sunrise's controller support).
+         crate::widgets::target_as([x, y, w, h], kind);
+     }
++    if ink && w >= 48.0 && h >= 40.0 {
++        crate::options_ui::ink::slider(
++            batch, atlas, [x, y, w, h], &label.plain(), value,
++            ButtonVisualState { active, hovered: hover, focused },
++            can_change_value || dragging, alpha, label_text_color.map(crate::hud_layout::abgr),
++        );
++        return;
++    }
+     if cfg!(target_os = "android") && w >= 22.0 && h >= 16.0 {
+         let color = |rgb| crate::widgets::scale_abgr_alpha(material::color(rgb), alpha);
+         let edge = if active && focused && !can_change_value && !dragging {
+@@ -2335,6 +2390,12 @@ impl std::ops::DerefMut for EditBox {
+         &mut self.edit
+     }
+ }
++#[derive(Clone, Copy)]
++enum FieldSkin<'a> {
++    Sprite(&'a str),
++    SettingsSearch,
++}
++
+ /// Per-draw visual and narration parameters for [`EditBox::draw_mounted_at`].
+ #[derive(Clone, Copy)]
+ pub struct EditBoxDrawStyle<'a> {
+@@ -2619,7 +2680,12 @@ impl EditBox {
+         skin: Option<&str>,
+     ) {
+         let caret = self.cursor_visible();
+-        self.draw_skinned_caret(batch, atlas, format, caret, skin);
++        self.draw_skinned_caret(batch, atlas, format, caret, skin.map(FieldSkin::Sprite));
++    }
++    pub(crate) fn draw_settings_search(&mut self, batch: &mut HudBatch, atlas: &HudAtlas) {
++        self.draw_skinned_caret(
++            batch, atlas, None, self.cursor_visible(), Some(FieldSkin::SettingsSearch),
++        );
+     }
+     /// Draw a mounted mod `TextField` with explicit opacity, tab order group, and tooltip hint.
+     pub fn draw_mounted_at(
+@@ -2638,7 +2704,7 @@ impl EditBox {
+         atlas: &HudAtlas,
+         format: Option<&Text>,
+         caret: bool,
+-        skin: Option<&str>,
++        skin: Option<FieldSkin<'_>>,
+     ) {
+         let orig_rect = [self.x, self.y, self.width, self.height];
+         let msg_text = (!self.message.is_empty()).then(|| Text::literal(self.message.as_str()));
+@@ -2697,7 +2763,7 @@ impl EditBox {
+         atlas: &HudAtlas,
+         format: Option<&Text>,
+         caret: bool,
+-        skin: Option<&str>,
++        skin: Option<FieldSkin<'_>>,
+         EditBoxDrawStyle {
+             active,
+             alpha,
+@@ -2732,12 +2798,14 @@ impl EditBox {
+             n
+         });
+         let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
+-        if self.bordered {
+-            let sprite = skin.unwrap_or(if self.focused && active {
+-                "widget/text_field_highlighted"
+-            } else {
+-                "widget/text_field"
+-            });
++        if self.bordered && matches!(skin, Some(FieldSkin::SettingsSearch)) {
++            crate::options_ui::ink::search_plate(batch, atlas, self, self.focused && active, alpha);
++        } else if self.bordered {
++            let sprite = match skin {
++                Some(FieldSkin::Sprite(sprite)) => sprite,
++                _ if self.focused && active => "widget/text_field_highlighted",
++                _ => "widget/text_field",
++            };
+             nine_slice(
+                 batch,
+                 atlas,

@@ -1,0 +1,87 @@
+{
+  "source": "3cd0709f5fb8e1646a21d286b2f2c69dfef392f67e83f1d324860500593387c9",
+  "merged": "08eb4b727e0042c34d025243707dd4a234ba5e4a1bbd2ac2626513b503765e88",
+  "base_files": 18781,
+  "merged_files": 18781,
+  "unchanged_files": 18772,
+  "touched_files": 9,
+  "patches": [
+    {
+      "file": "01-atomic.patch",
+      "sha256": "600a5fb29907f3382ec41d9f46a7c2013cff874bfe9a59cf7dbdf1f1f4536baf",
+      "bytes": 21820,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs",
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs",
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs"
+      ]
+    },
+    {
+      "file": "02-camera.patch",
+      "sha256": "6378942cdc0c61606c3d8271130e0cf6318632256fc56ab9c7c22be8b799c848",
+      "bytes": 5818,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/game_client.rs",
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs"
+      ]
+    },
+    {
+      "file": "03-follow.patch",
+      "sha256": "483546820d2b47b9b631aa28220cd418324f2d40b535190279fc2bea12d800eb",
+      "bytes": 2327,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs"
+      ]
+    },
+    {
+      "file": "04-input.patch",
+      "sha256": "fc3597802acd86b038971d521a5d34a5c89f9ee23563eac191b4c177f02512c7",
+      "bytes": 9201,
+      "paths": [
+        "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs",
+        "crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs",
+        "crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs",
+        "crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs"
+      ]
+    }
+  ],
+  "reverse_and_reapply": "byte-exact",
+  "files": {
+    "crates/sunrise-client-gameplay/src/game/game_client.rs": {
+      "before": "3661831945d71b7fe8747c0b8f688b59ee7b08d6524753a0c1dfef3a8a3df0f4",
+      "after": "30e8412d4f66cdf1dc692ae78bb74d43c0caa57493942410ccc1e5c28a69046b"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs": {
+      "before": "8195468fde9ea8e7584f738fe4bb7fb7f00854de38d430c23d6d217b81d35582",
+      "after": "88b4cfcd1e4ceb048012a2739d6cf9fb01fdf6fbdc90fa2df7a1d30fc57ab19e"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs": {
+      "before": "c61ca0657739e44edc597f8f83eb310c564fff91b30f8845e6428d286ffd6754",
+      "after": "95482b0af7b0288e8234e95029d5539f63e45ebf1424446fd403a1fa657c0b6a"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs": {
+      "before": "a91c0ff2c4053db036bd5b3ccb3fb3437929fe47e33217d2d00ab5c4469bb5e8",
+      "after": "463c29fecda381ac5ba89b43b18a8f05b52928d73f4bc37332ba1e41658868a5"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs": {
+      "before": "6b4d7f2f5056bfe0160e0589997166970e54369710439adb98f2dfd9ff2952d6",
+      "after": "744270073b0f98b651b8bb77be53dd3e07250ae7c2dc00c2de689157ecfcd212"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs": {
+      "before": "b4b877d37325d7d2c3d7acfdef8128d596e46449adac8cb74d6311936a31175e",
+      "after": "3e6d95e9523ae88804e89580e45b8d9331d67ef13df2abaa87596d1a56ff7923"
+    },
+    "crates/sunrise-client-gameplay/src/game/runtime/window_handler.rs": {
+      "before": "8591cb9103ba6a87b26498a275763e7a753db26d19497a993476079f61bdcf67",
+      "after": "daf048f4cf275b8c84fe35bab41f4e940418b6da4c62c153e035efc0e6881fce"
+    },
+    "crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs": {
+      "before": "963c3d897855f68a0412e1809c56710c1e3d3fbd9132ea49eca3eeddf452543a",
+      "after": "fa13a721cce59c7b3ec9e6107f487a32cb33fdae00c6a3f6af30819bd8e2060d"
+    },
+    "crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs": {
+      "before": "47fcc5be5532d7df80f014606bb76855974d70452bedeffc2a790f611abb3ce7",
+      "after": "5fd915ce54762b2d6cb12a9a125dc41d7fa5b5e3450206c0e01364910e52990e"
+    }
+  }
+}

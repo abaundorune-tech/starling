@@ -1,0 +1,288 @@
+diff --git a/crates/sunrise-client-render/src/gfx.rs b/crates/sunrise-client-render/src/gfx.rs
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -306,6 +306,7 @@
+ mod page_runs;
+ pub mod panorama;
+ mod readback;
++mod origin_upload;
+ mod resident;
+ mod reuse;
+ mod rt;
+diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -49,6 +49,7 @@
+         let polled =
+             super::in_flight::poll_live(&self.device, &self.device_lost, wgpu::PollType::Poll);
+         if self.device_lost() {
++            self.origin_upload.invalidate();
+             return Err(super::in_flight::LOST.into());
+         }
+         let bindings_changed = if frame.title {
+@@ -112,17 +113,21 @@
+             });
+         }
+         if self.suspended {
++            self.origin_upload.invalidate();
+             return Ok(false);
+         }
+         let started = Instant::now();
++        let acquired = self.acquire_frame_surface(frame, landed, &mut laps);
++        if !matches!(&acquired, Ok(Some(_))) {
++            self.origin_upload.invalidate();
++        }
+         let Some(AcquiredFrame {
+             fg_frames,
+             fg,
+             surface_frame,
+             reconfigure,
+             target_texture,
+-        }) = self.acquire_frame_surface(frame, landed, &mut laps)?
+-        else {
++        }) = acquired? else {
+             return Ok(false);
+         };
+ 
+@@ -743,6 +748,7 @@
+         let viewed = listed + shadow_visible.len();
+         let instances = viewed + self.world_views.sections.sections().count();
+         if instances as u64 > self.instance_capacity {
++            self.origin_upload.invalidate();
+             self.instance_capacity = (instances as u64).next_power_of_two();
+             self.instances = self.device.create_buffer(&wgpu::BufferDescriptor {
+                 label: Some("Section origins"),
+@@ -793,7 +799,18 @@
+                     section_instance(v.origin, code, visibility(v.key))
+                 })),
+         );
+-        if !self.origins.is_empty() {
++        let origin_action = self.origin_upload.plan(
++            self.gles_lite
++                && self.info.backend == wgpu::Backend::Gl
++                && !frame.title
++                && !reconfigure
++                // A checked scaled capture may report Ok(true) after a capture
++                // validation/OOM failure so its retry can proceed. It cannot
++                // certify this buffer; retain the old write path in that case.
++                && checks.is_none(),
++            &self.origins,
++        );
++        if origin_action.writes() {
+             self.uploads.buffer(
+                 &mut encoder,
+                 &self.instances,
+@@ -4761,7 +4778,7 @@
+         if self.device_lost() {
+             return Err(super::in_flight::LOST.into());
+         }
+-        self.submit_and_present_frame(
++        let result = self.submit_and_present_frame(
+             encoder,
+             SubmitFrameArgs {
+                 frame,
+@@ -4779,7 +4796,11 @@
+                 visible_lods,
+                 shadow_visible,
+             },
+-        )
++        );
++        if matches!(&result, Ok(true)) {
++            self.origin_upload.submitted(origin_action, &mut self.origins);
++        }
++        result
+     }
+ }
+ 
+diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -424,6 +424,7 @@
+     /// tests give (`Cull::upload`).
+     pub(crate) phase2_upload: Vec<[u32; 5]>,
+     pub(crate) origins: Vec<[f32; 4]>,
++    pub(super) origin_upload: origin_upload::Memo,
+     /// `DrawIndexedIndirectArgs` words: index count, instance count, first
+     /// index, base vertex, first instance.
+     pub(crate) draws: Vec<[u32; 5]>,
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2811,6 +2811,7 @@
+             translucent_marks: Vec::new(),
+             phase2_upload: Vec::new(),
+             origins: Vec::new(),
++            origin_upload: origin_upload::Memo::default(),
+             draws: Vec::new(),
+             draw_pages: Vec::new(),
+             phase2_draws: Vec::new(),
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+@@ -19,6 +19,7 @@
+     }
+     /// Reattach a window after surface loss or a failed renderer replacement.
+     pub fn recreate_surface(&mut self) -> Result<()> {
++        self.origin_upload.invalidate();
+         self.queue.wait();
+         if self.offscreen.is_some() {
+             return Ok(());
+diff --git a/crates/sunrise-client-render/src/gfx/origin_upload.rs b/crates/sunrise-client-render/src/gfx/origin_upload.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/origin_upload.rs
+@@ -0,0 +1,154 @@
++//! Only retain the bytes already accepted for submission to the current
++//! Section origins buffer. The world still emits the full ordered list every
++//! frame, including camera-relative coordinates, LODs, shadows and extra views.
++use std::mem;
++
++/// One additional CPU vector, capped at 64 KiB (4 096 16-byte instances).
++pub(super) const MAX_ROWS: usize = 4096;
++type Row = [f32; 4];
++
++#[derive(Default)]
++pub(super) struct Memo {
++    last: Vec<Row>,
++    valid: bool,
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(super) enum Action {
++    Empty,
++    Upload,
++    UploadAndRetain,
++    Reuse,
++}
++impl Action {
++    pub fn writes(self) -> bool {
++        matches!(self, Self::Upload | Self::UploadAndRetain)
++    }
++}
++
++impl Memo {
++    pub fn invalidate(&mut self) {
++        self.valid = false;
++    }
++
++    /// The caller records a copy only when the bytes are not proven identical.
++    /// Any frame that aborts after planning leaves the next frame untrusted.
++    pub fn plan(&mut self, enabled: bool, rows: &Vec<Row>) -> Action {
++        let eligible = enabled && rows.capacity() <= MAX_ROWS;
++        let reusable = eligible
++            && self.valid
++            && bytemuck::cast_slice::<_, u8>(&self.last) == bytemuck::cast_slice::<_, u8>(rows);
++        self.invalidate();
++        if rows.is_empty() {
++            Action::Empty
++        } else if reusable {
++            Action::Reuse
++        } else if eligible {
++            Action::UploadAndRetain
++        } else {
++            Action::Upload
++        }
++    }
++
++    /// After the frame was accepted on the same ordered queue, not merely
++    /// after writing CPU staging. Reuse scratch storage; do not copy it.
++    pub fn submitted(&mut self, action: Action, rows: &mut Vec<Row>) {
++        self.valid = match action {
++            Action::Reuse => true,
++            Action::UploadAndRetain => {
++                mem::swap(&mut self.last, rows);
++                true
++            }
++            Action::Upload | Action::Empty => false,
++        };
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn record(memo: &mut Memo, rows: &mut Vec<Row>, enabled: bool, accepted: bool) -> Action {
++        let action = memo.plan(enabled, rows);
++        if accepted {
++            memo.submitted(action, rows);
++        }
++        action
++    }
++
++    #[test]
++    fn exact_order_count_and_float_bits() {
++        let a = [0.0, 3.0, 7.0, f32::from_bits(0x7fc0_0001)];
++        let b = [-2.0, 4.0, 1.0, 0.75];
++        let mut memo = Memo::default();
++        let mut rows = vec![a, b];
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::UploadAndRetain);
++        rows.extend([a, b]);
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::Reuse);
++        rows.swap(0, 1);
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++        rows.clear();
++        let mut changed = a;
++        changed[0] = -0.0;
++        rows.extend([b, changed]);
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++        rows.clear();
++        rows.push(b);
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++    }
++
++    #[test]
++    fn foreground_context_reallocation_and_aborted_frame_must_reupload() {
++        let a = [3.0, 4.0, 5.0, 1.0];
++        let b = [4.0, 5.0, 6.0, 0.3];
++        let mut memo = Memo::default();
++        let mut rows = vec![a];
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++        rows.clear();
++        rows.push(a);
++        assert_eq!(record(&mut memo, &mut rows, true, false), Action::Reuse);
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++        rows.clear();
++        rows.push(b);
++        assert!(record(&mut memo, &mut rows, true, false).writes());
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++        rows.clear();
++        rows.push(b);
++        memo.invalidate();
++        assert!(record(&mut memo, &mut rows, true, true).writes());
++    }
++
++    #[test]
++    fn checked_capture_can_report_success_without_committing_the_copy() {
++        let a = [0.0, 4.0, 9.0, 1.0];
++        let b = [2.0, 4.0, 9.0, 1.0];
++        let mut memo = Memo::default();
++        let mut rows = vec![a];
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::UploadAndRetain);
++        rows.clear();
++        rows.push(b);
++        // Scaled screenshot with GpuChecks: always upload, never certify.
++        assert_eq!(record(&mut memo, &mut rows, false, true), Action::Upload);
++        // Retry with a regular draw and the same new buffer cannot skip.
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::UploadAndRetain);
++        rows.clear();
++        rows.push(b);
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::Reuse);
++    }
++
++    #[test]
++    fn normal_backend_empty_and_excess_capacity_fall_back() {
++        let mut memo = Memo::default();
++        let mut rows = Vec::with_capacity(MAX_ROWS + 1);
++        rows.push([1.0; 4]);
++        for _ in 0..4 {
++            assert_eq!(record(&mut memo, &mut rows, true, true), Action::Upload);
++        }
++        let mut rows = vec![[1.0; 4]];
++        assert_eq!(record(&mut memo, &mut rows, false, true), Action::Upload);
++        rows.clear();
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::Empty);
++        rows.push([1.0; 4]);
++        assert_eq!(record(&mut memo, &mut rows, true, true), Action::UploadAndRetain);
++    }
++}

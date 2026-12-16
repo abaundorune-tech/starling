@@ -1,0 +1,391 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+@@ -32,11 +32,13 @@
+     host_stepper: Option<BackgroundStepper>,
+     host_pack: Option<(u64, usize)>,
+     host_stopped: bool,
++    surface_lost: bool,
+ }
+ impl Default for Display {
+-    fn default() -> Self { Self { visible: None, host_stepper: None, host_pack: None, host_stopped: false } }
++    fn default() -> Self { Self { visible: None, host_stepper: None, host_pack: None, host_stopped: false, surface_lost: false } }
+ }
+ impl Display {
++    pub(in crate::game) fn surface_lost(&self) -> bool { self.surface_lost }
+     pub(in crate::game) fn visible(&self) -> Option<&str> { self.visible.as_deref() }
+ 
+     pub(in crate::game) fn host_compatible(&self, host: &ClientGame<'_>) -> bool {
+@@ -55,80 +57,135 @@
+         })).flatten()
+     }
+ 
+-    /// Restore the host before showing a different helper. The old renderer is
+-    /// retained until the destination is built; failures attempt surface recovery.
++    /// Prepare against the actual window owner. A rejected request must leave
++    /// that owner's renderer, input, pending meshes and movement leases intact.
+     pub(in crate::game) fn show<'a>(
+         &mut self, host: &mut ClientGame<'a>, manager: &mut Manager<GameSession<'a>>,
+         key: Option<&str>, event_loop: &ActiveEventLoop,
+     ) -> Result<(), Box<dyn std::error::Error>> {
+-        if self.visible.as_deref() == key { return Ok(()); }
+-        manager.clear_mirrors();
+-        self.show_host(host, manager, event_loop)?;
+-        let Some(key) = key else { return Ok(()); };
+-        if host.common.options.headless || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
+-            || !host.client.server_packs.0.active.is_empty()
++        if self.surface_lost { return Err("unrecoverable window loss".into()); }
++        let previous = self.visible.as_deref();
++        if previous == key { return Ok(()); }
++        if key.is_some() && ((previous.is_none() && host.common.options.headless)
++            || host.client.pack_reload.0.is_some() || host.client.pending_pack_reload
++            || !host.client.server_packs.0.active.is_empty())
+         {
+             return Err("host window is not available".into());
+         }
+-        let window = host.client.window.0.clone().ok_or("missing host window")?;
+-        let mut old = host.client.renderer.0.take().ok_or("missing host renderer")?;
+-        let prepared = manager.with_session(key, |session| session.with_game(|target| {
+-            let ready = target.client.window.0.is_none() && target.client.renderer.0.is_none()
+-                && target.client.title.0.is_none() && target.common.player.is_some()
+-                && target.client.remote.as_ref().is_some_and(|r| r.logged_in && r.joined)
+-                && target.client.pack_reload.0.is_none() && !target.client.pending_pack_reload
+-                && target.client.server_packs.0.active.is_empty()
+-                && super::multiaccount_pack_compat::same(
+-                    &host.client.client_pack.render, &host.common.pack.source, &host.common.pack.data_source,
+-                    &target.client.client_pack.render, &target.common.pack.source, &target.common.pack.data_source,
+-                );
+-            ready.then(|| multiaccount_renderer::prepare(&mut old, target, window.clone()))
+-        }).flatten()).flatten();
++        let take = |game: &mut ClientGame<'_>| {
++            let window = game.client.window.0.clone()?;
++            Some((game.client.renderer.0.take()?, window))
++        };
++        let (mut old, window) = match previous {
++            Some(source) => manager.with_session(source, |session| session.with_game(take).flatten()).flatten(),
++            None => take(host),
++        }.ok_or("missing window or renderer")?;
++        let prepared = match key {
++            Some(key) => manager.with_session(key, |session| session.with_game(|target| {
++                let ready = target.client.window.0.is_none() && target.client.renderer.0.is_none()
++                    && target.client.title.0.is_none() && target.common.player.is_some()
++                    && target.client.remote.as_ref().is_some_and(|r| r.logged_in && r.joined)
++                    && target.client.pack_reload.0.is_none() && !target.client.pending_pack_reload
++                    && target.client.server_packs.0.active.is_empty()
++                    && super::multiaccount_pack_compat::same(
++                        &host.client.client_pack.render, &host.common.pack.source, &host.common.pack.data_source,
++                        &target.client.client_pack.render, &target.common.pack.source, &target.common.pack.data_source,
++                    );
++                ready.then(|| multiaccount_renderer::prepare(&mut old, target, window.clone()))
++            }).flatten()).flatten(),
++            None => Some(multiaccount_renderer::prepare(&mut old, host, window.clone())),
++        };
+         let renderer = match prepared {
+             Some(Ok(renderer)) => renderer,
+-            Some(Err(failure)) => {
+-                host.client.renderer.0 = Some(old);
+-                if let Some(error) = failure.restore { event_loop.exit(); return Err(error); }
++            rejected => {
++                if let Some(source) = previous {
++                    let restored = manager.with_session(source, |session| session.with_game(|game| {
++                        game.client.renderer.0 = Some(old);
++                    })).flatten().is_some();
++                    if !restored { self.surface_lost = true; event_loop.exit(); return Err("visible helper disappeared".into()); }
++                } else {
++                    host.client.renderer.0 = Some(old);
++                }
++                let Some(Err(failure)) = rejected else { return Err("helper not ready".into()); };
++                if let Some(error) = failure.restore { self.surface_lost = true; event_loop.exit(); return Err(error); }
+                 return Err(failure.prepare);
+             }
+-            None => { host.client.renderer.0 = Some(old); return Err("helper not ready".into()); }
+         };
+-        park_for_background(host);
+-        host.client.window.0 = None;
+-        host.client.multiaccount_background = true;
+-        host.common.options.headless = true;
+-        host.common.options.offscreen = true;
+-        rendering::detached(host);
+-        self.host_stepper = Some(BackgroundStepper::new(host, Instant::now()));
+-        self.host_stopped = false;
+-        let attached = manager.with_session(key, |session| {
+-            let attached = session.with_game(|target| {
+-                std::mem::swap(&mut host.client.audio.0, &mut target.client.audio.0);
+-                target.client.window.0 = Some(window.clone());
+-                target.client.focused = host.client.focused;
+-                target.client.multiaccount_background = false;
+-                target.common.options.headless = false;
+-                target.common.options.offscreen = false;
+-                rendering::adopt(target, renderer);
+-                target.apply_settings();
+-                if target.client.screen == super::Screen::Playing && !target.dialog_open() {
+-                    target.capture_loaded_world();
+-                }
+-                target.window_event(event_loop, window.id(), WindowEvent::Resized(window.inner_size()));
+-                window.request_redraw();
+-            }).is_some();
+-            if attached { session.set_visible(true, Instant::now()); }
+-            attached
+-        }).unwrap_or(false);
+-        if !attached {
+-            // The session cannot disappear during this same single-threaded turn.
+-            // Failing closed avoids continuing with two owners of a surface.
+-            event_loop.exit();
+-            return Err("helper disappeared during window transfer".into());
++        // Commit only after the new surface and shaders are ready. Keep the
++        // parked host's stepper when switching directly from one helper to another.
++        manager.clear_mirrors();
++        if let Some(source) = previous {
++            let detached = manager.with_session(source, |session| {
++                let detached = session.with_game(|game| {
++                    host.client.focused = game.client.focused;
++                    park_for_background(game);
++                    game.client.window.0 = None;
++                    game.client.multiaccount_background = true;
++                    game.common.options.headless = true;
++                    game.common.options.offscreen = true;
++                    rendering::detached(game);
++                    std::mem::swap(&mut host.client.audio.0, &mut game.client.audio.0);
++                }).is_some();
++                if detached { session.set_visible(false, Instant::now()); }
++                detached
++            }).unwrap_or(false);
++            if !detached { self.surface_lost = true; event_loop.exit(); return Err("visible helper disappeared".into()); }
++        } else {
++            park_for_background(host);
++            host.client.window.0 = None;
++            host.client.multiaccount_background = true;
++            host.common.options.headless = true;
++            host.common.options.offscreen = true;
++            rendering::detached(host);
++            self.host_stepper = Some(BackgroundStepper::new(host, Instant::now()));
++            self.host_stopped = false;
+         }
+-        self.visible = Some(key.to_owned());
+-        self.host_pack = Some((host.client.client_pack.render.generation,
+-            std::sync::Arc::as_ptr(&host.client.client_pack.render) as usize));
++        if let Some(key) = key {
++            let attached = manager.with_session(key, |session| {
++                let attached = session.with_game(|target| {
++                    std::mem::swap(&mut host.client.audio.0, &mut target.client.audio.0);
++                    target.client.window.0 = Some(window.clone());
++                    target.client.focused = host.client.focused;
++                    target.client.multiaccount_background = false;
++                    target.common.options.headless = false;
++                    target.common.options.offscreen = false;
++                    rendering::adopt(target, renderer);
++                    target.apply_settings();
++                    if target.client.screen == super::Screen::Playing && !target.dialog_open() {
++                        target.capture_loaded_world();
++                    }
++                    target.window_event(event_loop, window.id(), WindowEvent::Resized(window.inner_size()));
++                    window.request_redraw();
++                }).is_some();
++                if attached { session.set_visible(true, Instant::now()); }
++                attached
++            }).unwrap_or(false);
++            if !attached {
++                // The session cannot disappear during this same single-threaded turn.
++                // Failing closed avoids continuing with two owners of a surface.
++                self.surface_lost = true; event_loop.exit();
++                return Err("helper disappeared during window transfer".into());
++            }
++            self.visible = Some(key.to_owned());
++            self.host_pack = Some((host.client.client_pack.render.generation,
++                std::sync::Arc::as_ptr(&host.client.client_pack.render) as usize));
++        } else {
++            host.client.window.0 = Some(window.clone());
++            host.client.multiaccount_background = false;
++            host.common.options.headless = false;
++            host.common.options.offscreen = false;
++            rendering::adopt(host, renderer);
++            host.apply_settings();
++            if host.client.screen == super::Screen::Playing && !host.dialog_open() {
++                host.capture_loaded_world();
++            }
++            host.window_event(event_loop, window.id(), WindowEvent::Resized(window.inner_size()));
++            self.visible = None;
++            self.host_stepper = None;
++            self.host_pack = None;
++            self.host_stopped = false;
++            window.request_redraw();
++        }
+         Ok(())
+     }
+ 
+@@ -136,55 +193,7 @@
+         &mut self, host: &mut ClientGame<'a>, manager: &mut Manager<GameSession<'a>>,
+         event_loop: &ActiveEventLoop,
+     ) -> Result<(), Box<dyn std::error::Error>> {
+-        let Some(key) = self.visible.clone() else { return Ok(()); };
+-        manager.clear_mirrors();
+-        let (mut old, window) = manager.with_session(&key, |session| session.with_game(|game| {
+-            let window = game.client.window.0.clone()?;
+-            let renderer = game.client.renderer.0.take()?;
+-            Some((renderer, window))
+-        }).flatten()).flatten().ok_or("visible helper disappeared")?;
+-        let renderer = match multiaccount_renderer::prepare(&mut old, host, window.clone()) {
+-            Ok(renderer) => renderer,
+-            Err(failure) => {
+-                let restored = manager.with_session(&key, |session| session.with_game(|game| {
+-                    game.client.renderer.0 = Some(old);
+-                })).flatten().is_some();
+-                if !restored { event_loop.exit(); return Err("visible helper disappeared".into()); }
+-                if let Some(error) = failure.restore { event_loop.exit(); return Err(error); }
+-                return Err(failure.prepare);
+-            }
+-        };
+-        let detached = manager.with_session(&key, |session| {
+-            let detached = session.with_game(|game| {
+-                host.client.focused = game.client.focused;
+-                park_for_background(game);
+-                game.client.window.0 = None;
+-                game.client.multiaccount_background = true;
+-                game.common.options.headless = true;
+-                game.common.options.offscreen = true;
+-                rendering::detached(game);
+-                std::mem::swap(&mut host.client.audio.0, &mut game.client.audio.0);
+-            }).is_some();
+-            if detached { session.set_visible(false, Instant::now()); }
+-            detached
+-        }).unwrap_or(false);
+-        if !detached { event_loop.exit(); return Err("visible helper disappeared".into()); }
+-        host.client.window.0 = Some(window.clone());
+-        host.client.multiaccount_background = false;
+-        host.common.options.headless = false;
+-        host.common.options.offscreen = false;
+-        rendering::adopt(host, renderer);
+-        host.apply_settings();
+-        if host.client.screen == super::Screen::Playing && !host.dialog_open() {
+-            host.capture_loaded_world();
+-        }
+-        host.window_event(event_loop, window.id(), WindowEvent::Resized(window.inner_size()));
+-        self.visible = None;
+-        self.host_stepper = None;
+-        self.host_pack = None;
+-        self.host_stopped = false;
+-        window.request_redraw();
+-        Ok(())
++        self.show(host, manager, None, event_loop)
+     }
+ 
+     pub(in crate::game) fn step_host(&mut self, host: &mut ClientGame<'_>, now: Instant) -> Option<Instant> {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+@@ -49,11 +49,13 @@
+     manager: Manager<GameSession<'a>>,
+     seats: Seats,
+     display: Display,
++    // Throttle only a failed automatic recovery for this leader and host outage.
++    failed_recovery: Option<(u64, String)>,
+     camera: Option<super::multiaccount_camera::Camera>,
+ }
+ impl<'a> Runtime<'a> {
+     pub(in crate::game) fn new(resources: &'a Arc<Resources>) -> Self {
+-        Self { resources, manager: Manager::default(), seats: Seats::default(), display: Display::default(), camera: None }
++        Self { resources, manager: Manager::default(), seats: Seats::default(), display: Display::default(), failed_recovery: None, camera: None }
+     }
+ 
+     fn selected_leader(&mut self, host: &ClientGame<'a>, key: Option<&str>) -> Option<LeaderInfo> {
+@@ -127,6 +129,7 @@
+     }
+ 
+     fn tick(&mut self, host: &mut ClientGame<'a>, now: Instant, event_loop: &ActiveEventLoop) -> Option<Instant> {
++        if self.display.surface_lost() { return None; }
+         // Resource reloads must not start while helper games, preparation, or
+         // detached network workers may still hold the old generation. Restore the native
+         // window first, then drain the group and wait without blocking the loop.
+@@ -197,17 +200,25 @@
+         // If the process host has disconnected but a helper was explicitly
+         // designated leader, keep its live group and offer that leader the
+         // window once. Do not retry a failed renderer transfer every frame.
++        // A failed manual view (even for another helper) is only a UI notice.
++        if host.client.remote.is_some() {
++            self.failed_recovery = None;
++        }
+         if self.display.visible().is_none() && host.client.remote.is_none()
+-            && host.common.error.is_none() && !host.client.multiaccount.switch_failed
++            && host.common.error.is_none()
+             && let Some(key) = host.client.multiaccount.leader_key.clone()
+-            && self.selected_leader(host, Some(&key)).is_some_and(|leader| leader.ready)
++            && let Some(leader) = self.selected_leader(host, Some(&key))
++            && leader.ready && self.failed_recovery.as_ref().is_none_or(|(serial, _)| *serial != leader.serial)
+         {
+-            if let Err(error) = self.display.show(host, &mut self.manager, Some(&key), event_loop) {
+-                host.client.multiaccount.switch_failed = true;
++            let result = self.display.show(host, &mut self.manager, Some(&key), event_loop);
++            host.client.multiaccount.switch_failed = result.is_err();
++            if let Err(error) = result {
++                self.failed_recovery = Some((leader.serial, key));
+                 log::warn!("Starling: cannot show designated leader: {error}");
+             }
+         }
+         self.process_views(host, event_loop);
++        if self.display.surface_lost() { return None; }
+         let leader_key = host.client.multiaccount.leader_key.clone();
+         let current = if Arc::ptr_eq(self.resources, &host.common.res) {
+             self.selected_leader(host, leader_key.as_deref())
+@@ -271,7 +282,7 @@
+         let mut leader = self.selected_leader(host, current_key.as_deref()).map(|r| r.serial);
+         let mut commands = std::mem::take(&mut host.client.multiaccount.commands);
+         let mut remaining = std::collections::VecDeque::new();
+-        while let Some(command) = commands.pop_front() {
++        while !self.display.surface_lost() && let Some(command) = commands.pop_front() {
+             if !command.belongs_to(leader) { continue; }
+             match command {
+                 Command::View { key, .. } => {
+@@ -326,6 +337,13 @@
+                     break;
+                 }
+             }
++            // Rearm only after the previously failed helper took the window.
++            // A later queued view can change ownership again in this same turn.
++            if self.failed_recovery.as_ref().is_some_and(|(_, key)|
++                self.display.visible() == Some(key.as_str()))
++            {
++                self.failed_recovery = None;
++            }
+         }
+         let visible = self.display.visible();
+         // Later stops must not recover the surface before earlier queued views
+@@ -338,14 +356,20 @@
+         });
+         if stop_visible && let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
+             log::error!("Starling: cannot restore the host window: {error}");
+-            event_loop.exit();
+-            remaining.clear();
+-        }
++            if !self.display.surface_lost() {
++                event_loop.exit();
++                remaining.clear();
++            }
++        }
++        // exit() is asynchronous. Leave the untouched tail in order if the
++        // old surface could not be restored; never build a third renderer.
++        remaining.append(&mut commands);
+         remaining.append(&mut host.client.multiaccount.commands);
+         host.client.multiaccount.commands = remaining;
+     }
+ 
+     fn shutdown(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) {
++        self.failed_recovery = None;
+         super::multiaccount_camera::stop(&mut self.camera, &mut self.manager, &mut host.client.multiaccount);
+         if let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
+             log::error!("Starling: cannot restore host during shutdown: {error}");
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -51,10 +51,11 @@
+             stop: true,
+             view: false,
+         },
++        // The display requires both logged_in and joined. Cancel remains available.
+         Status::Connecting(_) => AccountActions {
+             start: false,
+             stop: true,
+-            view: !visible,
++            view: false,
+         },
+         Status::Online(_) => AccountActions {
+             start: false,

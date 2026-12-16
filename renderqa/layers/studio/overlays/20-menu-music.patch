@@ -1,0 +1,692 @@
+--- /dev/null
++++ b/packaging/android/java/io/github/juanluci/starling/MenuMusic.java
+@@ -0,0 +1,387 @@
++package io.github.juanluci.starling;
++
++import android.app.Activity;
++import android.app.AlertDialog;
++import android.content.ContentResolver;
++import android.content.Context;
++import android.content.Intent;
++import android.content.SharedPreferences;
++import android.content.res.AssetFileDescriptor;
++import android.media.AudioAttributes;
++import android.media.AudioFocusRequest;
++import android.media.AudioManager;
++import android.media.MediaPlayer;
++import android.net.Uri;
++import android.os.CancellationSignal;
++import android.os.Handler;
++import android.os.Looper;
++import android.provider.DocumentsContract;
++import android.view.ContextThemeWrapper;
++import android.widget.LinearLayout;
++import android.widget.ScrollView;
++import android.widget.SeekBar;
++import android.widget.Switch;
++import android.widget.TextView;
++import android.widget.Toast;
++import java.io.IOException;
++import java.util.concurrent.LinkedBlockingQueue;
++import java.util.concurrent.ThreadPoolExecutor;
++import java.util.concurrent.TimeUnit;
++
++/** Optional local audio for the launcher's Play page. No gameplay or Soundpad route. */
++final class MenuMusic {
++    static final int PICK_AUDIO = 4102;
++    private static final int READ = Intent.FLAG_GRANT_READ_URI_PERMISSION;
++    private final Activity activity;
++    private final ContentResolver resolver;
++    private final SharedPreferences preferences;
++    private final Handler main = new Handler(Looper.getMainLooper());
++    private final AudioAttributes attributes = new AudioAttributes.Builder()
++            .setUsage(AudioAttributes.USAGE_MEDIA)
++            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
++            .build();
++    private final AudioManager audio;
++    // A user-selected provider may be slow. Never open its descriptor on the UI/render threads.
++    // The sole worker only exists while needed, then leaves rather than competing with the game.
++    private final ThreadPoolExecutor files = new ThreadPoolExecutor(0, 1, 15, TimeUnit.SECONDS,
++            new LinkedBlockingQueue<>(), task -> new Thread(task, "starling-menu-audio"));
++    private Uri track;
++    private boolean ownsGrant;
++    private boolean enabled;
++    private int volume;
++    private boolean resumed;
++    private boolean windowFocused;
++    private boolean mainMenu;
++    private boolean blocked;
++    private boolean closed;
++    private AlertDialog settings;
++    private boolean reopenSettings;
++    private CancellationSignal opening;
++    private MediaPlayer player;
++    private AudioFocusRequest focus;
++
++    MenuMusic(Activity activity) {
++        this.activity = activity;
++        resolver = activity.getContentResolver();
++        preferences = activity.getSharedPreferences("launcher-menu-music", Context.MODE_PRIVATE);
++        audio = activity.getSystemService(AudioManager.class);
++        String saved = preferences.getString("track", null);
++        Uri uri = saved == null ? null : Uri.parse(saved);
++        track = uri != null && "content".equals(uri.getScheme()) ? uri : null;
++        ownsGrant = track != null && preferences.getBoolean("owns_grant", false);
++        enabled = track != null && preferences.getBoolean("enabled", false);
++        volume = Math.max(0, Math.min(100, preferences.getInt("volume", 35)));
++    }
++
++    void onResumed(boolean resumed) {
++        this.resumed = resumed;
++        reconcile();
++        if (resumed && reopenSettings) {
++            reopenSettings = false;
++            showSettings();
++        }
++    }
++
++    void onWindowFocus(boolean focused) {
++        windowFocused = focused;
++        reconcile();
++    }
++
++    void onMenuVisible(boolean visible) {
++        mainMenu = visible;
++        reconcile();
++    }
++
++    private boolean shouldPlay() {
++        return !closed && resumed && windowFocused && mainMenu && enabled
++                && track != null && volume > 0 && audio != null;
++    }
++
++    private void reconcile() {
++        if (!shouldPlay()) {
++            blocked = false;
++            stop();
++        } else if (!blocked && player == null && opening == null) {
++            CancellationSignal request = new CancellationSignal();
++            opening = request;
++            Uri source = track;
++            files.execute(() -> open(request, source));
++        }
++    }
++
++    private void open(CancellationSignal request, Uri source) {
++        if (request.isCanceled()) return;
++        MediaPlayer candidate = null;
++        try (AssetFileDescriptor fd = resolver.openAssetFileDescriptor(source, "r", request)) {
++            request.throwIfCanceled();
++            if (fd == null) throw new IOException("No audio descriptor");
++            candidate = new MediaPlayer();
++            long length = fd.getDeclaredLength();
++            if (length >= 0) {
++                candidate.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), length);
++            } else if (fd.getStartOffset() == 0) {
++                candidate.setDataSource(fd.getFileDescriptor());
++            } else {
++                throw new IOException("Unsupported audio descriptor");
++            }
++        } catch (IOException | RuntimeException error) {
++            release(candidate);
++            candidate = null;
++        }
++        final MediaPlayer opened = candidate;
++        if (!main.post(() -> opened(request, opened))) release(opened);
++    }
++
++    private void opened(CancellationSignal request, MediaPlayer candidate) {
++        if (opening != request || !shouldPlay()) {
++            release(candidate);
++            return;
++        }
++        opening = null;
++        if (candidate == null) {
++            trackFailed();
++            return;
++        }
++        player = candidate;
++        candidate.setOnErrorListener((failed, what, extra) -> {
++            if (player == failed) trackFailed();
++            return true;
++        });
++        candidate.setOnPreparedListener(this::prepared);
++        try {
++            candidate.setAudioAttributes(attributes);
++            candidate.prepareAsync();
++        } catch (RuntimeException error) {
++            trackFailed();
++        }
++    }
++
++    private void prepared(MediaPlayer candidate) {
++        if (player != candidate || !shouldPlay()) return;
++        try {
++            candidate.setLooping(true);
++            float gain = volume / 100f;
++            candidate.setVolume(gain, gain);
++            AudioFocusRequest request = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
++                    .setAudioAttributes(attributes)
++                    .setWillPauseWhenDucked(true)
++                    .setOnAudioFocusChangeListener(change -> onFocus(candidate, change), main)
++                    .build();
++            if (audio.requestAudioFocus(request) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
++                blocked = true;
++                stop();
++                return;
++            }
++            focus = request;
++            candidate.start();
++        } catch (RuntimeException error) {
++            trackFailed();
++        }
++    }
++
++    private void onFocus(MediaPlayer candidate, int change) {
++        if (player != candidate || focus == null || !shouldPlay()) return;
++        try {
++            if (change == AudioManager.AUDIOFOCUS_GAIN) {
++                if (!candidate.isPlaying()) candidate.start();
++            } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
++                // Yield completely. Do not retry until the next eligible menu visit.
++                blocked = true;
++                stop();
++            } else if (change < 0 && candidate.isPlaying()) {
++                candidate.pause();
++            }
++        } catch (RuntimeException error) {
++            trackFailed();
++        }
++    }
++
++    private void trackFailed() {
++        stop();
++        enabled = false;  // A deleted/unsupported file must not cause a retry loop.
++        preferences.edit().putBoolean("enabled", false).apply();
++        if (!closed && resumed && windowFocused && mainMenu) {
++            notice("Menu audio could not be opened.", "Не удалось открыть музыку меню.");
++        }
++    }
++
++    private void stop() {
++        MediaPlayer oldPlayer = player;
++        player = null;
++        release(oldPlayer);
++        AudioFocusRequest oldFocus = focus;
++        focus = null;
++        if (oldFocus != null) {
++            try {
++                audio.abandonAudioFocusRequest(oldFocus);
++            } catch (RuntimeException ignored) {
++                // The player is already released.
++            }
++        }
++        CancellationSignal request = opening;
++        opening = null;
++        if (request != null) request.cancel();
++    }
++
++    private static void release(MediaPlayer player) {
++        if (player != null) player.release();
++    }
++
++    void close() {
++        closed = true;
++        stop();
++        files.shutdownNow();
++        if (settings != null) settings.dismiss();
++    }
++
++    void onPickerResult(int result, Intent data) {
++        if (closed) return;
++        if (result == Activity.RESULT_OK && !keepTrack(data)) {
++            notice("Choose a local audio file in Files.", "Выбери локальный аудиофайл в приложении «Файлы».");
++        }
++        // Activity results normally come before onResume. Restore the settings in either order.
++        if (resumed) {
++            showSettings();
++        } else {
++            reopenSettings = true;
++        }
++    }
++
++    private boolean keepTrack(Intent data) {
++        Uri chosen = data == null ? null : data.getData();
++        if (chosen == null || !"content".equals(chosen.getScheme())
++                || (data.getFlags() & READ) == 0) {
++            return false;
++        }
++        try {
++            if (!DocumentsContract.isDocumentUri(activity, chosen)) return false;
++            if (chosen.equals(track)) {
++                resolver.takePersistableUriPermission(chosen, READ);
++                return true;
++            }
++            boolean existing = false;
++            for (android.content.UriPermission permission : resolver.getPersistedUriPermissions()) {
++                if (permission.isReadPermission() && chosen.equals(permission.getUri())) {
++                    existing = true;
++                    break;
++                }
++            }
++            if (!existing) resolver.takePersistableUriPermission(chosen, READ);
++            stop();
++            blocked = false;
++            releaseTrackGrant();
++            track = chosen;
++            ownsGrant = !existing;
++            preferences.edit().putString("track", track.toString())
++                    .putBoolean("owns_grant", ownsGrant).apply();
++            return true;
++        } catch (RuntimeException error) {
++            return false;
++        }
++    }
++
++    private void releaseTrackGrant() {
++        if (ownsGrant && track != null) {
++            try {
++                resolver.releasePersistableUriPermission(track, READ);
++            } catch (RuntimeException ignored) {
++                // The document provider may have revoked it already.
++            }
++        }
++    }
++
++    private void chooseTrack() {
++        try {
++            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
++                    .addCategory(Intent.CATEGORY_OPENABLE)
++                    .setType("audio/*")
++                    .putExtra(Intent.EXTRA_LOCAL_ONLY, true)
++                    .addFlags(READ | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
++            activity.startActivityForResult(intent, PICK_AUDIO);
++        } catch (RuntimeException error) {
++            notice("Android Files is unavailable.", "Приложение «Файлы» недоступно.");
++        }
++    }
++
++    private String text(String english, String russian) {
++        return "ru".equals(activity.getResources().getConfiguration().getLocales()
++                .get(0).getLanguage()) ? russian : english;
++    }
++
++    private void notice(String english, String russian) {
++        Toast.makeText(activity, text(english, russian), Toast.LENGTH_SHORT).show();
++    }
++
++    void showSettings() {
++        if (closed || activity.isFinishing() || activity.isDestroyed() || mainMenu
++                || (settings != null && settings.isShowing())) return;
++        Context context = new ContextThemeWrapper(activity, android.R.style.Theme_DeviceDefault_Dialog_Alert);
++        int padding = Math.round(24 * context.getResources().getDisplayMetrics().density);
++        LinearLayout body = new LinearLayout(context);
++        body.setOrientation(LinearLayout.VERTICAL);
++        body.setPadding(padding, padding / 2, padding, 0);
++        Switch toggle = new Switch(context);
++        toggle.setText(text("Play on the main menu", "Играть в главном меню"));
++        toggle.setChecked(enabled);
++        toggle.setEnabled(track != null);
++        toggle.setMinHeight(padding * 2);
++        toggle.setOnCheckedChangeListener((button, checked) -> {
++            enabled = checked && track != null;
++            preferences.edit().putBoolean("enabled", enabled).apply();
++            reconcile();
++        });
++        body.addView(toggle);
++
++        TextView level = new TextView(context);
++        String volumeLabel = text("Volume: ", "Громкость: ");
++        level.setText(volumeLabel + volume + "%");
++        body.addView(level);
++        SeekBar slider = new SeekBar(context);
++        slider.setContentDescription(text("Menu music volume", "Громкость музыки меню"));
++        slider.setMax(100);
++        slider.setProgress(volume);
++        slider.setMinHeight(padding * 2);
++        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
++            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
++                if (fromUser) {
++                    volume = value;
++                    level.setText(volumeLabel + value + "%");
++                }
++            }
++            @Override public void onStartTrackingTouch(SeekBar bar) {}
++            @Override public void onStopTrackingTouch(SeekBar bar) {}
++        });
++        body.addView(slider);
++
++        TextView file = new TextView(context);
++        file.setText(track == null
++                ? text("No file selected. Choose an audio file stored on this device.",
++                       "Файл не выбран. Выбери аудиофайл с устройства.")
++                : text("A local audio file is selected.", "Локальный аудиофайл выбран."));
++        body.addView(file);
++
++        ScrollView scroll = new ScrollView(context);
++        scroll.addView(body);
++        AlertDialog.Builder builder = new AlertDialog.Builder(context)
++                .setTitle(text("Menu music", "Музыка меню"))
++                .setView(scroll)
++                .setPositiveButton(text("Done", "Готово"), null)
++                .setNeutralButton(text("Choose file", "Выбрать файл"), (dialog, which) -> chooseTrack());
++        if (track != null) {
++            builder.setNegativeButton(text("Forget file", "Убрать файл"), (dialog, which) -> {
++                stop();
++                enabled = false;
++                releaseTrackGrant();
++                track = null;
++                ownsGrant = false;
++                preferences.edit().remove("track").remove("owns_grant").putBoolean("enabled", false).apply();
++            });
++        }
++        settings = builder.create();
++        settings.setOnDismissListener(dialog -> {
++            settings = null;
++            preferences.edit().putInt("volume", volume).apply();
++        });
++        settings.show();
++    }
++}
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -74,6 +74,8 @@
+  */
+ public class StarlingActivity extends NativeActivity {
+     private DisplayPreferences displayPreferences;
++    private MenuMusic menuMusic;
++    private boolean activityResumedForMenuMusic;
+     private static final int PICK_FILE = 1;
+     /** Horizon Android's folder picked: its worlds and packs come over (SunriseImport). */
+     private static final int PICK_SUNRISE = 2;
+@@ -328,12 +330,16 @@
+     @Override
+     protected void onResume() {
+         super.onResume();
++        activityResumedForMenuMusic = true;
++        if (menuMusic != null) menuMusic.onResumed(true);
+         displayPreferences.listen(true);
+         displayPreferences.layout();
+     }
+ 
+     @Override
+     protected void onPause() {
++        activityResumedForMenuMusic = false;
++        if (menuMusic != null) menuMusic.onResumed(false);
+         displayPreferences.listen(false);
+         super.onPause();
+     }
+@@ -347,6 +353,7 @@
+     @Override
+     public void onWindowFocusChanged(boolean hasFocus) {
+         super.onWindowFocusChanged(hasFocus);
++        if (menuMusic != null) menuMusic.onWindowFocus(hasFocus);
+         if (hasFocus) {
+             hideSystemBars();
+         }
+@@ -523,6 +530,10 @@
+     @Override
+     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode == MenuMusic.PICK_AUDIO) {
++            menuMusic().onPickerResult(resultCode, data);
++            return;
++        }
+         if (requestCode == PICK_FILE && resultCode == RESULT_OK && data != null
+                 && data.getData() != null) {
+             // The game shows the copy arriving in its inbox, then the import.
+@@ -538,9 +549,35 @@
+ 
+     @Override
+     protected void onDestroy() {
++        if (menuMusic != null) menuMusic.close();
+         // The world was saved when the game left the screen (game/saving.rs, save_for_background).
+         android.os.Process.killProcess(android.os.Process.myPid());
+         super.onDestroy();
++    }
++
++    private MenuMusic menuMusic() {
++        if (menuMusic == null) {
++            menuMusic = new MenuMusic(this);
++            menuMusic.onResumed(activityResumedForMenuMusic);
++            menuMusic.onWindowFocus(hasWindowFocus());
++        }
++        return menuMusic;
++    }
++
++    /** Called only by the actual launcher, never by gameplay. */
++    public void setLauncherMenuMusicVisible(boolean visible) {
++        runOnUiThread(() -> {
++            if (isFinishing() || isDestroyed()) return;
++            if (visible || menuMusic != null) menuMusic().onMenuVisible(visible);
++        });
++    }
++
++    public void showLauncherMenuMusicSettings() {
++        runOnUiThread(() -> {
++            if (!isFinishing() && !isDestroyed() && activityResumedForMenuMusic) {
++                menuMusic().showSettings();
++            }
++        });
+     }
+ 
+     /** Put the on-screen keyboard away, however it was shown. */
+--- /dev/null
++++ b/crates/sunrise-client/src/ha_launcher/menu_music.rs
+@@ -0,0 +1,76 @@
++//! Lifecycle edges for optional Android launcher audio. No audio runs in Rust.
++#[derive(Default)]
++pub(super) struct Visibility {
++    surface: bool,
++    visible: bool,
++}
++
++impl Visibility {
++    pub(super) fn surface(&mut self, ready: bool) {
++        self.surface = ready;
++    }
++
++    pub(super) fn transition(&mut self, main_page: bool, launching: bool) -> Option<bool> {
++        let next = self.surface && main_page && !launching;
++        (std::mem::replace(&mut self.visible, next) != next).then_some(next)
++    }
++}
++
++#[cfg(target_os = "android")]
++pub(super) fn visible(value: bool) {
++    super::platform::with_context(|env, activity| {
++        let flag = jni::objects::JValue::Bool(u8::from(value));
++        env.call_method(activity, "setLauncherMenuMusicVisible", "(Z)V", &[flag])
++            .map(drop)
++    });
++}
++
++#[cfg(target_os = "android")]
++pub(super) fn settings() {
++    super::platform::with_context(|env, activity| {
++        env.call_method(activity, "showLauncherMenuMusicSettings", "()V", &[])
++            .map(drop)
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::Visibility;
++
++    #[test]
++    fn only_a_ready_main_page_opens_the_audio_gate() {
++        let mut state = Visibility::default();
++        assert_eq!(state.transition(true, false), None);
++        state.surface(true);
++        assert_eq!(state.transition(false, false), None);
++        assert_eq!(state.transition(true, false), Some(true));
++        assert_eq!(state.transition(true, false), None); // no per-frame JNI
++        assert_eq!(state.transition(false, false), Some(false));
++    }
++
++    #[test]
++    fn gameplay_handoff_is_silent_and_failed_play_reopens_the_gate() {
++        let mut state = Visibility::default();
++        state.surface(true);
++        assert_eq!(state.transition(true, false), Some(true));
++        assert_eq!(state.transition(true, true), Some(false));
++        assert_eq!(state.transition(true, true), None);
++        assert_eq!(state.transition(true, false), Some(true));
++        assert_eq!(state.transition(false, true), Some(false));
++    }
++
++    #[test]
++    fn background_and_exit_close_the_gate_and_return_to_launcher_reopens_it() {
++        let mut state = Visibility::default();
++        state.surface(true);
++        assert_eq!(state.transition(true, false), Some(true));
++        state.surface(false);
++        assert_eq!(state.transition(true, false), Some(false));
++        state.surface(true);
++        assert_eq!(state.transition(true, false), Some(true));
++        let mut after_game = Visibility::default(); // different game/launcher process
++        assert_eq!(after_game.transition(true, false), None);
++        after_game.surface(true);
++        assert_eq!(after_game.transition(true, false), Some(true));
++    }
++}
+--- a/crates/sunrise-client/src/ha_launcher/mod.rs
++++ b/crates/sunrise-client/src/ha_launcher/mod.rs
+@@ -22,6 +22,7 @@
+ pub mod documents;
+ pub mod gallery;
+ pub mod launcher;
++mod menu_music;
+ pub mod native_ime;
+ pub mod platform;
+ pub mod search_queue;
+--- a/crates/sunrise-client/src/ha_launcher/launcher.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher.rs
+@@ -39,6 +39,7 @@
+     gui: Option<game::UiResources>,
+     gui_loader: Option<std::thread::JoinHandle<std::result::Result<game::UiResources, String>>>,
+     pub(super) audio: Option<crate::ha_launcher::client::audio::Audio>,
++    menu_music: super::menu_music::Visibility,
+     cursor: (f64, f64),
+     mouse_down: bool,
+     feedback: Option<(pages::Action, Instant)>,
+@@ -192,6 +193,7 @@
+             gui: None,
+             gui_loader: None,
+             audio: None,
++            menu_music: Default::default(),
+             cursor: (0.0, 0.0),
+             mouse_down: false,
+             feedback: None,
+@@ -224,6 +226,15 @@
+     pub(super) fn configure_screen(&self) {
+         crate::android::apply_display_settings(&self.catalog.config.game_settings(&self.home));
+     }
++    fn sync_menu_music(&mut self) {
++        if let Some(visible) = self
++            .menu_music
++            .transition(self.catalog.page == Page::Play, self.launching)
++        {
++            super::menu_music::visible(visible);
++        }
++    }
++
+     fn fail(&mut self, error: impl std::fmt::Display) {
+         log::error!("{error}");
+         self.launching = false;
+@@ -455,6 +466,7 @@
+             || serde_json::json!({"renderer":self.catalog.config.renderer.label(),"resolution_percent":self.catalog.config.game_render_scale(&self.home).percent()}),
+         );
+         self.launching = true;
++        self.sync_menu_music(); // silence the menu before the Java/game handoff
+         self.error = None;
+         self.launch_pending_tick = true;
+         if let Some(window) = &self.window {
+@@ -514,9 +526,13 @@
+         if let Err(error) = self.open(events) {
+             self.fail(error);
+             events.exit();
++        } else {
++            self.menu_music.surface(true);
+         }
+     }
+     fn suspended(&mut self, _events: &ActiveEventLoop) {
++        self.menu_music.surface(false);
++        self.sync_menu_music();
+         crate::ha_launcher::diagnostics::heartbeat("suspended", || serde_json::json!({}));
+         self.drag = None;
+         if let Some(renderer) = &mut self.renderer {
+@@ -718,6 +734,7 @@
+         if let Some(window) = &self.window {
+             window.request_redraw();
+         }
++        self.sync_menu_music();
+         let frame_ms = if self.worker.is_some()
+             || self.launching
+             || self.catalog.busy()
+@@ -743,7 +760,10 @@
+             Instant::now() + Duration::from_millis(frame_ms),
+         ));
+     }
+-    fn exiting(&mut self, _events: &ActiveEventLoop) {}
++    fn exiting(&mut self, _events: &ActiveEventLoop) {
++        self.menu_music.surface(false);
++        self.sync_menu_music();
++    }
+ }
+ 
+ impl Launcher {
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -336,6 +336,7 @@
+     FovDelta(f32),
+     // Animation & Diagnostics Modal actions
+     ToggleLauncherAnimations,
++    MenuMusicSettings,
+     ToggleOpenDirectly,
+     ToggleGameAnimations,
+     CloseDiagnosticsSummary,
+@@ -3747,7 +3748,7 @@
+             }
+             SettingsCategory::Launcher => {
+                 let c = &self.catalog.config;
+-                let count = 11;
++                let count = 12;
+                 let extra_ime = if ime_top_dp.is_some() { 180.0 } else { 0.0 };
+                 let max_scroll =
+                     (count as f32 * step_y + extra_ime - (list_bottom - list_top)).max(0.0);
+@@ -3765,7 +3766,13 @@
+                 };
+                 let game_anim_off = c.disable_game_animations || touch_cfg.disable_game_animations;
+ 
+-                let rows: [(&str, &str, SettingControl<'_>); 11] = [
++                let russian = crate::android::android_app().config().language().as_deref() == Some("ru");
++                let (music_name, music_detail, music_open) = if russian {
++                    ("Музыка меню", "Локальный аудиофайл и громкость", "Настроить")
++                } else {
++                    ("Menu music", "Local audio file and volume", "Configure")
++                };
++                let rows: [(&str, &str, SettingControl<'_>); 12] = [
+                     (
+                         "APPEARANCE, DPI SCALING & MOTION",
+                         "Material 3 Expressive theme studio, adaptive phone DPI scaling & animation toggles",
+@@ -3797,6 +3804,11 @@
+                         "Disable In-Game Animations",
+                         "Turn off animated block textures, chunk fade, view bobbing & HUD animations in-game",
+                         SettingControl::Toggle(game_anim_off, Action::ToggleGameAnimations),
++                    ),
++                    (
++                        music_name,
++                        music_detail,
++                        SettingControl::Button(music_open, Action::MenuMusicSettings, false),
+                     ),
+                     (
+                         "PROFILES, WORKER THREADS & STORAGE",
+@@ -5962,6 +5974,7 @@
+                     "Starling opens in the launcher.".into()
+                 };
+             }
++            Some(Action::MenuMusicSettings) => crate::ha_launcher::menu_music::settings(),
+             Some(Action::ToggleLauncherAnimations) => {
+                 self.catalog.config.disable_launcher_animations =
+                     !self.catalog.config.disable_launcher_animations;

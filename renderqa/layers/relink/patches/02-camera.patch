@@ -1,0 +1,111 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
+index 82b69e8..44d6564 100644
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -4177,10 +4177,12 @@ impl crate::game::ClientGame<'_> {
+         let preview = false;
+         // Never capture a server prompt, loading screen, or a frame from an
+         // account which has not completed joining its world.
++        #[cfg(target_os = "android")]
+         if preview && (self.client.pending_entry.0.is_some()
+             || self.client.integrated_starting.is_some() || self.client.pack_reload.0.is_some()
+             || self.client.pending_pack_reload || self.client.title.0.is_some()
+-            || self.common.player.is_none() || self.remote_loading())
++            || self.common.player.is_none()
++            || !crate::game::client_side::multiaccount_camera::ready_level(self))
+         { return Ok(false); }
+         self.begin_frame_draws();
+         self.extract_arm_poses();
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs
+index 1295d27..fdedd7b 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_camera.rs
+@@ -17,6 +17,19 @@ pub(in crate::game) struct Camera {
+     failed: bool,
+ }
+ 
++/// Account previews belong to a completed play level, not to the connecting,
++/// reconfiguring or dimension-transition screen. Portals deliberately do not
++/// count as the panorama-based remote_loading screen.
++pub(in crate::game) fn ready_level(game: &crate::game::ClientGame<'_>) -> bool {
++    game.client.remote.as_ref().is_some_and(|remote| {
++        remote.logged_in
++            && remote.joined
++            && remote.loaded_sent
++            && remote.reconfiguring.is_none()
++            && !remote.level_load.is_active()
++    })
++}
++
+ /// Tear down only a renderer explicitly owned by this camera, never a window renderer.
+ pub(in crate::game) fn stop<'a>(camera: &mut Option<Camera>, manager: &mut Manager<GameSession<'a>>, state: &mut State) {
+     if let Some(camera) = camera.take() {
+@@ -31,29 +44,49 @@ pub(in crate::game) fn sync<'a>(
+     camera: &mut Option<Camera>, manager: &mut Manager<GameSession<'a>>, state: &mut State,
+     window: Option<Arc<Window>>, renderer: Option<&Renderer>, enabled: bool, visible: Option<&str>,
+ ) {
+-    let desired = state.dashboard_key.clone().filter(|key| {
+-        enabled && visible != Some(key.as_str()) && window.is_some()
+-            && renderer.is_some_and(|r| !r.device_lost() && !r.detached)
+-    });
+-    if camera.as_ref().map(|c| &c.key) != desired.as_ref() {
+-        stop(camera, manager, state);
+-        if let Some(key) = desired {
+-            *camera = Some(Camera { key, preview: OffscreenPreview::default(), failed: false });
++    let desired = state
++        .dashboard_key
++        .as_deref()
++        .filter(|&key| {
++            enabled
++                && visible != Some(key)
++                && window.is_some()
++                && renderer.is_some_and(|r| !r.device_lost() && !r.detached)
++        })
++        .filter(|&key| {
++            manager
++                .with_session(key, |session| {
++                    session.with_game(|game| {
++                        game.client.window.0.is_none()
++                            && game.common.options.headless
++                            && game.common.player.is_some()
++                            && ready_level(game)
++                            && game.client.title.0.is_none()
++                            && game.client.pending_entry.0.is_none()
++                            && game.client.pack_reload.0.is_none()
++                            && !game.client.pending_pack_reload
++                            && game.client.server_packs.0.active.is_empty()
++                    })
++                })
++                .flatten()
++                .unwrap_or(false)
++        });
++    // While a connection or portal is loading, remove the old picture even
++    // when the account key and GPU are unchanged. Test readiness before
++    // creating a camera so a pending session allocates nothing each turn.
++    let Some(desired) = desired else {
++        if camera.is_some() || state.camera.is_some() || state.camera_failed.is_some() {
++            stop(camera, manager, state);
+         }
++        return;
++    };
++    if camera.as_ref().is_none_or(|current| current.key != desired) {
++        let key = desired.to_owned();
++        stop(camera, manager, state);
++        *camera = Some(Camera { key, preview: OffscreenPreview::default(), failed: false });
+     }
+     let Some(key) = camera.as_ref().map(|c| c.key.clone()) else { return };
+     let (Some(window), Some(host_renderer)) = (window, renderer) else { return };
+-    let ready = manager.with_session(&key, |session| session.with_game(|game| {
+-        game.client.window.0.is_none() && game.common.options.headless && game.common.player.is_some()
+-            && game.client.remote.as_ref().is_some_and(|r| r.logged_in && r.joined)
+-            && game.client.title.0.is_none() && game.client.pending_entry.0.is_none()
+-            && game.client.pack_reload.0.is_none() && !game.client.pending_pack_reload
+-            && game.client.server_packs.0.active.is_empty()
+-    })).flatten().unwrap_or(false);
+-    if !ready {
+-        stop(camera, manager, state);
+-        return;
+-    }
+     let compatible = manager.with_session(&key, |session| session.with_game(|game| {
+         game.client.renderer.0.as_ref().is_none_or(|r| r.shares_device_with(host_renderer))
+     })).flatten().unwrap_or(false);

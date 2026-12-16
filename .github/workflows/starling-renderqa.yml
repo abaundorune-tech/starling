@@ -1,0 +1,77 @@
+name: Starling Render QA ARM64
+# Draft: only an explicitly approved push to this test branch should create a job.
+on:
+  push:
+    branches: [renderqa-a16]
+    paths:
+      - '.github/workflows/starling-renderqa.yml'
+      - 'renderqa/**'
+permissions:
+  contents: read
+
+concurrency:
+  group: starling-renderqa-a16
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/renderqa-a16'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          overwrite-settings: false
+      - name: Install Android SDK and pinned Rust
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          printf '%s\n' 'RUSTUP_TOOLCHAIN=1.99.1' >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --component rust-src --target aarch64-linux-android
+          cargo +1.99.1 install cargo-ndk --version 3.5.4 --locked
+          java -version
+          df -h "$RUNNER_TEMP"
+      - name: Reproduce reviewed source and verify isolation
+        run: |
+          set -euo pipefail
+          bash renderqa/fetch-pinned.sh "$RUNNER_TEMP/renderqa-tar"
+          python3 -B renderqa/prepare.py \
+            "$RUNNER_TEMP/renderqa-tar/fork.tar.gz" "$RUNNER_TEMP/renderqa-tar/upstream.tar.gz" \
+            "$RUNNER_TEMP/renderqa-source" --android-jar "$ANDROID_HOME/platforms/android-36/android.jar"
+      - name: Build ARM64 with the new package and its own temporary test key
+        working-directory: ${{ runner.temp }}/renderqa-source/game
+        run: |
+          set -euo pipefail
+          test ! -e target/android-renderqa/debug.keystore
+          python3 -B packaging/android/build_apk.py --renderqa --abi arm64-v8a --profile quick
+      - name: Verify the actual APK before exposing an artifact
+        run: |
+          set -euo pipefail
+          apk="$RUNNER_TEMP/renderqa-source/game/target/android-renderqa/starling-renderqa-0.9.2-arm64-v8a.apk"
+          python3 -B renderqa/verify-apk.py "$apk" \
+            "$ANDROID_HOME/build-tools/35.0.0" "$RUNNER_TEMP/renderqa-proofs"
+          install -m 0644 "$apk" "$RUNNER_TEMP/renderqa-proofs/"
+          install -m 0644 "$RUNNER_TEMP/renderqa-source/fingerprints.json" "$RUNNER_TEMP/renderqa-proofs/"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Starling-RenderQA-A16-ARM64
+          path: |
+            ${{ runner.temp }}/renderqa-proofs/starling-renderqa-0.9.2-arm64-v8a.apk
+            ${{ runner.temp }}/renderqa-proofs/sha256.txt
+            ${{ runner.temp }}/renderqa-proofs/badging.txt
+            ${{ runner.temp }}/renderqa-proofs/manifest-compiled.txt
+            ${{ runner.temp }}/renderqa-proofs/certificates.txt
+            ${{ runner.temp }}/renderqa-proofs/fingerprints.json
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
