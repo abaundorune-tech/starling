@@ -14,6 +14,48 @@ QA = PKG + '.renderqa'
 def output(*args):
     return subprocess.check_output([str(x) for x in args],text=True,stderr=subprocess.STDOUT)
 
+
+def verify_launcher(xml):
+    # AAPT2 badging omits aliases to an unexported activity. Android
+    # resolves the exported MAIN/LAUNCHER alias from the compiled manifest.
+    nodes, stack = [], []
+    for line in xml.splitlines():
+        element = re.match(r'^(\s*)E: ([\w-]+)(?=\s|$)', line)
+        if element:
+            indent, tag = len(element[1]), element[2]
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            node = (indent, tag, {}, [])
+            (stack[-1][3] if stack else nodes).append(node)
+            stack.append(node)
+            continue
+        attr = re.match(r'^\s*A: (?:\S+:)?([\w-]+)(?:\([^)]*\))?\s*=\s*(.*)$', line)
+        if attr and stack:
+            raw = attr[2]
+            value = re.match(r'^"([^"]*)"', raw)
+            stack[-1][2][attr[1]] = value[1] if value else raw
+
+    def unique(children, tag, name=None):
+        matching = [n for n in children if n[1] == tag and
+                    (name is None or n[2].get('name') == name)]
+        assert len(matching) == 1, (tag, name, len(matching))
+        return matching[0]
+
+    root = unique(nodes, 'manifest')
+    assert root[2].get('package') == QA and 'sharedUserId' not in root[2]
+    app = unique(root[3], 'application')
+    target = unique(app[3], 'activity', PKG + '.LauncherActivity')
+    assert target[2].get('exported') in ('false', '(type 0x12)0x0')
+    assert target[2].get('taskAffinity') == QA + '.launcher'
+    assert not any(n[1] == 'intent-filter' for n in target[3])
+    alias = unique(app[3], 'activity-alias', PKG + '.StarlingActivity')
+    assert alias[2].get('exported') in ('true', '(type 0x12)0xffffffff')
+    assert alias[2].get('targetActivity') == PKG + '.LauncherActivity'
+    intent = unique(alias[3], 'intent-filter')
+    unique(intent[3], 'action', 'android.intent.action.MAIN')
+    unique(intent[3], 'category', 'android.intent.category.LAUNCHER')
+    assert [n[1] for n in intent[3]] == ['action', 'category']
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('apk',type=Path)
@@ -37,10 +79,9 @@ def main():
     badging = output(tools/'aapt2','dump','badging',apk)
     assert f"package: name='{QA}' versionCode='30' versionName='0.9.2-renderqa'" in badging, badging
     assert "application-label:'Starling Render QA'" in badging, badging
-    assert any(f"launchable-activity: name='{name}'" in badging
-               for name in (PKG+'.StarlingActivity',QA+'.launcher')), badging
     assert "native-code: 'arm64-v8a'" in badging
     xml = output(tools/'aapt2','dump','xmltree','--file','AndroidManifest.xml',apk)
+    verify_launcher(xml)
     false_backup = r'(?mi)\ballowBackup(?:\([^)]*\))?\s*=\s*(?:"?false"?|\(type\s+0x12\)\s*0x0+)(?:\s|$)'
     assert re.search(false_backup,xml), 'AAPT2 output does not prove backup isolation'
     deny = (
