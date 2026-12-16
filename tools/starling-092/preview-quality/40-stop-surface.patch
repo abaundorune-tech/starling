@@ -1,0 +1,74 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+@@ -277,6 +277,20 @@
+         wake.into_iter().chain(drain_wake).min()
+     }
+ 
++    /// Stopping a session is a voluntary handoff. A failed destination
++    /// preparation with a restored old surface is not an application exit.
++    fn restore_host_for_stop(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) -> bool {
++        let result = self.display.show_host(host, &mut self.manager, event_loop);
++        host.client.multiaccount.switch_failed = result.is_err();
++        if let Err(error) = result {
++            // Display itself exits on irrecoverable surface loss. Otherwise
++            // the visible account still owns the window and stays alive.
++            log::warn!("Starling: stop cancelled; cannot return to the original window: {error}");
++            return false;
++        }
++        true
++    }
++
+     fn process_views(&mut self, host: &mut ClientGame<'a>, event_loop: &ActiveEventLoop) {
+         let current_key = host.client.multiaccount.leader_key.clone();
+         let mut leader = self.selected_leader(host, current_key.as_deref()).map(|r| r.serial);
+@@ -313,14 +327,22 @@
+                     }
+                 }
+                 Command::StopAll { leader: expected } if host.client.multiaccount.leader_key.is_some() => {
+-                    let original = connection(host);
+-                    let transferred = original.as_ref().is_some_and(|next| next.ready
+-                        && self.manager.transfer_leader(expected, next.serial, &mut host.client.multiaccount));
++                    let Some(next) = connection(host).filter(|next| next.ready
++                        && self.manager.leader_serial() == Some(expected)).map(|next| next.serial)
++                    else {
++                        host.client.multiaccount.promote_failed = true;
++                        continue;
++                    };
++                    // Restore before publishing a different leader or
++                    // cancelling mirrors, pending authorization and AI jobs.
++                    if !self.restore_host_for_stop(host, event_loop) { continue; }
++                    let transferred = self.manager.transfer_leader(expected, next, &mut host.client.multiaccount);
++                    debug_assert!(transferred, "window transfer ran on the same event-loop turn");
+                     if !transferred {
+                         host.client.multiaccount.promote_failed = true;
+                         continue;
+                     }
+-                    let next = original.unwrap().serial;
++                    host.client.multiaccount.promote_failed = false;
+                     host.client.multiaccount.leader_key = None;
+                     host.client.multiaccount.leader = Some(next);
+                     leader = Some(next);
+@@ -354,15 +376,13 @@
+             Command::StopAll { .. } => visible.is_some(),
+             _ => false,
+         });
+-        if stop_visible && let Err(error) = self.display.show_host(host, &mut self.manager, event_loop) {
+-            log::error!("Starling: cannot restore the host window: {error}");
+-            if !self.display.surface_lost() {
+-                event_loop.exit();
+-                remaining.clear();
+-            }
+-        }
+-        // exit() is asynchronous. Leave the untouched tail in order if the
+-        // old surface could not be restored; never build a third renderer.
++        if stop_visible && !self.restore_host_for_stop(host, event_loop) {
++            // Consume only the rejected stop; retry requires a new click.
++            // In particular, never ask the manager to drop the window owner.
++            let _ = remaining.pop_front();
++        }
++        // If Display requested an exit, tick will not dispatch anything. Keep
++        // the untouched tail in order in either case.
+         remaining.append(&mut commands);
+         remaining.append(&mut host.client.multiaccount.commands);
+         host.client.multiaccount.commands = remaining;

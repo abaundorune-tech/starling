@@ -1,0 +1,702 @@
+diff --git a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+@@ -14,9 +14,15 @@
+ import java.util.Locale;
+ import android.graphics.drawable.GradientDrawable;
+ import android.net.Uri;
++import android.os.Build;
+ import android.os.Bundle;
++import android.view.KeyEvent;
+ import android.text.InputType;
+ import android.view.View;
++import android.view.Window;
++import android.view.WindowInsets;
++import android.view.WindowInsetsController;
++import android.view.WindowManager;
+ import android.view.inputmethod.EditorInfo;
+ import android.view.inputmethod.InputMethodManager;
+ import android.webkit.PermissionRequest;
+@@ -54,7 +60,7 @@
+     };
+     private WebView web;
+     private EditText address;
+-    private Button back, forward, copyAudio;
++    private Button back, forward, reload, go, copyAudio;
+     private ProgressBar progress;
+ 
+     static Context textContext(Context base, boolean russian) {
+@@ -82,15 +88,29 @@
+         b.setTextColor(INK);
+         b.setPadding(dp(6), 0, dp(6), 0);
+         b.setMinWidth(0);
++        b.setMinHeight(dp(48));
+         b.setBackground(new android.graphics.drawable.RippleDrawable(
+                 android.content.res.ColorStateList.valueOf(0x33c7b5ff), shape(CONTAINER, 22), null));
+-        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, dp(48), 1);
++        LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+         cell.setMargins(dp(2), 0, dp(2), 0);
+         row.addView(b, cell);
+         b.setOnClickListener(v -> click.run());
+         return b;
+     }
+ 
++    private Button icon(LinearLayout row, String glyph, int label, Runnable click) {
++        Button icon = button(row, glyph, labels.getString(label), click);
++        icon.setTextSize(22);
++        icon.setPadding(0, 0, 0, 0);
++        return icon;
++    }
++
++    /** Hardware Enter is delivered as a KeyEvent; don't submit once on down and on up. */
++    static boolean editorSubmit(int action, int expected, KeyEvent event) {
++        return event == null ? action == expected
++                : event.getKeyCode() == KeyEvent.KEYCODE_ENTER && event.getAction() == KeyEvent.ACTION_UP;
++    }
++
+     static boolean webUrl(Uri uri) {
+         return uri != null && ("https".equalsIgnoreCase(uri.getScheme()) ||
+             "http".equalsIgnoreCase(uri.getScheme())) && uri.getHost() != null
+@@ -98,6 +118,7 @@
+     }
+ 
+     private void navigate() {
++        if (web == null) return;
+         String text = address.getText().toString().trim();
+         if (text.isEmpty()) return;
+         Uri uri = Uri.parse(text);
+@@ -108,8 +129,8 @@
+             if (!webUrl(uri)) uri = Uri.parse("https://www.google.com/search?q=" + Uri.encode(text));
+         }
+         address.clearFocus();
+-        ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+-                .hideSoftInputFromWindow(address.getWindowToken(), 0);
++        InputMethodManager keyboard = getSystemService(InputMethodManager.class);
++        if (keyboard != null) keyboard.hideSoftInputFromWindow(address.getWindowToken(), 0);
+         web.loadUrl(uri.toString());
+     }
+ 
+@@ -128,6 +149,7 @@
+     }
+ 
+     private void copyAudioLink() {
++        if (web == null) return;
+         Uri clip = supportedClip(web.getUrl());
+         if (clip == null) {
+             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+@@ -203,7 +225,6 @@
+     // remote MediaPlayer URL, automatic playback, WebView, mic or send callback.
+     private void openPreview(String path, String title) {
+         ScrollView scroll = new ScrollView(this);
+-        scroll.setFitsSystemWindows(true);
+         scroll.setFillViewport(true);
+         scroll.setBackgroundColor(SURFACE);
+         LinearLayout body = new LinearLayout(this);
+@@ -248,7 +269,7 @@
+         String backLabel = labels.getString(R.string.soundpad_preview_done);
+         button(actions, backLabel, backLabel, this::finish);
+         line(card, labels.getString(R.string.soundpad_preview_hint), 13, MUTED);
+-        setContentView(scroll);
++        present(scroll, null);
+         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+             public void onStartTrackingTouch(SeekBar bar) { scrubbing = true; }
+             public void onStopTrackingTouch(SeekBar bar) {
+@@ -294,8 +315,116 @@
+         }
+     }
+ 
++    // The safe width already excludes system bars/cutout. Leave room for the
++    // four 52 dp navigation cells, a 52 dp Go cell and a usable address field.
++    static boolean inlineAddress(int width, float density) {
++        return width >= Math.round(460 * density);
++    }
++
++    private final class BrowserBar extends LinearLayout {
++        final LinearLayout nav = new LinearLayout(SoundpadBrowserActivity.this);
++        final LinearLayout field = new LinearLayout(SoundpadBrowserActivity.this);
++        private final LayoutParams navParams = new LayoutParams(-1, -2);
++        private final LayoutParams fieldParams = new LayoutParams(-1, -2);
++        private boolean inline;
++
++        BrowserBar() {
++            super(SoundpadBrowserActivity.this);
++            setOrientation(VERTICAL);
++            setPadding(dp(4), dp(4), dp(4), dp(4));
++            nav.setGravity(Gravity.CENTER_VERTICAL);
++            field.setGravity(Gravity.CENTER_VERTICAL);
++            addView(nav, navParams);
++            addView(field, fieldParams);
++        }
++
++        @Override protected void onMeasure(int widthSpec, int heightSpec) {
++            boolean next = inlineAddress(MeasureSpec.getSize(widthSpec)
++                    - getPaddingLeft() - getPaddingRight(), getResources().getDisplayMetrics().density);
++            if (next != inline) {
++                inline = next;
++                setOrientation(inline ? HORIZONTAL : VERTICAL);
++                navParams.width = inline ? -2 : -1;
++                fieldParams.width = inline ? 0 : -1;
++                fieldParams.weight = inline ? 1f : 0f;
++                for (int i = 0; i < nav.getChildCount(); i++) {
++                    LayoutParams p = (LayoutParams) nav.getChildAt(i).getLayoutParams();
++                    p.width = inline ? dp(48) : 0;
++                    p.weight = inline ? 0f : 1f;
++                }
++            }
++            super.onMeasure(widthSpec, heightSpec);
++        }
++    }
++
++    private void present(View root, View hideWhileTyping) {
++        if (Build.VERSION.SDK_INT >= 30) {
++            Window window = getWindow();
++            window.setDecorFitsSystemWindows(false);
++            window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
++            window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
++            root.setOnApplyWindowInsetsListener((view, insets) -> {
++                // A union (max per edge), not the sum of nav bar + keyboard.
++                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.systemBars()
++                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
++                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
++                if (hideWhileTyping != null) {
++                    hideWhileTyping.setVisibility(insets.isVisible(WindowInsets.Type.ime()) ? View.GONE : View.VISIBLE);
++                }
++                return WindowInsets.CONSUMED;
++            });
++        } else {
++            root.setFitsSystemWindows(true);
++            getWindow().setStatusBarColor(SURFACE);
++            getWindow().setNavigationBarColor(SURFACE);
++            View decor = getWindow().getDecorView();
++            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
++                    & ~(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
++        }
++        setContentView(root);
++        if (Build.VERSION.SDK_INT >= 30) {
++            WindowInsetsController controller = getWindow().getInsetsController();
++            if (controller != null) {
++                controller.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
++                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
++            }
++        }
++        root.requestApplyInsets();
++    }
++
++    private static void disposeWeb(WebView view, boolean running) {
++        if (view == null) return;
++        if (running) view.stopLoading();
++        if (view.getParent() instanceof android.view.ViewGroup) {
++            ((android.view.ViewGroup) view.getParent()).removeView(view);
++        }
++        view.destroy();
++    }
++
++    private void browserUnavailable(LinearLayout root) {
++        back.setEnabled(false);
++        forward.setEnabled(false);
++        reload.setEnabled(false);
++        address.setEnabled(false);
++        go.setEnabled(false);
++        copyAudio.setEnabled(false);
++        progress.setVisibility(View.INVISIBLE);
++        TextView notice = new TextView(this);
++        notice.setGravity(Gravity.CENTER);
++        notice.setTextColor(INK);
++        notice.setPadding(dp(16), dp(8), dp(16), dp(8));
++        notice.setText(labels.getString(R.string.soundpad_web_unavailable));
++        ScrollView scroll = new ScrollView(this);
++        scroll.setFillViewport(true);
++        scroll.addView(notice);
++        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
++    }
++
+     @Override public void onCreate(Bundle saved) {
+         super.onCreate(saved);
++        requestWindowFeature(Window.FEATURE_NO_TITLE);
++        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
++                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+         labels = textContext(this, getIntent().getBooleanExtra(EXTRA_RUSSIAN, false));
+         String path = getIntent().getStringExtra(EXTRA_PREVIEW_PATH);
+         if (path != null) {
+@@ -303,31 +432,37 @@
+             return;
+         }
+         LinearLayout root = new LinearLayout(this);
+-        root.setFitsSystemWindows(true);
+         root.setOrientation(LinearLayout.VERTICAL);
+         root.setBackgroundColor(SURFACE);
+-        LinearLayout nav = new LinearLayout(this);
+-        nav.setPadding(dp(4), dp(4), dp(4), dp(4));
+-        root.addView(nav);
+-        back = button(nav, "‹", labels.getString(R.string.soundpad_web_back), () -> web.goBack());
+-        forward = button(nav, "›", labels.getString(R.string.soundpad_web_forward), () -> web.goForward());
+-        button(nav, "↻", labels.getString(R.string.soundpad_web_reload), () -> web.reload());
+-        button(nav, "×", labels.getString(R.string.soundpad_web_close), this::finish);
++        BrowserBar bar = new BrowserBar();
++        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
++        back = icon(bar.nav, "‹", R.string.soundpad_web_back, () -> { if (web != null) web.goBack(); });
++        forward = icon(bar.nav, "›", R.string.soundpad_web_forward, () -> { if (web != null) web.goForward(); });
++        reload = icon(bar.nav, "↻", R.string.soundpad_web_reload, () -> { if (web != null) web.reload(); });
++        icon(bar.nav, "×", R.string.soundpad_web_close, this::finish);
+         address = new EditText(this);
+         address.setSingleLine(true);
+         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+-        address.setImeOptions(EditorInfo.IME_ACTION_GO);
++        address.setImeOptions(EditorInfo.IME_ACTION_GO | EditorInfo.IME_FLAG_NO_EXTRACT_UI
++                | EditorInfo.IME_FLAG_NO_FULLSCREEN);
+         address.setHint(labels.getString(R.string.soundpad_web_address));
+         address.setTextColor(INK);
+         address.setHintTextColor(MUTED);
+-        address.setPadding(dp(16), 0, dp(16), 0);
++        address.setPadding(dp(12), dp(4), dp(12), dp(4));
++        address.setMinHeight(dp(48));
+         address.setBackground(shape(CONTAINER, 24));
+-        root.addView(address, new LinearLayout.LayoutParams(-1, dp(48)));
++        LinearLayout.LayoutParams input = new LinearLayout.LayoutParams(0, -2, 1);
++        input.setMargins(dp(2), 0, dp(2), 0);
++        bar.field.addView(address, input);
+         address.setOnEditorActionListener((v, action, event) -> {
+-            if (action != EditorInfo.IME_ACTION_GO) return false;
++            if (!editorSubmit(action, EditorInfo.IME_ACTION_GO, event)) return false;
+             navigate();
+             return true;
+         });
++        go = icon(bar.field, "↵", R.string.soundpad_web_go, this::navigate);
++        LinearLayout.LayoutParams goSize = (LinearLayout.LayoutParams) go.getLayoutParams();
++        goSize.width = dp(48);
++        goSize.weight = 0f;
+         TextView info = new TextView(this);
+         info.setPadding(dp(12), dp(4), dp(12), dp(4));
+         info.setTextColor(PRIMARY);
+@@ -336,12 +471,21 @@
+         media.setGravity(Gravity.CENTER_VERTICAL);
+         media.setPadding(dp(4), dp(4), dp(4), dp(4));
+         media.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+-        copyAudio = button(media, labels.getString(R.string.soundpad_web_copy), labels.getString(R.string.soundpad_web_copy_desc), this::copyAudioLink);
++        copyAudio = button(media, labels.getString(R.string.soundpad_web_copy),
++                labels.getString(R.string.soundpad_web_copy_desc), this::copyAudioLink);
+         root.addView(media);
+         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
+         root.addView(progress, new LinearLayout.LayoutParams(-1, dp(3)));
+-        web = new WebView(this);
++
++        // A missing/disabled Android WebView package must not crash the game.
++        try {
++            web = new WebView(this);
++        } catch (RuntimeException unavailable) {
++            browserUnavailable(root);
++            present(root, media);
++            return;
++        }
+         web.getSettings().setJavaScriptEnabled(true);
+         web.getSettings().setDomStorageEnabled(true);
+         web.getSettings().setAllowFileAccess(false);
+@@ -354,20 +498,30 @@
+             }
+ 
+             @Override public void doUpdateVisitedHistory(WebView w, String url, boolean reload) {
+-                state();
++                if (w == web) state();
+             }
+ 
+-            @Override public void onPageFinished(WebView w, String url) { state(); }
++            @Override public void onPageFinished(WebView w, String url) { if (w == web) state(); }
++
++            @Override public boolean onRenderProcessGone(WebView failed, android.webkit.RenderProcessGoneDetail detail) {
++                // Do not call stopLoading() in a dead renderer or reopen a network page.
++                boolean active = failed == web;
++                if (active) web = null;
++                disposeWeb(failed, false);
++                if (active && !isFinishing() && !isDestroyed()) browserUnavailable(root);
++                return true;
++            }
+         });
+         web.setWebChromeClient(new WebChromeClient() {
+             @Override public void onPermissionRequest(PermissionRequest request) { request.deny(); }
+             @Override public void onProgressChanged(WebView w, int value) {
++                if (w != web) return;
+                 progress.setProgress(value);
+                 progress.setVisibility(value >= 100 ? View.INVISIBLE : View.VISIBLE);
+             }
+         });
+         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
+-        setContentView(root);
++        present(root, media);
+         root.setFocusableInTouchMode(true);
+         root.requestFocus();
+         web.loadUrl("https://www.google.com/");
+@@ -391,12 +545,9 @@
+ 
+     @Override protected void onDestroy() {
+         closePreview();
+-        if (web != null) {
+-            web.stopLoading();
+-            ((android.view.ViewGroup) web.getParent()).removeView(web);
+-            web.destroy();
+-            web = null;
+-        }
++        WebView closing = web;
++        web = null;
++        disposeWeb(closing, true);
+         super.onDestroy();
+     }
+ }
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -213,24 +213,68 @@
+     private static native void onImeHeight(int pixels);
+     private static native void onEarshotQuery(long token, String query);
+ 
++    // AtomicFile replaces (or recovers) the record but does not serialize
++    // callers. The game thread and the settings dialog share this lock.
++    private static final Object CLONE_AI_FILE_LOCK = new Object();
++    private static final int CLONE_AI_FILE_LIMIT = 4096;
++
+     private android.util.AtomicFile cloneAiFile() {
+         return new android.util.AtomicFile(new File(getNoBackupFilesDir(), "clone-ai.bin"));
+     }
+ 
++    private static byte[] readCloneAiFile(android.util.AtomicFile file) throws java.io.IOException {
++        try (java.io.FileInputStream input = file.openRead()) {
++            byte[] data = new byte[CLONE_AI_FILE_LIMIT + 1];
++            int len = 0;
++            while (len < data.length) {
++                int read = input.read(data, len, data.length - len);
++                if (read < 0) break;
++                len += read;
++            }
++            return len >= 16 && len <= CLONE_AI_FILE_LIMIT
++                    ? java.util.Arrays.copyOf(data, len) : null;
++        }
++    }
++
++    private boolean hasCloneAiConfiguration() {
++        synchronized (CLONE_AI_FILE_LOCK) {
++            // openRead also recognizes the legacy backup slot after an interruption.
++            try (java.io.FileInputStream ignored = cloneAiFile().openRead()) {
++                return true;
++            } catch (java.io.IOException | SecurityException e) {
++                return false;
++            }
++        }
++    }
++
++    private boolean removeCloneAiConfiguration() {
++        synchronized (CLONE_AI_FILE_LOCK) {
++            try {
++                android.util.AtomicFile file = cloneAiFile();
++                file.delete();
++                return !file.getBaseFile().exists() && !hasCloneAiConfiguration();
++            } catch (RuntimeException e) {
++                return false;
++            }
++        }
++    }
++
+     /** Only available to the game in this process; never expose keys via the file provider. */
+     public String cloneAiConfiguration() {
+-        try {
+-            byte[] data = cloneAiFile().readFully();
+-            if (data.length < 16 || data.length > 4096) return null;
+-            byte[] plaintext = openSecret(data);
+-            if (plaintext == null) return null;
++        synchronized (CLONE_AI_FILE_LOCK) {
+             try {
+-                return new String(plaintext, java.nio.charset.StandardCharsets.UTF_8);
+-            } finally {
+-                java.util.Arrays.fill(plaintext, (byte) 0);
++                byte[] data = readCloneAiFile(cloneAiFile());
++                if (data == null) return null;
++                byte[] plaintext = openSecret(data);
++                if (plaintext == null) return null;
++                try {
++                    return new String(plaintext, java.nio.charset.StandardCharsets.UTF_8);
++                } finally {
++                    java.util.Arrays.fill(plaintext, (byte) 0);
++                }
++            } catch (Exception e) {
++                return null;
+             }
+-        } catch (Exception e) {
+-            return null;
+         }
+     }
+ 
+@@ -250,25 +294,30 @@
+ 
+     private boolean storeCloneAi(String provider, String model, String key) {
+         if (!validCloneAi(provider, model, key)) return false;
+-        java.io.FileOutputStream stream = null;
+-        android.util.AtomicFile file = cloneAiFile();
+-        try {
+-            org.json.JSONObject value = new org.json.JSONObject();
+-            value.put("provider", provider);
+-            value.put("model", model);
+-            value.put("key", key);
+-            byte[] plaintext = value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+-            byte[] sealed;
+-            try { sealed = sealSecret(plaintext); }
+-            finally { java.util.Arrays.fill(plaintext, (byte) 0); }
+-            if (sealed == null) return false;
+-            stream = file.startWrite();
+-            stream.write(sealed);
+-            file.finishWrite(stream);
+-            return true;
+-        } catch (Exception e) {
+-            if (stream != null) file.failWrite(stream);
+-            return false;
++        synchronized (CLONE_AI_FILE_LOCK) {
++            java.io.FileOutputStream stream = null;
++            android.util.AtomicFile file = cloneAiFile();
++            try {
++                org.json.JSONObject value = new org.json.JSONObject();
++                value.put("provider", provider);
++                value.put("model", model);
++                value.put("key", key);
++                byte[] plaintext = value.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
++                byte[] sealed;
++                try { sealed = sealSecret(plaintext); }
++                finally { java.util.Arrays.fill(plaintext, (byte) 0); }
++                if (sealed == null || sealed.length > CLONE_AI_FILE_LIMIT) return false;
++                stream = file.startWrite();
++                stream.write(sealed);
++                file.finishWrite(stream);
++                stream = null;
++                // Older AtomicFile can log a finalization failure and return without
++                // throwing. Do not tell the player a key was saved if it was not.
++                return java.util.Arrays.equals(sealed, readCloneAiFile(file));
++            } catch (Exception e) {
++                if (stream != null) file.failWrite(stream);
++                return false;
++            }
+         }
+     }
+ 
+@@ -593,41 +642,88 @@
+         });
+     }
+ 
++    private AlertDialog earshotQueryDialog;
++
+     /** Only explicit submission sends the sound query to Earshot; cancellation sends nothing. */
+     public void askEarshotQuery(final long token, final String current,
+                                 final boolean music, final boolean russian) {
+         runOnUiThread(() -> {
+-            if (isFinishing() || isDestroyed()) return;
+-            final Context labels = SoundpadBrowserActivity.textContext(this, russian);
+-            final EditText text = new EditText(this);
++            if (isFinishing() || isDestroyed() || !sessionActivityResumed) {
++                onEarshotQuery(token, null);
++                return;
++            }
++            if (earshotQueryDialog != null) {
++                // A newer game token supersedes the earlier one. Its dismiss
++                // callback must not overwrite the new token's reply.
++                AlertDialog old = earshotQueryDialog;
++                earshotQueryDialog = null;
++                old.dismiss();
++            }
++            Context labels = SoundpadBrowserActivity.textContext(this, russian);
++            Context themed = new android.view.ContextThemeWrapper(this, android.R.style.Theme_Material_Dialog_Alert);
++            int pad = Math.round(20 * getResources().getDisplayMetrics().density);
++            android.widget.ScrollView scroll = new android.widget.ScrollView(themed);
++            android.widget.LinearLayout form = new android.widget.LinearLayout(themed);
++            form.setOrientation(android.widget.LinearLayout.VERTICAL);
++            form.setPadding(pad, pad / 2, pad, pad / 2);
++            scroll.addView(form);
++            final EditText text = new EditText(themed);
+             text.setSingleLine(true);
+             text.setInputType(InputType.TYPE_CLASS_TEXT);
+             text.setHint(labels.getString(music ? R.string.soundpad_music_hint : R.string.soundpad_sound_hint));
+             text.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(360) });
+             text.setText(current);
+             text.setSelectAllOnFocus(true);
+-            AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
++            text.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI
++                    | EditorInfo.IME_FLAG_NO_FULLSCREEN);
++            text.setBackgroundTintList(android.content.res.ColorStateList.valueOf(getColor(R.color.starling_accent)));
++            form.addView(text, new android.widget.LinearLayout.LayoutParams(-1, -2));
++            android.widget.TextView help = new android.widget.TextView(themed);
++            help.setText(labels.getString(music ? R.string.soundpad_music_message : R.string.soundpad_sound_message));
++            help.setTextSize(14);
++            form.addView(help, new android.widget.LinearLayout.LayoutParams(-1, -2));
++            AlertDialog dialog = new AlertDialog.Builder(themed)
+                 .setTitle(labels.getString(music ? R.string.soundpad_music_title : R.string.soundpad_sound_title))
+-                .setMessage(labels.getString(music ? R.string.soundpad_music_message : R.string.soundpad_sound_message))
+-                .setView(text)
+-                .setPositiveButton(labels.getString(R.string.soundpad_search), (d, which) -> onEarshotQuery(token, text.getText().toString()))
+-                .setNegativeButton(labels.getString(android.R.string.cancel), (d, which) -> onEarshotQuery(token, null))
+-                .setOnCancelListener(d -> onEarshotQuery(token, null))
++                .setView(scroll)
++                .setPositiveButton(labels.getString(R.string.soundpad_search), null)
++                .setNegativeButton(labels.getString(android.R.string.cancel), null)
+                 .create();
+-            text.setOnEditorActionListener((view, action, event) -> {
+-                if (action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+-                    onEarshotQuery(token, text.getText().toString());
+-                    dialog.dismiss();
+-                    return true;
+-                }
+-                return false;
++            earshotQueryDialog = dialog;
++            final boolean[] submitted = {false};
++            Runnable submit = () -> {
++                if (earshotQueryDialog != dialog || submitted[0]) return;
++                submitted[0] = true;
++                onEarshotQuery(token, text.getText().toString());
++                dialog.dismiss();
++            };
++            dialog.setOnDismissListener(d -> {
++                if (earshotQueryDialog != dialog) return;
++                earshotQueryDialog = null;
++                if (!submitted[0]) onEarshotQuery(token, null);
+             });
+-            text.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
++            text.requestFocus();
+             dialog.setOnShowListener(d -> {
+-                text.requestFocus();
+-                dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
++                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(getColor(R.color.starling_accent));
++                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> submit.run());
++                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(getColor(R.color.starling_ink_soft));
+             });
+-            dialog.show();
++            text.setOnEditorActionListener((view, action, event) -> {
++                if (!SoundpadBrowserActivity.editorSubmit(action, EditorInfo.IME_ACTION_SEARCH, event)) return false;
++                submit.run();
++                return true;
++            });
++            if (dialog.getWindow() != null) {
++                dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
++                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
++            }
++            try {
++                dialog.show();
++            } catch (WindowManager.BadTokenException e) {
++                if (earshotQueryDialog == dialog) {
++                    earshotQueryDialog = null;
++                    onEarshotQuery(token, null);
++                }
++            }
+         });
+     }
+ 
+@@ -1335,41 +1431,35 @@
+         });
+     }
+ 
+-    /**
+-     * The launcher's file picker (Horizon Android's): the document chosen goes to the launcher,
+-     * which reads it through the content resolver and puts it where it belongs.
+-     */
+-    public void pickDocument() {
+-        runOnUiThread(new Runnable() {
+-            @Override
+-            public void run() {
+-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+-                intent.addCategory(Intent.CATEGORY_OPENABLE);
+-                intent.setType("*/*");
+-                try {
+-                    startActivityForResult(intent, PICK_DOCUMENT);
+-                } catch (ActivityNotFoundException e) {
+-                    nativeDocumentResult(PICK_DOCUMENT, RESULT_CANCELED, null);
+-                }
++    private void filePickerUnavailable() {
++        Toast.makeText(this, R.string.starling_picker_unavailable, Toast.LENGTH_LONG).show();
++    }
++
++    private void launchDocumentPicker(final int request) {
++        runOnUiThread(() -> {
++            if (isFinishing() || isDestroyed()) {
++                if (request == PICK_DOCUMENT) nativeDocumentResult(request, RESULT_CANCELED, null);
++                return;
++            }
++            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
++                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
++            try {
++                startActivityForResult(intent, request);
++            } catch (ActivityNotFoundException | SecurityException e) {
++                if (request == PICK_DOCUMENT) nativeDocumentResult(request, RESULT_CANCELED, null);
++                filePickerUnavailable();
+             }
+         });
+     }
+ 
++    /** The launcher's file picker returns the document to its native import queue. */
++    public void pickDocument() {
++        launchDocumentPicker(PICK_DOCUMENT);
++    }
++
+     /** The system's file picker; the file chosen goes to the game's import inbox. */
+     public boolean pickFile() {
+-        runOnUiThread(new Runnable() {
+-            @Override
+-            public void run() {
+-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+-                intent.addCategory(Intent.CATEGORY_OPENABLE);
+-                intent.setType("*/*");
+-                try {
+-                    startActivityForResult(intent, PICK_FILE);
+-                } catch (ActivityNotFoundException e) {
+-                    // No picker: nothing to show.
+-                }
+-            }
+-        });
++        launchDocumentPicker(PICK_FILE);
+         return true;
+     }
+ 
+@@ -1389,10 +1479,11 @@
+         runOnUiThread(new Runnable() {
+             @Override
+             public void run() {
++                if (isFinishing() || isDestroyed()) return;
+                 try {
+                     startActivityForResult(SunriseImport.picker(), PICK_SUNRISE);
+-                } catch (ActivityNotFoundException e) {
+-                    // No folder picker: nothing to show.
++                } catch (ActivityNotFoundException | SecurityException e) {
++                    filePickerUnavailable();
+                 }
+             }
+         });
+diff --git a/packaging/android/res/values-ru/import.xml b/packaging/android/res/values-ru/import.xml
+--- a/packaging/android/res/values-ru/import.xml
++++ b/packaging/android/res/values-ru/import.xml
+@@ -3,4 +3,5 @@
+     <string name="import_queued">Файл в очереди. Нажмите «Играть» в лаунчере, чтобы завершить импорт.</string>
+     <string name="import_copy_failed">Не удалось скопировать файл. Попробуйте снова отправить его из приложения «Файлы».</string>
+     <string name="import_open_launcher">Открыть лаунчер</string>
++    <string name="starling_picker_unavailable">Системный выбор файлов недоступен. Включи приложение «Файлы» и попробуй снова.</string>
+ </resources>
+diff --git a/packaging/android/res/values-ru/soundpad.xml b/packaging/android/res/values-ru/soundpad.xml
+--- a/packaging/android/res/values-ru/soundpad.xml
++++ b/packaging/android/res/values-ru/soundpad.xml
+@@ -25,4 +25,6 @@
+     <string name="soundpad_preview_loading">Готовим запись…</string>
+     <string name="soundpad_preview_error">Не удалось открыть запись. Вернись к списку и попробуй ещё раз.</string>
+     <string name="soundpad_preview_hint">Чтобы передать запись в голосовой чат, вернись к списку и нажми «В чат».</string>
++    <string name="soundpad_web_go">Открыть адрес или поиск</string>
++    <string name="soundpad_web_unavailable">Браузер недоступен. Закрой его и проверь Android System WebView. Локальные записи в Саундпаде по-прежнему работают.</string>
+ </resources>
+diff --git a/packaging/android/res/values/import.xml b/packaging/android/res/values/import.xml
+--- a/packaging/android/res/values/import.xml
++++ b/packaging/android/res/values/import.xml
+@@ -3,4 +3,5 @@
+     <string name="import_queued">File queued. Select Play in the launcher to finish importing it.</string>
+     <string name="import_copy_failed">Starling could not copy the file. Try sharing it again from Files.</string>
+     <string name="import_open_launcher">Open launcher</string>
++    <string name="starling_picker_unavailable">Android’s file picker is unavailable. Enable the Files app and try again.</string>
+ </resources>
+diff --git a/packaging/android/res/values/soundpad.xml b/packaging/android/res/values/soundpad.xml
+--- a/packaging/android/res/values/soundpad.xml
++++ b/packaging/android/res/values/soundpad.xml
+@@ -25,4 +25,6 @@
+     <string name="soundpad_preview_loading">Preparing audio…</string>
+     <string name="soundpad_preview_error">Could not open this recording. Return to the list and try again.</string>
+     <string name="soundpad_preview_hint">To share the recording with voice chat, return to the list and choose To voice.</string>
++    <string name="soundpad_web_go">Open address or search</string>
++    <string name="soundpad_web_unavailable">The browser is unavailable. Close it and check Android System WebView. Soundpad’s local recordings still work.</string>
+ </resources>

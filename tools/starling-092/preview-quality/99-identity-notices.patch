@@ -1,0 +1,49 @@
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+index 9cd3baf..1b7d66a 100644
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -44,7 +44,7 @@ LABEL = "Starling"
+ DEV_SUFFIX = ".dev"
+ VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+ VERSION_NAME = "0.9.2"
+-VERSION_CODE = 33
++VERSION_CODE = 34
+ MIN_SDK = 26  # AAudio (cpal)
+ TARGET_SDK = 35
+ PLATFORM = 36
+@@ -308,6 +308,27 @@ def zip_folder(folder, archive):
+             z.writestr(info, file.read_bytes())
+ 
+ 
++def add_bundled_notices(assets_folder):
++    """Ship upstream, Horizon and third-party attribution with every APK."""
++    notices = assets_folder / "notices"
++    notices.mkdir()
++    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
++        shutil.copyfile(ROOT / name, notices / name)
++    shutil.copytree(ROOT / "LICENSES", notices / "LICENSES")
++    revision = os.environ.get("GITHUB_SHA", "")
++    fork = "https://github.com/abaundorune-tech/starling"
++    if (os.environ.get("GITHUB_REPOSITORY") == "abaundorune-tech/starling"
++            and re.fullmatch(r"[a-f0-9]{40}", revision)):
++        fork += "/tree/" + revision
++    (notices / "SOURCE.txt").write_text(
++        "Starling is based on Sunrise.\n"
++        "Sunrise: https://github.com/sunrise-org/sunrise\n"
++        f"Starling source and build workflow: {fork}\n"
++        "Upstream terms and notices: LICENSE, LICENSES/, THIRD_PARTY_NOTICES.md.\n",
++        encoding="utf-8",
++    )
++
++
+ def assets(out, abi=None):
+     """The APK's assets/: prepare-kit.zip (PREPARE_KIT, with the paths sunrise-prepare reads),
+     lowbudget.zip, the skin the setup draws the menus with (packaging/lowbudget/pack, made by its
+@@ -318,6 +339,7 @@ def assets(out, abi=None):
+     folder = out / "assets"
+     shutil.rmtree(folder, ignore_errors=True)
+     folder.mkdir()
++    add_bundled_notices(folder)
+     fonts = folder / "diagnostic-fonts"
+     fonts.mkdir()
+     for name in ("Geist-Regular.ttf", "Geist-SemiBold.ttf"):

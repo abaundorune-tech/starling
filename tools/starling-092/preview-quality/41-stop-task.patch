@@ -1,0 +1,171 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+@@ -66,9 +66,7 @@
+ impl ClientGame<'_> {
+     pub(in crate::game) fn baritone_queue(&mut self, command: Command) {
+         if let Command::AssistantStop { clone_session } = command {
+-            if self.client.remote.as_ref().is_some_and(|r| r.session.serial() == clone_session) {
+-                self.cancel_clone_assistant();
+-            }
++            self.stop_clone_assistant(clone_session);
+             return;
+         }
+         // A confirmed manual action takes control before the next agent tick.
+@@ -243,9 +241,7 @@
+                     let scope = tasks::Scope { session: clone_session, level, owner };
+                     self.start_clone_assistant(scope, objective, goal, can_break);
+                 }
+-                Command::AssistantStop { clone_session } => {
+-                    if current == Some(clone_session) { self.cancel_clone_assistant(); }
+-                }
++                Command::AssistantStop { clone_session } => self.stop_clone_assistant(clone_session),
+                 Command::Goto(pos) => {
+                     if self.client.multiaccount_bot.assistant.active() || self.agent_busy() || self.client.multiaccount_bot.job.is_some() || self.client.multiaccount_bot.follow.is_some() {
+                         self.baritone_report(line("starling.baritone.busy", None));
+@@ -306,14 +302,25 @@
+         if let Some(report) = report { self.ai_status_line(report); }
+     }
+ 
+-    pub(in crate::game) fn cancel_clone_assistant(&mut self) {
++    fn discard_pending_clone_assistant(&mut self) -> bool {
+         let pending = &mut self.client.multiaccount_bot.pending;
+         let before = pending.len();
+         pending.retain(|(_, command)| !matches!(command, Command::Assistant { .. }));
+-        let cancelled = pending.len() != before;
++        pending.len() != before
++    }
++
++    pub(in crate::game) fn cancel_clone_assistant(&mut self) {
++        let cancelled = self.discard_pending_clone_assistant();
+         self.with_clone_ai(None, |tasks, host| {
+             (tasks.cancel(host) || cancelled).then_some(tasks::Note("starling.ai.cancelled", None))
+         });
++    }
++
++    fn stop_clone_assistant(&mut self, clone_session: u64) {
++        // An old dashboard button cannot interfere with a new connection.
++        if !self.client.remote.as_ref().is_some_and(|r| r.session.serial() == clone_session) { return; }
++        let pending = self.discard_pending_clone_assistant();
++        self.with_clone_ai(None, |tasks, host| Some(tasks.stop_explicit(host, pending)));
+     }
+ 
+     fn start_clone_assistant(&mut self, scope: tasks::Scope, objective: Objective, goal: String, can_break: bool) {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks.rs
+@@ -282,19 +282,37 @@
+         note("starling.ai.started")
+     }
+ 
+-    pub(super) fn cancel(&mut self, host: &mut impl Host) -> bool {
++    fn stop_batch(&mut self, host: &mut impl Host) -> bool {
+         // Dropping the receiver before releasing movement makes a late HTTP
+         // reply inert. There is deliberately no resume-on-reconnect.
+-        self.home = None;
+         if self.batch.take().is_none() { return false; }
+         host.release();
+         true
+     }
+ 
++    fn clear_stale_home(&mut self, host: &impl Host) {
++        if self.home.is_some_and(|(key, _)| host.position(key).is_none()) { self.home = None; }
++    }
++
++    pub(super) fn cancel(&mut self, host: &mut impl Host) -> bool {
++        // Revocation and manual handoff also forget the previous checkpoint.
++        self.home = None;
++        self.stop_batch(host)
++    }
++
++    pub(super) fn stop_explicit(&mut self, host: &mut impl Host, pending: bool) -> Note {
++        // The dashboard Stop does not revoke a still-valid return point.
++        // Scope and ownership are checked by the adapter/manager; do not
++        // keep a point from an ended or replaced world.
++        self.clear_stale_home(host);
++        let stopped = self.stop_batch(host);
++        note(if stopped || pending { "starling.ai.cancelled" } else { "starling.ai.idle" })
++    }
++
+     /// Called before advancing the input executor AND after the network tick.
+     pub(super) fn guard(&mut self, host: &mut impl Host, now: Instant) -> Option<Note> {
+         let Some(batch) = self.batch.as_ref() else {
+-            if self.home.is_some_and(|(key, _)| host.position(key).is_none()) { self.home = None; }
++            self.clear_stale_home(host);
+             return None;
+         };
+         let mission = &batch.current;
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks_tests.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks_tests.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks_tests.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_tasks_tests.rs
+@@ -412,3 +412,70 @@
+     assert!(!break_ok(&w, Objective::GatherLogs(1), ORIGIN, TREE, "minecraft:stone"));
+     assert!(break_ok(&w, Objective::Free, ORIGIN, TREE, "minecraft:stone"));
+ }
++
++#[test]
++fn explicit_idle_stop_reports_idle_and_preserves_a_completed_tasks_return_point() {
++    let dst = [4,64,0];
++    let (mut q, mut w, t) = setup(Objective::Waypoint(dst));
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.walking");
++    w.own = dst;
++    w.finished = Some(true);
++    assert_eq!(tick(&mut q, &mut w, t), "idle");
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.arrived");
++    assert!(!q.active());
++    let releases = w.released;
++    assert_eq!(q.stop_explicit(&mut w, false).0, "starling.ai.idle");
++    assert_eq!(w.released, releases, "idle stop must not release unrelated input");
++    assert_eq!(submit(&mut q, &mut w, Objective::Return, t), "starling.ai.started");
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.walking");
++    assert_eq!(w.executed.last(), Some(&Step::Goto { pos: ORIGIN }));
++    assert!(w.sent.is_empty(), "return does not call the provider");
++}
++
++#[test]
++fn explicit_active_stop_releases_only_this_batch_and_keeps_valid_return() {
++    let (mut q, mut w, t) = setup(Objective::Free);
++    assert_eq!(submit(&mut q, &mut w, Objective::Inventory, t), "starling.ai.queued");
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.planning");
++    let late = w.channel.take().unwrap();
++    assert_eq!(q.stop_explicit(&mut w, false).0, "starling.ai.cancelled");
++    assert!(!q.active());
++    assert_eq!(w.released, 1);
++    assert!(late.send(Ok(Step::Goto { pos: [3,64,0] })).is_err());
++    assert_eq!(tick(&mut q, &mut w, t), "idle");
++    assert!(w.executed.is_empty(), "a late response does not trigger actions");
++    w.own = [2,64,0];
++    assert_eq!(submit(&mut q, &mut w, Objective::Return, t), "starling.ai.started");
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.walking");
++    assert_eq!(w.executed.as_slice(), [Step::Goto { pos: ORIGIN }]);
++    assert_eq!(w.sent.len(), 1);
++}
++
++#[test]
++fn explicit_pending_only_stop_acknowledges_without_releasing_input() {
++    let (mut q, mut w) = (Tasks::default(), World::new());
++    assert_eq!(q.stop_explicit(&mut w, true).0, "starling.ai.cancelled");
++    assert!(!q.active());
++    assert_eq!(w.released, 0);
++}
++
++#[test]
++fn explicit_stop_never_preserves_a_replaced_or_revoked_checkpoint() {
++    let (mut q, mut w, t) = setup(Objective::Waypoint(ORIGIN));
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.arrived");
++    for invalid in [Scope { session: SCOPE.session + 1, ..SCOPE },
++                    Scope { level: mod_api::DimensionKey::NETHER, ..SCOPE },
++                    Scope { owner: SCOPE.owner + 1, ..SCOPE }] {
++        assert_eq!(submit(&mut q, &mut w, Objective::Waypoint(ORIGIN), t), "starling.ai.started");
++        assert_eq!(tick(&mut q, &mut w, t), "starling.ai.arrived");
++        w.scope = Some(invalid);
++        assert_eq!(q.stop_explicit(&mut w, false).0, "starling.ai.idle");
++        w.scope = Some(SCOPE);
++        assert_eq!(submit(&mut q, &mut w, Objective::Return, t), "starling.ai.no_origin");
++    }
++    assert_eq!(submit(&mut q, &mut w, Objective::Waypoint(ORIGIN), t), "starling.ai.started");
++    assert_eq!(tick(&mut q, &mut w, t), "starling.ai.arrived");
++    // Generic manual, ownership and lifecycle cancellation still revokes it.
++    assert!(!q.cancel(&mut w));
++    assert_eq!(submit(&mut q, &mut w, Objective::Return, t), "starling.ai.no_origin");
++}

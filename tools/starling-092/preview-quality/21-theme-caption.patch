@@ -1,0 +1,13 @@
+diff --git a/crates/sunrise-client/src/android_control_theme.rs b/crates/sunrise-client/src/android_control_theme.rs
+index c0d6fc5fd717a2831984e4a78cff08e3a81d1c1a..b23a578fb2e1f891786f80b5d99d3dc9ff0cb992 100644
+--- a/crates/sunrise-client/src/android_control_theme.rs
++++ b/crates/sunrise-client/src/android_control_theme.rs
+@@ -2166,7 +2166,7 @@ impl ThemePreset {
+ 
+     pub fn subtitle(self) -> &'static str {
+         match self {
+-            Self::ObsidianViolet => "Starling · night portal",
++            Self::ObsidianViolet => "Graphite with a violet accent",
+             Self::CyberCyan => "Deep slate with electric cyan",
+             Self::EmeraldForest => "Woodland moss with emerald mint",
+             Self::CrimsonEmber => "Obsidian ruby with warm coral",

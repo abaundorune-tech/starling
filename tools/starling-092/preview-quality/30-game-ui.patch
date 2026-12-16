@@ -1,0 +1,941 @@
+diff --git a/crates/starling-platform/assets/lang/en_us.json b/crates/starling-platform/assets/lang/en_us.json
+index 2de8e20..826d7fc 100644
+--- a/crates/starling-platform/assets/lang/en_us.json
++++ b/crates/starling-platform/assets/lang/en_us.json
+@@ -333,6 +333,7 @@
+   "sunrise.radial.page.camera": "Camera",
+   "sunrise.radial.page.general": "General",
+   "sunrise.radial.page.new": "New Page",
++  "starling.pause.world_running": "World still running",
+   "starling.ink.settings.main": "Settings",
+   "starling.ink.settings.video": "Graphics",
+   "starling.ink.settings.sound": "Audio",
+diff --git a/crates/starling-platform/assets/lang/ru_ru.json b/crates/starling-platform/assets/lang/ru_ru.json
+index 9822c96..b15823a 100644
+--- a/crates/starling-platform/assets/lang/ru_ru.json
++++ b/crates/starling-platform/assets/lang/ru_ru.json
+@@ -195,6 +195,7 @@
+   "Inverted automatic": "Инвертированный автоповорот",
+   "Fixed": "Закреплённый",
+   "Fixed reversed": "Закреплённый перевёрнутый",
++  "starling.pause.world_running": "Мир не на паузе",
+   "starling.ink.settings.main": "Настройки",
+   "starling.ink.settings.video": "Графика",
+   "starling.ink.settings.sound": "Звук",
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+index 277fe11..92375f7 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -294,6 +294,15 @@ impl ClientGame<'_> {
+         &mut self,
+         tag: &Tag,
+         configuration: Option<Arc<Dynamic>>,
++    ) {
++        self.show_dialog_with_origin(tag, configuration, false);
++    }
++
++    fn show_dialog_with_origin(
++        &mut self,
++        tag: &Tag,
++        configuration: Option<Arc<Dynamic>>,
++        local: bool,
+     ) {
+         let dynamic = configuration
+             .as_deref()
+@@ -323,14 +332,13 @@ impl ClientGame<'_> {
+                 self.decode_dialog(tag, dynamic)
+             });
+         }
+-        self.open_dialog(dialog, configuration);
++        self.open_dialog(dialog, configuration, local);
+     }
+ 
+     /// Only local dialogs may route an action to the multiaccount manager.
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn show_local_parsed_dialog(&mut self, dialog: Dialog) {
+-        self.open_dialog(dialog, None);
+-        if let Some(open) = self.client.dialogs.0.open.as_mut() { open.local = true; }
++        self.open_dialog(dialog, None, true);
+     }
+     #[cfg(target_os = "android")]
+     pub(in crate::game) fn replace_multiaccount_dialog(&mut self, dialog: Dialog) -> bool {
+@@ -366,7 +374,7 @@ impl ClientGame<'_> {
+     }
+ 
+     /// The parsed dialog's screen, its inputs at their initial values.
+-    fn open_dialog(&mut self, dialog: Dialog, configuration: Option<Arc<Dynamic>>) {
++    fn open_dialog(&mut self, dialog: Dialog, configuration: Option<Arc<Dynamic>>, local: bool) {
+         let values = dialog.inputs.iter().map(|i| i.control.initial()).collect();
+         let font = &self.client.gui.atlas.font;
+         let fields = dialog
+@@ -414,7 +422,9 @@ impl ClientGame<'_> {
+                 fields,
+                 focus: None,
+                 scroll: ui::Scroll::default(),
+-                local: false,
++                // Set before widget-init: the renderer and action router
++                // already require provenance on their first observation.
++                local,
+                 dragging: None,
+                 selecting: None,
+                 #[cfg(target_os = "android")]
+@@ -674,6 +684,22 @@ impl ClientGame<'_> {
+         Some((Layout::new(&open.dialog, &self.client.gui.atlas.font, size), None))
+     }
+ 
++    #[cfg(target_os = "android")]
++    pub(in crate::game) fn ink_dialog_scrollbar_at(&self, cursor: (f32, f32)) -> bool {
++        let d = &self.client.dialogs.0;
++        if d.warning || d.waiting.is_some() {
++            return false;
++        }
++        let size = self.gui_size();
++        let Some(open) = &d.open else { return false };
++        if !open.local || !clone_ink::supported(&open.dialog, size.0, size.1) {
++            return false;
++        }
++        let Some(layout) = self.dialog_layout() else { return false };
++        let [x, y, w, h] = layout.area;
++        ui::scrollbar_hit(cursor, x + w - 6.0, y, y + h, layout.content)
++    }
++
+     /// `WaitingForResponseScreen.tick` (`WaitingForResponseScreen.java:53-64`):
+     /// narrates once when the close button turns active after five seconds.
+     pub(in crate::game::client_side) fn tick_waiting_dialog(&mut self) {
+@@ -1292,9 +1318,18 @@ impl ClientGame<'_> {
+             return Ok(true);
+         }
+         let shift = self.client.modifiers.shift_key();
++        #[cfg(target_os = "android")]
++        let size = self.gui_size();
+         let Some(open) = self.client.dialogs.0.open.as_mut() else {
+             return Ok(false);
+         };
++        #[cfg(target_os = "android")]
++        if open.local && clone_ink::supported(&open.dialog, size.0, size.1) {
++            let [x, y, w, h] = layout.area;
++            if open.scroll.press(cursor, x + w - 6.0, y, y + h, layout.content) {
++                return Ok(true);
++            }
++        }
+         let [_, ay, _, ah] = layout.area;
+         let mut action = None;
+         let mut text_click: Option<ClickEvent> = None;
+@@ -1493,6 +1528,12 @@ impl ClientGame<'_> {
+             return false;
+         }
+         let (cursor, shift) = (self.client.cursor, self.client.modifiers.shift_key());
++        if self.client.dialogs.0.open.as_ref().is_some_and(|open| open.scroll.held()) {
++            let Some(layout) = self.dialog_layout() else { return false };
++            let [_, y, _, h] = layout.area;
++            return self.client.dialogs.0.open.as_mut().is_some_and(|open|
++                open.scroll.drag(cursor.1, y, y + h, layout.content));
++        }
+         if let Some(open) = self.client.dialogs.0.open.as_mut()
+             && let Some(Some(field)) = open.selecting.and_then(|i| open.fields.get_mut(i))
+         {
+@@ -1729,15 +1770,20 @@ impl ClientGame<'_> {
+                 edit.release();
+             }
+             open.dragging = None;
++            open.scroll.release();
+         }
+     }
+ 
+-    /// The left button released: a held slider lets go and clicks.
++    /// The left button released: a held slider or scrollbar lets go.
+     pub(in crate::game::client_side) fn dialog_release(&mut self) -> bool {
+         if self.client.dialogs.0.warning || self.client.dialogs.0.waiting.is_some() {
+             return false;
+         }
+         if let Some(open) = self.client.dialogs.0.open.as_mut() {
++            if open.scroll.held() {
++                open.scroll.release();
++                return true;
++            }
+             if let Some(selecting) = open.selecting.take() {
+                 if let Some(Some(Field::Multi(edit))) = open.fields.get_mut(selecting) {
+                     edit.release();
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+index 67f4015..564f372 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -36,6 +36,7 @@ impl Phone {
+ }
+ 
+ const AI_SETTINGS: &str = "starling:multiaccount_ai_settings";
++const AI_STOP: &str = "starling:multiaccount_ai_stop";
+ const BACK: &str = "starling:multiaccount_page";
+ const ADD: &str = "starling:multiaccount_add";
+ 
+@@ -65,10 +66,6 @@ fn rail_width(landscape: bool, panel: f32, actions: &[Button]) -> f32 {
+     }
+ }
+ 
+-fn title_offset(panel: f32) -> f32 {
+-    if panel >= 300.0 { 53.0 } else { 10.0 }
+-}
+-
+ fn subtitle(dialog: &Dialog) -> Option<(usize, &Text)> {
+     dialog.body.iter().enumerate().find_map(|(i, item)| match item {
+         Body::Message { contents, .. } if matches!(contents.translation_key(),
+@@ -118,6 +115,13 @@ pub(super) fn layout(
+     let bottom = (h - header - item_h).clamp(2.0, 12.0);
+     let done_top = (header - item_h - 5.0).max(safe_top);
+     let cy = done_top + item_h * 0.5;
++    let done = (panel * 0.25).clamp(52.0, 90.0).max(item_h);
++    let stop = if task { actions.iter().position(|b| id(b) == Some(AI_STOP)) } else { None };
++    let stop_w = item_h.clamp(48.0, 84.0);
++    // Stop always answers the original action, even while the body scrolls
++    // or a field has the soft keyboard up. Keep enough room for the title;
++    // a very narrow split window puts Stop at the top of the body instead.
++    let pinned_stop = stop.filter(|_| panel - done - stop_w - 32.0 >= 108.0);
+     let mut body = Vec::with_capacity(actions.len() + dialog.body.len() + 6);
+     let mut rail_y = (h - header - bottom - item_h).clamp(0.0, 5.0);
+     let mut y = rail_y;
+@@ -147,6 +151,10 @@ pub(super) fn layout(
+         }
+         *y += 6.0;
+     };
++    if let Some(index) = stop.filter(|_| pinned_stop.is_none()) {
++        body.push(Part::Button { index, rect: [right, y, width, item_h] });
++        y += step;
++    }
+     // The local task composer owns the values and the action IDs. Keep the
+     // input above validation/status text, so typing cannot displace the caret.
+     if task {
+@@ -229,7 +237,7 @@ pub(super) fn layout(
+     }
+     let mut n = 0usize;
+     for (index, button) in actions.iter().enumerate() {
+-        if selector(button) || Some(index) == top || Some(index) == send
++        if selector(button) || Some(index) == top || Some(index) == send || Some(index) == stop
+             || id(button).is_some_and(|key| QUICK.contains(&key))
+             || matches!(id(button), Some("starling:multiaccount_stop" | "starling:multiaccount_stop_all"))
+         { continue; }
+@@ -243,19 +251,27 @@ pub(super) fn layout(
+         y += step;
+     }
+ 
+-    let done = (panel * 0.25).clamp(52.0, 90.0).max(item_h);
+     let content = rail_y.max(y) + 4.0;
+     let available = h - header - bottom;
+     // Keep short AI sheets centred on a tall phone, without changing any
+     // body-local coordinates, action indices or the scrolling range.
+     let trim = if task { ((available - content - 6.0) * 0.5).max(0.0).floor() } else { 0.0 };
++    let done_x = x + panel - done - 8.0;
++    let mut footer = vec![Part::Button {
++        index: actions.len(), rect: [done_x, done_top + trim, done, item_h],
++    }];
++    if let Some(index) = pinned_stop {
++        footer.push(Part::Button {
++            index, rect: [done_x - GAP - stop_w, done_top + trim, stop_w, item_h],
++        });
++    }
+     Some((Layout {
+-        title: (x + title_offset(panel), cy + trim - if pinned.is_some() { 14.0 } else { 7.0 }),
++        title: (x + 10.0, cy + trim - if pinned.is_some() { 14.0 } else { 7.0 }),
+         // This local-only route has no server-dialog warning widget.
+         warning: [0.0; 4],
+         area: [x, header + trim, panel, available - trim * 2.0],
+         content, body,
+-        footer: vec![Part::Button { index: actions.len(), rect: [x + panel - done - 8.0, done_top + trim, done, item_h] }],
++        footer,
+     }, camera))
+ }
+ 
+@@ -282,18 +298,15 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+     let shell_h = (y + h + 6.0).min(batch.height) - top;
+     ink::shape(batch, atlas, [x, top, w, shell_h], 22.0, m::color(ink::OUTLINE));
+     ink::shape(batch, atlas, [x + 1.0, top + 1.0, w - 2.0, shell_h - 2.0], 21.0, m::color(ink::SURFACE));
+-    if w >= 300.0 {
+-        // Two offset profile tiles, no added glyphs, bitmaps or texture reads.
+-        ink::shape(batch, atlas, [x + 14.0, cy - 12.0, 21.0, 20.0], 5.0, m::color(ink::PRIMARY));
+-        ink::shape(batch, atlas, [x + 19.0, cy - 7.0, 23.0, 21.0], 6.0, m::color(ink::SURFACE));
+-        ink::shape(batch, atlas, [x + 21.0, cy - 5.0, 19.0, 17.0], 4.0, m::color(ink::SECONDARY));
+-    }
+     batch.fill(atlas, x + 10.0, y - 2.0, w - 20.0, 1.0, m::color(ink::OUTLINE));
+     if rail > 0.0 {
+         batch.fill(atlas, x + rail + 2.0, y + 6.0, 1.0, h - 12.0, m::color(ink::OUTLINE));
+     }
+     let (tx, ty) = layout.title;
+-    let edge = done_x - 6.0;
++    let edge = layout.footer.iter().fold(*done_x, |edge, part| match part {
++        Part::Button { rect, .. } => edge.min(rect[0]),
++        _ => edge,
++    }) - 6.0;
+     let line = |batch: &mut HudBatch, text: &Text, tx: f32, ty: f32, max_scale: f32, color: u32| {
+         let tw = atlas.font.width_text(text);
+         if tw > edge - tx {
+@@ -317,7 +330,7 @@ pub(super) fn button_style(b: &Button, font: &Font, width: f32, height: f32) ->
+     let role = match id(b) {
+         None if key == Some("gui.done") => InkPrimary,
+         Some(AI_SETTINGS | "starling:multiaccount_ai_retry") => InkSoft,
+-        Some("starling:multiaccount_ai_stop" | "starling:multiaccount_ai_start_break") => InkError,
++        Some(AI_STOP | "starling:multiaccount_ai_start_break") => InkError,
+         Some("starling:multiaccount_ai_custom" | "starling:multiaccount_ai_start"
+             | "starling:multiaccount_ai_review") => InkPrimary,
+         Some("starling:multiaccount_start" | "starling:multiaccount_view"
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
+index b9972e9..d00e2c6 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/starling.rs
+@@ -104,10 +104,7 @@ impl crate::game::ClientGame<'_> {
+ 
+     /// A dialog the game itself shows, in the server dialogs' look.
+     pub(in crate::game) fn show_local_dialog(&mut self, tag: &Tag) {
+-        self.show_dialog(tag);
+-        if let Some(open) = self.client.dialogs.0.open.as_mut() {
+-            open.local = true;
+-        }
++        self.show_dialog_with_origin(tag, None, true);
+     }
+ 
+     /// The platform's browser on `url`; without one (the desktop opens no links) it is copied.
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screen_widgets.rs b/crates/sunrise-client-gameplay/src/game/interface/screen_widgets.rs
+index 2e4b67a..b9e6b84 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screen_widgets.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screen_widgets.rs
+@@ -1505,8 +1505,19 @@ impl crate::game::ClientGame<'_> {
+     /// its built-in widgets in exact draw/registration order, preserving any rasterized font or
+     /// pack icon atlas patches without touching live widget/target/narration buffers.
+     pub(in crate::game) fn discover_screen_widgets(&mut self) -> Vec<widgets::CollectedWidget> {
+-        let size = self.renderer_framebuffer().unwrap_or([854, 480]);
+-        let mut batch = HudBatch::new(size, self.client.settings.gui_scale_inputs());
++        // Engine focus activation matches registered bounds. Discover inside
++        // the same Android safe viewport as the painter and pointer routing.
++        let mut batch = if cfg!(target_os = "android")
++            && self.client.title.0.is_none()
++            && (matches!(self.client.screen, super::Screen::Paused | super::Screen::Options)
++                || self.dialog_open())
++        {
++            let frame = self.renderer_framebuffer().unwrap_or_else(|| self.gui_frame_now().0);
++            self.interface_batch(frame)
++        } else {
++            let size = self.renderer_framebuffer().unwrap_or([854, 480]);
++            HudBatch::new(size, self.client.settings.gui_scale_inputs())
++        };
+         let prev_room = std::mem::replace(
+             &mut self.client.chat_ui.room,
+             sunrise_client::hud_kit::room::Room::new(batch.width, batch.height),
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens.rs b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+index 9bfc4ca..62109ee 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -365,8 +365,7 @@ impl crate::game::ClientGame<'_> {
+         #[cfg(target_os = "android")]
+         let (buttons, icons, ink) = {
+             let (mut buttons, mut icons) = (buttons, icons);
+-            let mut ink = PauseInk::arrange(w, h, self.pause_ink_scale(), &mut buttons, &mut icons);
+-            ink.opened = self.pause_ink_animates().then(std::time::Instant::now);
++            let ink = PauseInk::arrange(w, h, self.pause_ink_scale(), &mut buttons, &mut icons);
+             (buttons, icons, ink)
+         };
+         PauseLayout {
+@@ -386,7 +385,15 @@ impl crate::game::ClientGame<'_> {
+         #[cfg(target_os = "android")]
+         batch.fill(atlas, 0.0, 0.0, w, h, rgba(8, 10, 22, 143));
+         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
++        #[cfg(not(target_os = "android"))]
+         let title = Text::translate("menu.game", &[]);
++        #[cfg(target_os = "android")]
++        let title = if self.pauses_game() {
++            Text::translate("menu.paused", &[])
++        } else {
++            // An integrated world published to LAN keeps ticking too.
++            Text::translate("starling.pause.world_running", &[])
++        };
+         widgets::begin_screen(|| ScreenInfo::new("pause", title.plain()));
+         let tw = atlas.font.width_text(&title);
+         #[cfg(not(target_os = "android"))]
+@@ -410,23 +417,12 @@ impl crate::game::ClientGame<'_> {
+         let side = layout.target_height();
+         #[cfg(target_os = "android")]
+         {
+-            use sunrise_client::android_control_theme::motion;
+-            let progress = PauseInk::progress(
+-                layout.ink.opened.map_or(1.0, |time| time.elapsed().as_secs_f32()),
+-                motion::reduced_motion() || motion::game_animations_disabled(),
++            let [x, y, width, height] = layout.ink.paint(batch, atlas);
++            let scale = (height / 29.0).min(width / tw.max(1.0)).min(1.7);
++            ui::text_scaled(
++                batch, atlas, &title, x, y + height * 0.5 - scale * 4.0, scale,
++                ui::material::color(ui::material::ink::TEXT),
+             );
+-            let (tx, ty, room, size) = layout.ink.paint(batch, atlas, layout.inputs.remote, progress);
+-            let scale = (size / 9.0).min(room / tw.max(1.0));
+-            // The same small overline as Settings, never squeezing a translated title
+-            // on a short screen. Static text: no additional texture or owned string.
+-            let overline = side >= 38.0 && room >= atlas.font.width("STARLING");
+-            if overline {
+-                batch.text(atlas, "STARLING", tx, ty - 15.0,
+-                           ui::material::color(ui::material::ink::PRIMARY), false);
+-            }
+-            let title_y = ty + if overline { 6.0 } else { 0.0 };
+-            ui::text_scaled(batch, atlas, &title, tx, title_y - scale * 4.0, scale,
+-                            ui::material::color(ui::material::ink::TEXT));
+         }
+         let mut tooltip = None;
+         let draw_pause_button =
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+index 4a54d20..3549001 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+@@ -6,22 +6,13 @@
+ use super::*;
+ 
+ /// Phone geometry is immutable after the screen is built. The painter, pointer routing,
+-/// narrator and keyboard all use this exact target; only the header mark animates.
++/// narrator and keyboard use this exact target.
+ #[cfg(target_os = "android")]
+-#[derive(Clone, Copy, Debug)]
++#[derive(Clone, Copy, Debug, PartialEq)]
+ pub struct PauseInk {
+     pub(super) side: f32,
+     pub(super) panel: [f32; 4],
+     pub(super) heading: [f32; 4],
+-    pub(super) opened: Option<std::time::Instant>,
+-}
+-
+-#[cfg(target_os = "android")]
+-impl PartialEq for PauseInk {
+-    fn eq(&self, rhs: &Self) -> bool {
+-        // Time is not part of screen layout identity.
+-        self.side == rhs.side && self.panel == rhs.panel && self.heading == rhs.heading
+-    }
+ }
+ 
+ #[cfg(target_os = "android")]
+@@ -119,19 +110,14 @@ impl PauseInk {
+             side,
+             panel: [x, y, width, height],
+             heading: [left, top, if tall { inner } else { inner - icon_width - gap }, side],
+-            opened: None,
+         }
+     }
+-
+-    pub(super) fn progress(elapsed: f32, reduced: bool) -> f32 {
+-        if reduced { 1.0 } else { 1.0 - (1.0 - (elapsed / 0.18).clamp(0.0, 1.0)).powi(3) }
+-    }
+ }
+ 
+ #[cfg(all(test, target_os = "android"))]
+ impl Default for PauseInk {
+     fn default() -> Self {
+-        Self { side: 20.0, panel: [0.0; 4], heading: [0.0; 4], opened: None }
++        Self { side: 20.0, panel: [0.0; 4], heading: [0.0; 4] }
+     }
+ }
+ 
+@@ -147,13 +133,6 @@ impl PauseLayout {
+ // End of the geometry-only portion of the phone pause menu.
+ #[cfg(target_os = "android")]
+ impl crate::game::ClientGame<'_> {
+-    pub(super) fn pause_ink_animates(&self) -> bool {
+-        // Sample only on layout build, not in the frame painter. Android minSdk is 26.
+-        crate::android::with_activity(|env, _| {
+-            env.call_static_method("android/animation/ValueAnimator", "areAnimatorsEnabled", "()Z", &[])?.z()
+-        }).unwrap_or(false)
+-    }
+-
+     pub(super) fn pause_ink_scale(&self) -> f32 {
+         let dpi = self.client.window.0.as_ref().map_or(1.0, |w| w.scale_factor() as f32);
+         dpi / self.gui_frame_now().1.scale.max(1) as f32
+@@ -166,9 +145,7 @@ impl PauseInk {
+         self,
+         batch: &mut HudBatch,
+         atlas: &sunrise_client::hud::HudAtlas,
+-        remote: bool,
+-        progress: f32,
+-    ) -> (f32, f32, f32, f32) {
++    ) -> [f32; 4] {
+         use ui::material::{color, ink, ink::shape};
+         let [x, y, width, height] = self.panel;
+         let side = self.side;
+@@ -177,25 +154,7 @@ impl PauseInk {
+         shape(batch, atlas, self.panel, r, color(ink::OUTLINE));
+         shape(batch, atlas, [x+line, y+line, width-2.0*line, height-2.0*line],
+               r-line, color(ink::SURFACE));
+-        let [hx, hy, hw, hh] = self.heading;
+-        let badge = (side * 0.75).min(hw * 0.30);
+-        let bx = hx + 0.06 * badge;
+-        let by = hy + (hh - badge) * 0.5;
+-        shape(batch, atlas, [bx, by, badge, badge], badge * 0.36, color(0x342E51));
+-        // A server keeps running: show connection bars, never an implied paused clock.
+-        let count = if remote { 3 } else { 2 };
+-        let pitch = if remote { 0.17 } else { 0.23 };
+-        let rise = 0.68 + progress * 0.32;
+-        for i in 0..count {
+-            let tx = bx + badge * (0.50 + pitch * (i as f32 - (count - 1) as f32 * 0.5));
+-            let bar_h = if remote { 0.19 + i as f32 * 0.13 } else { 0.43 };
+-            let bar_w = badge * if remote { 0.105 } else { 0.13 };
+-            let bar_h = badge * bar_h * rise;
+-            let bottom = by + badge * 0.72;
+-            batch.fill(atlas, tx - bar_w * 0.5, bottom - bar_h, bar_w, bar_h, color(ink::MINT));
+-        }
+-        let title_x = bx + badge * 1.32;
+-        (title_x, hy + hh * 0.5, (hx + hw - title_x - line).max(0.0), side * 0.36)
++        self.heading
+     }
+ 
+     pub(super) fn role(id: u8) -> ui::material::Button {
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+index 77299bb..bb968ae 100644
+--- a/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/touch/mod.rs
+@@ -961,7 +961,7 @@ impl crate::game::ClientGame<'_> {
+         // A scrollbar drags like a mouse. A list button only activates on a tap,
+         // and a list slider only takes a tap or a clearly horizontal drag.
+         if t.phase == TouchPhase::Started && !self.client.touch.pointer.down() {
+-            if self.on_scrollbar(p) {
++            if self.on_scrollbar(p) || self.on_options_scrollbar(p) {
+                 self.client.touch.pointer.prefer_drag();
+             } else if self.on_options_button(p) {
+                 self.client.touch.pointer.prefer_scroll();
+@@ -1362,6 +1362,10 @@ impl crate::game::ClientGame<'_> {
+     pub(super) fn on_scrollbar(&self, p: [f32; 2]) -> bool {
+         let batch = self.interface_batch(self.touch_size());
+         let (x, y) = self.interface_point(p, batch.scale);
++        #[cfg(target_os = "android")]
++        if self.dialog_open() {
++            return self.ink_dialog_scrollbar_at((x, y));
++        }
+         // A custom button's canvas: a finger paints, it doesn't scroll.
+         if self.client.screen == Screen::Options
+             && (self.client.chat_ui.options.painting()
+@@ -1400,19 +1404,27 @@ impl crate::game::ClientGame<'_> {
+         )
+     }
+ 
++    /// Scrollbar hit coordinates use the same inset and GUI projection as a menu press.
++    fn on_options_scrollbar(&mut self, p: [f32; 2]) -> bool {
++        if self.client.screen != Screen::Options || self.screen_over_playing() {
++            return false;
++        }
++        let batch = self.interface_batch(self.gui_frame_now().0);
++        let cursor = self.interface_point(p, batch.scale);
++        self.client.chat_ui.options.ink_scrollbar_at(
++            &self.client.settings,
++            (batch.width, batch.height),
++            cursor,
++        )
++    }
++
+     /// Whether a finger landing at window pixel `p` is on a button of the options (a cycle button,
+     /// a row of Video Settings), which a drag starting sideways would press: it only scrolls.
+     fn on_options_button(&mut self, p: [f32; 2]) -> bool {
+-        if self.client.screen != Screen::Options {
++        if self.client.screen != Screen::Options || self.screen_over_playing() {
+             return false;
+         }
+-        let size = self
+-            .client
+-            .renderer
+-            .0
+-            .as_ref()
+-            .map_or([1280, 720], |r| [r.config.width, r.config.height]);
+-        let batch = self.interface_batch(size);
++        let batch = self.interface_batch(self.gui_frame_now().0);
+         let cursor = self.interface_point(p, batch.scale);
+         self.client.chat_ui.options.list_button_at(
+             &self.client.settings,
+@@ -1424,16 +1436,10 @@ impl crate::game::ClientGame<'_> {
+     /// Whether a finger landing at window pixel `p` is on a slider of the settings pages, which
+     /// it takes only moving clearly sideways (`TouchPointer::prefer_slider`).
+     fn on_options_slider(&mut self, p: [f32; 2]) -> bool {
+-        if self.client.screen != Screen::Options {
++        if self.client.screen != Screen::Options || self.screen_over_playing() {
+             return false;
+         }
+-        let size = self
+-            .client
+-            .renderer
+-            .0
+-            .as_ref()
+-            .map_or([1280, 720], |r| [r.config.width, r.config.height]);
+-        let batch = self.interface_batch(size);
++        let batch = self.interface_batch(self.gui_frame_now().0);
+         let cursor = self.interface_point(p, batch.scale);
+         self.client.chat_ui.options.list_slider_at(
+             &self.client.settings,
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 035949b..4ae72d1 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -2126,6 +2126,8 @@ pub struct OptionsUi {
+     pub stack: Vec<Page>,
+     inline_mod_settings: Option<usize>,
+     scroll: f32,
++    /// Where the in-game Android category grid was scrolled before opening a page.
++    ink_main_scroll: f32,
+     pub(crate) dragging: Option<Opt>,
+     /// Shift is held during the click (it resets a shader pack option to its default).
+     pub shift: bool,
+@@ -2296,6 +2298,7 @@ impl Default for OptionsUi {
+             stack: vec![Page::Main],
+             inline_mod_settings: None,
+             scroll: 0.0,
++            ink_main_scroll: 0.0,
+             dragging: None,
+             shift: false,
+             modifiers: 0,
+@@ -2989,6 +2992,7 @@ impl OptionsUi {
+         self.discard_draw();
+         self.pending_transition = None;
+         self.stack.clear();
++        self.ink_main_scroll = 0.0;
+         self.video_atlas_snapshot = None;
+         self.data_pack_dir = None;
+         self.focus = None;
+@@ -3010,6 +3014,9 @@ impl OptionsUi {
+         self.active_pointer = None;
+         self.relayout();
+         self.finish_wardrobe_drag();
++        if self.stack.last() == Some(&Page::Main) && ink::enabled(self.in_world, Page::Main) {
++            self.ink_main_scroll = self.scroll;
++        }
+         self.stack.push(page);
+         self.scroll = 0.0;
+         self.scrollbar_drag_y = None;
+@@ -3152,6 +3159,17 @@ impl OptionsUi {
+                 _ => 163.0,
+             }
+     }
++    fn scrollbar_hit(
++        &self, cursor: (f32, f32), size: (f32, f32), top: f32, bottom: f32, content: f32,
++    ) -> bool {
++        let x = if ink::enabled(self.in_world, self.page()) {
++            ink::bar_x(size.0, size.1)
++        } else {
++            self.scrollbar_x(size.0)
++        };
++        ui::scrollbar_hit(cursor, x, top, bottom, content)
++    }
++
+     fn filter_option_rows(&self, rows: Vec<Row>) -> Vec<Row> {
+         // The parent Controls page keeps its query. It must not hide Touch rows, which
+         // have no search field to clear the filter.
+@@ -4542,9 +4560,7 @@ impl OptionsUi {
+         if right {
+             return (events, false);
+         }
+-        if ui::scrollbar_thumb(top, bottom, content, self.scroll).is_some()
+-            && ui::hovered((x, y), self.scrollbar_x(size.0), top, 6.0, bottom - top)
+-        {
++        if self.scrollbar_hit((x, y), size, top, bottom, content) {
+             if !crate::widgets::is_programmatic_widget_press() {
+                 self.scrollbar_drag_y = Some(y);
+             }
+@@ -5127,9 +5143,8 @@ impl OptionsUi {
+                 (true, vec![Event::Changed])
+             }
+             Some(_) => (false, Vec::new()),
+-            None if cursor.1 >= top
+-                && cursor.1 < bottom
+-                && widgets.iter().any(|widget| widget.list) =>
++            None if widgets.iter().any(|widget| widget.list)
++                && self.over_scroll_body(cursor, size, top, bottom) =>
+             {
+                 self.scroll(s, size, amount);
+                 (true, Vec::new())
+@@ -5137,6 +5152,15 @@ impl OptionsUi {
+             None => (false, Vec::new()),
+         }
+     }
++    fn over_scroll_body(&self, cursor: (f32, f32), size: (f32, f32), top: f32, bottom: f32) -> bool {
++        if ink::enabled(self.in_world, self.page()) {
++            let [x, y, w, h] = ink::scroll_rect(size, top, bottom);
++            ui::hovered(cursor, x, y, w, h)
++        } else {
++            (top..bottom).contains(&cursor.1)
++        }
++    }
++
+     /// Starling: a finger's drag landed at `cursor`. A settings shell's page list under it scrolls
+     /// (`Hosted::finger_scroll`); the Mods and Resource Packs lists and any other page's list
+     /// scroll as the wheel scrolls them, without the wheel's setting steps.
+@@ -5160,6 +5184,13 @@ impl OptionsUi {
+             }
+             return;
+         }
++        if ink::enabled(self.in_world, self.page()) {
++            let layout = self.built_layout(s, size.0, size.1);
++            let (_, top, bottom, _) = layout.parts();
++            if !self.over_scroll_body(cursor, size, top, bottom) {
++                return;
++            }
++        }
+         match &mut self.pack_screen {
+             Some(p) if self.stack.last() == Some(&Page::Packs) => {
+                 p.scroll(cursor.0.into(), cursor.1.into(), amount.into());
+@@ -5344,7 +5375,13 @@ impl OptionsUi {
+         if page == Page::Skin {
+             self.discard_wardrobe_changes();
+         }
+-        self.scroll = 0.0;
++        self.scroll = if self.stack.last() == Some(&Page::Main)
++            && ink::enabled(self.in_world, Page::Main)
++        {
++            std::mem::take(&mut self.ink_main_scroll)
++        } else {
++            0.0
++        };
+         self.scrollbar_drag_y = None;
+         self.dragging = None;
+         self.slider_value = None;
+diff --git a/crates/sunrise-client-render/src/options_ui/ink.rs b/crates/sunrise-client-render/src/options_ui/ink.rs
+index d5134b3..ad0cbd2 100644
+--- a/crates/sunrise-client-render/src/options_ui/ink.rs
++++ b/crates/sunrise-client-render/src/options_ui/ink.rs
+@@ -64,6 +64,11 @@ fn sheet(width: f32, height: f32, main: bool, virtual_mouse: bool) -> (f32, f32)
+     (y, y + h)
+ }
+ 
++pub(super) fn scroll_rect(size: (f32, f32), top: f32, bottom: f32) -> [f32; 4] {
++    let (left, width) = body(size.0, size.1);
++    [left, top, width + 10.0, bottom - top]
++}
++
+ pub(super) fn bar_x(width: f32, height: f32) -> f32 {
+     let (left, w) = body(width, height);
+     left + w + 4.0
+@@ -205,9 +210,11 @@ pub(super) fn scrollbar(
+     batch: &mut HudBatch, atlas: &HudAtlas, top: f32, bottom: f32, content: f32, scroll: f32,
+ ) {
+     if let Some((y, bar)) = ui::scrollbar_thumb(top, bottom, content, scroll) {
+-        let (left, width) = body(batch.width, batch.height);
+-        let x = left + width + 4.0;
+-        crate::widgets::scroll_area([left, top, x+6.0-left, bottom-top], scroll, content-(bottom-top));
++        let x = bar_x(batch.width, batch.height);
++        crate::widgets::scroll_area(
++            scroll_rect((batch.width, batch.height), top, bottom),
++            scroll, content-(bottom-top),
++        );
+         shape(batch, atlas, [x+1.0, top, 3.0, bottom-top], 1.5, color(tone::ROW));
+         shape(batch, atlas, [x+1.0, y, 3.0, bar], 1.5, color(tone::PRIMARY));
+     }
+@@ -252,7 +259,6 @@ fn symbol(
+ 
+ fn pictogram(page: Page) -> [u8; 7] {
+     match page {
+-        Page::Main => [0,36,127,36,8,127,8],
+         Page::Video => [127,65,65,65,127,8,62],
+         Page::Sound => [8,42,42,127,42,42,8],
+         Page::Controls => [0,62,81,123,85,99,0],
+@@ -343,20 +349,9 @@ pub(super) fn heading(
+     } else if wd.list {
+         shape(batch, atlas, [x+4.0, cy-6.0, 4.0, 12.0], 2.0, color(tone::SECONDARY));
+         line(batch, atlas, [x+16.0, cy, w-20.0], text, 1.4, color(tone::SECONDARY), -1);
+-    } else if page == Page::Main && w >= 108.0 && h >= 34.0 {
+-        symbol(batch, atlas, x+6.0, cy, pictogram(Page::Main), 2.0, color(tone::PRIMARY));
+-        line(batch, atlas, [x+29.0, cy, w-29.0], &compact(s, page, text), 1.65, color(tone::TEXT), -1);
+-    } else if h < HIT {
+-        line(batch, atlas, [x, cy, w], &compact(s, page, text), 1.4, color(tone::TEXT), -1);
+     } else {
+-        let value = compact(s, page, text);
+-        let gap = if w >= 138.0 { 42.0 } else { 0.0 };
+-        if gap > 0.0 {
+-            shape(batch, atlas, [x, cy-17.0, 34.0, 34.0], 12.0, color(0x342E51));
+-            symbol(batch, atlas, x+10.0, cy, pictogram(page), 2.0, color(tone::SECONDARY));
+-        }
+-        line(batch, atlas, [x+gap, cy-11.0, w-gap], "STARLING", 1.0, color(tone::PRIMARY), -1);
+-        line(batch, atlas, [x+gap, cy+6.0, w-gap], &value, 2.0, color(tone::TEXT), -1);
++        let scale = (h / 26.0).clamp(1.15, 1.75);
++        line(batch, atlas, [x+3.0, cy, w-6.0], &compact(s, page, text), scale, color(tone::TEXT), -1);
+     }
+ }
+ 
+@@ -452,39 +447,15 @@ pub(super) fn button(
+                     line(b, a, [x+12.0, cy, w-24.0], &title, 1.35, tint, -1);
+                 }
+                 Act::Push(page) => {
+-                    let hero = matches!(page, Page::Video | Page::Sound);
+-                    let accent = color(if !state.active { tone::MUTED }
+-                                       else if *page == Page::Sound { tone::SECONDARY }
+-                                       else { tone::PRIMARY });
+-                    // On three-column and small portrait palettes keep whole
+-                    // labels under each icon rather than clipping between arrows.
++                    let accent = color(if !state.active { tone::MUTED } else { tone::SECONDARY });
++                    let value = compact(s, *page, &text);
+                     if w < 153.0 && h >= 44.0 {
+                         symbol(b, a, x + (w - 14.0) * 0.5, cy - 9.0, pictogram(*page), 2.0, accent);
+-                        line(b, a, [x+5.0, cy+10.0, w-10.0], &compact(s, *page, &text), 1.28, tint, 0);
+-                        return;
+-                    }
+-                    let stacked = hero && h >= 80.0;
+-                    let pad = if stacked { 14.0 } else { 36.0 };
+-                    symbol(b, a, x+12.0, if stacked { y+19.0 } else { cy },
+-                           pictogram(*page), if hero { 2.5 } else { 2.0 }, accent);
+-                    symbol(b, a, x+w-16.0, if stacked { y+19.0 } else { cy },
+-                           [0,16,8,4,8,16,0], 1.5, muted);
+-                    let value = compact(s, *page, &text);
+-                    let mid = if stacked { y+44.0 } else if hero { cy-9.0 } else { cy };
+-                    let room = w-pad-if stacked { 10.0 } else { 20.0 };
+-                    line(b, a, [x+pad, mid, room], &value, if hero { 1.7 } else { 1.35 }, tint, -1);
+-                    if hero {
+-                        let status = if *page == Page::Video {
+-                            if s.max_fps >= 260 {
+-                                lang::get_or("starling.ink.settings.unlimited", "FPS ∞")
+-                            } else {
+-                                lang::tr("starling.ink.settings.limit", &[&s.max_fps])
+-                            }
+-                        } else {
+-                            let level = (s.master_volume * 100.0) as i32;
+-                            lang::tr("starling.ink.settings.master", &[&level])
+-                        };
+-                        line(b, a, [x+pad, mid+19.0, room], &status, 1.2, accent, -1);
++                        line(b, a, [x+5.0, cy+10.0, w-10.0], &value, 1.28, tint, 0);
++                    } else {
++                        symbol(b, a, x+12.0, cy, pictogram(*page), 2.0, accent);
++                        line(b, a, [x+36.0, cy, w-56.0], &value, 1.35, tint, -1);
++                        symbol(b, a, x+w-16.0, cy, [0,16,8,4,8,16,0], 1.5, muted);
+                     }
+                 }
+                 _ => {
+diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
+index 1db65ef..a3cc6e1 100644
+--- a/crates/sunrise-client-render/src/options_ui/starling.rs
++++ b/crates/sunrise-client-render/src/options_ui/starling.rs
+@@ -675,7 +675,8 @@ impl OptionsUi {
+         if matches!(self.page(), Page::Packs | Page::HdrCalibration) {
+             return false;
+         }
+-        let (widgets, top, bottom, _) = self.layout(s, size.0, size.1);
++        let layout = self.built_layout(s, size.0, size.1);
++        let (widgets, top, bottom, _) = layout.parts();
+         widgets.iter().any(|wd| {
+             matches!(
+                 wd.kind,
+@@ -685,14 +686,32 @@ impl OptionsUi {
+         })
+     }
+ 
+-    /// Whether `cursor` is on a slider of the settings shell's pages, which a finger takes only
+-    /// moving clearly sideways (touch.rs, `prefer_slider`).
++    /// A visible Ink scrollbar takes a drag rather than a list-body scroll.
++    pub fn ink_scrollbar_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
++        if self.resource_error.is_some() || !ink::enabled(self.in_world, self.page()) {
++            return false;
++        }
++        let layout = self.built_layout(s, size.0, size.1);
++        let (_, top, bottom, content) = layout.parts();
++        self.scrollbar_hit(cursor, size, top, bottom, content)
++    }
++
++    /// The finger edits a list slider only when dragged clearly sideways.
+     pub fn list_slider_at(&mut self, s: &Settings, size: (f32, f32), cursor: (f32, f32)) -> bool {
+         if self.resource_error.is_some() || self.painting() {
+             return false;
+         }
+-        self.shell_mut()
+-            .is_some_and(|shell| shell.slider_at(s, size, cursor))
++        if let Some(shell) = self.shell_mut() {
++            return shell.slider_at(s, size, cursor);
++        }
++        if !ink::enabled(self.in_world, self.page()) {
++            return false;
++        }
++        let layout = self.built_layout(s, size.0, size.1);
++        let (widgets, top, bottom, _) = layout.parts();
++        (top..bottom).contains(&cursor.1) && widgets.iter().any(|wd|
++            wd.list && matches!(wd.kind, WKind::Slider { .. })
++                && ui::hovered(cursor, wd.x, wd.y, wd.w, wd.h))
+     }
+ 
+     /// A lifted finger no longer hovers a button. Text editing retains its focus.
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+index e41f10b..2bf520e 100644
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -1842,16 +1842,29 @@ pub(crate) fn scrollbar_thumb(
+     scroll: f32,
+ ) -> Option<(f32, f32)> {
+     let height = bottom - top;
+-    if content <= height {
+-        return None;
+-    }
+-    let bar = (height * height / content)
+-        .clamp(32.0, height - 8.0)
+-        .floor();
++    let bar = scrollbar_height(height, content)?;
+     let y = top + ((scroll / (content - height)) * (height - bar)).floor();
+     Some((y, bar))
+ }
+ 
++fn scrollbar_height(height: f32, content: f32) -> Option<f32> {
++    // A very short list can't fit both the thumb and its 8-pixel travel.
++    // Avoid inverted clamp bounds on short Android windows and mid-resize.
++    if height < 9.0 || content <= height {
++        return None;
++    }
++    let max = height - 8.0;
++    Some((height * height / content).clamp(32.0_f32.min(max), max).floor())
++}
++
++/// The same track accepts clicks and direct touch drags.
++pub fn scrollbar_hit(
++    cursor: (f32, f32), x: f32, top: f32, bottom: f32, content: f32,
++) -> bool {
++    scrollbar_height(bottom - top, content).is_some()
++        && hovered(cursor, x, top, 6.0, bottom - top)
++}
++
+ /// `AbstractScrollArea`'s scrolling of a list `top..bottom` holding `content`
+ /// pixels: the amount, the mouse wheel and the held scrollbar.
+ #[derive(Clone, Copy, Debug, Default)]
+@@ -1883,8 +1896,7 @@ impl Scroll {
+         bottom: f32,
+         content: f32,
+     ) -> bool {
+-        let over = x >= bar_x && x <= bar_x + 6.0 && y >= top && y < bottom;
+-        self.held = (over && Self::max(top, bottom, content) > 0.0).then_some(y);
++        self.held = scrollbar_hit((x, y), bar_x, top, bottom, content).then_some(y);
+         self.held.is_some()
+     }
+     pub fn held(&self) -> bool {
+@@ -1894,14 +1906,18 @@ impl Scroll {
+     /// otherwise the thumb follows the pointer.
+     pub fn drag(&mut self, y: f32, top: f32, bottom: f32, content: f32) -> bool {
+         let Some(last) = self.held else { return false };
++        let height = bottom - top;
++        let Some(bar) = scrollbar_height(height, content) else {
++            self.release();
++            self.clamp(top, bottom, content);
++            return false;
++        };
+         let max = Self::max(top, bottom, content);
+         if y < top {
+             self.amount = 0.0;
+         } else if y > bottom {
+             self.amount = max;
+         } else {
+-            let height = bottom - top;
+-            let bar = ((height * height / content).trunc()).clamp(32.0, height - 8.0);
+             self.amount += (y - last) * (max.max(1.0) / (height - bar)).max(1.0);
+         }
+         self.clamp(top, bottom, content);
+@@ -3053,6 +3069,24 @@ mod tests {
+     use crate::screen_draw::scroll_position;
+     use std::path::Path;
+ 
++    #[test]
++    fn short_scrollbars_keep_drag_travel_during_resize() {
++        let mut scroll = Scroll::default();
++        for height in 1..=64 {
++            let h = height as f32;
++            let thumb = scrollbar_thumb(0.0, h, 180.0, 0.0);
++            assert_eq!(thumb.is_some(), h >= 9.0);
++            assert_eq!(scroll.press((3.0, 0.5), 0.0, 0.0, h, 180.0), h >= 9.0);
++            if let Some((y, bar)) = thumb {
++                assert!(y == 0.0 && bar >= 1.0 && bar <= h - 8.0);
++                assert!(scroll.drag(h, 0.0, h, 180.0));
++                assert!(scroll.amount.is_finite());
++                assert!(!scroll.drag(1.0, 0.0, 7.0, 180.0));
++                assert!(!scroll.held());
++            }
++        }
++    }
++
+     #[test]
+     fn notes_after_a_sprites_metadata_keep_its_nine_slice() {
+         // Gson stops reading after the first value, so vanilla keeps this nine slice

@@ -1,0 +1,36 @@
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 4ff9c48..fd5d012 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -876,6 +876,7 @@
+   "starling.launcher.nav.play": "Home",
+   "starling.launcher.nav.mods": "Mods",
+   "starling.launcher.nav.packs": "Resource packs",
++  "starling.launcher.nav.packs_short": "Packs",
+   "starling.launcher.nav.shaders": "Shaders",
+   "starling.launcher.nav.installed": "Installed",
+   "starling.launcher.nav.settings": "Settings",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index bf02bfe..c5f8b91 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -710,6 +710,7 @@
+   "starling.launcher.nav.play": "Главная",
+   "starling.launcher.nav.mods": "Моды",
+   "starling.launcher.nav.packs": "Ресурсы",
++  "starling.launcher.nav.packs_short": "Ресурсы",
+   "starling.launcher.nav.shaders": "Шейдеры",
+   "starling.launcher.nav.installed": "Установлено",
+   "starling.launcher.nav.settings": "Настройки",
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index d509640..02a98c0 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -1428,6 +1428,7 @@ impl Launcher {
+                 let mut label = full;
+                 if ui.measure(face, 10.0, full) > width - 4.0 {
+                     let short = match destination {
++                        Page::Packs => Some("starling.launcher.nav.packs_short"),
+                         Page::Installed => Some("starling.launcher.nav.files"),
+                         Page::Settings => Some("starling.launcher.nav.options"),
+                         _ => None,

@@ -1,0 +1,899 @@
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 521c59a..4ff9c48 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -873,7 +873,7 @@
+   "starling.launcher.progress.resolve": "Resolve",
+   "starling.launcher.progress.verify": "Verify",
+   "starling.launcher.progress.install": "Install",
+-  "starling.launcher.nav.play": "Play",
++  "starling.launcher.nav.play": "Home",
+   "starling.launcher.nav.mods": "Mods",
+   "starling.launcher.nav.packs": "Resource packs",
+   "starling.launcher.nav.shaders": "Shaders",
+@@ -916,6 +916,12 @@
+   "starling.live_perf.unchanged": "Nothing changed.",
+   "starling.live_perf.scope": "Only until the game exits. A higher limit does not guarantee higher FPS.",
+   "starling.live_perf.restart": "Changing the renderer, GPU driver or native mods requires a restart.",
++  "starling.launcher.about.upstream": "Based on Sunrise",
++  "starling.launcher.about.no_browser": "No browser available.",
++  "starling.launcher.home.setup_needed": "Setup required",
++  "starling.launcher.home.launch_settings": "Launch settings",
++  "starling.launcher.home.renderer": "Renderer",
++  "starling.launcher.home.tune": "Tune",
+   "starling.launcher.deck.files_ready": "Game files ready",
+   "starling.launcher.deck.first_run": "First run",
+   "starling.launcher.deck.tune": "Quick tune",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 282dc98..bf02bfe 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -707,7 +707,7 @@
+   "starling.launcher.progress.resolve": "Подготовка",
+   "starling.launcher.progress.verify": "Проверка",
+   "starling.launcher.progress.install": "Установка",
+-  "starling.launcher.nav.play": "Играть",
++  "starling.launcher.nav.play": "Главная",
+   "starling.launcher.nav.mods": "Моды",
+   "starling.launcher.nav.packs": "Ресурсы",
+   "starling.launcher.nav.shaders": "Шейдеры",
+@@ -750,6 +750,12 @@
+   "starling.live_perf.unchanged": "Ничего не изменилось.",
+   "starling.live_perf.scope": "До выхода из игры. Лимит не гарантирует такой FPS.",
+   "starling.live_perf.restart": "Для смены рендера, драйвера или модов с нативным кодом нужен перезапуск.",
++  "starling.launcher.about.upstream": "На базе Sunrise",
++  "starling.launcher.about.no_browser": "Нет приложения для открытия ссылки.",
++  "starling.launcher.home.setup_needed": "Нужна установка",
++  "starling.launcher.home.launch_settings": "Параметры запуска",
++  "starling.launcher.home.renderer": "Рендерер",
++  "starling.launcher.home.tune": "Настроить",
+   "starling.launcher.deck.files_ready": "Файлы игры готовы",
+   "starling.launcher.deck.first_run": "Первый запуск",
+   "starling.launcher.deck.tune": "Меню",
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index b2d412b..d509640 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -284,6 +284,7 @@ pub(super) enum Action {
+     CancelLogin,
+     ReviewApp,
+     Repository,
++    Upstream,
+     Discord,
+     SignOut,
+     LoginLink,
+@@ -1320,35 +1321,30 @@ impl Launcher {
+         };
+         let [cx, _, _, _] = shell.control;
+         let [ax, _, aw, _] = shell.account;
+-        ui.rounded(6.0, 4.0, (w - 12.0).max(0.0), 50.0, 22.0, active_th.header_bg);
+-        // Pixel S: five short strokes, letterboxed in the current theme's primary.
+-        if cx >= 58.0 {
+-            ui.rounded(14.0, 11.0, 36.0, 36.0, 12.0, active_th.accent);
+-            for (sx, sy, sw, sh) in [
+-                (23.0, 18.0, 18.0, 4.0), (23.0, 18.0, 4.0, 13.0),
+-                (23.0, 27.0, 18.0, 4.0), (37.0, 27.0, 4.0, 13.0),
+-                (23.0, 36.0, 18.0, 4.0),
+-            ] {
+-                ui.rounded(sx, sy, sw, sh, 1.5, active_th.on_accent);
+-            }
++        ui.fill(0.0, 0.0, w, 56.0, active_th.header_bg);
++        ui.fill(12.0, 55.0, w - 24.0, 1.0, active_th.border);
++        // Keep the brand small and let each page supply its own title.
++        let mark_x = 14.0;
++        ui.rounded(mark_x, 15.0, 26.0, 26.0, 7.0, active_th.surface_selected);
++        for (dx, dy, sx, sy) in [
++            (7.0, 6.0, 12.0, 2.5), (7.0, 6.0, 2.5, 9.0),
++            (7.0, 12.0, 12.0, 2.5), (16.5, 12.0, 2.5, 8.0),
++            (7.0, 18.0, 12.0, 2.5),
++        ] {
++            ui.rounded(mark_x + dx, 15.0 + dy, sx, sy, 1.1, active_th.accent);
+         }
+-        let wide_brand = cx >= 338.0;
+-        let brand_room = (cx - 66.0).clamp(0.0, 130.0);
+-        let brand = ui.fit_text(Face::SemiBold, 17.0, "Starling", brand_room);
+-        ui.text(Face::SemiBold, 17.0, 58.0, 7.0, active_th.text_primary, &brand);
+-        let subtitle = if wide_brand { self.app_version.as_str() } else { name_for(self.catalog.page) };
+-        let subtitle = ui.fit_text(Face::Medium, 11.0, subtitle, brand_room);
+-        ui.text(Face::Medium, 11.0, 58.0, 30.0, active_th.text_muted, &subtitle);
+-        if wide_brand {
+-            ui.rounded(196.0, 16.0, 1.0, 26.0, 0.5, active_th.border);
+-            let section = ui.fit_text(Face::SemiBold, 15.0, name_for(self.catalog.page), cx - 226.0);
+-            ui.text(Face::SemiBold, 15.0, 214.0, 18.0, active_th.text_primary, &section);
++        let brand_w = ui.text_clipped(Face::SemiBold, 17.0, 50.0, 15.0, (cx - 58.0).min(124.0),
++            active_th.text_primary, "Starling");
++        if cx >= 220.0 {
++            let version_x = 50.0 + brand_w + 11.0;
++            ui.text_clipped(Face::Medium, 11.0, version_x, 21.0, cx - version_x - 8.0,
++                active_th.text_muted, &self.app_version);
+         }
+ 
+-        ui.rounded(cx + 4.0, 9.0, 40.0, 40.0, 20.0, active_th.surface_bright);
++        ui.rounded(cx + 4.0, 9.0, 40.0, 40.0, 12.0, active_th.surface);
+         ui.icon(Icon::Gamepad, cx + 12.0, 17.0, 24.0, active_th.text_primary);
+         self.targets.push((shell.control, Action::OpenControlEditor));
+-        ui.rounded(ax, 9.0, aw, 40.0, 20.0, active_th.surface_bright);
++        ui.rounded(ax, 9.0, aw, 40.0, 12.0, active_th.surface);
+         let avatar = ax + if aw < 66.0 { 10.0 } else { 6.0 };
+         ui.avatar_head_2d(avatar, 15.0, 28.0, account_name);
+         if self.login.signed_in {
+@@ -1391,10 +1387,12 @@ impl Launcher {
+         );
+ 
+         let [rx, ry, rw, rh] = shell.track;
+-        let inset = if shell.dock { 2.0 } else { 5.0 };
+-        ui.rounded(
+-            rx - inset, ry - 4.0, rw + 2.0 * inset, rh + 8.0, 22.0, active_th.sidebar_bg,
+-        );
++        if shell.dock {
++            ui.fill(0.0, ry - 4.0, w, rh + 10.0, active_th.sidebar_bg);
++            ui.fill(rx, ry - 4.0, rw, 1.0, active_th.border);
++        } else {
++            ui.fill(rx + rw + 5.0, ry, 1.0, rh, active_th.border);
++        }
+         let [ix, iy, iw, ih] = shell.destination(self.anim.nav_index);
+         let vertical_label = !shell.dock && rw >= 100.0;
+         let inset_y = if shell.dock { 1.0 } else { 3.0 };
+@@ -1414,19 +1412,12 @@ impl Launcher {
+                 (Face::Medium, active_th.text_muted)
+             };
+             let stacked = !vertical_label && height >= 44.0;
+-            let mx = if vertical_label { x + 24.0 } else { x + width * 0.5 };
+-            let my = y + height * 0.5 - if stacked { 8.0 } else { 0.0 };
+-            let badge = (height - 8.0).clamp(0.0, if stacked { 27.0 } else { 32.0 });
+-            if selected {
+-                ui.rounded(
+-                    mx - badge * 0.5, my - badge * 0.5, badge, badge, badge * 0.5,
+-                    active_th.accent,
+-                );
+-            }
+-            let size = (badge - 2.0).clamp(0.0, 20.0);
++            let mx = if vertical_label { x + 23.0 } else { x + width * 0.5 };
++            let my = y + height * 0.5 - if stacked { 9.0 } else { 0.0 };
++            let size = 19.0;
+             ui.icon(
+                 page_icon(destination), mx - size * 0.5, my - size * 0.5, size,
+-                if selected { active_th.on_accent } else { fg },
++                if selected { active_th.accent } else { fg },
+             );
+             if vertical_label {
+                 let font = if width >= 156.0 { 13.5 } else { 12.0 };
+@@ -1443,9 +1434,11 @@ impl Launcher {
+                     };
+                     label = short.and_then(|k| language.as_deref()?.get(k)).unwrap_or(full);
+                 }
+-                let font = (10.0 * (width - 4.0) / ui.measure(face, 10.0, label).max(1.0))
++                let font = (10.0 * (width - 2.0) / ui.measure(face, 10.0, label).max(1.0))
+                     .clamp(9.0, 10.0);
+-                ui.centered_fit(face, font, [x, my + 13.0, width, 15.0], fg, label);
++                let fitted = ui.fit_text(face, font, label, width - 2.0);
++                let label_w = ui.measure(face, font, &fitted);
++                ui.text(face, font, x + (width - label_w) * 0.5, my + 10.0, fg, &fitted);
+             }
+             self.targets.push((rect, Action::Page(destination)));
+         }
+@@ -2012,78 +2005,38 @@ impl Launcher {
+             );
+         }
+ 
+-        // Keep notices and community links inside the content column on narrow screens.
++        // Put project links in Settings. Play uses this area only for a real notice.
+         let in_progress_dialog = (page == Page::Play && self.worker.is_some())
+             || (self.catalog.downloading.is_some() && self.catalog.busy());
+         if !in_progress_dialog {
+-            let links = page == Page::Play
+-                || (page == Page::Settings
+-                    && self.catalog.settings_category == SettingsCategory::Overview);
++            let links = page == Page::Settings
++                && self.catalog.settings_category == SettingsCategory::Overview;
+             let status = self.error.as_deref().unwrap_or(&self.catalog.status);
+             let show_status = !status.is_empty() && !page.is_catalog();
+-            if links || show_status {
+-                let footer_y = h - 46.0;
++            let footer_y = h - 48.0;
++            if show_status {
++                let status_y = if links { footer_y - 28.0 } else { footer_y + 5.0 };
++                ui.rounded(content_x, status_y, content_w, 26.0, 8.0, active_th.header_bg);
++                let marker = if self.error.is_some() { active_th.danger } else { active_th.accent };
++                ui.rounded(content_x + 10.0, status_y + 10.0, 6.0, 6.0, 3.0, marker);
++                ui.text_clipped(Face::Regular, 12.5, content_x + 23.0, status_y + 4.0,
++                    content_w - 34.0, active_th.text_primary, status);
++            }
++            if links {
++                let base = sunrise_client::lang::get_or("starling.launcher.about.upstream", "Based on Sunrise");
++                let attribution_w = (ui.measure(Face::Medium, 12.5, &base) + 20.0).clamp(92.0, 148.0);
+                 let link_gap = 6.0;
+-                let link_w = (content_w * 0.29).clamp(62.0, 92.0);
+-                let links_x = content_x + content_w - 2.0 * link_w - link_gap;
+-                let status_right = if links {
+-                    links_x - 8.0
+-                } else {
+-                    content_x + content_w
+-                };
+-                ui.rounded(
+-                    content_x,
+-                    footer_y + 5.0,
+-                    content_w,
+-                    36.0,
+-                    12.0,
+-                    active_th.header_bg,
+-                );
+-                if show_status {
+-                    let status_w = status_right - content_x - 32.0;
+-                    let fitted = ui.fit_text(Face::Regular, 12.5, status, status_w);
+-                    if !fitted.is_empty() {
+-                        let marker = if self.error.is_some() {
+-                            active_th.danger
+-                        } else {
+-                            active_th.accent
+-                        };
+-                        ui.rounded(content_x + 10.0, footer_y + 20.0, 6.0, 6.0, 3.0, marker);
+-                        ui.text(
+-                            Face::Regular,
+-                            12.5,
+-                            content_x + 23.0,
+-                            footer_y + 14.0,
+-                            active_th.text_primary,
+-                            &fitted,
+-                        );
+-                    }
+-                }
+-                if links {
+-                    for (i, (label, action)) in
+-                        [("Discord", Action::Discord), ("GitHub", Action::Repository)]
+-                            .into_iter()
+-                            .enumerate()
+-                    {
+-                        let x = links_x + i as f32 * (link_w + link_gap);
+-                        ui.rounded(
+-                            x + 2.0,
+-                            footer_y + 5.0,
+-                            link_w - 4.0,
+-                            36.0,
+-                            12.0,
+-                            active_th.surface_bright,
+-                        );
+-                        ui.text_centered(
+-                            Face::Medium,
+-                            13.0,
+-                            x + link_w * 0.5,
+-                            footer_y + 13.0,
+-                            active_th.text_primary,
+-                            label,
+-                        );
+-                        self.targets.push(([x, footer_y, link_w, 44.0], action));
+-                    }
++                let link_w = ((content_w - attribution_w - link_gap * 2.0) * 0.5).clamp(62.0, 92.0);
++                let first_right = content_x + content_w - 2.0 * link_w - link_gap;
++                for ([x, w], label, action) in [
++                    ([content_x, attribution_w], base.as_str(), Action::Upstream),
++                    ([first_right, link_w], "Discord", Action::Discord),
++                    ([first_right + link_w + link_gap, link_w], "GitHub", Action::Repository),
++                ] {
++                    ui.rounded(x + 2.0, footer_y + 5.0, w - 4.0, 36.0, 10.0, active_th.surface);
++                    ui.centered_fit(Face::Medium, 12.5, [x, footer_y + 5.0, w, 36.0],
++                        active_th.text_primary, label);
++                    self.targets.push(([x, footer_y, w, 48.0], action));
+                 }
+             }
+         }
+@@ -2263,16 +2216,15 @@ impl Launcher {
+         Ok(())
+     }
+ 
+-    /// Play's idle surface. Everything uses the existing HUD batch and its cached vector masks.
++    /// An actual launch summary and settings for the next run. No artwork or metrics placeholders.
+     fn draw_play_home(&mut self, ui: &mut Ui, x: f32, w: f32, h: f32, slide_y: f32, installed: bool) {
+         use crate::ha_launcher::catalog::RendererMode;
+-        use crate::ha_launcher::client::ui_theme::{active_theme, lerp_color};
++        use crate::ha_launcher::client::ui_theme::active_theme;
++        use super::play_deck;
+         use sunrise_client::lang::get_or;
+-        let width = w.min(ui.w - x - 8.0);
+         let available = (h - 110.0).max(0.0);
+-        let Some(deck) = super::play_deck::layout(width, available) else { return; };
+-        let y = 64.0 + slide_y.clamp(0.0, (available - deck.height).max(0.0));
+-        let [_, _, hw, hh] = deck.hero;
++        let Some(deck) = play_deck::layout(w, available) else { return; };
++        let y = 64.0 + play_deck::top_offset(available, deck.height, slide_y);
+         let launching = self.launching;
+         let failed = self.error.is_some();
+         let cta = if launching && installed {
+@@ -2287,169 +2239,135 @@ impl Launcher {
+             get_or("starling.launcher.setup", "Set up Starling")
+         };
+         let th = active_theme();
+-        let ink = th.text_primary;
+-        let soft = th.text_muted;
+-        let mode = match self.catalog.config.renderer {
+-            RendererMode::Vulkan => "Vulkan".to_owned(),
+-            RendererMode::OpenGl => "OpenGL ES".to_owned(),
+-            RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
+-        };
+-        let profile = get_or("sunrise.shader_options.profile", "Profile");
+-        let number = u64::from(self.catalog.config.profile) + 1;
+-        if hh < 110.0 || hw < 144.0 {
+-            if launching {
+-                ui.centered_fit(Face::Medium, 14.0, [x, y, hw, 48.0], th.text_primary, &cta);
++        let absolute = |[dx, dy, w, h]: [f32; 4]| [x + dx, y + dy, w, h];
++        let [hx, hy, hw, hh] = absolute(deck.hero);
++        let [px, py, pw, ph] = absolute(deck.play);
++        if deck.play != deck.hero {
++            ui.rounded(hx, hy, hw, hh, 18.0, th.surface);
++            let tx = hx + 12.0;
++            let tw = hw - 24.0;
++            let status = if failed {
++                get_or("starling.launcher.launch_failed", "Launch failed")
++            } else if installed {
++                get_or("starling.launcher.deck.files_ready", "Game files ready")
+             } else {
+-                button(ui, &mut self.targets, [x, y, hw, 48.0], &cta, Action::Play, true);
+-            }
+-        } else {
+-            let rich = hh >= 156.0;
+-            let pad = if hw < 200.0 || !rich { 12.0 } else if hh < 188.0 { 14.0 } else { 20.0 };
+-            let lx = x + pad;
+-            // Only three mask sizes. No new textures, timer, or frame-flushing animation.
+-            let art = if !rich || hw < 260.0 {
+-                0.0
+-            } else if hw < 312.0 {
+-                72.0
+-            } else if hw < 380.0 {
+-                96.0
+-            } else {
+-                120.0
++                get_or("starling.launcher.home.setup_needed", "Setup required")
+             };
+-            let tw = hw - pad * 2.0 - if art > 0.0 { art + 10.0 } else { 0.0 };
+-            ui.rounded(x, y, hw, hh, 24.0, th.surface);
+-            let image = [x + 8.0, y + 8.0, hw - 16.0, hh - 16.0];
+-            if rich && crate::ha_launcher::night_art::draw(ui, image) {
+-                let [ix, iy, iw, ih] = image;
+-                // Keep more of the glow when the title has a reserved art column.
+-                let veil = if th.is_light { color::hex(0xFAF8FF, 202) }
+-                    else { color::hex(0x090A1B, if art > 0.0 { 109 } else { 162 }) };
+-                ui.fill(ix, iy, iw, ih, veil);
+-                // One cached ring masks the square WebP corners. No new texture or pass.
+-                ui.stroke_rounded(x, y, hw, hh, 24.0, 8.0, th.surface | 0xFF000000);
+-            } else if art > 0.0 {
+-                // A tiny dusk landscape: solid quads layered over two discs.
+-                let ax = x + hw - pad - art;
+-                let ay = y + (hh - art) * 0.5;
+-                let u = art * 0.01;
+-                ui.rounded(ax, ay, art, art, art * 0.5, th.surface_selected);
+-                ui.rounded(ax + 45.0*u, ay + 15.0*u, 33.0*u, 33.0*u, 16.5*u, color::hex(0xFFE2A0, 255));
+-                for (dx, dy, dw, dh, tone) in [
+-                    (14, 53, 65, 14, 0x665BA8), (25, 43, 35, 10, 0x665BA8),
+-                    (34, 33, 17, 10, 0xA598ED), (34, 33, 17, 4, 0xD6CEFF),
+-                    (45, 59, 45, 15, 0x493D7A), (58, 50, 20, 10, 0x493D7A),
+-                    (13, 65, 42, 11, 0xB39DFC), (23, 76, 52, 7, 0x8A78CC),
+-                    (35, 83, 27, 6, 0x4C4582), (64, 46, 22, 4, 0xF8DB93),
+-                    (76, 32, 19, 3, 0xC4BDFF), (15, 23, 12, 3, 0xE2DDFF),
+-                    (19, 19, 3, 11, 0xE2DDFF), (40, 13, 3, 3, 0xE2DDFF),
+-                ] {
+-                    ui.rounded(
+-                        ax + dx as f32 * u, ay + dy as f32 * u, dw as f32 * u, dh as f32 * u,
+-                        0.0, color::hex(tone, 255),
+-                    );
++            let edition = get_or("starling.launcher.java_edition", "Java Edition");
++            let edition = format!("{edition} · {}", sunrise_core::VANILLA_VERSION);
++            ui.text_clipped(Face::SemiBold, 24.0, tx, hy + 8.0, tw, th.text_primary, "Minecraft");
++            let edition_w = ui.text_clipped(Face::Regular, 12.0, tx, hy + 42.0, tw, th.text_muted, &edition);
++            if !launching {
++                let detail_x = if hh >= 140.0 { tx } else { tx + edition_w + 14.0 };
++                let detail_y = if hh >= 140.0 { hy + 62.0 } else { hy + 42.0 };
++                let detail_w = tx + tw - detail_x;
++                if detail_w > 24.0 {
++                    let tone = if failed { th.danger } else if installed { th.success } else { th.text_muted };
++                    ui.rounded(detail_x, detail_y + 6.0, 6.0, 6.0, 3.0, tone);
++                    ui.text_clipped(Face::Regular, 11.5, detail_x + 12.0, detail_y, detail_w - 12.0,
++                        th.text_muted, &status);
+                 }
+             }
++        }
+ 
+-            let play = [lx, y + hh - pad - 48.0, tw.min(224.0), 48.0];
+-            let title_size = if !rich { 22.0 } else if hh >= 204.0 && tw >= 190.0 { 36.0 }
+-                else if hh >= 188.0 && tw >= 160.0 { 30.0 } else { 24.0 };
+-            let title_y = y + pad + if rich { 22.0 } else { 0.0 };
+-            if rich {
+-                let status = if failed {
+-                    get_or("starling.launcher.launch_failed", "Launch failed")
+-                } else if installed {
+-                    get_or("starling.launcher.deck.files_ready", "Game files ready")
+-                } else {
+-                    get_or("starling.launcher.deck.first_run", "First run")
+-                };
+-                let symbol = if failed { Icon::Close } else if installed { Icon::Check } else { Icon::Installed };
+-                let tint = if failed { th.danger } else if installed { th.success } else { th.accent };
+-                ui.icon(symbol, lx, y + pad, 16.0, tint);
+-                ui.text_clipped(Face::Medium, 11.5, lx + 21.0, y + pad, tw - 21.0, ink, &status);
+-            }
+-            ui.text_clipped(Face::SemiBold, title_size, lx, title_y, tw, ink, "Minecraft");
+-            let edition_y = title_y + (title_size * 1.45).round();
+-            if edition_y + 20.0 <= play[1] {
+-                let edition = get_or("starling.launcher.java_edition", "Java Edition");
+-                let edition = format!("{edition} · {}", sunrise_core::VANILLA_VERSION);
+-                ui.text_clipped(Face::Medium, 12.0, lx, edition_y, tw, soft, &edition);
+-                if edition_y + 46.0 <= play[1] {
+-                    let session = format!("{profile} {number} · {mode}");
+-                    ui.text_clipped(Face::Medium, 12.0, lx, edition_y + 22.0, tw, soft, &session);
+-                }
+-            }
+-            ui.rounded(play[0], play[1], play[2], play[3], 24.0, th.accent);
+-            if launching {
+-                ui.centered_fit(Face::Medium, 13.0, play, th.on_accent, &cta);
+-            } else {
+-                let icon = if installed { Icon::Play } else { Icon::Installed };
+-                // On narrow screens retain the whole CTA label before reserving icon space.
+-                let font = if play[2] < 156.0 { 13.0 } else { 15.0 };
+-                let label_w = ui.measure(Face::SemiBold, font, &cta);
+-                if label_w + 46.0 <= play[2] {
+-                    let ix = lx + (play[2] - label_w - 26.0) * 0.5;
+-                    ui.icon(icon, ix, play[1] + 15.0, 18.0, th.on_accent);
+-                    ui.text(Face::SemiBold, font, ix + 26.0, play[1] + (48.0 - (font * 1.45).round()) * 0.5, th.on_accent, &cta);
+-                } else {
+-                    ui.centered_fit(Face::SemiBold, font, play, th.on_accent, &cta);
+-                }
+-                self.targets.push((play, Action::Play));
+-            }
++        let foreground = if launching { th.text_muted } else { th.on_accent };
++        let primary = if launching { th.surface_bright } else { th.accent };
++        ui.rounded(px, py, pw, ph, 14.0, primary);
++        let face = Face::SemiBold;
++        let size = if pw >= 160.0 { 15.0 } else { 13.0 };
++        let label_w = ui.measure(face, size, &cta);
++        if !launching && label_w + 52.0 <= pw {
++            let ix = px + (pw - label_w - 26.0) * 0.5;
++            let icon = if installed && !failed { Icon::Play } else if failed { Icon::Redo } else { Icon::Installed };
++            ui.icon(icon, ix, py + (ph - 18.0) * 0.5, 18.0, foreground);
++            ui.text(face, size, ix + 26.0, py + (ph - (size * 1.45).round()) * 0.5, foreground, &cta);
++        } else {
++            ui.centered_fit(face, size, [px + 6.0, py, pw - 12.0, ph], foreground, &cta);
++        }
++        if !launching {
++            self.targets.push(([px, py, pw, ph], Action::Play));
++        }
++
++        if let Some([tx, ty]) = deck.group_title {
++            let title = get_or("starling.launcher.home.launch_settings", "Launch settings");
++            let width = deck.group.map_or(w, |g| g[2]);
++            ui.text_clipped(Face::Medium, 13.5, x + tx + 2.0, y + ty, width - 4.0, th.text_muted, &title);
++        }
++        if let Some(rect) = deck.group {
++            let [gx, gy, gw, gh] = absolute(rect);
++            ui.rounded(gx, gy, gw, gh, 16.0, th.surface);
+         }
++        let mode = match self.catalog.config.renderer {
++            RendererMode::Vulkan => "Vulkan".to_owned(),
++            RendererMode::OpenGl => "OpenGL ES".to_owned(),
++            RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
++        };
++        let profile = get_or("starling.profiles.name", "Profile");
++        let number = format!("#{}", u64::from(self.catalog.config.profile) + 1);
+         let on = self.background_session_enabled;
++        // Order follows the next launch: choose instance, renderer, then tune 3D.
+         let quick = [
+-            (Icon::Settings, "FPS".to_owned(), get_or("starling.launcher.deck.tune", "Tune"), Action::OpenPerformance),
+-            (Icon::Pause, get_or("starling.launcher.deck.background", "In background"),
+-                if on { get_or("starling.launcher.deck.on", "On") } else { get_or("starling.launcher.deck.off", "Off") },
+-                Action::ToggleBackgroundSession),
+-            (Icon::Folder, profile, number.to_string(), Action::Profile),
+-            (Icon::Monitor, get_or("starling.launcher.deck.graphics", "GPU"), mode, Action::Renderer),
++            (Icon::Folder, profile, number, Action::Profile),
++            (Icon::Monitor, get_or("starling.launcher.home.renderer", "Renderer"), mode, Action::Renderer),
++            (Icon::Settings, get_or("starling.launcher.prefs.video", "Graphics"),
++                get_or("starling.launcher.home.tune", "Tune"), Action::OpenPerformance),
++            (Icon::Pause, get_or("starling.launcher.prefs.session", "Background"),
++                get_or(if on { "starling.launcher.deck.on" } else { "starling.launcher.deck.off" },
++                    if on { "On" } else { "Off" }), Action::ToggleBackgroundSession),
+         ];
+         for (rect, (icon, label, value, action)) in deck.cards.into_iter().zip(quick) {
+-            let Some([dx, dy, cw, ch]) = rect else { continue; };
+-            let (cx, cy) = (x + dx, y + dy);
++            let Some(rect) = rect else { continue; };
++            let [rx, ry, rw, rh] = absolute(rect);
+             let toggle = action == Action::ToggleBackgroundSession;
+-            let accent = action == Action::OpenPerformance || (toggle && on);
+-            let bg = if accent {
+-                lerp_color(th.surface, th.accent, if th.is_light { 0.16 } else { 0.14 })
+-            } else {
+-                th.surface
+-            };
+-            ui.rounded(cx, cy, cw, ch, 18.0, bg);
+-            let pad = if cw >= 116.0 { 13.0 } else { 8.0 };
+-            let tall = ch >= 76.0;
+-            let ly = cy + (ch - if tall { 52.0 } else { 38.0 }) * 0.5;
+-            let show_icon = tall && cw >= 92.0;
+-            let switch = toggle && cw >= 106.0;
+-            let lead = if show_icon { 21.0 } else { 0.0 };
+-            let tx = cx + pad;
+-            let tw = cw - pad * 2.0;
++            let show_icon = rw >= 136.0;
++            let inline = rw >= 268.0;
++            let pad = if rw >= 268.0 { 12.0 } else { 8.0 };
++            let lead = if show_icon { 24.0 } else { 0.0 };
++            let indicator = if inline && toggle { 38.0 } else if inline { 22.0 } else { 0.0 };
++            let ix = rx + pad;
++            let tx = ix + lead;
++            let tw = rw - 2.0 * pad - lead - indicator;
++            let middle = ry + rh * 0.5;
++            if let Some([gx, gy, gw, _]) = deck.group {
++                // Lines, not four unrelated filled cards; each row is still its own target.
++                let gx = x + gx;
++                let gy = y + gy;
++                if ry > gy + 1.0 {
++                    ui.fill(rx + pad, ry, rw - 2.0 * pad, 1.0, th.border);
++                }
++                if rx > gx + 1.0 && rw < gw - 1.0 {
++                    ui.fill(rx - 2.0, ry + 8.0, 1.0, rh - 16.0, th.border);
++                }
++            }
+             if show_icon {
+-                ui.icon(icon, tx, ly, 16.0, if accent { th.accent } else { th.text_muted });
+-            }
+-            ui.text_clipped(Face::Medium, if cw < 90.0 { 10.0 } else { 11.0 }, tx + lead, ly, tw - lead, th.text_muted, &label);
+-            let value_y = ly + if tall { 24.0 } else { 17.0 };
+-            let size = if tall && cw >= 116.0 { 17.0 } else if cw < 96.0 { 12.0 } else { 14.0 };
+-            let value_w = tw - if switch { 39.0 } else { 0.0 };
+-            // Keep the renderer variant visible (Vulkan vs Vulkan · safe)
+-            // even when a landscape rail leaves a narrow GPU card.
+-            let value_size = if action == Action::Renderer {
+-                let advance = ui.measure(Face::SemiBold, size, &value).max(1.0);
+-                (size * (value_w - 1.0) / advance).clamp(11.0, size)
++                ui.icon(icon, ix, middle - 8.0, 16.0, th.text_muted);
++            }
++            if inline {
++                let value_room = (tw * 0.50).max(32.0);
++                let value = ui.fit_text(Face::Medium, 12.5, &value, value_room);
++                let value_w = ui.measure(Face::Medium, 12.5, &value);
++                ui.text_clipped(Face::Medium, 14.0, tx, middle - 10.0, tw - value_w - 10.0,
++                    th.text_primary, &label);
++                ui.text(Face::Medium, 12.5, tx + tw - value_w, middle - 9.0,
++                    if toggle && on { th.accent } else { th.text_muted }, &value);
++                if toggle {
++                    let sx = rx + rw - pad - 30.0;
++                    let sy = middle - 9.0;
++                    ui.rounded(sx, sy, 30.0, 18.0, 9.0, if on { th.accent } else { th.surface_dim });
++                    if !on { ui.border(sx, sy, 30.0, 18.0, 9.0, th.text_muted); }
++                    ui.rounded(sx + if on { 14.0 } else { 2.0 }, sy + 2.0, 14.0, 14.0, 7.0,
++                        if on { th.on_accent } else { th.text_muted });
++                } else {
++                    ui.icon(Icon::ArrowRight, rx + rw - pad - 14.0, middle - 7.0, 14.0, th.text_muted);
++                }
+             } else {
+-                size
+-            };
+-            let baseline_y = value_y + (size - value_size) * 0.72;
+-            ui.text_clipped(Face::SemiBold, value_size, tx, baseline_y, value_w, th.text_primary, &value);
+-            if switch {
+-                let sx = cx + cw - pad - 32.0;
+-                let sy = value_y + ((size * 1.45).round() - 18.0) * 0.5;
+-                ui.rounded(sx, sy, 32.0, 18.0, 9.0, if on { th.accent } else { th.surface_dim });
+-                if !on { ui.border(sx, sy, 32.0, 18.0, 9.0, th.text_muted); }
+-                ui.rounded(sx + if on { 16.0 } else { 2.0 }, sy + 2.0, 14.0, 14.0, 7.0,
+-                    if on { th.on_accent } else { th.text_muted });
+-            }
+-            if !launching { self.targets.push(([cx, cy, cw, ch], action)); }
++                ui.text_clipped(Face::Medium, 12.0, tx, ry + 9.0, tw, th.text_muted, &label);
++                let advance = ui.measure(Face::SemiBold, 14.0, &value).max(1.0);
++                let size = (14.0 * (tw - 1.0) / advance).clamp(11.0, 14.0);
++                ui.text_clipped(Face::SemiBold, size, tx, ry + 27.0, tw,
++                    if toggle && on { th.accent } else { th.text_primary }, &value);
++            }
++            if !launching { self.targets.push(([rx, ry, rw, rh], action)); }
+         }
+     }
+ 
+@@ -4114,12 +4032,13 @@ impl Launcher {
+                  pref("starling.launcher.prefs.account_hint", "Microsoft and Xbox"), Action::Account),
+             ];
+ 
+-            let grid_top = 100.0 + slide_y;
+-            let grid_bottom = h - 46.0;
++            let grid_top = 98.0 + slide_y;
++            let notice = !self.error.as_deref().unwrap_or(&self.catalog.status).is_empty();
++            let grid_bottom = h - if notice { 78.0 } else { 50.0 };
+             let gap = 8.0;
+-            let cols = if compact { 1 } else { 2 };
++            let cols = if content_w >= 640.0 { 3 } else if compact { 1 } else { 2 };
+             let card_w = (content_w - (cols - 1) as f32 * gap) / cols as f32;
+-            let card_h = if card_w < 250.0 { 74.0 } else { 68.0 };
++            let card_h = if card_w < 250.0 && cols < 3 { 74.0 } else if cols == 3 { 61.0 } else { 66.0 };
+             let rows = cards.len().div_ceil(cols);
+             let (quick_rects, grid_inset) = launcher_shell::quick_rows(
+                 content_w, gap, |idx, width| quick[idx].2.row_height(width),
+@@ -4135,9 +4054,25 @@ impl Launcher {
+                 (grid_bottom - grid_top).max(0.0),
+             ]));
+ 
++            let visible_tap = |ui: &Ui, rect| {
++                ui.clip_rect(rect).filter(|r| r[2] >= 47.99 && r[3] >= 47.99)
++            };
+             for ([dx, dy, qw, qh], (title, hint, ctrl)) in quick_rects.into_iter().zip(quick) {
+                 let rect = [content_x + dx, grid_top + dy - self.catalog.scroll, qw, qh];
++                let visible_start = self.targets.len();
++                let focus_start = self.list_targets.len();
+                 draw_setting_card(ui, &mut self.targets, &mut self.list_targets, rect, title, hint, ctrl);
++                if let SettingControl::Toggle(_, action) | SettingControl::Button(_, action, _) = ctrl {
++                    // The whole card is actionable, not its 44 dp visual button.
++                    // Keep the full controller target, but reject tiny slivers
++                    // as touch targets while the list is partially scrolled.
++                    self.targets.truncate(visible_start);
++                    self.list_targets.truncate(focus_start);
++                    self.list_targets.push((rect, action));
++                    if let Some(tap) = visible_tap(ui, rect) {
++                        self.targets.push((tap, action));
++                    }
++                }
+             }
+             for (idx, (icon, title, subtitle, action)) in cards.into_iter().enumerate() {
+                 let col = idx % cols;
+@@ -4146,8 +4081,12 @@ impl Launcher {
+                 let cy = grid_top + grid_inset + row as f32 * (card_h + gap) - self.catalog.scroll;
+                 let rect = [cx, cy, card_w, card_h];
+                 self.list_targets.push((rect, action));
+-                let Some(c) = ui.clip_rect(rect) else { continue };
+-                self.targets.push((c, action));
++                if ui.clip_rect(rect).is_none() {
++                    continue;
++                }
++                if let Some(tap) = visible_tap(ui, rect) {
++                    self.targets.push((tap, action));
++                }
+ 
+                 ui.rounded(cx, cy, card_w, card_h, 18.0, my3_surface());
+                 let icon_size = if card_w < 200.0 { 26.0 } else { 34.0 };
+@@ -4169,7 +4108,7 @@ impl Launcher {
+                 }
+                 settings_title(
+                     ui,
+-                    [text_x, cy + 5.0, text_w, if card_w < 250.0 { 40.0 } else { 29.0 }],
++                    [text_x, cy + 5.0, text_w, if card_w < 250.0 && cols < 3 { 40.0 } else { 29.0 }],
+                     if card_w < 250.0 { 13.5 } else { 15.0 },
+                     title,
+                 );
+@@ -4178,7 +4117,7 @@ impl Launcher {
+                     Face::Regular,
+                     12.0,
+                     sub_x,
+-                    cy + if card_w < 250.0 { 45.0 } else { 35.0 },
++                    cy + if card_w < 250.0 && cols < 3 { 45.0 } else { 35.0 },
+                     cx + card_w - sub_x - 12.0 - chevron,
+                     my3_muted(),
+                     subtitle,
+@@ -6117,6 +6056,13 @@ impl Launcher {
+                 }
+                 .into();
+             }
++            Some(Action::Upstream) => {
++                if !crate::ha_launcher::platform::open_url("https://github.com/sunrise-org/sunrise") {
++                    self.catalog.status = sunrise_client::lang::get_or(
++                        "starling.launcher.about.no_browser", "No browser available.",
++                    );
++                }
++            }
+             Some(Action::Discord) => {
+                 self.catalog.status = if crate::ha_launcher::platform::open_discord() {
+                     "Starling's Discord opened."
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+index 5bc8b83..318c687 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+@@ -130,7 +130,7 @@ impl Shell {
+         let aw = if room < 102.0 {
+             48.0
+         } else {
+-            (account_text_w + 66.0).clamp(102.0, 204.0).min(room)
++            (account_text_w + 72.0).clamp(102.0, 208.0).min(room)
+         };
+         let ax = (w - edge - aw).max(56.0);
+         let (track, content_x, content_h) = if dock {
+diff --git a/crates/sunrise-client/src/ha_launcher/play_deck.rs b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+index 994ff4c..c0ee4ab 100644
+--- a/crates/sunrise-client/src/ha_launcher/play_deck.rs
++++ b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+@@ -5,73 +5,99 @@ pub(super) const BOOST_SCALE: u32 = 67;
+ const SCALE_KEY: &str = "resolutionScale";
+ const UNDO_KEY: &str = "starlingLauncherScaleBefore";
+ const GAP: f32 = 8.0;
+-const CARD: f32 = 56.0;
++const ROW: f32 = 54.0;
++const PRIMARY_MIN: f32 = 128.0;
++const GROUP_HEAD: f32 = 24.0;
++const GROUP_GAP: f32 = 4.0;
+ 
+ pub(super) struct Layout {
++    /// Compact launch details, not a decorative hero. The CTA is inside this rect.
+     pub hero: [f32; 4],
++    pub play: [f32; 4],
++    pub group: Option<[f32; 4]>,
++    pub group_title: Option<[f32; 2]>,
+     pub cards: [Option<[f32; 4]>; 4],
+     pub height: f32,
+ }
+ 
++fn play_button([x,y,w,h]: [f32; 4]) -> [f32; 4] {
++    if h < PRIMARY_MIN {
++        return [x, y, w, h];
++    }
++    let inset = 12.0;
++    [x + inset, y + h - inset - 48.0, w - inset * 2.0, 48.0]
++}
++
+ pub(super) fn layout(w: f32, available: f32) -> Option<Layout> {
+     if !w.is_finite() || !available.is_finite() || w < 60.0 || available < 48.0 {
+         return None;
+     }
++    let width = w.min(940.0);
++    let margin = (w - width) * 0.5;
+     let mut cards = [None; 4];
+-    // A tall phone at 75% display scale can be over 460 dp wide. It
+-    // should still stack its controls rather than leave half the page empty.
+-    let tall = w >= 280.0 && available >= 500.0 && available >= w;
+-    if w >= 460.0 && available >= 166.0 && !tall {
+-        let hero_w = (w * 0.58).min(w - 202.0);
+-        let main_h = available.min((w * 0.56).clamp(268.0, 468.0));
+-        let cw = (w - hero_w - GAP * 2.0) * 0.5;
+-        let ch = (main_h - GAP) * 0.5;
++
++    // On wide windows the compact launch pane and a grouped list sit side by side.
++    let group_h = ROW * cards.len() as f32;
++    if width >= 652.0 && available >= GROUP_HEAD + group_h {
++        let group_w = (width * 0.52).min(460.0);
++        let x = w - margin - group_w;
++        let y = GROUP_HEAD;
++        let hero = [margin, 0.0, x - margin - GAP * 2.0, 148.0];
++        let group = [x, y, group_w, group_h];
+         for (i, slot) in cards.iter_mut().enumerate() {
+-            *slot = Some([
+-                hero_w + GAP + (i % 2) as f32 * (cw + GAP),
+-                (i / 2) as f32 * (ch + GAP), cw, ch,
+-            ]);
++            *slot = Some([x, y + i as f32 * ROW, group_w, ROW]);
+         }
+-        return Some(Layout { hero: [0.0, 0.0, hero_w, main_h], cards, height: main_h });
++        return Some(Layout {
++            hero, play: play_button(hero), group: Some(group),
++            group_title: Some([x, 0.0]), cards, height: y + group_h,
++        });
+     }
+ 
+-    // Split-screen: keep FPS next to Play where a second row would not fit.
+-    if available < CARD + GAP + 48.0 && w >= 244.0 {
+-        cards[0] = Some([w - 96.0, 0.0, 96.0, 48.0]);
+-        return Some(Layout { hero: [0.0, 0.0, w - 104.0, 48.0], cards, height: 48.0 });
+-    }
+-    let columns = if w >= 328.0 && available < 294.0 {
+-        4
+-    } else if w >= 136.0 {
+-        2
++    // Portrait gets one readable column. Short displays use two columns when
++    // they fit rather than shrinking the controls or hiding the Play button.
++    let columns = if width >= 234.0 && !(available >= 424.0 && available >= width) {
++        2usize
+     } else {
+-        1
++        1usize
+     };
+-    let rows = ((available - 48.0) / (CARD + GAP)).floor().min((4 / columns) as f32) as usize;
+-    let roomy = w >= 216.0 && available >= 400.0;
+-    let extra = if tall { available - 500.0 } else { 0.0 };
+-    let card_h = if roomy {
+-        ((available - 268.0) * 0.5 - GAP).clamp(CARD, 92.0) + (extra * 0.20).min(76.0)
++    let rows = cards.len().div_ceil(columns);
++    let group_h = rows as f32 * ROW;
++    let group_inset = GAP + GROUP_HEAD;
++    let full_height = group_inset + group_h;
++    let hero_h = if width >= 174.0 && available >= PRIMARY_MIN + full_height {
++        (available - full_height).min(156.0)
+     } else {
+-        CARD
++        48.0
+     };
+-    let row_space = card_h + GAP;
+-    let room = available - rows as f32 * row_space;
+-    let hero_limit = (268.0 + extra * 0.60).min((w * 1.2).clamp(268.0, 580.0));
+-    let hero_h = if w >= 144.0 && room >= 110.0 { room.min(hero_limit) } else { 48.0 };
++    let hero = [margin, 0.0, width, hero_h];
++    let room = available - hero_h;
++    let has_group_title = width >= 174.0 && room >= group_inset + ROW;
++    let y = hero_h + GAP + if has_group_title { GROUP_HEAD } else { 0.0 };
++    let rows = (((available - y).max(0.0) / ROW).floor() as usize).min(rows);
++    let row_w = (width - (columns - 1) as f32 * GROUP_GAP) / columns as f32;
+     for (i, slot) in cards.iter_mut().enumerate().take(rows * columns) {
+-        let cw = (w - (columns - 1) as f32 * GAP) / columns as f32;
+         *slot = Some([
+-            (i % columns) as f32 * (cw + GAP),
+-            hero_h + GAP + (i / columns) as f32 * row_space, cw, card_h,
++            margin + (i % columns) as f32 * (row_w + GROUP_GAP),
++            y + (i / columns) as f32 * ROW,
++            row_w,
++            ROW,
+         ]);
+     }
++    let group = (rows > 0).then_some([margin, y, width, rows as f32 * ROW]);
+     Some(Layout {
+-        hero: [0.0, 0.0, w, hero_h], cards,
+-        height: (hero_h + rows as f32 * row_space).min(available),
++        hero, play: play_button(hero), group,
++        group_title: (rows > 0 && has_group_title).then_some([margin, hero_h + GAP]),
++        cards, height: group.map_or(hero_h, |r| r[1] + r[3]),
+     })
+ }
+ 
++pub(super) fn top_offset(available: f32, content: f32, slide: f32) -> f32 {
++    let extra = (available - content).max(0.0);
++    // Keep the first action within thumb reach on very tall displays without
++    // filling the available height with an oversized banner.
++    (extra * 0.12).min(64.0) + slide.clamp(0.0, (extra * 0.88).min(18.0))
++}
++
+ fn backup(text: &str) -> Option<u32> {
+     text.lines().filter_map(|line| {
+         let (key, value) = line.split_once(':')?;
+@@ -138,44 +164,48 @@ mod tests {
+     #[test]
+     fn play_stays_usable_in_split_and_portrait() {
+         let short = layout(320.0, 84.0).unwrap();
+-        assert_eq!(short.hero[2], 216.0);
+-        assert_eq!(short.cards[0], Some([224.0, 0.0, 96.0, 48.0]));
+-        assert_eq!(layout(120.0, 400.0).unwrap().hero[3], 48.0);
+-        let tall = layout(340.0, 500.0).unwrap();
+-        assert_eq!(tall.cards[0].unwrap(), [0.0, 276.0, 166.0, 92.0]);
+-        assert_eq!(tall.cards[3].unwrap(), [174.0, 376.0, 166.0, 92.0]);
++        assert_eq!(short.play, [0.0, 0.0, 320.0, 48.0]);
++        assert!(short.cards.into_iter().all(|card| card.is_none()));
++        assert_eq!(layout(120.0, 400.0).unwrap().play, [0.0, 0.0, 120.0, 48.0]);
+         assert!(layout(f32::NAN, 180.0).is_none());
+         assert!(layout(360.0, f32::INFINITY).is_none());
+     }
++
+     #[test]
+-    fn tall_play_uses_the_body_at_normal_and_small_display_scale() {
+-        for (w, room) in [(320., 540.), (390., 702.), (520., 972.)] {
++    fn android_layout_keeps_all_shortcuts_but_no_giant_banner() {
++        for (w, room) in [(320., 274.), (340., 440.), (390., 702.), (520., 972.),
++                          (680., 301.), (780., 298.), (1250., 700.)] {
+             let deck = layout(w, room).unwrap();
+-            assert!(deck.height <= room && deck.height >= room * 0.90);
+-            assert!(deck.cards.iter().flatten().all(|r| r[1] >= deck.hero[3] + GAP));
++            assert!(deck.hero[3] <= 156. && deck.hero[3] >= PRIMARY_MIN);
++            assert!(deck.height + top_offset(room, deck.height, f32::MAX) <= room + 0.01);
++            assert!(deck.cards.iter().flatten().all(|r| r[3] == ROW));
+             assert_eq!(deck.cards.iter().flatten().count(), 4);
+         }
+     }
+ 
+     #[test]
+     fn bounds_and_touch_targets_on_compact_and_wide_displays() {
+-        for w in [60.0, 136.0, 160.0, 328.0, 459.0, 460.0, 760.0, 1120.0] {
+-            for h in [48.0, 111.0, 112.0, 165.0, 166.0, 240.0, 300.0, 520.0] {
++        for w in [60., 136., 160., 174., 234., 328., 459., 460., 651.98, 652., 760., 1120.] {
++            for h in [48., 102., 111., 112., 165., 166., 239.99, 240., 274., 300., 423.99, 424., 520.] {
+                 let a = layout(w, h).unwrap();
+                 assert!(a.height <= h);
+-                let rs: Vec<_> = std::iter::once(a.hero).chain(a.cards.into_iter().flatten()).collect();
++                let rs: Vec<_> = std::iter::once(a.play).chain(a.cards.into_iter().flatten()).collect();
+                 for (i, [x, y, width, height]) in rs.iter().copied().enumerate() {
+                     assert!(width >= 48.0 && height >= 48.0);
+                     assert!(x >= 0.0 && y >= 0.0 && x + width <= w + 0.01 && y + height <= h + 0.01);
+                     for &[ox, oy, ow, oh] in &rs[..i] {
+-                        assert!(x >= ox + ow || ox >= x + width || y >= oy + oh || oy >= y + height);
++                        assert!(x+width <= ox+0.01 || ox+ow <= x+0.01 || y+height <= oy+0.01 || oy+oh <= y+0.01);
+                     }
+                 }
++                let [x,y,w,h] = a.hero;
++                let [px,py,pw,ph] = a.play;
++                assert!(x <= px && y <= py && px+pw <= x+w+0.01 && py+ph <= y+h+0.01);
+             }
+         }
+-        assert_eq!(layout(160.0, 112.0).unwrap().cards.iter().flatten().count(), 2);
+-        assert_eq!(layout(460.0, 166.0).unwrap().cards.iter().flatten().count(), 4);
++        assert_eq!(layout(160.0, 112.0).unwrap().cards.iter().flatten().count(), 1);
++        assert_eq!(layout(460.0, 166.0).unwrap().cards.iter().flatten().count(), 2);
+     }
++
+     #[test]
+     fn boost_never_increases_cost_and_undo_declines_live_edits() {
+         assert_eq!(planned_scale(100, None, false), Some((67, Some(100))));

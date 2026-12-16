@@ -1,0 +1,552 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs
+index ec69e79..27b2480 100644
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_task_ui.rs
+@@ -2,7 +2,10 @@
+ //! an example, a retry, an IME submission nor changing provider starts a job.
+ use super::{Action, Body, Button, Command, Control, Dialog, Input, Kind, State, Status, Tag,
+     Text, AfterAction, button, field, payload, text};
+-use super::super::multiaccount_baritone::{Command as Bot, Objective};
++use super::super::{
++    multiaccount_baritone::{Command as Bot, Objective},
++    multiaccount_movement::Mode,
++};
+ use std::collections::BTreeMap;
+ 
+ const PREFIX: &str = "starling:multiaccount_ai_";
+@@ -56,20 +59,33 @@ impl TaskUi {
+ impl State {
+     pub(in crate::game) fn clone_ai_status(&self) -> Text {
+         let Some((target, _)) = &self.ai_ui.current else { return text("starling.ai.stale"); };
+-        let Some(snapshot) = self.snapshots.get(&target.account)
+-            .filter(|s| s.clone_session == target.clone_session && s.ai_level == target.level)
+-        else { return text("starling.ai.stale"); };
++        if !matches!(self.status.get(&target.account), Some(Status::Online(_))) {
++            return text("starling.ai.stale");
++        }
++        let Some(snapshot) = self.snapshots.get(&target.account) else {
++            return text("starling.ai.loading");
++        };
++        if snapshot.clone_session != target.clone_session || snapshot.ai_level != target.level {
++            return text("starling.ai.stale");
++        }
++        if self.clone_ai_mirror_locked(&target.account) {
++            return text("starling.ai.pause_mirror");
++        }
+         snapshot.ai_status.clone().unwrap_or_else(|| text("starling.ai.idle"))
+     }
++
++    fn clone_ai_mirror_locked(&self, account: &str) -> bool {
++        self.movement_modes.get(account) == Some(&Mode::Mirror)
++    }
+ }
+ 
+ fn looks_like_key(value: &str) -> bool {
+-    value.split_whitespace().any(|token| token.len() >= 10 &&
+-        (token.starts_with("nvapi-") || token.starts_with("sk-")))
++    value.split(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_'))
++        .any(|token| token.len() >= 8 && (token.starts_with("nvapi-") || token.starts_with("sk-")))
+ }
+ 
+ impl Task {
+-    fn local(objective: Objective) -> Self {
++    fn preset(objective: Objective) -> Self {
+         Self { objective, goal: String::new() }
+     }
+ 
+@@ -81,7 +97,7 @@ impl Task {
+                 || value.chars().any(char::is_control) => Err("starling.ai.invalid_goal"),
+             Form::Goal => Ok(Self { objective: Objective::Free, goal: clean.to_owned() }),
+             Form::Logs => match clean.parse::<u8>() {
+-                Ok(n @ 1..=4) => Ok(Self::local(Objective::GatherLogs(n))),
++                Ok(n @ 1..=4) => Ok(Self::preset(Objective::GatherLogs(n))),
+                 _ => Err("starling.ai.invalid_logs"),
+             },
+             Form::Point => {
+@@ -93,7 +109,7 @@ impl Task {
+                     || !(-2048..=2048).contains(&y) {
+                     return Err("starling.ai.invalid_point");
+                 }
+-                Ok(Self::local(Objective::Waypoint([x, y, z])))
++                Ok(Self::preset(Objective::Waypoint([x, y, z])))
+             }
+         }
+     }
+@@ -121,7 +137,7 @@ impl Task {
+     }
+ }
+ 
+-enum Next { Show(Screen), Settings(Screen), Submit(Task, bool), Stop }
++enum Next { Show(Screen), Settings(Screen), Submit(Task, bool), Stop, Card }
+ 
+ /// Only map controls available on the current screen. All server-authored
+ /// dialogs are rejected before this handler by run_dialog_action.
+@@ -136,9 +152,9 @@ fn transition(screen: Screen, action: &str, value: String, previous: Option<&Tas
+         (Overview, "custom") => Show(Edit(Form::Goal, String::new(), None)),
+         (Overview, "logs") => Show(Edit(Form::Logs, "1".into(), None)),
+         (Overview, "point") => Show(Edit(Form::Point, String::new(), None)),
+-        (Overview, "come") => Show(Review(Task::local(Objective::Come))),
+-        (Overview, "return") => Show(Review(Task::local(Objective::Return))),
+-        (Overview, "inventory") => Show(Review(Task::local(Objective::Inventory))),
++        (Overview, "come") => Show(Review(Task::preset(Objective::Come))),
++        (Overview, "return") => Show(Review(Task::preset(Objective::Return))),
++        (Overview, "inventory") => Show(Review(Task::preset(Objective::Inventory))),
+         (Overview, "retry") => Show(Review(previous?.clone())),
+         (Edit(Form::Goal, _, _), "tree" | "east") => {
+             let tree = text("starling.ai.example_tree").plain();
+@@ -158,6 +174,7 @@ fn transition(screen: Screen, action: &str, value: String, previous: Option<&Tas
+             }
+         }),
+         (Review(task), "edit") => Show(task.edit()),
++        (Review(_), "card") => Next::Card,
+         (Review(task), "start") if !matches!(task.objective, Objective::GatherLogs(_)) =>
+             Next::Submit(task, false),
+         (Review(task), "start_break") if matches!(task.objective, Objective::Free | Objective::GatherLogs(_)) =>
+@@ -212,8 +229,16 @@ impl crate::game::ClientGame<'_> {
+                 self.show_task_screen(target, page, screen);
+                 return;
+             }
++            Next::Card => {
++                self.show_multiaccount_account_dialog(&target.account, page, serial);
++                return;
++            }
+             Next::Stop => Bot::AssistantStop { clone_session: target.clone_session },
+             Next::Submit(task, can_break) => {
++                if self.client.multiaccount.clone_ai_mirror_locked(&target.account) {
++                    self.show_task_screen(target, page, Screen::Review(task));
++                    return;
++                }
+                 let Some(owner) = self.client.remote.as_ref().map(|r| r.profile) else { return; };
+                 let state = &mut self.client.multiaccount;
+                 state.ai_ui.last.retain(|key, _| matches!(state.status.get(key), Some(Status::Online(_))));
+@@ -304,19 +329,23 @@ impl crate::game::ClientGame<'_> {
+                 message(task.describe());
+                 let cloud = matches!(task.objective, Objective::Free | Objective::GatherLogs(_));
+                 message(text(if cloud { "starling.ai.privacy" } else { "starling.ai.local" }));
+-                message(text("starling.ai.allowed"));
+-                if !matches!(task.objective, Objective::GatherLogs(_)) {
+-                    actions.push(action(if cloud { "starling.ai.start" } else { "starling.ai.start_local" }, "start"));
+-                }
+-                if cloud {
+-                    actions.push(action("starling.ai.start_break", "start_break"));
+-                    message(text(if matches!(task.objective, Objective::Free) {
+-                        "starling.ai.break_scope"
+-                    } else { "starling.ai.logs_scope" }));
++                if state.clone_ai_mirror_locked(account) {
++                    message(text("starling.ai.pause_mirror"));
++                    actions.push(action("starling.ai.card", "card"));
++                } else {
++                    message(text("starling.ai.allowed"));
++                    if !matches!(task.objective, Objective::GatherLogs(_)) {
++                        actions.push(action(if cloud { "starling.ai.start" } else { "starling.ai.start_local" }, "start"));
++                    }
++                    if cloud {
++                        actions.push(action("starling.ai.start_break", "start_break"));
++                        message(text(if matches!(task.objective, Objective::Free) {
++                            "starling.ai.break_scope"
++                        } else { "starling.ai.logs_scope" }));
++                    }
+                 }
+                 if cloud || matches!(task.objective, Objective::Waypoint(_)) {
+-                    back = action("starling.ai.back", "edit");
+-                    actions.push(action("starling.ai.edit", "edit"));
++                    back = action("starling.ai.edit", "edit");
+                 }
+                 actions.push(action("starling.ai.provider", "settings"));
+                 actions.push(action("starling.ai.stop", "stop"));
+@@ -340,9 +369,13 @@ mod tests {
+     fn bounded_inputs_keep_full_unicode_and_reject_keys() {
+         let goal = "я".repeat(256);
+         assert!(Task::parse(Form::Goal, &goal).is_ok_and(|task| task.goal == goal));
+-        for s in ["", "  ", "дважды\nвниз", "sk-fake-example", "nvapi-fake-example", &"я".repeat(257)] {
++        for s in [
++            "", "  ", "дважды\nвниз", "sk-fake-example", "ключ:nvapi-fake-example",
++            "(sk-test-key)", "nvapi-ab", &"я".repeat(257),
++        ] {
+             assert!(Task::parse(Form::Goal, s).is_err());
+         }
++        assert!(Task::parse(Form::Goal, "task-marker: walk east").is_ok());
+         for s in ["", "0", "5", "256", "-1", "3 4"] { assert!(Task::parse(Form::Logs, s).is_err()); }
+         for s in ["1", "2", "3", "4"] { assert!(Task::parse(Form::Logs, s).is_ok()); }
+         for s in ["1 2", "1 2 3 4", "x y z", "1 2049 2", "-2147483648 64 0"] {
+@@ -374,11 +407,11 @@ mod tests {
+     #[test]
+     fn local_tasks_never_request_mining_and_logs_need_explicit_permission() {
+         for obj in [Objective::Come, Objective::Inventory, Objective::Return, Objective::Waypoint([0, 64, 0])] {
+-            let screen = Screen::Review(Task::local(obj));
++            let screen = Screen::Review(Task::preset(obj));
+             assert!(transition(screen.clone(), "start_break", "".into(), None).is_none());
+             assert!(matches!(transition(screen, "start", "".into(), None), Some(Next::Submit(_, false))));
+         }
+-        let logs = Screen::Review(Task::local(Objective::GatherLogs(2)));
++        let logs = Screen::Review(Task::preset(Objective::GatherLogs(2)));
+         assert!(transition(logs.clone(), "start", "".into(), None).is_none());
+         assert!(matches!(transition(logs, "start_break", "".into(), None), Some(Next::Submit(_, true))));
+     }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 521c59a..774d852 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -701,29 +701,29 @@
+   "starling.baritone.stopped": "Baritone: stopped.",
+   "starling.baritone.target_title": "Choose who to follow",
+   "starling.baritone.waiting_chunks": "Baritone: waiting for the clone’s world and current chunk to load.",
+-  "starling.ai.title": "AI tasks",
+-  "starling.ai.privacy": "The provider receives the goal, coordinates, nearby blocks, inventory and action history. Up to 8 requests per task. Charges may apply.",
+-  "starling.ai.start": "Start: walk only",
+-  "starling.ai.start_break": "Start + mine",
++  "starling.ai.title": "Clone tasks",
++  "starling.ai.privacy": "The model receives the goal, coordinates, nearby blocks, inventory and action history. Up to 8 requests per task. Charges may apply.",
++  "starling.ai.start": "Start without mining",
++  "starling.ai.start_break": "Start with mining",
+   "starling.ai.provider": "Model & key",
+-  "starling.ai.goal": "Goal for the AI",
+-  "starling.ai.invalid_goal": "Enter a single line of 1–256 characters.",
+-  "starling.ai.config_missing": "Open AI tasks → Model & key. Enter a model ID and API key.",
+-  "starling.ai.started": "Task started. Stop also clears the queue.",
+-  "starling.ai.limit": "AI stopped: time or step limit reached.",
+-  "starling.ai.provider_busy": "Another request is still in progress. Retry this task shortly.",
+-  "starling.ai.provider_error": "The model did not return a usable response. Check your connection and model settings.",
++  "starling.ai.goal": "What should the clone do?",
++  "starling.ai.invalid_goal": "Enter 1–256 characters on one line.",
++  "starling.ai.config_missing": "The model or key is missing or changed. Check Model & key, then start the task again.",
++  "starling.ai.started": "Task accepted.",
++  "starling.ai.limit": "Task stopped: time or action limit reached.",
++  "starling.ai.provider_busy": "A previous request is still in progress. Try again shortly.",
++  "starling.ai.provider_error": "No usable model response. Check your connection and selected model.",
+   "starling.ai.complete": "The model marked the goal complete. Check the result in the world.",
+-  "starling.ai.blocked": "The model could not finish this goal with the available actions.",
+-  "starling.ai.pause_mirror": "Turn off Mirror before starting an AI task.",
+-  "starling.ai.provider_rate_limited": "Provider rate limit reached. Wait and check your quota.",
++  "starling.ai.blocked": "The model found no way to reach the goal with the allowed actions.",
++  "starling.ai.pause_mirror": "Turn off movement copying or use Stop movement on the clone card.",
++  "starling.ai.provider_rate_limited": "Provider rate limit reached. Wait and check your account quota.",
+   "starling.ai.provider_timeout": "The request timed out. Check your connection.",
+   "starling.ai.provider_auth": "Access denied. Check the API key and model permissions.",
+-  "starling.ai.provider_model": "Model or request format unavailable. Check your model ID.",
+-  "starling.ai.queued": "Queued: %s",
++  "starling.ai.provider_model": "The model is unavailable or rejected the request. Check the model ID.",
++  "starling.ai.queued": "Waiting in queue: %s",
+   "starling.ai.batch_progress": "Task %s · %s",
+-  "starling.ai.queue_full": "Already at 4 tasks. Wait for one to finish or tap Stop.",
+-  "starling.ai.planning": "Planning · request %s",
++  "starling.ai.queue_full": "Queue is full: 4 tasks including the current one. Wait or tap Stop.",
++  "starling.ai.planning": "Model request: %s",
+   "starling.ai.walking": "Moving to %s",
+   "starling.ai.gathering": "Logs collected: %s",
+   "starling.ai.breaking": "Mining at %s",
+@@ -731,39 +731,40 @@
+   "starling.ai.arrived": "Clone reached the target.",
+   "starling.ai.returned": "Clone returned to the starting point.",
+   "starling.ai.no_origin": "No return point in this world.",
+-  "starling.ai.out_of_range": "Out of range: up to 24 blocks horizontally and 6 vertically.",
++  "starling.ai.out_of_range": "Clone or target is outside the task area: within 24 blocks horizontally and 6 vertically from the start.",
+   "starling.ai.unsafe": "No safe action available. Task stopped.",
+-  "starling.ai.stuck": "No progress. Check the path and access to the target.",
+-  "starling.ai.replan": "Step failed. Replanning.",
+-  "starling.ai.owner_lost": "Clone cannot see the owner in this world.",
+-  "starling.ai.cancelled": "Task and queue cancelled.",
++  "starling.ai.stuck": "The clone is stuck. Check that the target is reachable.",
++  "starling.ai.replan": "Step failed. Trying another route.",
++  "starling.ai.owner_lost": "The clone cannot see you. Move closer in the same world.",
++  "starling.ai.cancelled": "Task stopped. Queue cleared.",
+   "starling.ai.no_pickup": "Block broken but the log was not collected.",
+-  "starling.ai.no_space": "No space for logs.",
+-  "starling.ai.gather_done": "Logs collected: %s. Done!",
++  "starling.ai.no_space": "No inventory space for logs.",
++  "starling.ai.gather_done": "Task complete. Logs: %s.",
+   "starling.ai.panel": "Tasks · %s",
+   "starling.ai.editor": "Goal · %s",
+-  "starling.ai.confirm": "Start · %s",
++  "starling.ai.confirm": "Review · %s",
+   "starling.ai.back": "Back",
+   "starling.ai.idle": "No active task.",
+-  "starling.ai.stale": "Clone changed world or session. Reopen the clone card.",
+-  "starling.ai.loading": "Waiting for clone data. Reopen tasks in a few seconds.",
+-  "starling.ai.overview": "Custom goals and logs use cloud AI. Other tasks need no key. Up to 4 tasks including the current one. Stop clears this clone’s queue.",
++  "starling.ai.stale": "The clone's world or connection changed. Reopen its card.",
++  "starling.ai.loading": "Clone data is not ready yet. Try again in a few seconds.",
++  "starling.ai.overview": "Custom goals and logs use cloud AI. The other actions need no key. Up to 4 tasks including the current one.",
+   "starling.ai.custom": "Custom goal",
+   "starling.ai.stop": "Stop",
+   "starling.ai.logs": "Gather logs",
+   "starling.ai.come": "Come to me",
+   "starling.ai.return": "Return",
+-  "starling.ai.point": "Go to XYZ",
+-  "starling.ai.inventory": "Inventory",
+-  "starling.ai.retry": "Retry…",
++  "starling.ai.point": "Walk to XYZ",
++  "starling.ai.inventory": "Inventory summary",
++  "starling.ai.retry": "Repeat…",
+   "starling.ai.review": "Review",
++  "starling.ai.card": "Open clone card",
+   "starling.ai.edit": "Edit",
+   "starling.ai.credential": "Use Model & key to enter an API key. Keep it out of the goal.",
+-  "starling.ai.goal_hint": "The clone can walk and, with permission, mine blocks. Examples fill in a draft without starting a task.",
+-  "starling.ai.log_count": "Number of logs: 1 to 4",
+-  "starling.ai.logs_hint": "Only logs collected into the clone’s inventory count.",
++  "starling.ai.goal_hint": "The clone can walk and mine ordinary blocks if allowed. It cannot build or craft.",
++  "starling.ai.log_count": "How many logs? (1–4)",
++  "starling.ai.logs_hint": "Only logs the clone collects during this task count.",
+   "starling.ai.coords": "Coordinates X Y Z",
+-  "starling.ai.point_hint": "Enter three integers separated by spaces. Limit from the queue origin: 24 blocks horizontally, 6 vertically.",
++  "starling.ai.point_hint": "Enter X Y Z separated by spaces. Limit from the start: 24 blocks horizontally and 6 vertically.",
+   "starling.ai.here": "Clone position: %s",
+   "starling.ai.invalid_logs": "Enter a number from 1 to 4.",
+   "starling.ai.invalid_point": "Enter X Y Z separated by spaces, e.g. 16 64 -8.",
+@@ -771,18 +772,18 @@
+   "starling.ai.east": "Example: east",
+   "starling.ai.example_tree": "Walk to the nearest visible tree and stop beside it.",
+   "starling.ai.example_east": "Walk 4 blocks east on safe ground, then stop.",
+-  "starling.ai.keep_draft": "Draft kept. Clear the field to insert an example.",
++  "starling.ai.keep_draft": "Clear the field to insert an example.",
+   "starling.ai.review_goal": "Goal: %s",
+-  "starling.ai.review_logs": "Gather logs. Target: %s.",
++  "starling.ai.review_logs": "Gather %s logs.",
+   "starling.ai.review_point": "Walk to %s.",
+-  "starling.ai.review_come": "Come near me and stop. This is not continuous following.",
+-  "starling.ai.review_return": "Return to the start of this world’s current or most recent task queue.",
+-  "starling.ai.review_inventory": "Report the clone’s inventory without moving items.",
++  "starling.ai.review_come": "The clone approaches you and stops. It won’t keep following.",
++  "starling.ai.review_return": "Return to the start of the current or last queue in this world.",
++  "starling.ai.review_inventory": "Show occupied slots and up to three top items. Nothing is moved.",
+   "starling.ai.local": "Runs locally without model requests.",
+   "starling.ai.allowed": "Start only where automation is allowed. A failed task stops the queue.",
+   "starling.ai.start_local": "Start task",
+-  "starling.ai.break_scope": "Start + mine allows breaking logs, stone and dirt for this task only.",
+-  "starling.ai.logs_scope": "Start + mine allows breaking logs for this task only.",
++  "starling.ai.break_scope": "Mining is limited to ordinary logs, stone and dirt for this task.",
++  "starling.ai.logs_scope": "The clone can break only ordinary logs for this task.",
+   "starling.launcher.login.current": "Current",
+   "starling.launcher.login.accounts": "Accounts",
+   "starling.launcher.login.choose": "Choose how you want to play",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 282dc98..a624295 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -535,29 +535,29 @@
+   "starling.baritone.stopped": "Баритон: остановлен.",
+   "starling.baritone.target_title": "За кем следовать",
+   "starling.baritone.waiting_chunks": "Баритон: жду загрузки мира клона и чанка под ним.",
+-  "starling.ai.title": "Задания ИИ",
+-  "starling.ai.privacy": "Провайдер получит цель, координаты, ближайшие блоки, инвентарь и историю шагов. До 8 запросов на задание. Возможна плата.",
+-  "starling.ai.start": "Идти без добычи",
++  "starling.ai.title": "Задания клона",
++  "starling.ai.privacy": "Модель получит цель, координаты, ближайшие блоки, инвентарь и историю действий. До 8 запросов на задание, возможна плата.",
++  "starling.ai.start": "Старт без добычи",
+   "starling.ai.start_break": "Старт с добычей",
+   "starling.ai.provider": "Модель и ключ",
+-  "starling.ai.goal": "Цель для ИИ",
+-  "starling.ai.invalid_goal": "Напиши цель в одну строку: от 1 до 256 символов.",
+-  "starling.ai.config_missing": "Открой «Задания ИИ» → «Модель и ключ». Укажи модель и API-ключ.",
+-  "starling.ai.started": "Задание начато. Кнопка «Стоп» отменяет и очередь.",
+-  "starling.ai.limit": "ИИ остановился: закончились шаги или время.",
+-  "starling.ai.provider_busy": "Модель ещё отвечает на другой запрос. Повтори задание чуть позже.",
+-  "starling.ai.provider_error": "Не удалось получить подходящий ответ. Проверь подключение и настройки модели.",
++  "starling.ai.goal": "Что должен сделать клон?",
++  "starling.ai.invalid_goal": "Введи от 1 до 256 символов в одну строку.",
++  "starling.ai.config_missing": "Модель или ключ не настроены либо изменились. Проверь «Модель и ключ» и запусти задание заново.",
++  "starling.ai.started": "Задание принято.",
++  "starling.ai.limit": "Задание остановлено: истекло время или достигнут лимит действий.",
++  "starling.ai.provider_busy": "Предыдущий запрос ещё не завершён. Попробуй снова позже.",
++  "starling.ai.provider_error": "Не удалось получить подходящий ответ модели. Проверь интернет и модель.",
+   "starling.ai.complete": "Модель отметила цель завершённой. Проверь результат в мире.",
+-  "starling.ai.blocked": "Модель не смогла выполнить цель доступными действиями.",
+-  "starling.ai.pause_mirror": "Сначала выключи зеркальное повторение.",
+-  "starling.ai.provider_rate_limited": "Провайдер ограничил частоту запросов. Подожди и проверь квоту.",
++  "starling.ai.blocked": "Модель не нашла способ выполнить цель разрешёнными действиями.",
++  "starling.ai.pause_mirror": "На карточке клона выключи «Повторять» или нажми «Остановить движение».",
++  "starling.ai.provider_rate_limited": "Провайдер ограничил число запросов. Подожди и проверь лимит аккаунта.",
+   "starling.ai.provider_timeout": "Время ожидания ответа истекло. Проверь подключение.",
+   "starling.ai.provider_auth": "Провайдер отказал в доступе. Проверь API-ключ и права на модель.",
+-  "starling.ai.provider_model": "Модель или формат запроса недоступны. Проверь ID модели.",
+-  "starling.ai.queued": "В очереди: %s",
++  "starling.ai.provider_model": "Модель недоступна или не приняла запрос. Проверь ID модели.",
++  "starling.ai.queued": "Ждут в очереди: %s",
+   "starling.ai.batch_progress": "Задание %s · %s",
+-  "starling.ai.queue_full": "Уже 4 задания. Дождись завершения или нажми «Стоп».",
+-  "starling.ai.planning": "Планирую · запрос %s",
++  "starling.ai.queue_full": "Очередь заполнена: 4 задания вместе с текущим. Дождись завершения или нажми «Стоп».",
++  "starling.ai.planning": "Запрос к модели: %s",
+   "starling.ai.walking": "Иду к точке %s",
+   "starling.ai.gathering": "Собрано брёвен: %s",
+   "starling.ai.breaking": "Добываю блок на %s",
+@@ -565,58 +565,59 @@
+   "starling.ai.arrived": "Клон дошёл до цели.",
+   "starling.ai.returned": "Клон вернулся к старту.",
+   "starling.ai.no_origin": "Нет точки возврата в этом мире.",
+-  "starling.ai.out_of_range": "Слишком далеко: максимум 24 блока по горизонтали и 6 по высоте.",
++  "starling.ai.out_of_range": "Клон или цель за границей задания: не дальше 24 блоков от старта по горизонтали и 6 по высоте.",
+   "starling.ai.unsafe": "Нет безопасного действия. Задание остановлено.",
+-  "starling.ai.stuck": "Нет прогресса. Проверь путь и доступ к цели.",
+-  "starling.ai.replan": "Шаг не удался. Меняю план.",
+-  "starling.ai.owner_lost": "Клон не видит владельца в этом мире.",
+-  "starling.ai.cancelled": "Задание и очередь отменены.",
++  "starling.ai.stuck": "Клон застрял. Проверь, что путь к цели свободен.",
++  "starling.ai.replan": "Шаг не удался. Ищу другой путь.",
++  "starling.ai.owner_lost": "Клон не видит тебя. Подойди ближе в том же мире.",
++  "starling.ai.cancelled": "Задание остановлено. Очередь очищена.",
+   "starling.ai.no_pickup": "Блок сломан, но бревно не попало в инвентарь.",
+-  "starling.ai.no_space": "Нет места для брёвен.",
+-  "starling.ai.gather_done": "Собрано брёвен: %s. Готово!",
++  "starling.ai.no_space": "В инвентаре нет места для брёвен.",
++  "starling.ai.gather_done": "Задание выполнено. Брёвна: %s.",
+   "starling.ai.panel": "Задания · %s",
+   "starling.ai.editor": "Цель · %s",
+-  "starling.ai.confirm": "Запуск · %s",
++  "starling.ai.confirm": "Проверка · %s",
+   "starling.ai.back": "Назад",
+   "starling.ai.idle": "Нет активного задания.",
+-  "starling.ai.stale": "Клон сменил мир или сеанс. Открой его карточку заново.",
+-  "starling.ai.loading": "Жду данные клона. Открой задания через пару секунд.",
+-  "starling.ai.overview": "Своя цель и сбор брёвен используют облако. Остальные задания работают без ключа. До 4 заданий, включая текущее. Стоп очищает очередь этого клона.",
++  "starling.ai.stale": "Мир или подключение клона изменились. Открой его карточку заново.",
++  "starling.ai.loading": "Данные клона ещё не готовы. Попробуй снова через пару секунд.",
++  "starling.ai.overview": "Своя цель и брёвна используют облако. Остальные команды работают без ключа. До 4 заданий вместе с текущим.",
+   "starling.ai.custom": "Своя цель",
+   "starling.ai.stop": "Стоп",
+   "starling.ai.logs": "Собрать брёвна",
+-  "starling.ai.come": "Ко мне",
++  "starling.ai.come": "Подойди ко мне",
+   "starling.ai.return": "К старту",
+-  "starling.ai.point": "К точке",
++  "starling.ai.point": "К точке XYZ",
+   "starling.ai.inventory": "Инвентарь",
+   "starling.ai.retry": "Повторить…",
+-  "starling.ai.review": "Далее",
++  "starling.ai.review": "Проверить",
++  "starling.ai.card": "К карточке клона",
+   "starling.ai.edit": "Изменить",
+   "starling.ai.credential": "Для ключа есть поле «Модель и ключ». Не пиши его в цели.",
+-  "starling.ai.goal_hint": "Клон может ходить и с разрешения добывать блоки. Примеры подставят текст, но не запустят задание.",
+-  "starling.ai.log_count": "Сколько брёвен: от 1 до 4",
+-  "starling.ai.logs_hint": "Цель засчитывается, когда брёвна попали в инвентарь клона.",
++  "starling.ai.goal_hint": "Клон умеет ходить и с разрешения добывать обычные блоки. Не строит и не крафтит.",
++  "starling.ai.log_count": "Число брёвен (1–4)",
++  "starling.ai.logs_hint": "Считаются только брёвна, которые клон подберёт в этом задании.",
+   "starling.ai.coords": "Координаты X Y Z",
+-  "starling.ai.point_hint": "Три целых числа через пробел. От старта очереди: до 24 блоков по горизонтали и 6 по высоте.",
++  "starling.ai.point_hint": "Введи X Y Z через пробел. От старта очереди: до 24 блоков по горизонтали и 6 по высоте.",
+   "starling.ai.here": "Клон сейчас: %s",
+   "starling.ai.invalid_logs": "Введи число от 1 до 4.",
+   "starling.ai.invalid_point": "Укажи X Y Z через пробел, например 16 64 -8.",
+-  "starling.ai.tree": "Пример: дерево",
+-  "starling.ai.east": "Пример: восток",
++  "starling.ai.tree": "К дереву (пример)",
++  "starling.ai.east": "На восток (пример)",
+   "starling.ai.example_tree": "Подойди к ближайшему дереву и остановись.",
+   "starling.ai.example_east": "Иди на восток 4 блока по безопасному пути.",
+-  "starling.ai.keep_draft": "Твоя цель сохранена. Очисти поле, чтобы вставить пример.",
++  "starling.ai.keep_draft": "Очисти поле, если хочешь подставить пример.",
+   "starling.ai.review_goal": "Цель: %s",
+-  "starling.ai.review_logs": "Собрать брёвна. Количество: %s.",
++  "starling.ai.review_logs": "Собрать брёвна: %s шт.",
+   "starling.ai.review_point": "Дойти до точки %s.",
+-  "starling.ai.review_come": "Подойти ко мне и остановиться рядом. Это не постоянное следование.",
+-  "starling.ai.review_return": "Вернуться к началу текущей или последней очереди заданий в этом мире.",
+-  "starling.ai.review_inventory": "Показать сводку инвентаря клона, не перемещая предметы.",
++  "starling.ai.review_come": "Клон подойдёт к тебе и остановится. Это не постоянное следование.",
++  "starling.ai.review_return": "Клон вернётся к месту, где начал текущую или последнюю очередь в этом мире.",
++  "starling.ai.review_inventory": "Показать занятые слоты и до трёх самых частых предметов. Ничего не перемещается.",
+   "starling.ai.local": "Локально, без запросов к модели.",
+   "starling.ai.allowed": "Запускай только там, где разрешена автоматизация. При ошибке очередь остановится.",
+   "starling.ai.start_local": "Запустить",
+-  "starling.ai.break_scope": "«Старт с добычей» разрешает ломать брёвна, камень и землю только для этого задания.",
+-  "starling.ai.logs_scope": "«Старт с добычей» разрешает ломать брёвна только для этого задания.",
++  "starling.ai.break_scope": "Добыча: только обычные брёвна, камень и земля, только для этого задания.",
++  "starling.ai.logs_scope": "Клон сможет ломать только обычные брёвна для этого задания.",
+   "starling.launcher.login.current": "Выбран",
+   "starling.launcher.login.accounts": "Аккаунты",
+   "starling.launcher.login.choose": "Выбери способ входа",
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+index 107946c..e5b76a3 100644
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -356,9 +356,10 @@ public class StarlingActivity extends NativeActivity {
+             heading.setTypeface(Typeface.DEFAULT_BOLD);
+             if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+             if (!savedProvider.isEmpty()) {
+-                line((ru ? "Сейчас: " : "Current: ") + savedProvider
+-                    + (ru ? ". Сохранение заменит ключ." : ". Saving replaces this key."), 14, MUTED);
++                line((ru ? "Сохранённый провайдер: " : "Saved provider: ") + savedProvider, 14, MUTED);
+             }
++            line(ru ? "Настройки общие для всех клонов. Запрос начнётся только после запуска облачного задания."
++                    : "All clones share these settings. No model request is sent until you start a cloud task.", 13, MUTED);
+             android.widget.TextView providerLabel = line(ru ? "Провайдер" : "Provider", 13, PRIMARY);
+             provider = new android.widget.Spinner(getContext(), android.widget.Spinner.MODE_DROPDOWN);
+             provider.setId(View.generateViewId());
+@@ -403,8 +404,12 @@ public class StarlingActivity extends NativeActivity {
+                     setDefaults(pos);
+                 }
+             });
+-            line(ru ? "Ключ хранится на устройстве в зашифрованном виде. Сохранение не запускает задание."
+-                    : "The key is encrypted on this device. Saving does not start a task.", 13, MUTED);
++            line(ru ? "Ключ хранится на устройстве в зашифрованном виде."
++                    : "The key is encrypted on this device.", 13, MUTED);
++            if (!savedProvider.isEmpty()) {
++                line(ru ? "Сохранение заменяет старый ключ. Его замена или удаление может прервать облачное задание."
++                        : "Saving replaces the old key. Replacing or removing it may interrupt a cloud task.", 13, MUTED);
++            }
+             android.widget.LinearLayout buttons = new android.widget.LinearLayout(getContext());
+             buttons.setBaselineAligned(false);
+             box.addView(buttons, -1, -2);
+@@ -422,15 +427,16 @@ public class StarlingActivity extends NativeActivity {
+                 if (keyboard != null) keyboard.hideSoftInputFromWindow(key.getWindowToken(), 0);
+                 return true;
+             });
+-            if (cloneAiFile().getBaseFile().exists()) {
++            if (hasCloneAiConfiguration()) {
+                 String suffix = savedProvider.isEmpty() ? "" : " · " + savedProvider;
+                 android.widget.Button remove = action((ru ? "Удалить ключ" : "Remove key") + suffix, PANEL, ERROR);
+                 box.addView(remove, -1, -2);
+                 remove.setOnClickListener(v -> {
+-                    remove.setText((ru ? "Подтвердить удаление" : "Confirm removal") + suffix);
++                    remove.setText(ru ? "Удалить ключ сейчас" : "Remove key now");
++                    error(ru ? "Ключ будет удалён с этого устройства, но не отозван у провайдера."
++                             : "This removes the key from this device. It does not revoke it at the provider.");
+                     remove.setOnClickListener(confirm -> {
+-                        cloneAiFile().delete();
+-                        if (cloneAiFile().getBaseFile().exists()) {
++                        if (!removeCloneAiConfiguration()) {
+                             error(ru ? "Не удалось удалить ключ." : "Could not remove the key.");
+                         } else {
+                             dismiss();
+@@ -439,8 +445,6 @@ public class StarlingActivity extends NativeActivity {
+                     });
+                 });
+             }
+-            line(ru ? "Платные запросы возможны только при запуске облачных заданий. Провайдер получит цель, координаты, ближайшие блоки, инвентарь и историю шагов."
+-                    : "Cloud tasks may incur charges. The provider receives the goal, coordinates, nearby blocks, inventory and action history.", 13, MUTED);
+             setContentView(scroll);
+             box.requestFocus();
+         }
+@@ -465,8 +469,28 @@ public class StarlingActivity extends NativeActivity {
+                 return;
+             }
+             String m = model.getText().toString().trim();
++            if (m.startsWith("sk-") || m.startsWith("nvapi-")) {
++                model.getText().clear();
++                error(ru ? "Введи название модели в поле «ID модели», а ключ в поле «API-ключ»."
++                         : "Enter the model name in Model ID and the secret in API key.");
++                return;
++            }
++            if (m.isEmpty()) {
++                error(ru ? "Введи ID модели из кабинета провайдера." : "Enter a model ID from your provider.");
++                return;
++            }
+             String k = key.getText().toString().trim();
+-            if (m.startsWith("sk-") || m.startsWith("nvapi-") || !validCloneAi(ids[selected], m, k)) {
++            if (k.isEmpty()) {
++                error(ru ? "Для сохранения введи API-ключ выбранного провайдера."
++                         : "Enter an API key from the selected provider to save.");
++                return;
++            }
++            if (m.length() > 120 || k.length() > 512) {
++                error(ru ? "Слишком длинное значение: ID до 120 символов, ключ до 512."
++                         : "Too long: up to 120 characters for the model ID and 512 for the key.");
++                return;
++            }
++            if (!validCloneAi(ids[selected], m, k)) {
+                 error(selected == NVIDIA
+                     ? (ru ? "Нужны ID вида vendor/model и ключ nvapi-…" : "Use a vendor/model ID and an nvapi-… key.")
+                     : (ru ? "Проверь ID модели и новый ключ провайдера." : "Check the model ID and new provider key."));
