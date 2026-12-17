@@ -1,0 +1,79 @@
+diff --git a/crates/sunrise-client-render/src/gfx/motion_probe.rs b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+index e9a1221..3e56dc1 100644
+--- a/crates/sunrise-client-render/src/gfx/motion_probe.rs
++++ b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+@@ -98,6 +98,10 @@ impl Probe {
+         }
+     }
+ 
++    pub(super) fn requested(&self) -> bool {
++        self.pending.is_some()
++    }
++
+     pub fn request(&mut self, next: Option<Request>) {
+         // A cancelled or skipped draw cannot pass its timing window forward.
+         if self.pending.is_some() || next.is_none() {
+@@ -182,7 +186,9 @@ mod tests {
+             for _ in 0..100 {
+                 cam.yaw += pan;
+                 probe.request(Request::new(100, 60, limit, 32.0));
++                assert!(probe.requested());
+                 scale = probe.next_scale(route(), cam, gpu_ms);
++                assert!(!probe.requested());
+             }
+             assert_eq!(probe.next_scale(route(), cam, gpu_ms), None);
+             probe.request(Request::new(100, 60, limit, 32.0));
+diff --git a/crates/sunrise-client-render/src/gfx/world_post/motion.rs b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+index 1a511b6..ace028b 100644
+--- a/crates/sunrise-client-render/src/gfx/world_post/motion.rs
++++ b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+@@ -56,6 +56,10 @@ impl Renderer {
+     ) -> Option<u32> {
+         let post = &mut self.world_post;
+         post.motion.active = false;
++        if !post.motion.probe.requested() {
++            post.motion.probe.reset();
++            return None;
++        }
+         let route = Route {
+             android_vulkan: cfg!(target_os = "android")
+                 && self.info.backend == wgpu::Backend::Vulkan && !self.gles_lite,
+@@ -66,7 +70,7 @@ impl Renderer {
+             plain_world: self.hdr.is_none() && self.native.is_none()
+                 && self.pack_post.as_ref().is_none_or(|(_, post)| post.is_none())
+                 && self.pack_loading.is_none() && self.external.is_none()
+-                && frame.post_effects.effects.is_empty(),
++                && frame.post_effects.motion_focus_safe(self.post_effects.as_ref()),
+             post_free: !self.frame_gen.on && !post.antialias && !post.taa
+                 && post.upscale == 1.0 && !post.motion.refused,
+             // A FIFO frame may wait for Android's actual refresh rate even
+diff --git a/crates/sunrise-client-render/src/post_chain.rs b/crates/sunrise-client-render/src/post_chain.rs
+index f92cd60..f64c112 100644
+--- a/crates/sunrise-client-render/src/post_chain.rs
++++ b/crates/sunrise-client-render/src/post_chain.rs
+@@ -768,6 +768,25 @@ impl PostEffects {
+ }
+ 
+ impl<'a> Request<'a> {
++    /// Gameplay always asks for the end-of-frame hook, even without a pack.
++    /// Trust only the current generation's resolved, inert singleton. Unknown,
++    /// loading, failed or replaced chains stay on the standard path. This reads
++    /// the cache filled by apply(); it does not touch files on the render thread.
++    pub(crate) fn motion_focus_safe(&self, loaded: Option<&PostEffects>) -> bool {
++        match self.effects {
++            [] => true,
++            [effect] if effect == "minecraft:end_of_frame" => loaded.is_some_and(|post| {
++                post.root.same_generation(self.root)
++                    && !post.pending.contains(effect)
++                    && !post.failed.contains(effect)
++                    && post.chain_ids.get(effect).is_some_and(|&slot| {
++                        post.chains[slot].chain.as_ref().is_none_or(|chain| chain.passes.is_empty())
++                    })
++            }),
++            _ => false,
++        }
++    }
++
+     /// No chains.
+     pub fn none() -> Self {
+         Request {

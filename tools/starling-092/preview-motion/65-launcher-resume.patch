@@ -1,0 +1,33 @@
+diff --git a/crates/sunrise-client/src/ha_launcher/game.rs b/crates/sunrise-client/src/ha_launcher/game.rs
+--- a/crates/sunrise-client/src/ha_launcher/game.rs
++++ b/crates/sunrise-client/src/ha_launcher/game.rs
+@@ -43,6 +43,12 @@
+     }
+ 
+     pub fn resize(&mut self, width: u32, height: u32) {
++        // A 0x0 resize otherwise becomes 1x1 in BootRenderer. With Android
++        // insets no viewport would fit, so draw_pages_with would return
++        // before render() could ask for a retry on the resumed window.
++        if self.suspended || width == 0 || height == 0 {
++            return;
++        }
+         self.boot.resize(width, height);
+         let [width, height] = self.boot.size();
+         self.config = Surface { width, height };
+@@ -71,7 +77,15 @@
+     }
+     /// One frame; false when none was drawn (the window is in the background).
+     pub fn render(&mut self, batch: &HudBatch) -> Result<bool> {
+-        if self.suspended || self.boot.detached {
++        if self.suspended {
++            return Ok(false);
++        }
++        if self.boot.detached {
++            // Android can resume before the new window has a size. Boot::resize
++            // only resizes an existing surface. Retry here, even if the device
++            // returns to the same size without a resize event. The launcher's
++            // surface_retry requests a fresh batch for the restored dimensions.
++            self.recreate_surface()?;
+             return Ok(false);
+         }
+         if !self.boot.render(batch, 0.0, false)? {

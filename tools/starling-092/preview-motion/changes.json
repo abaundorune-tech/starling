@@ -1,0 +1,110 @@
+{
+  "crates/sunrise-client-gameplay/src/game/game_client.rs": [
+    "-:82afe6e9d87c44b82e9988b9fd27b3e922e227bcf9d52624a09a636434064167",
+    "-:5cf2aeab98251d1847c074b4d56edc5924bf7fa7f85e00ba9dc3c12f3930efb9"
+  ],
+  "crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs": [
+    "-:741f54f6999aadf396604e248275f7e3f62728bbf4e2437da689f7e5b7b0a918",
+    "-:9eff8584e5b419605946bb2bcb8c62ee6ec746a9e401fec0f5cf3985eebdfbd0"
+  ],
+  "crates/sunrise-client-render/src/gfx.rs": [
+    "-:1e9e57f83b475b91bbf69070b5545b18d37db04e60c8b6b06d1448ea974504c2",
+    "-:a4521b7d8b81063748cb6119bc90926aee105649e45cd85e8d2d5e496c660216"
+  ],
+  "crates/sunrise-client-render/src/gfx/boot.rs": [
+    "-:d3921b409bc20d25580e19c2ecb281a9c1ebd11964809eff106ae9169a60c110",
+    "-:76adc466b2eb1fccec84815fbd3022a9573a97c3955ce8b410c70e8032573012"
+  ],
+  "crates/sunrise-client-render/src/gfx/draw_frame.rs": [
+    "-:57b811b4a5e5f560cd8e741935c353c365f43d7b96008201d738b0a8dad98e76",
+    "-:4010ee38d02a683c82d6ebe23b081f49818f153215d4128cc9587983682506b0"
+  ],
+  "crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs": [
+    "-:78906299a3c18b212f70ff662683eb3a92d827fa34ad75d0efff76487ac03b3b",
+    "-:b0af7dc731be20d804d209ddf0e902b88351c3adb9dcbda358dde05ced979ba4"
+  ],
+  "crates/sunrise-client-render/src/gfx/motion_focus.rs": [
+    null,
+    "-:1ee545ec8459e403ad25813455784be709a6d1411cf497c30477e3e2229aeacc"
+  ],
+  "crates/sunrise-client-render/src/gfx/motion_probe.rs": [
+    null,
+    "-:37f590ef5b6fda30fc49e68efcfc6be65e24865f462e1e250083f89108131d27"
+  ],
+  "crates/sunrise-client-render/src/gfx/ray_query.rs": [
+    "-:efc1a8e705372d78d004b19e848d9317be8b42005604afa96ce20884133eb6a3",
+    "-:6d74e92b58bf6ea76e32d4729ce8c8b0be6f6fa6aa77d1fadd29186745f2c71a"
+  ],
+  "crates/sunrise-client-render/src/gfx/renderer.rs": [
+    "-:11b7fd36a18eadc44f427b9ec8c096a8722102e430ac033d7f82bc875c31f0fe",
+    "-:8c6efec370587bf646e163ae968353aacbf7b375d8078a186e4941eeddbed683"
+  ],
+  "crates/sunrise-client-render/src/gfx/renderer_construction.rs": [
+    "-:d707dcef36d1b6a0b2b476564f5b4005d22aaf043d6a0c151d4afeeffe791ae6",
+    "-:5cfcd94cd9ba2538088c2673c1bd1f638a3c389cd517646c4786a62845b3ae01"
+  ],
+  "crates/sunrise-client-render/src/gfx/surface_lifecycle.rs": [
+    "-:f2a1c92c9bad760caf066f59fa0f357b6373e69942863ce79bc743e828f42e15",
+    "-:a0901b583cf1012871a637ee48c74bce9d98142ab032fad72b948ef1b28cc38e"
+  ],
+  "crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs": [
+    "-:dcf0c08beea04e41e078b01451964015f1e02c27fb66022efd0d72bcf4ef561c",
+    "-:09edffd8b013e6d522345679cea8e1b7b99a58c6ff57c763a92ba00b007a65bd"
+  ],
+  "crates/sunrise-client-render/src/gfx/world_post.rs": [
+    "-:c8114112f6b377163a07b6c3fba4aa3837e4f0bcb450a427dcf4e051ec8ef9e4",
+    "-:92667271e1ea19b01c7a34c223649f6b450da6f47c64a871c616d6ede1d7cd70"
+  ],
+  "crates/sunrise-client-render/src/gfx/world_post/motion.rs": [
+    null,
+    "-:32fd7a3a576d3b4314fac617018b7d83a1320f80e42e4885dbd1798472a54b4d"
+  ],
+  "crates/sunrise-client-render/src/graphics.rs": [
+    "-:1a270ce5f35ae580453673408a973c2268f52d75d4b2c7f3bc7bb49956fbd109",
+    "-:bf74cf4721ea38c3cd457ef417572918b316d1cc8651cc69174690c0642c621c"
+  ],
+  "crates/sunrise-client-render/src/graphics_ui.rs": [
+    "-:1cc24775de5b35352bdeb2b86ef3ab32508549a71e334f5d524e3442ea643f5a",
+    "-:cb51c82261d0705d80f01f70d80d2424ca7beb0c89ca70da7fbdb20528388e1f"
+  ],
+  "crates/sunrise-client-render/src/post_chain.rs": [
+    "-:ff0616eb3d2abdb2f5f62b8d58ddfaf7f042d6ec14b6eb35a0c274d74fffb558",
+    "-:3bfce12693dd0b895201f10bd85bc8700dad930e83cf90a369d8c33c923dcf38"
+  ],
+  "crates/sunrise-client-render/src/world_post.wgsl": [
+    "-:145912969c952aadfbf9bc51d1d6bef386e834c5532385831572e63f68cfe097",
+    "-:507e0aff9b1854304784c63da68447f04bfcfd7f0546b70e12811bf0c739b8c9"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/de_de.json": [
+    "-:b83ee7be25f46e5fd97f80b80d9675b4629a35d5afc395caf8f06b2f900310c4",
+    "-:b643d8778e192b7b7a410c084b07a2df24ad7738b701bd12117d254ff48c93b4"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/en_us.json": [
+    "-:cd19a0405ebeefd3157d660a0142cf94d8e5404e02f9bc03b32333c20e2a4268",
+    "-:6a93cb165329f00b17d41a19b11af6d2d86e03fb2d652c795d269569939e7a0f"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/ru_ru.json": [
+    "-:941e501004c647441c0504beb7d0328ab9cdc47e90b6d2a6f1b4c687ab376043",
+    "-:e6eed5a35d40b29c1c20e5294996c6fc31a687ff861da019fa0f032921eebff7"
+  ],
+  "crates/sunrise-client/src/ha_launcher/chooser.rs": [
+    "-:54a1cd1dc770d778e92b1044f779910731636b1aa09c1ba681433234c69e5e05",
+    "-:c66c00be8333d2c49c8d09d1ec629483711a6a9b241eaf6c334423191e1460c3"
+  ],
+  "crates/sunrise-client/src/ha_launcher/game.rs": [
+    "-:dec297696a2f0e56e001b0ccd0c8e1e6fad88c53788a00396b1191b5515471d2",
+    "-:39b74ee1166c00c50a717ec49b02d2f76e6cf7abb27da0baf327c493d626abdb"
+  ],
+  "crates/sunrise-client/src/ha_launcher/launcher_pages.rs": [
+    "-:4d769337031a234e4e2d44eefd35e41fdb88dcfdee2767cb96c7608a14fd8ab3",
+    "-:3308e8a7801bb2987b7fa7e35f3fabe966053da8b16b030b5658f275840a263a"
+  ],
+  "crates/sunrise-client/src/ha_launcher/play_deck.rs": [
+    "-:b290330d338e7b03829b68da738ebe8b6f844fa66848bfdc71a63ff779731a58",
+    "-:ce7582fda53f551d6fd465a8d9d2bd12ba977e820177b0eec2a6ce9ecba94074"
+  ],
+  "packaging/android/build_apk.py": [
+    "-:a73e0e1b4cb268aba72be7b35858d3cfd797fafd8563245a569d94d3bfbff9f6",
+    "-:42f9c7f337b213d14b3dc1c9aae0a318ed882fa71f0dba93b1cee489abdda686"
+  ]
+}

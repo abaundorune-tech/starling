@@ -1,0 +1,16 @@
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2897,7 +2897,11 @@
+             info,
+             suspended: waits_for_window || !drawable_size(size.width, size.height, max_side),
+             detached: waits_for_window,
+-            resume_pending: false,
++            // A pack reload can finish between resume(0, 0) and the first
++            // usable resize. Preserve permission to retry; never infer it
++            // from the size alone while genuinely suspended.
++            resume_pending: waits_for_window
++                && previous.is_some_and(|p| p.resume_pending || !p.detached),
+             acquire_validation_failures: 0,
+             surface_unconfigured: false,
+             drawn_sections: 0,

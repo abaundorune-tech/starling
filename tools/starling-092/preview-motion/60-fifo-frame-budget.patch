@@ -1,0 +1,286 @@
+diff --git a/crates/sunrise-client-render/src/gfx/motion_focus.rs b/crates/sunrise-client-render/src/gfx/motion_focus.rs
+index 926a4cf..e5cb97f 100644
+--- a/crates/sunrise-client-render/src/gfx/motion_focus.rs
++++ b/crates/sunrise-client-render/src/gfx/motion_focus.rs
+@@ -55,9 +55,19 @@ impl Samples {
+ 
+ impl Window {
+     /// Prefer three or more GPU readings. With only one or two, don't let an
+-    /// outlier decide either way: require the frame clock to corroborate it.
+-    fn confirms(&self, votes: impl Fn(&Samples) -> u32, min: u32, total: u32) -> bool {
++    /// outlier decide either way: require the frame clock to corroborate it
++    /// if that clock is not paced by an unknown display cap.
++    fn confirms(
++        &self,
++        votes: impl Fn(&Samples) -> u32,
++        min: u32,
++        total: u32,
++        frame_fallback: bool,
++    ) -> bool {
+         let enough = |s: &Samples| votes(s) * total >= s.count * min;
++        if !frame_fallback {
++            return self.gpu.count >= 3 && enough(&self.gpu);
++        }
+         (self.gpu.count == 0 || enough(&self.gpu))
+             && (self.gpu.count >= 3 || enough(&self.frame))
+     }
+@@ -73,12 +83,12 @@ impl MotionFocus {
+         self.settle_ms = SETTLE_MS;
+         self.still_ms = 0.0;
+         self.spare_ms = 0.0;
+-        self.gpu_grace_ms = 0.0;
+         self.window = Window::default();
+     }
+ 
+     /// Return the absolute scale (%) to use for the next world frame. `target_fps`
+-    /// should already account for a lower intentional frame cap.
++    /// should already account for a lower intentional software cap. Do not
++    /// use frame-only fallback when the display can pace the render loop.
+     pub(super) fn observe(
+         &mut self,
+         frame_ms: f32,
+@@ -86,6 +96,7 @@ impl MotionFocus {
+         moving: bool,
+         ceiling: u32,
+         target_fps: u32,
++        frame_fallback: bool,
+     ) -> u32 {
+         if !(51..=100).contains(&ceiling) {
+             self.reset();
+@@ -111,6 +122,7 @@ impl MotionFocus {
+         // a long gap as overload. On resume let pending GPU timings drain.
+         if !(0.25..=250.0).contains(&frame_ms) {
+             self.change(ceiling);
++            self.gpu_grace_ms = 0.0;
+             return ceiling;
+         }
+ 
+@@ -121,6 +133,11 @@ impl MotionFocus {
+             (self.gpu_grace_ms - frame_ms).max(0.0)
+         };
+ 
++        if !frame_fallback && self.gpu_grace_ms == 0.0 && self.scale < ceiling {
++            self.change(ceiling);
++            return ceiling;
++        }
++
+         // A little camera jitter should not block still recovery indefinitely.
+         if self.scale < ceiling {
+             self.still_ms = if moving {
+@@ -162,16 +179,16 @@ impl MotionFocus {
+         if moving
+             && self.scale > floor
+             && w.moving * 4 >= w.frame.count * 3
+-            && w.confirms(|s| s.slow, 2, 3)
++            && w.confirms(|s| s.slow, 2, 3, frame_fallback)
+         {
+             // At most two downward reallocations; skip the middle band on overload.
+-            let drop = if self.scale <= middle || w.confirms(|s| s.severe, 2, 3) {
++            let drop = if self.scale <= middle || w.confirms(|s| s.severe, 2, 3, frame_fallback) {
+                 floor
+             } else {
+                 middle
+             };
+             self.change(drop);
+-        } else if self.scale < ceiling && w.confirms(|s| s.spare, 9, 10) {
++        } else if self.scale < ceiling && w.confirms(|s| s.spare, 9, 10, frame_fallback) {
+             self.spare_ms += w.ms;
+             if self.spare_ms >= HEADROOM_MS {
+                 self.change(up);
+@@ -188,7 +205,7 @@ mod tests {
+     use super::*;
+ 
+     fn run(m: &mut MotionFocus, n: u32, dt: f32, gpu: Option<f32>, moving: bool) -> u32 {
+-        (0..n).fold(0, |_, _| m.observe(dt, gpu, moving, 100, 60))
++        (0..n).fold(0, |_, _| m.observe(dt, gpu, moving, 100, 60, true))
+     }
+ 
+     #[test]
+@@ -196,7 +213,7 @@ mod tests {
+         let mut m = MotionFocus::default();
+         for i in 0..600 {
+             // Moving for half of every window isn't sustained.
+-            assert_eq!(m.observe(40.0, Some(40.0), i % 2 == 0, 100, 60), 100);
++            assert_eq!(m.observe(40.0, Some(40.0), i % 2 == 0, 100, 60, true), 100);
+         }
+         assert_eq!(run(&mut m, 30, 40.0, Some(40.0), false), 100);
+         assert_eq!(run(&mut m, 5, 40.0, Some(40.0), true), 100);
+@@ -208,7 +225,7 @@ mod tests {
+         let mut m = MotionFocus::default();
+         for i in 0..600 {
+             let time = if i % 12 == 0 { 180.0 } else { 16.7 };
+-            assert_eq!(m.observe(time, Some(time), true, 100, 60), 100);
++            assert_eq!(m.observe(time, Some(time), true, 100, 60, true), 100);
+         }
+     }
+ 
+@@ -218,7 +235,7 @@ mod tests {
+             let mut m = MotionFocus::default();
+             for i in 0..600 {
+                 let t = (i % spacing == 0).then_some(10.0);
+-                assert_eq!(m.observe(40.0, t, true, 100, 60), 100);
++                assert_eq!(m.observe(40.0, t, true, 100, 60, true), 100);
+             }
+         }
+     }
+@@ -226,7 +243,7 @@ mod tests {
+     #[test]
+     fn lost_timestamps_do_not_suppress_the_frame_fallback_forever() {
+         let mut m = MotionFocus::default();
+-        assert_eq!(m.observe(40.0, Some(10.0), true, 100, 60), 100);
++        assert_eq!(m.observe(40.0, Some(10.0), true, 100, 60, true), 100);
+         assert_eq!(run(&mut m, 23, 40.0, None, true), 100);
+         assert_eq!(run(&mut m, 6, 40.0, None, true), 75);
+     }
+@@ -246,9 +263,9 @@ mod tests {
+         let mut m = MotionFocus::default();
+         assert_eq!(run(&mut m, 5, 40.0, None, true), 100);
+         for _ in 0..600 {
+-            assert_eq!(m.observe(33.34, None, true, 100, 30), 100);
++            assert_eq!(m.observe(33.34, None, true, 100, 30, true), 100);
+         }
+-        assert_eq!(m.observe(40.0, None, true, 100, 60), 100);
++        assert_eq!(m.observe(40.0, None, true, 100, 60, true), 100);
+         assert_eq!(run(&mut m, 5, 40.0, None, true), 75);
+     }
+ 
+@@ -258,7 +275,7 @@ mod tests {
+         let mut changes = vec![];
+         let mut old = 100;
+         for i in 1..=3_000 {
+-            let scale = m.observe(20.0, Some(19.0), true, 100, 60);
++            let scale = m.observe(20.0, Some(19.0), true, 100, 60, true);
+             if scale != old {
+                 changes.push((i, scale));
+                 old = scale;
+@@ -292,7 +309,7 @@ mod tests {
+         for dt in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1_000.0] {
+             let mut m = MotionFocus::default();
+             assert_eq!(run(&mut m, 6, 40.0, None, true), 75);
+-            assert_eq!(m.observe(dt, None, true, 100, 60), 100);
++            assert_eq!(m.observe(dt, None, true, 100, 60, true), 100);
+             assert_eq!(run(&mut m, 6, 40.0, None, true), 100);
+             m.reset();
+             assert_eq!(run(&mut m, 1, 40.0, None, true), 100);
+@@ -308,12 +325,12 @@ mod tests {
+             } else {
+                 cap
+             };
+-            assert_eq!(m.observe(40.0, None, true, cap, 60), cap);
++            assert_eq!(m.observe(40.0, None, true, cap, 60, true), cap);
+             for _ in 1..6 {
+-                let scale = m.observe(40.0, None, true, cap, 60);
++                let scale = m.observe(40.0, None, true, cap, 60, true);
+                 assert!((min..=cap).contains(&scale));
+             }
+-            assert_eq!(m.observe(40.0, None, true, cap, 60), min);
++            assert_eq!(m.observe(40.0, None, true, cap, 60, true), min);
+         }
+     }
+ }
+diff --git a/crates/sunrise-client-render/src/gfx/motion_probe.rs b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+index c85ce6f..e9a1221 100644
+--- a/crates/sunrise-client-render/src/gfx/motion_probe.rs
++++ b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+@@ -32,6 +32,7 @@ pub(super) struct Route {
+     pub gameplay: bool,
+     pub plain_world: bool,
+     pub post_free: bool,
++    pub frame_fallback: bool,
+     pub size: [u32; 2],
+     pub manual_scale: f32,
+ }
+@@ -85,7 +86,7 @@ impl Camera {
+ #[derive(Default)]
+ pub(super) struct Probe {
+     pending: Option<Request>,
+-    last: Option<(Camera, [u32; 2])>,
++    last: Option<(Camera, [u32; 2], bool)>,
+     policy: MotionFocus,
+ }
+ 
+@@ -110,13 +111,13 @@ impl Probe {
+             self.reset();
+             return None;
+         };
+-        let previous = self.last.replace((camera, route.size));
++        let previous = self.last.replace((camera, route.size, route.frame_fallback));
+         let moving = previous
+-            .filter(|(_, size)| *size == route.size)
+-            .and_then(|(old, _)| camera.moving(old, input.frame_ms));
++            .filter(|(_, size, fallback)| *size == route.size && *fallback == route.frame_fallback)
++            .and_then(|(old, _, _)| camera.moving(old, input.frame_ms));
+         match moving {
+             Some(moving) => Some(self.policy.observe(
+-                input.frame_ms, gpu_ms, moving, input.ceiling, input.target,
++                input.frame_ms, gpu_ms, moving, input.ceiling, input.target, route.frame_fallback,
+             )),
+             None => {
+                 self.policy.reset();
+@@ -136,6 +137,7 @@ mod tests {
+     fn route() -> Route {
+         Route {
+             android_vulkan: true, window: true, gameplay: true, plain_world: true, post_free: true,
++            frame_fallback: true,
+             size: [2340, 1080], manual_scale: 1.0,
+         }
+     }
+@@ -194,6 +196,40 @@ mod tests {
+         assert!(run(2.0, Some(32.0), 60) < 100);
+     }
+ 
++    #[test]
++    fn fifo_cadence_is_not_pressure_and_measured_overload_still_adapts() {
++        let mut probe = Probe::default();
++        let mut cam = camera();
++        let fifo = Route { frame_fallback: false, ..route() };
++        let mut step = |path, ms, gpu| {
++            cam.yaw += 2.0;
++            probe.request(Request::new(100, 120, 260, ms));
++            probe.next_scale(path, cam, gpu).unwrap()
++        };
++        // A 60 Hz compositor can enforce 16.67 ms even on a 4 ms GPU.
++        for _ in 0..180 {
++            assert_eq!(step(fifo, 16.67, None), 100);
++        }
++        for _ in 0..30 {
++            step(fifo, 32.0, Some(28.0));
++        }
++        assert_eq!(step(fifo, 32.0, Some(28.0)), 75);
++        // Timing loss is not evidence that the scene stayed expensive.
++        for _ in 0..20 {
++            assert_eq!(step(fifo, 32.0, None), 75);
++        }
++        for _ in 0..30 {
++            step(fifo, 32.0, None);
++        }
++        assert_eq!(step(fifo, 32.0, None), 100);
++        for _ in 0..60 {
++            step(route(), 32.0, None);
++        }
++        assert_eq!(step(route(), 32.0, None), 75);
++        // Returning to FIFO discards the old route's measurements immediately.
++        assert_eq!(step(fifo, 32.0, None), 100);
++    }
++
+     #[test]
+     fn disabled_paths_and_memory_fallback_are_never_overridden() {
+         let input = Request::new(100, 60, -1, 20.0).unwrap();
+diff --git a/crates/sunrise-client-render/src/gfx/world_post/motion.rs b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+index 2673bf8..1a511b6 100644
+--- a/crates/sunrise-client-render/src/gfx/world_post/motion.rs
++++ b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+@@ -69,6 +69,13 @@ impl Renderer {
+                 && frame.post_effects.effects.is_empty(),
+             post_free: !self.frame_gen.on && !post.antialias && !post.taa
+                 && post.upscale == 1.0 && !post.motion.refused,
++            // A FIFO frame may wait for Android's actual refresh rate even
++            // while the GPU is idle. No known display cap means GPU evidence
++            // is required; fixed resolution and the spatial filter still work.
++            frame_fallback: matches!(
++                self.config.present_mode,
++                wgpu::PresentMode::Immediate | wgpu::PresentMode::Mailbox
++            ),
+             size: [self.config.width, self.config.height],
+             manual_scale: post.scale,
+         };

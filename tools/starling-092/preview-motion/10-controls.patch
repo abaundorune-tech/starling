@@ -1,0 +1,681 @@
+diff --git a/crates/sunrise-client-render/src/gfx/ray_query.rs b/crates/sunrise-client-render/src/gfx/ray_query.rs
+index 7c840ab..a75fa7f 100644
+--- a/crates/sunrise-client-render/src/gfx/ray_query.rs
++++ b/crates/sunrise-client-render/src/gfx/ray_query.rs
+@@ -70,6 +70,7 @@ pub(in crate::gfx) fn sunrise_scene() -> bool {
+ /// with the device extensions it lacks, which the log names too.
+ pub(super) fn note_offer(adapter: &wgpu::Adapter) {
+     let info = adapter.get_info();
++    crate::graphics::offer_motion_focus(info.backend == wgpu::Backend::Vulkan);
+     crate::graphics::offer_mali_fast_terrain(super::super::adreno::mali_vulkan(&info));
+     let offered = adapter.features().contains(RAY_QUERY);
+     crate::graphics::offer_ray_tracing(offered);
+diff --git a/crates/sunrise-client-render/src/graphics.rs b/crates/sunrise-client-render/src/graphics.rs
+index ae5d95f..b3acb65 100644
+--- a/crates/sunrise-client-render/src/graphics.rs
++++ b/crates/sunrise-client-render/src/graphics.rs
+@@ -856,6 +856,8 @@ pub struct Graphics {
+     /// Dynamic Resolution: below 100%, `resolution_scale` is the floor, and the scale rises
+     /// toward 100% while the GPU keeps `target_fps` (`crate::dynamic_resolution`). Off by default.
+     pub dynamic_resolution: bool,
++    /// Opt-in world scaling on sustained camera motion under load. Does not scale the HUD.
++    pub motion_focus: bool,
+     /// The frame rate Dynamic Resolution keeps (30..=240).
+     pub target_fps: u32,
+     /// FXAA over the world.
+@@ -991,6 +993,61 @@ impl Graphics {
+         }
+     }
+ }
++
++// For the settings UI, which has no adapter of its own. Rendering checks its own
++// live adapter instead, so another renderer can never opt this one in.
++static MOTION_FOCUS_VULKAN: std::sync::atomic::AtomicBool =
++    std::sync::atomic::AtomicBool::new(false);
++
++pub(crate) fn offer_motion_focus(vulkan: bool) {
++    MOTION_FOCUS_VULKAN.store(vulkan, std::sync::atomic::Ordering::Relaxed);
++}
++
++impl Graphics {
++    /// First incompatible profile option. Never silently change other settings.
++    pub fn motion_focus_blocker(&self) -> Option<&'static str> {
++        if !matches!(self.api.for_device(), GraphicsApi::Vulkan | GraphicsApi::Auto) {
++            Some("Vulkan required")
++        } else if !(50..=100).contains(&self.resolution_scale) {
++            Some("Use 50–100% scale")
++        } else if self.dynamic_resolution {
++            Some("Disable dynamic resolution")
++        } else if self.fxaa || self.taa || self.upscaling != Upscaling::Native {
++            Some("Disable AA and upscaling")
++        } else if self.frame_generation != FrameGeneration::Off {
++            Some("Disable frame generation")
++        } else if self.hdr != HdrMode::Off {
++            Some("Disable HDR")
++        } else if !self.shader_pack.is_empty() {
++            Some("Disable shader packs")
++        } else {
++            None
++        }
++    }
++
++    pub fn motion_focus_hint(&self) -> &'static str {
++        self.motion_focus_blocker().unwrap_or(if self.resolution_scale == 50 {
++            "50%: filtering only"
++        } else {
++            "Scales the world on turns under load"
++        })
++    }
++
++    pub(crate) fn motion_focus_display_blocker(&self) -> Option<&'static str> {
++        self.motion_focus_blocker().or_else(|| {
++            (!MOTION_FOCUS_VULKAN.load(std::sync::atomic::Ordering::Relaxed))
++                .then_some("Vulkan required")
++        })
++    }
++
++    /// An incompatible saved preference can still be switched off.
++    pub(crate) fn toggle_motion_focus(&mut self) {
++        if self.motion_focus || self.motion_focus_display_blocker().is_none() {
++            self.motion_focus = !self.motion_focus;
++        }
++    }
++}
++
+ impl Default for Graphics {
+     fn default() -> Self {
+         Self {
+@@ -1028,6 +1085,7 @@ impl Default for Graphics {
+             parallel_tick: ParallelTickMode::Off,
+             resolution_scale: 100,
+             dynamic_resolution: false,
++            motion_focus: false,
+             target_fps: 60,
+             fxaa: false,
+             taa: false,
+@@ -1276,6 +1334,7 @@ impl Graphics {
+                 "workers" => g.workers = number(g.workers).min(64),
+                 "resolutionScale" => g.resolution_scale = number(g.resolution_scale).clamp(25, 200),
+                 "dynamicResolution" => g.dynamic_resolution = flag(g.dynamic_resolution),
++                "motionFocus" => g.motion_focus = value == "true",
+                 "targetFps" => g.target_fps = number(g.target_fps).clamp(30, 240),
+                 "fxaa" => g.fxaa = flag(g.fxaa),
+                 "taa" => g.taa = flag(g.taa),
+@@ -1427,6 +1486,9 @@ impl Graphics {
+         if let Some(driver) = &self.hdr_failed_start {
+             text += &format!("hdrFailedStart:{driver}\n");
+         }
++        if self.motion_focus {
++            text += "motionFocus:true\n";
++        }
+         if self.mali_fast_terrain {
+             text += "maliFastTerrain:true\n";
+         }
+@@ -1544,6 +1606,22 @@ pub use preset::apply_preset;
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn motion_focus_is_strictly_opt_in_and_does_not_change_presets() {
++        for text in ["", "motionFocus:yes", "motionFocus:true\nmotionFocus:invalid"] {
++            let g = super::Graphics::parse(text);
++            assert!(!g.motion_focus);
++            assert!(!g.serialize().contains("motionFocus:"));
++        }
++        let g = super::Graphics::parse("motionFocus:true\ndynamicResolution:true");
++        assert!(g.motion_focus && g.dynamic_resolution);
++        assert!(g.motion_focus_blocker().is_some());
++        assert_eq!(super::Graphics::parse(&g.serialize()), g);
++        let mut off = g.clone();
++        off.toggle_motion_focus();
++        assert_eq!(off, super::Graphics { motion_focus: false, ..g });
++    }
++
+     #[path = "starling.rs"]
+     mod starling;
+     #[allow(unused_imports)]
+@@ -1836,6 +1914,7 @@ mod tests {
+             parallel_tick: ParallelTickMode::Auto,
+             resolution_scale: 75,
+             dynamic_resolution: false,
++            motion_focus: true,
+             target_fps: 60,
+             fxaa: true,
+             taa: true,
+diff --git a/crates/sunrise-client-render/src/graphics_ui.rs b/crates/sunrise-client-render/src/graphics_ui.rs
+index d78ab69..396f89e 100644
+--- a/crates/sunrise-client-render/src/graphics_ui.rs
++++ b/crates/sunrise-client-render/src/graphics_ui.rs
+@@ -106,6 +106,7 @@ pub enum H {
+     ParallelTick,
+     ResolutionScale,
+     DynamicResolution,
++    MotionFocus,
+     TargetFps,
+     Antialiasing,
+     Upscaling,
+@@ -384,6 +385,12 @@ pub fn rows() -> Vec<(Page, Vec<(&'static str, Vec<Setting>)>)> {
+                             High,
+                             "World pixels per screen pixel. Below 100% is faster on the GPU.",
+                         ),
++                        #[cfg(target_os = "android")]
++                        h(
++                            H::MotionFocus,
++                            Low,
++                            "On turns, scales the world under load. HUD stays sharp. Vulkan only.",
++                        ),
+                         h(
+                             H::DynamicResolution,
+                             Medium,
+@@ -798,6 +805,13 @@ fn description(
+     text: &'static str,
+ ) -> &'static str {
+     match (item, setup(s, out)) {
++        (Item::Sunrise(H::MotionFocus), _) => {
++            s.sunrise.motion_focus_display_blocker().unwrap_or(if s.sunrise.resolution_scale == 50 {
++                "50%: filtering only"
++            } else {
++                text
++            })
++        }
+         (Item::Sunrise(H::Hdr), _) if out.held => HDR_HELD,
+         (Item::Sunrise(H::HdrCalibrate), Setup::Unknown) => {
+             "Your display didn't say how bright it gets: calibrate to set it up."
+@@ -1035,6 +1049,14 @@ impl H {
+                 n => labelled("Worker Threads", n),
+             },
+             H::ResolutionScale => labelled_percent("Resolution Scale", g.resolution_scale),
++            H::MotionFocus => labelled(
++                if g.motion_focus && g.motion_focus_display_blocker().is_some() {
++                    "Motion Focus (paused)"
++                } else {
++                    "Motion Focus"
++                },
++                on_off(g.motion_focus),
++            ),
+             H::DynamicResolution => labelled("Dynamic Resolution", on_off(g.dynamic_resolution)),
+             H::TargetFps => labelled("Target FPS", g.target_fps),
+             H::Antialiasing => labelled(
+@@ -1175,6 +1197,7 @@ impl H {
+             H::Fog => g.fog = !g.fog,
+             H::Weather => g.weather = !g.weather,
+             H::AnimatedTextures => g.animated_textures = !g.animated_textures,
++            H::MotionFocus => g.toggle_motion_focus(),
+             H::DynamicResolution => g.dynamic_resolution = !g.dynamic_resolution,
+             H::DitherCutoutMips => g.dither_cutout_mips = !g.dither_cutout_mips,
+             H::PresentMode => g.present_mode = step(&PresentMode::ALL, g.present_mode, back),
+@@ -1272,6 +1295,9 @@ impl Item {
+             return Some("This feature is not yet available in Sunrise.");
+         }
+         match self {
++            Item::Sunrise(H::MotionFocus) if !s.sunrise.motion_focus => {
++                s.sunrise.motion_focus_display_blocker()
++            }
+             Item::Sunrise(
+                 H::HdrCalibrate
+                 | H::HdrBlackLevel
+@@ -1352,6 +1378,7 @@ impl Item {
+             Item::Sunrise(H::Fog) => g.fog,
+             Item::Sunrise(H::Weather) => g.weather,
+             Item::Sunrise(H::AnimatedTextures) => g.animated_textures,
++            Item::Sunrise(H::MotionFocus) => g.motion_focus,
+             Item::Sunrise(H::DynamicResolution) => g.dynamic_resolution,
+             Item::Sunrise(H::DitherCutoutMips) => g.dither_cutout_mips,
+             Item::Sunrise(H::HdrLighting) => g.hdr_lighting,
+@@ -1470,6 +1497,7 @@ impl Item {
+                         | H::ShadowCache
+                         | H::GraphicsApi
+                         | H::RendererType
++                        | H::MotionFocus
+                         | H::RenderDiagnostics
+                         | H::TranslucentBatching
+                         | H::RayTracing
+diff --git a/crates/sunrise-client/assets/sunrise/lang/de_de.json b/crates/sunrise-client/assets/sunrise/lang/de_de.json
+index 8b2e756..4129d9c 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/de_de.json
++++ b/crates/sunrise-client/assets/sunrise/lang/de_de.json
+@@ -1,4 +1,31 @@
+ {
++  "Motion Focus": "Bewegungsfokus",
++  "Motion Focus (paused)": "Bewegungsfokus · Pause",
++  "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "Senkt bei Last die Weltauflösung in Kurven. Das HUD bleibt scharf. Nur Vulkan.",
++  "50%: filtering only": "50 %: nur Filterung",
++  "Scales the world on turns under load": "Weniger Details beim Drehen",
++  "Vulkan required": "Vulkan erforderlich",
++  "Use 50–100% scale": "Skalierung: 50–100 %",
++  "Disable dynamic resolution": "Dynamik ausschalten",
++  "Disable AA and upscaling": "AA und Upscaling aus",
++  "Disable frame generation": "Frame Generation aus",
++  "Disable HDR": "HDR ausschalten",
++  "Disable shader packs": "Shaderpakete ausschalten",
++  "Cannot read graphics": "Einstellungen nicht lesbar",
++  "Could not save graphics": "Speichern fehlgeschlagen",
++  "Display and rendering": "Bildschirm und Rendering",
++  "Settings for this profile": "Einstellungen dieses Profils",
++  "Rendering mode": "Render-Modus",
++  "Applies at next launch": "Ab dem nächsten Start",
++  "World resolution": "Weltauflösung",
++  "HUD stays sharp": "HUD bleibt scharf",
++  "Choose a backend for this profile": "Renderer für dieses Profil wählen",
++  "OpenGL ES / experimental": "OpenGL ES · experimentell",
++  "Vulkan / GPU batching": "Vulkan · Bündelung",
++  "Vulkan / compatibility": "Vulkan · kompatibel",
++  "For older GPUs. Requires ES 3.0+.": "Für ältere GPUs. Erfordert ES 3.0+.",
++  "Groups terrain draws to reduce CPU work.": "Bündelt Zeichenaufrufe und entlastet die CPU.",
++  "Standard Vulkan terrain path.": "Standarddarstellung mit Vulkan.",
+   "%s KiB/frame": "%s KiB/Bild",
+   "%s MiB/frame": "%s MiB/Bild",
+   "%s chunks": "%s Chunks",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index e16eb11..8e56473 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1,4 +1,31 @@
+ {
++  "Motion Focus": "Motion Focus",
++  "Motion Focus (paused)": "Motion Focus (paused)",
++  "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "On turns, scales the world under load. HUD stays sharp. Vulkan only.",
++  "50%: filtering only": "50%: filtering only",
++  "Scales the world on turns under load": "Scales the world on turns under load",
++  "Vulkan required": "Vulkan required",
++  "Use 50–100% scale": "Use 50–100% scale",
++  "Disable dynamic resolution": "Disable dynamic resolution",
++  "Disable AA and upscaling": "Disable AA and upscaling",
++  "Disable frame generation": "Disable frame generation",
++  "Disable HDR": "Disable HDR",
++  "Disable shader packs": "Disable shader packs",
++  "Cannot read graphics": "Cannot read graphics",
++  "Could not save graphics": "Could not save graphics",
++  "Display and rendering": "Display and rendering",
++  "Settings for this profile": "Settings for this profile",
++  "Rendering mode": "Rendering mode",
++  "Applies at next launch": "Applies at next launch",
++  "World resolution": "World resolution",
++  "HUD stays sharp": "HUD stays sharp",
++  "Choose a backend for this profile": "Choose a backend for this profile",
++  "OpenGL ES / experimental": "OpenGL ES / experimental",
++  "Vulkan / GPU batching": "Vulkan / GPU batching",
++  "Vulkan / compatibility": "Vulkan / compatibility",
++  "For older GPUs. Requires ES 3.0+.": "For older GPUs. Requires ES 3.0+.",
++  "Groups terrain draws to reduce CPU work.": "Groups terrain draws to reduce CPU work.",
++  "Standard Vulkan terrain path.": "Standard Vulkan terrain path.",
+   "starling.launcher.prefs.video": "Video",
+   "starling.launcher.prefs.launcher": "Launcher",
+   "starling.launcher.prefs.theme": "Theme",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 251a477..1efaf87 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -1,4 +1,31 @@
+ {
++  "Motion Focus": "Фокус в движении",
++  "Motion Focus (paused)": "Фокус · пауза",
++  "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "При нагрузке снижает разрешение мира на поворотах. Интерфейс остаётся чётким. Только Vulkan.",
++  "50%: filtering only": "50%: только фильтрация",
++  "Scales the world on turns under load": "Меньше деталей в поворотах",
++  "Vulkan required": "Нужен Vulkan",
++  "Use 50–100% scale": "Нужен масштаб 50–100%",
++  "Disable dynamic resolution": "Отключи динамич. масштаб",
++  "Disable AA and upscaling": "Отключи AA и апскейл",
++  "Disable frame generation": "Отключи генерацию кадров",
++  "Disable HDR": "Отключи HDR",
++  "Disable shader packs": "Отключи шейдеры",
++  "Cannot read graphics": "Настройки недоступны",
++  "Could not save graphics": "Не удалось сохранить графику",
++  "Display and rendering": "Экран и рендеринг",
++  "Settings for this profile": "Настройки профиля",
++  "Rendering mode": "Режим рендеринга",
++  "Applies at next launch": "При следующем запуске",
++  "World resolution": "Разрешение мира",
++  "HUD stays sharp": "Интерфейс остаётся чётким",
++  "Choose a backend for this profile": "Выбери рендер для этого профиля",
++  "OpenGL ES / experimental": "OpenGL ES · тестовый",
++  "Vulkan / GPU batching": "Vulkan · пакетный",
++  "Vulkan / compatibility": "Vulkan · совместимость",
++  "For older GPUs. Requires ES 3.0+.": "Для старых GPU. Нужен ES 3.0+.",
++  "Groups terrain draws to reduce CPU work.": "Группирует отрисовку, разгружая CPU.",
++  "Standard Vulkan terrain path.": "Обычная отрисовка мира в Vulkan.",
+   "starling.launcher.prefs.video": "Графика",
+   "starling.launcher.prefs.launcher": "Лаунчер",
+   "starling.launcher.prefs.theme": "Тема",
+diff --git a/crates/sunrise-client/src/ha_launcher/chooser.rs b/crates/sunrise-client/src/ha_launcher/chooser.rs
+index 17849a0..49af754 100644
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -73,6 +73,30 @@ impl Launcher {
+         });
+     }
+ 
++    pub(super) fn set_motion_focus(&mut self, enable: bool) {
++        let home = self.catalog.config.game_home(&self.home);
++        let message = match super::play_deck::set_motion_focus(&home, enable) {
++            Ok(None) => None,
++            Ok(Some(reason)) => Some(get_or(reason, reason)),
++            Err(error) => {
++                log::warn!("Could not save Motion Focus for this profile: {error}");
++                Some(get_or("Could not save graphics", "Could not save graphics"))
++            }
++        };
++        if let Some(scroll) = self.chooser.as_ref().map(|c| c.scroll) {
++            // Refresh this dialog in place. Never bounce back to the full settings screen.
++            self.open_chooser(Kind::Renderer);
++            if let Some(c) = self.chooser.as_mut() {
++                c.scroll = scroll;
++                if message.is_some() {
++                    c.device = message;
++                }
++            }
++        } else if let Some(reason) = message {
++            self.catalog.status = reason;
++        }
++    }
++
+     pub(super) fn open_chooser(&mut self, kind: Kind) {
+         crate::ha_launcher::platform::hide();
+         self.catalog.editing = None;
+@@ -89,6 +113,7 @@ impl Launcher {
+         let c = &self.catalog.config;
+         let mut create = None;
+         let profiles = matches!(kind, Kind::Profile);
++        let rendering = matches!(kind, Kind::Renderer);
+         let (title, help, choices) = match kind {
+             Kind::Display(option) => {
+                 let current = option.value(&c.game_settings(&self.home));
+@@ -169,31 +194,33 @@ impl Launcher {
+                     })
+                     .collect(),
+             ),
+-            Kind::Renderer => (
+-                "Rendering mode",
+-                "Uses the system GPU driver. Applies on the next game launch.",
+-                vec![
+-                    (
+-                        "OpenGL ES / experimental".into(),
+-                        "For older GPUs. Requires ES 3.0+ and sufficient driver limits.".into(),
+-                        Action::ChooseRenderer(RendererMode::OpenGl),
+-                        c.renderer == RendererMode::OpenGl,
++            Kind::Renderer => {
++                let profile = c.profile;
++                let graphics = super::play_deck::saved_graphics(&c.game_home(&self.home));
++                let renderer = graphics.as_ref().map_or(c.renderer, |g| super::pages::profile_renderer(c.renderer, g));
++                let (label, hint, action) = match graphics {
++                    Ok(g) => super::pages::motion_focus_control(profile, &g),
++                    Err(_) => (
++                        "Motion Focus",
++                        "Cannot read graphics",
++                        Action::MotionFocus { profile, enable: true, locked: true },
+                     ),
+-                    (
+-                        "Vulkan / GPU batching".into(),
+-                        "Optimized Vulkan pipeline with per-page draw batching and high-throughput chunk streaming.".into(),
+-                        Action::ChooseRenderer(RendererMode::Vulkan),
+-                        c.renderer == RendererMode::Vulkan,
+-                    ),
+-                    (
+-                        "Vulkan / compatibility".into(),
+-                        "Standard Vulkan rendering path with direct per-section draws."
+-                            .into(),
+-                        Action::ChooseRenderer(RendererMode::VulkanCompatibility),
+-                        c.renderer == RendererMode::VulkanCompatibility,
+-                    ),
+-                ],
+-            ),
++                };
++                let mode = |backend: RendererMode, text: &str| {
++                    let name = backend.label();
++                    (get_or(name, name), get_or(text, text), Action::ChooseRenderer(backend), renderer == backend)
++                };
++                (
++                    "Rendering mode",
++                    "Choose a backend for this profile",
++                    vec![
++                        (get_or(label, label), get_or(hint, hint), action, false),
++                        mode(RendererMode::OpenGl, "For older GPUs. Requires ES 3.0+."),
++                        mode(RendererMode::Vulkan, "Groups terrain draws to reduce CPU work."),
++                        mode(RendererMode::VulkanCompatibility, "Standard Vulkan terrain path."),
++                    ],
++                )
++            }
+             Kind::Profile => {
+                 let mut ids = vec![0, c.profile];
+                 ids.extend(
+@@ -304,8 +331,10 @@ impl Launcher {
+             }
+         };
+         self.chooser = Some(Chooser {
+-            title: if profiles { get_or("starling.profiles.title", title) } else { title.into() },
+-            help: if profiles { get_or("starling.profiles.help", help) } else { help.into() },
++            title: if profiles { get_or("starling.profiles.title", title) }
++                else if rendering { get_or(title, title) } else { title.into() },
++            help: if profiles { get_or("starling.profiles.help", help) }
++                else if rendering { get_or(help, help) } else { help.into() },
+             choices,
+             create,
+             device,
+@@ -372,9 +401,12 @@ impl Chooser {
+     }
+ 
+     pub(super) fn navigation(&self, width: f32, top: f32) -> Vec<([f32; 4], Action)> {
+-        self.choices.iter().enumerate().map(|(i, (_, _, action, _))| {
++        self.choices.iter().enumerate().filter_map(|(i, (_, _, action, _))| {
++            if matches!(action, Action::MotionFocus { locked: true, .. }) {
++                return None;
++            }
+             let row = self.row_rect(width, top, i);
+-            (action_parts(row, *action).0, *action)
++            Some((action_parts(row, *action).0, *action))
+         }).collect()
+     }
+ 
+@@ -428,6 +460,20 @@ impl Chooser {
+             ui.stroke_rounded(rx, y, outer_w, rh, 20.0,
+                 if *selected { 1.5 } else { 1.0 },
+                 if *selected { accent } else { theme.border });
++            if let Action::MotionFocus { enable, locked, .. } = *action {
++                let text_w = (rw - 84.0).max(0.0);
++                ui.text_clipped(Face::SemiBold, 15.0, rx + 12.0, y + 12.0, text_w,
++                    if locked { theme.text_muted } else { theme.text_primary }, label);
++                ui.text_clipped(Face::Regular, 12.5, rx + 12.0, y + 39.0, text_w,
++                    if locked { theme.accent_text } else { theme.text_muted }, detail);
++                if rw >= 76.0 {
++                    super::pages::draw_settings_switch(ui, [rx + rw - 64.0, y, 52.0, rh], !enable);
++                }
++                if !locked && let Some(c) = ui.clip_rect(rect) {
++                    targets.push((c, *action));
++                }
++                continue;
++            }
+             let has_icon = select_rect[2] >= 180.0;
+             if has_icon {
+                 let icon = match action {
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index 02a98c0..e36ed2f 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -290,6 +290,7 @@ pub(super) enum Action {
+     LoginLink,
+     CloseLogin,
+     Renderer,
++    MotionFocus { profile: u32, enable: bool, locked: bool },
+     OpenPerformance,
+     QuickScale(bool),
+     RenderScale,
+@@ -498,8 +499,36 @@ pub(super) fn button_rounded(
+     }
+ }
+ 
++/// Use the profile's actual API, not a stale launcher selection from another profile.
++pub(super) fn profile_renderer(
++    preferred: crate::ha_launcher::catalog::RendererMode,
++    g: &crate::ha_launcher::client::graphics::Graphics,
++) -> crate::ha_launcher::catalog::RendererMode {
++    use crate::ha_launcher::catalog::RendererMode;
++    if g.api.for_device().is_gles() {
++        RendererMode::OpenGl
++    } else if preferred == RendererMode::Vulkan {
++        RendererMode::Vulkan
++    } else {
++        RendererMode::VulkanCompatibility
++    }
++}
++
++pub(super) fn motion_focus_control(
++    profile: u32,
++    g: &crate::ha_launcher::client::graphics::Graphics,
++) -> (&'static str, &'static str, Action) {
++    let blocked = g.motion_focus_blocker().is_some();
++    let label = if g.motion_focus && blocked { "Motion Focus (paused)" } else { "Motion Focus" };
++    (label, g.motion_focus_hint(), Action::MotionFocus {
++        profile,
++        enable: !g.motion_focus,
++        locked: !g.motion_focus && blocked,
++    })
++}
++
+ /// Material 3 switch with a smaller resting thumb and a checked active thumb.
+-fn draw_settings_switch(ui: &mut Ui, [x, y, w, h]: [f32; 4], on: bool) {
++pub(super) fn draw_settings_switch(ui: &mut Ui, [x, y, w, h]: [f32; 4], on: bool) {
+     let track_x = x + w - 52.0;
+     let track_y = y + (h - 32.0) * 0.5;
+     let accent = my3_accent();
+@@ -528,6 +557,9 @@ fn draw_settings_switch(ui: &mut Ui, [x, y, w, h]: [f32; 4], on: bool) {
+     if on {
+         ui.icon(Icon::Check, thumb_x + 5.0, thumb_y + 5.0, 14.0, accent);
+     }
++    if w <= 60.0 {
++        return;
++    }
+     let lang = sunrise_client::lang::current();
+     let state_on = lang.as_deref().and_then(|l| l.get("starling.launcher.deck.on")).unwrap_or("On");
+     let state_off = lang.as_deref().and_then(|l| l.get("starling.launcher.deck.off")).unwrap_or("Off");
+@@ -584,6 +616,7 @@ impl SettingControl<'_> {
+     fn stacked(self, width: f32) -> bool {
+         width < match self {
+             Self::SectionHeader(..) => 380.0,
++            Self::Toggle(_, Action::MotionFocus { .. }) => 368.0,
+             Self::Toggle(..) => 286.0,
+             _ => 390.0,
+         }
+@@ -694,9 +727,14 @@ fn draw_setting_card(
+         SettingControl::Toggle(on, action) => {
+             // The whole row is one hit target. Keep the uncut rect for D-pad reveal.
+             let row = [x, y, w, h];
+-            list_targets.push((row, action));
++            let locked = matches!(action, Action::MotionFocus { locked: true, .. });
++            if !locked {
++                list_targets.push((row, action));
++            }
+             if let Some(c) = ui.clip_rect(row) {
+-                targets.push((c, action));
++                if !locked {
++                    targets.push((c, action));
++                }
+                 draw_settings_switch(ui, control, on);
+             }
+         }
+@@ -4167,7 +4205,9 @@ impl Launcher {
+         match cat {
+             SettingsCategory::Video => {
+                 let c = &self.catalog.config;
+-                let renderer_str = format!("{} v", c.renderer.label());
++                let renderer = profile_renderer(c.renderer, &opts.sunrise).label();
++                let renderer_str = format!("{} ›", pref(renderer, renderer));
++                let (focus_label, focus_hint, focus_action) = motion_focus_control(c.profile, &opts.sunrise);
+                 let res_pct = opts.sunrise.resolution_scale;
+                 let res_frac = (res_pct - 25) as f32 / 175.0;
+                 let res_str = if self.catalog.editing == Some("render_scale") {
+@@ -4196,18 +4236,23 @@ impl Launcher {
+ 
+                 let mut rows = vec![
+                     (
+-                        "DISPLAY, RESOLUTION & RENDERER PIPELINE",
+-                        "Hardware GPU backend, 3D resolution scale & display geometry",
+-                        SettingControl::SectionHeader(c.renderer.label(), Icon::Monitor),
++                        pref("Display and rendering", "Display and rendering"),
++                        pref("Settings for this profile", "Settings for this profile"),
++                        SettingControl::SectionHeader(pref(renderer, renderer), Icon::Monitor),
+                     ),
+                     (
+-                        "Rendering backend (Vulkan / GLES)",
+-                        "Hardware GPU driver pipeline used when launching Minecraft",
++                        pref("Rendering mode", "Rendering mode"),
++                        pref("Applies at next launch", "Applies at next launch"),
+                         SettingControl::Button(&renderer_str, Action::Renderer, true),
+                     ),
+                     (
+-                        "Client resolution scale",
+-                        "3D framebuffer resolution percentage (also adjustable live in-game via Floating Menu)",
++                        pref(focus_label, focus_label),
++                        pref(focus_hint, focus_hint),
++                        SettingControl::Toggle(opts.sunrise.motion_focus, focus_action),
++                    ),
++                    (
++                        pref("World resolution", "World resolution"),
++                        pref("HUD stays sharp", "HUD stays sharp"),
+                         if self.catalog.editing == Some("render_scale") {
+                             SettingControl::TextField {
+                                 label: "SCALE %",
+@@ -4288,7 +4333,7 @@ impl Launcher {
+                 ];
+                 let values = display_settings::values(&opts);
+                 // After the renderer and the resolution scale, before the video settings.
+-                rows.splice(3..3, display_settings::rows(&opts, &values));
++                rows.splice(4..4, display_settings::rows(&opts, &values));
+                 let _ = clouds_str;
+ 
+                 draw_settings_rows(
+@@ -6285,6 +6330,11 @@ impl Launcher {
+             }
+             Some(Action::Profile) => self.open_chooser(chooser::Kind::Profile),
+             Some(Action::Renderer) => self.open_chooser(chooser::Kind::Renderer),
++            Some(Action::MotionFocus { profile, enable, locked }) => {
++                if !locked && profile == self.catalog.config.profile {
++                    self.set_motion_focus(enable);
++                }
++            }
+             Some(Action::OpenPerformance) => self.open_performance_deck(),
+             Some(Action::QuickScale(undo)) => {
+                 use sunrise_client::lang::get_or;
+diff --git a/crates/sunrise-client/src/ha_launcher/play_deck.rs b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+index c0ee4ab..b153caa 100644
+--- a/crates/sunrise-client/src/ha_launcher/play_deck.rs
++++ b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+@@ -140,6 +140,38 @@ fn read(dir: &Path) -> io::Result<String> {
+     }
+ }
+ 
++pub(super) fn saved_graphics(
++    dir: &Path,
++) -> io::Result<crate::ha_launcher::client::graphics::Graphics> {
++    Ok(crate::ha_launcher::client::graphics::Graphics::parse(&read(dir)?))
++}
++
++/// A stale tap cannot flip the option twice or override newly incompatible settings.
++/// Keep the scale undo marker, unknown keys, and all unrelated bytes unchanged.
++pub(super) fn set_motion_focus(dir: &Path, enable: bool) -> io::Result<Option<&'static str>> {
++    use crate::ha_launcher::client::graphics::{FILE, Graphics};
++    let text = read(dir)?;
++    let g = Graphics::parse(&text);
++    if g.motion_focus == enable {
++        return Ok(None);
++    }
++    if enable && let Some(reason) = g.motion_focus_blocker() {
++        return Ok(Some(reason));
++    }
++    let mut changed: String = text.split_inclusive('\n')
++        .filter(|line| !line.split_once(':').is_some_and(|(key, _)| key.trim() == "motionFocus"))
++        .collect();
++    if enable {
++        if !changed.is_empty() && !changed.ends_with('\n') {
++            changed.push('\n');
++        }
++        changed.push_str("motionFocus:true\n");
++    }
++    std::fs::create_dir_all(dir)?;
++    sunrise_hooks::settings::engine::replace(&dir.join(FILE), &changed)?;
++    Ok(None)
++}
++
+ pub(super) fn scale_state(dir: &Path) -> io::Result<(u32, Option<u32>)> {
+     use crate::ha_launcher::client::graphics::Graphics;
+     let text = read(dir)?;

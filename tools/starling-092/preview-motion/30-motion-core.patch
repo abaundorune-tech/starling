@@ -1,0 +1,594 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
+index f20b5a3..60e0ce8 100644
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -2069,8 +2069,30 @@ impl crate::game::ClientGame<'_> {
+                     } else { true };
+                     #[cfg(not(target_os = "android"))]
+                     let preview_draw = true;
++                    #[cfg(target_os = "android")]
++                    if let Some(renderer) = self.client.renderer.0.as_mut() {
++                        let playing = !background_account
++                            && self.client.multiaccount_preview_next.is_none()
++                            && self.client.focused && !self.common.pause
++                            && self.client.screen == Screen::Playing
++                            && self.client.title.0.is_none()
++                            && self.client.pending_entry.0.is_none()
++                            && self.client.integrated_starting.is_none()
++                            && self.client.pack_reload.0.is_none()
++                            && !self.client.pending_pack_reload
++                            && self.client.reload_overlay.is_none()
++                            && !self.client.streaming.terrain_loading();
++                        renderer.request_motion_focus(
++                            &self.client.settings.sunrise, playing,
++                            elapsed.as_secs_f32() * 1000.0, limit,
++                        );
++                    }
+                     let rendered = preview_draw && limit != 0 && self.render_and_flip(elapsed)?;
+                     #[cfg(target_os = "android")]
++                    if !rendered && let Some(renderer) = self.client.renderer.0.as_mut() {
++                        renderer.cancel_motion_focus();
++                    }
++                    #[cfg(target_os = "android")]
+                     if self.client.multiaccount_preview_next.is_some() && rendered {
+                         self.client.multiaccount_preview_frame_ready = true;
+                     }
+diff --git a/crates/sunrise-client-render/src/gfx.rs b/crates/sunrise-client-render/src/gfx.rs
+index 16d1afe..99d3bb6 100644
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -204,6 +204,8 @@ fn packed_wanted() -> bool {
+ mod adreno;
+ mod galaxy_a16;
+ mod galaxy_diagnostics;
++mod motion_focus;
++mod motion_probe;
+ pub(crate) mod animate;
+ mod arena;
+ /// The loading screen's own small renderer, which hands this one its open device.
+@@ -934,6 +936,7 @@ impl Renderer {
+             return Err("the graphics device was lost".into());
+         }
+         if let Some(request) = self.capture.take() {
++            self.cancel_motion_focus();
+             let result = self.write_capture(&request, frame);
+             self.capture_result = Some(result.map_err(|e| e.to_string()));
+         }
+diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+index a1080aa..94d0289 100644
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -132,6 +132,11 @@ impl Renderer {
+         };
+ 
+         let size = [self.config.width, self.config.height];
++        // Consume once, before the cached-menu fast path. GPU timings were
++        // collected by the existing nonblocking poll; no extra synchronization.
++        let focus_scale = self.motion_focus_scale(
++            frame, checks.is_none() && surface_frame.is_some() && !fg,
++        );
+         // One command buffer for the frame, after the section copies staged
+         // since the last one: Metal commits every command buffer wgpu-core
+         // makes (one per run of copies and two per pass) on its own.
+@@ -1347,13 +1352,15 @@ impl Renderer {
+         let failed = self.test_hooks.fail_scaled_target(&mut self.world_post);
+         #[cfg(not(feature = "test-support"))]
+         let failed = false;
+-        let scaled = if failed {
+-            None
++        let (scaled, focus) = if failed {
++            self.world_post.reset_motion_focus();
++            (None, Default::default())
+         } else {
+-            self.world_post.prepare(
++            self.world_post.prepare_motion(
+                 &self.device,
+                 [self.config.width, self.config.height],
+                 pack_reads_world || fg,
++                focus_scale,
+             )
+         };
+         // `Globals.ScreenSize` for the world's passes: the world target's size, scaled or not.
+@@ -2843,6 +2850,9 @@ impl Renderer {
+         if self.render_diagnostics_enabled {
+             self.galaxy_diagnostic_frame = galaxy_diagnostics::Frame {
+                 conditions: galaxy_frame,
++                motion_focus_eligible: focus.eligible,
++                motion_focus_active: focus.active,
++                motion_focus_reduced: focus.reduced,
+                 device_supported: galaxy_a16::supported(cfg!(target_os = "android"), self.info.backend, self.info.vendor),
+                 pipeline_available: self.galaxy_a16_solid.is_some(),
+                 galaxy_active: galaxy_a16.is_some(),
+diff --git a/crates/sunrise-client-render/src/gfx/motion_probe.rs b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+new file mode 100644
+index 0000000..c85ce6f
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/motion_probe.rs
+@@ -0,0 +1,215 @@
++//! Motion Focus measures the rendered camera, not touches or entities. One request
++//! can affect only one normal window draw. No camera data is logged or persisted.
++
++use super::motion_focus::MotionFocus;
++
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Request {
++    pub ceiling: u32,
++    pub target: u32,
++    pub frame_ms: f32,
++}
++
++impl Request {
++    pub fn new(ceiling: u32, target: u32, limit: i32, frame_ms: f32) -> Option<Self> {
++        if limit == 0 || !(50..=100).contains(&ceiling)
++            || !(0.25..=250.0).contains(&frame_ms)
++        {
++            return None;
++        }
++        let target = target.clamp(30, 240);
++        let target = if limit > 0 { target.min(limit as u32) } else { target };
++        Some(Self { ceiling, target, frame_ms })
++    }
++}
++
++/// Compatibility is checked against the live surface as well as the saved profile:
++/// changing a backend may require restart, and a pack can be mid-reload.
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Route {
++    pub android_vulkan: bool,
++    pub window: bool,
++    pub gameplay: bool,
++    pub plain_world: bool,
++    pub post_free: bool,
++    pub size: [u32; 2],
++    pub manual_scale: f32,
++}
++
++impl Route {
++    pub fn allows(self, request: Request) -> bool {
++        self.android_vulkan && self.window && self.gameplay && self.plain_world && self.post_free
++            && self.size.into_iter().all(|side| (128..=8192).contains(&side))
++            // Do not undo an engine memory fallback, a temporary scale or an
++            // in-flight settings change. A successful adaptation never writes this.
++            && (self.manual_scale - request.ceiling as f32 / 100.0).abs() < 0.0001
++    }
++}
++
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Camera {
++    pub position: [f64; 3],
++    pub yaw: f32,
++    pub pitch: f32,
++    pub first_person: bool,
++}
++
++impl Camera {
++    fn valid(self) -> bool {
++        self.position.iter().all(|x| x.is_finite())
++            && self.yaw.is_finite() && self.pitch.is_finite()
++    }
++
++    /// None is a camera cut. Compare squared speed to avoid a speed dependence on
++    /// FPS. Keep positions in doubles: sub-block motion still counts at the border.
++    fn moving(self, previous: Self, frame_ms: f32) -> Option<bool> {
++        let [dx, dy, dz] = std::array::from_fn(|i| self.position[i] - previous.position[i]);
++        let distance2 = dx * dx + dy * dy + dz * dz;
++        let yaw = (self.yaw - previous.yaw).rem_euclid(360.0);
++        let yaw = yaw.min(360.0 - yaw);
++        let pitch = self.pitch - previous.pitch;
++        let angle2 = yaw * yaw + pitch * pitch;
++        if self.first_person != previous.first_person || distance2 > 64.0
++            || !angle2.is_finite() || angle2 > 90.0 * 90.0
++        {
++            return None;
++        }
++        // Walking normally moves ~4 blocks/s. Ignore camera jitter, while
++        // accepting a sustained pan over 35 degrees/s even with no translation.
++        let step = 0.0024 * f64::from(frame_ms);
++        let turn = 0.035 * frame_ms;
++        Some(distance2 >= step * step || angle2 >= turn * turn)
++    }
++}
++
++#[derive(Default)]
++pub(super) struct Probe {
++    pending: Option<Request>,
++    last: Option<(Camera, [u32; 2])>,
++    policy: MotionFocus,
++}
++
++impl Probe {
++    pub fn reset(&mut self) {
++        self.pending = None;
++        if self.last.take().is_some() {
++            self.policy.reset();
++        }
++    }
++
++    pub fn request(&mut self, next: Option<Request>) {
++        // A cancelled or skipped draw cannot pass its timing window forward.
++        if self.pending.is_some() || next.is_none() {
++            self.reset();
++        }
++        self.pending = next;
++    }
++
++    pub fn next_scale(&mut self, route: Route, camera: Camera, gpu_ms: Option<f32>) -> Option<u32> {
++        let Some(input) = self.pending.take().filter(|r| route.allows(*r) && camera.valid()) else {
++            self.reset();
++            return None;
++        };
++        let previous = self.last.replace((camera, route.size));
++        let moving = previous
++            .filter(|(_, size)| *size == route.size)
++            .and_then(|(old, _)| camera.moving(old, input.frame_ms));
++        match moving {
++            Some(moving) => Some(self.policy.observe(
++                input.frame_ms, gpu_ms, moving, input.ceiling, input.target,
++            )),
++            None => {
++                self.policy.reset();
++                Some(input.ceiling)
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn camera() -> Camera {
++        Camera { position: [0.0, 64.0, 0.0], yaw: 0.0, pitch: 0.0, first_person: true }
++    }
++    fn route() -> Route {
++        Route {
++            android_vulkan: true, window: true, gameplay: true, plain_world: true, post_free: true,
++            size: [2340, 1080], manual_scale: 1.0,
++        }
++    }
++
++    #[test]
++    fn actual_motion_not_jitter_or_camera_cuts() {
++        let mut a = camera();
++        a.position[0] = 29_999_990.0;
++        a.yaw = 359.9;
++        let mut b = a;
++        b.yaw = 0.1;
++        b.position[0] += 0.001;
++        assert_eq!(b.moving(a, 16.0), Some(false));
++        b.pitch = 1.0;
++        assert_eq!(b.moving(a, 16.0), Some(true));
++        b.pitch = 0.0;
++        b.position[0] += 0.05;
++        assert_eq!(b.moving(a, 16.0), Some(true));
++        assert_eq!(b.moving(a, 32.0), Some(false));
++        b.position[0] += 50.0;
++        assert_eq!(b.moving(a, 16.0), None);
++        assert_eq!(Camera { first_person: false, ..a }.moving(a, 16.0), None);
++    }
++
++    #[test]
++    fn intentional_frame_caps_and_clock_gaps() {
++        assert_eq!(Request::new(100, 90, 30, 33.3).unwrap().target, 30);
++        assert_eq!(Request::new(100, 60, -1, 16.7).unwrap().target, 60);
++        assert_eq!(Request::new(100, 60, 120, 8.3).unwrap().target, 60);
++        assert!(Request::new(100, 60, 0, 16.0).is_none());
++        for ms in [0.0, f32::NAN, f32::INFINITY, 251.0] {
++            assert!(Request::new(100, 60, 60, ms).is_none());
++        }
++    }
++
++    #[test]
++    fn movement_must_coincide_with_pressure_and_be_consumed_once() {
++        let run = |pan: f32, gpu_ms: Option<f32>, limit: i32| {
++            let mut probe = Probe::default();
++            let mut scale = None;
++            let mut cam = camera();
++            for _ in 0..100 {
++                cam.yaw += pan;
++                probe.request(Request::new(100, 60, limit, 32.0));
++                scale = probe.next_scale(route(), cam, gpu_ms);
++            }
++            assert_eq!(probe.next_scale(route(), cam, gpu_ms), None);
++            probe.request(Request::new(100, 60, limit, 32.0));
++            assert_eq!(probe.next_scale(route(), cam, gpu_ms), Some(100));
++            scale.unwrap()
++        };
++        assert_eq!(run(0.0, Some(32.0), 60), 100);
++        assert_eq!(run(2.0, Some(8.0), 60), 100);
++        assert_eq!(run(2.0, None, 30), 100);
++        assert!(run(2.0, None, 60) < 100);
++        assert!(run(2.0, Some(32.0), 60) < 100);
++    }
++
++    #[test]
++    fn disabled_paths_and_memory_fallback_are_never_overridden() {
++        let input = Request::new(100, 60, -1, 20.0).unwrap();
++        let base = route();
++        assert!(base.allows(input));
++        for blocked in [
++            Route { android_vulkan: false, ..base },
++            Route { window: false, ..base },
++            Route { gameplay: false, ..base },
++            Route { plain_world: false, ..base },
++            Route { post_free: false, ..base },
++            Route { manual_scale: 0.75, ..base },
++            Route { manual_scale: f32::NAN, ..base },
++            Route { size: [0, 800], ..base },
++        ] {
++            assert!(!blocked.allows(input));
++        }
++    }
++}
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+index 7776995..65e1cb9 100644
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+@@ -9,6 +9,7 @@ impl Renderer {
+     /// the same device (it takes `spare_surface`).
+     #[sunrise_mod_api_macros::replaceable]
+     pub fn release_surface(&mut self) {
++        self.world_post.reset_motion_focus();
+         self.frame_gen.stop();
+         self.queue.wait();
+         *self
+@@ -19,6 +20,7 @@ impl Renderer {
+     }
+     /// Reattach a window after surface loss or a failed renderer replacement.
+     pub fn recreate_surface(&mut self) -> Result<()> {
++        self.world_post.reset_motion_focus();
+         self.origin_upload.invalidate();
+         self.queue.wait();
+         if self.offscreen.is_some() {
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
+index a951e34..cd34742 100644
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
+@@ -15,6 +15,7 @@ impl Renderer {
+     /// thread ("Cannot get non-existent resource SurfaceId"), and the game closed on its way to the
+     /// background (a Mali-G57 on Preview 6, 30/11).
+     pub fn suspend(&mut self) {
++        self.world_post.reset_motion_focus();
+         self.frame_gen.stop();
+         self.queue.wait();
+         self.surface = None;
+diff --git a/crates/sunrise-client-render/src/gfx/world_post.rs b/crates/sunrise-client-render/src/gfx/world_post.rs
+index 7259923..9d70f79 100644
+--- a/crates/sunrise-client-render/src/gfx/world_post.rs
++++ b/crates/sunrise-client-render/src/gfx/world_post.rs
+@@ -9,6 +9,8 @@
+ //! clamp alone.
+ 
+ use glam::{DMat4, DVec3, Mat4, Vec2};
++#[path = "world_post/motion.rs"]
++mod motion;
+ #[path = "world_post/starling.rs"]
+ mod starling;
+ #[allow(unused_imports)]
+@@ -144,6 +146,7 @@ impl UpscalerBackend for TaaResources {
+ }
+ 
+ pub struct Post {
++    motion: motion::Filter,
+     layout: wgpu::BindGroupLayout,
+     sampler: wgpu::Sampler,
+     copy: wgpu::RenderPipeline,
+@@ -343,6 +346,7 @@ impl Post {
+             ..Default::default()
+         });
+         Self {
++            motion: Default::default(),
+             shader: shader.clone(),
+             pipeline_layout: pipeline_layout.clone(),
+             copy: pipeline("fs_copy", &pipeline_layout, format),
+@@ -684,6 +688,10 @@ impl Post {
+         mut timing: Option<&mut super::pack_timing::PassTiming>,
+     ) {
+         let Some(target) = &self.target else { return };
++        if let Some(filter) = self.motion_filter() {
++            self.draw_onto(encoder, screen, &target.group, filter, timing);
++            return;
++        }
+         let Some(taa) = target.taa.as_ref().filter(|_| self.taa_previous.is_some()) else {
+             self.finish_with(encoder, screen, &target.group, timing.as_deref_mut());
+             return;
+diff --git a/crates/sunrise-client-render/src/gfx/world_post/motion.rs b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+new file mode 100644
+index 0000000..2673bf8
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/world_post/motion.rs
+@@ -0,0 +1,172 @@
++//! A reversible, single-frame scale override for vanilla Android Vulkan. The
++//! projection, hand, HUD and swapchain stay at their original resolution.
++
++use super::Post;
++use crate::gfx::motion_probe::{Camera, Probe, Request, Route};
++use crate::gfx::{Frame, GpuChecks, Renderer};
++
++type Targets = (wgpu::TextureView, wgpu::TextureView);
++
++#[derive(Default)]
++pub(in crate::gfx) struct Status {
++    pub eligible: bool,
++    pub active: bool,
++    pub reduced: bool,
++}
++
++#[derive(Default)]
++pub(super) struct Filter {
++    probe: Probe,
++    pipeline: Option<wgpu::RenderPipeline>,
++    active: bool,
++    /// Do not compile a failing pipeline or retry a failed target every frame.
++    refused: bool,
++}
++
++impl Renderer {
++    /// Authorize at most one foreground redraw; a clone preview, capture or
++    /// menu must not inherit another frame's scale decision.
++    pub fn request_motion_focus(
++        &mut self,
++        g: &crate::graphics::Graphics,
++        playing: bool,
++        frame_ms: f32,
++        limit: i32,
++    ) {
++        let filter = &mut self.world_post.motion;
++        let request = if cfg!(target_os = "android") && playing && g.motion_focus
++            && !filter.refused && g.motion_focus_blocker().is_none()
++        {
++            Request::new(g.resolution_scale, g.target_fps, limit, frame_ms)
++        } else {
++            None
++        };
++        filter.probe.request(request);
++    }
++
++    /// The caller could skip rendering after the request, e.g. losing focus.
++    pub fn cancel_motion_focus(&mut self) {
++        self.world_post.reset_motion_focus();
++    }
++
++    pub(in crate::gfx) fn motion_focus_scale(
++        &mut self,
++        frame: &Frame<'_>,
++        presented: bool,
++    ) -> Option<u32> {
++        let post = &mut self.world_post;
++        post.motion.active = false;
++        let route = Route {
++            android_vulkan: cfg!(target_os = "android")
++                && self.info.backend == wgpu::Backend::Vulkan && !self.gles_lite,
++            window: presented && !self.suspended && !self.detached
++                && self.surface.is_some() && self.offscreen.is_none() && self.screenshot.is_none(),
++            gameplay: !frame.title && frame.menu_blur.is_none() && !frame.menu_blur_cache,
++            // Some((dimension, None)) remembers the dimension without a live pack.
++            plain_world: self.hdr.is_none() && self.native.is_none()
++                && self.pack_post.as_ref().is_none_or(|(_, post)| post.is_none())
++                && self.pack_loading.is_none() && self.external.is_none()
++                && frame.post_effects.effects.is_empty(),
++            post_free: !self.frame_gen.on && !post.antialias && !post.taa
++                && post.upscale == 1.0 && !post.motion.refused,
++            size: [self.config.width, self.config.height],
++            manual_scale: post.scale,
++        };
++        let camera = Camera {
++            position: frame.camera.to_array(),
++            yaw: frame.yaw,
++            pitch: frame.pitch,
++            first_person: frame.first_person,
++        };
++        post.motion.probe.next_scale(route, camera, self.gpu_times.last().copied())
++    }
++}
++
++impl Post {
++    pub(in crate::gfx) fn reset_motion_focus(&mut self) {
++        self.motion.probe.reset();
++        self.motion.active = false;
++    }
++
++    pub(super) fn motion_filter(&self) -> Option<&wgpu::RenderPipeline> {
++        self.motion.pipeline.as_ref().filter(|_| self.motion.active)
++    }
++
++    /// Compile only after the user opts in on a compatible device. A refusal
++    /// leaves the original copy/upscale pipeline and world scale untouched.
++    fn focus_ready(&mut self, device: &wgpu::Device) -> bool {
++        if self.motion.refused {
++            return false;
++        }
++        if self.motion.pipeline.is_some() {
++            return true;
++        }
++        let checks = GpuChecks::push(device);
++        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
++        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++            label: Some("Starling Motion Focus"),
++            layout: Some(&self.pipeline_layout),
++            vertex: wgpu::VertexState {
++                module: &self.shader,
++                entry_point: Some("vs_post"),
++                compilation_options: Default::default(),
++                buffers: &[],
++            },
++            primitive: Default::default(),
++            depth_stencil: None,
++            multisample: Default::default(),
++            fragment: Some(wgpu::FragmentState {
++                module: &self.shader,
++                entry_point: Some("fs_motion_focus"),
++                compilation_options: Default::default(),
++                targets: &[Some(wgpu::ColorTargetState {
++                    format: self.format,
++                    blend: None,
++                    write_mask: wgpu::ColorWrites::ALL,
++                })],
++            }),
++            multiview_mask: None,
++            cache: None,
++        });
++        if let Some(error) = pollster::block_on(internal.pop()).or(checks.pop()) {
++            self.motion.refused = true;
++            self.reset_motion_focus();
++            log::warn!("Starling Motion Focus unavailable ({error}); retaining standard post");
++            return false;
++        }
++        self.motion.pipeline = Some(pipeline);
++        true
++    }
++
++    pub(in crate::gfx) fn prepare_motion(
++        &mut self,
++        device: &wgpu::Device,
++        window: [u32; 2],
++        always: bool,
++        planned: Option<u32>,
++    ) -> (Option<Targets>, Status) {
++        self.motion.active = false;
++        let Some(percent) = planned.filter(|_| !always && self.focus_ready(device)) else {
++            return (self.prepare(device, window, always), Status::default());
++        };
++        let manual = self.scale;
++        let temporary = percent as f32 / 100.0;
++        self.scale = temporary;
++        let targets = self.prepare(device, window, false);
++        if self.scale != temporary || (temporary < 1.0 && targets.is_none()) {
++            // Post::prepare may have *permanently* selected a safe scale on OOM.
++            // Keep its fallback and never fight it by restoring a higher scale.
++            self.motion.refused = true;
++            self.reset_motion_focus();
++            return (targets, Status::default());
++        }
++        self.scale = manual;
++        self.motion.active = targets.is_some() && temporary < 1.0;
++        let status = Status {
++            eligible: true,
++            active: self.motion.active,
++            reduced: self.motion.active && temporary < manual,
++        };
++        (targets, status)
++    }
++}
+diff --git a/crates/sunrise-client-render/src/world_post.wgsl b/crates/sunrise-client-render/src/world_post.wgsl
+index b4b727a..f5b300f 100644
+--- a/crates/sunrise-client-render/src/world_post.wgsl
++++ b/crates/sunrise-client-render/src/world_post.wgsl
+@@ -22,6 +22,17 @@ struct PostOut {
+     return textureSampleLevel(world, world_sampler, in.uv, 0.0);
+ }
+ 
++// Motion Focus: compress the bilinear interpolation zone around texel centres.
++// One hardware-filtered lookup, no neighbouring pass or off-frame history.
++@fragment fn fs_motion_focus(in: PostOut) -> @location(0) vec4<f32> {
++    let size = vec2<f32>(textureDimensions(world));
++    let pos = in.uv * size - 0.5;
++    let base = floor(pos);
++    let f = pos - base;
++    let eased = f * f * (3.0 - 2.0 * f);
++    return textureSampleLevel(world, world_sampler, (base + eased + 0.5) / size, 0.0);
++}
++
+ // The world drawn below the screen's size: Catmull-Rom in five bilinear taps (the four corners
+ // of its 4x4 weigh too little to matter), clamped to what the taps saw so edges don't ring.
+ @fragment fn fs_upscale(in: PostOut) -> @location(0) vec4<f32> {

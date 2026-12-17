@@ -1,0 +1,325 @@
+diff --git a/crates/sunrise-client-render/src/gfx/motion_focus.rs b/crates/sunrise-client-render/src/gfx/motion_focus.rs
+new file mode 100644
+index 0000000..926a4cf
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/motion_focus.rs
+@@ -0,0 +1,319 @@
++//! Motion Focus controls the *world* scale, never the HUD. Unlike Dynamic Resolution,
++//! the user's setting is a ceiling, not a floor. A static camera gets the original
++//! detail even on a slow device. The owner resets this when the mode is ineligible.
++//!
++//! No timer reads, sorting, allocation or blocking here. Renderer timings arrive
++//! asynchronously. Use actual GPU times where possible, not a slow CPU as a proxy
++//! for GPU pressure. With no timestamps require a wider margin on the frame clock.
++
++const WINDOW_MS: f32 = 240.0;
++const SETTLE_MS: f32 = 1_200.0;
++const STILL_MS: f32 = 2_000.0;
++const HEADROOM_MS: f32 = 2_400.0;
++// A readback burst may be followed by one or more completely untimed windows.
++// Don't treat that as a device with no timestamps and downscale on a CPU stall.
++const GPU_GRACE_MS: f32 = 1_000.0;
++
++#[derive(Clone, Debug, Default)]
++pub(super) struct MotionFocus {
++    ceiling: u32,
++    target: u32,
++    scale: u32,
++    settle_ms: f32,
++    still_ms: f32,
++    spare_ms: f32,
++    gpu_grace_ms: f32,
++    window: Window,
++}
++
++#[derive(Clone, Debug, Default)]
++struct Window {
++    ms: f32,
++    moving: u32,
++    frame: Samples,
++    gpu: Samples,
++}
++
++#[derive(Clone, Debug, Default)]
++struct Samples {
++    count: u32,
++    slow: u32,
++    severe: u32,
++    spare: u32,
++}
++
++impl Samples {
++    fn record(&mut self, ratio: f32, moving: bool, growth: f32, timed: bool) {
++        self.count += 1;
++        // A spike has one vote like any other frame, regardless of its duration.
++        let (slow, severe) = if timed { (1.06, 1.40) } else { (1.16, 1.55) };
++        self.slow += u32::from(moving && ratio > slow);
++        self.severe += u32::from(moving && ratio > severe);
++        self.spare += u32::from(ratio * growth < 0.90);
++    }
++}
++
++impl Window {
++    /// Prefer three or more GPU readings. With only one or two, don't let an
++    /// outlier decide either way: require the frame clock to corroborate it.
++    fn confirms(&self, votes: impl Fn(&Samples) -> u32, min: u32, total: u32) -> bool {
++        let enough = |s: &Samples| votes(s) * total >= s.count * min;
++        (self.gpu.count == 0 || enough(&self.gpu))
++            && (self.gpu.count >= 3 || enough(&self.frame))
++    }
++}
++
++impl MotionFocus {
++    pub(super) fn reset(&mut self) {
++        *self = Self::default();
++    }
++
++    fn change(&mut self, scale: u32) {
++        self.scale = scale;
++        self.settle_ms = SETTLE_MS;
++        self.still_ms = 0.0;
++        self.spare_ms = 0.0;
++        self.gpu_grace_ms = 0.0;
++        self.window = Window::default();
++    }
++
++    /// Return the absolute scale (%) to use for the next world frame. `target_fps`
++    /// should already account for a lower intentional frame cap.
++    pub(super) fn observe(
++        &mut self,
++        frame_ms: f32,
++        gpu_ms: Option<f32>,
++        moving: bool,
++        ceiling: u32,
++        target_fps: u32,
++    ) -> u32 {
++        if !(51..=100).contains(&ceiling) {
++            self.reset();
++            return ceiling;
++        }
++        let target = if target_fps == 0 {
++            30
++        } else {
++            target_fps.min(240)
++        };
++        if self.ceiling != ceiling {
++            self.reset();
++            self.ceiling = ceiling;
++            self.scale = ceiling;
++        }
++        if self.target != target {
++            self.window = Window::default();
++            self.spare_ms = 0.0;
++            self.target = target;
++        }
++
++        // Clock discontinuity or pause: don't act on old evidence or interpret
++        // a long gap as overload. On resume let pending GPU timings drain.
++        if !(0.25..=250.0).contains(&frame_ms) {
++            self.change(ceiling);
++            return ceiling;
++        }
++
++        let gpu_ms = gpu_ms.filter(|t| t.is_finite() && *t > 0.0 && *t <= 250.0);
++        self.gpu_grace_ms = if gpu_ms.is_some() {
++            GPU_GRACE_MS
++        } else {
++            (self.gpu_grace_ms - frame_ms).max(0.0)
++        };
++
++        // A little camera jitter should not block still recovery indefinitely.
++        if self.scale < ceiling {
++            self.still_ms = if moving {
++                (self.still_ms - frame_ms * 4.0).max(0.0)
++            } else {
++                self.still_ms + frame_ms
++            };
++            if self.still_ms >= STILL_MS {
++                self.change(ceiling);
++                return ceiling;
++            }
++        }
++        if self.settle_ms > 0.0 {
++            self.settle_ms -= frame_ms;
++            return self.scale;
++        }
++
++        let floor = (ceiling * 3).div_ceil(4).max(50);
++        let middle = (ceiling * 7).div_ceil(8).max(floor);
++        let up = if self.scale < middle { middle } else { ceiling };
++        // Be conservative: price the next scale as if *all* work grew with pixels.
++        let growth = (up as f32 / self.scale as f32).powi(2);
++        let budget = 1_000.0 / target as f32;
++        let w = &mut self.window;
++        w.ms += frame_ms.min(50.0);
++        w.moving += u32::from(moving);
++        w.frame.record(frame_ms / budget, moving, growth, false);
++        if let Some(gpu) = gpu_ms {
++            w.gpu.record(gpu / budget, moving, growth, true);
++        }
++        if w.ms < WINDOW_MS || w.frame.count < 6 {
++            return self.scale;
++        }
++        let w = std::mem::take(w);
++        if w.gpu.count == 0 && self.gpu_grace_ms > 0.0 {
++            self.spare_ms = 0.0;
++            return self.scale;
++        }
++        if moving
++            && self.scale > floor
++            && w.moving * 4 >= w.frame.count * 3
++            && w.confirms(|s| s.slow, 2, 3)
++        {
++            // At most two downward reallocations; skip the middle band on overload.
++            let drop = if self.scale <= middle || w.confirms(|s| s.severe, 2, 3) {
++                floor
++            } else {
++                middle
++            };
++            self.change(drop);
++        } else if self.scale < ceiling && w.confirms(|s| s.spare, 9, 10) {
++            self.spare_ms += w.ms;
++            if self.spare_ms >= HEADROOM_MS {
++                self.change(up);
++            }
++        } else {
++            self.spare_ms = 0.0;
++        }
++        self.scale
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn run(m: &mut MotionFocus, n: u32, dt: f32, gpu: Option<f32>, moving: bool) -> u32 {
++        (0..n).fold(0, |_, _| m.observe(dt, gpu, moving, 100, 60))
++    }
++
++    #[test]
++    fn only_a_sustained_expensive_turn_can_reduce_detail() {
++        let mut m = MotionFocus::default();
++        for i in 0..600 {
++            // Moving for half of every window isn't sustained.
++            assert_eq!(m.observe(40.0, Some(40.0), i % 2 == 0, 100, 60), 100);
++        }
++        assert_eq!(run(&mut m, 30, 40.0, Some(40.0), false), 100);
++        assert_eq!(run(&mut m, 5, 40.0, Some(40.0), true), 100);
++        assert_eq!(run(&mut m, 1, 40.0, Some(40.0), true), 75);
++    }
++
++    #[test]
++    fn a_single_stall_is_not_sustained_pressure() {
++        let mut m = MotionFocus::default();
++        for i in 0..600 {
++            let time = if i % 12 == 0 { 180.0 } else { 16.7 };
++            assert_eq!(m.observe(time, Some(time), true, 100, 60), 100);
++        }
++    }
++
++    #[test]
++    fn a_fast_gpu_vetoes_cpu_pressure_even_with_sparse_readbacks() {
++        for spacing in [1, 2, 4, 6, 8, 12, 24] {
++            let mut m = MotionFocus::default();
++            for i in 0..600 {
++                let t = (i % spacing == 0).then_some(10.0);
++                assert_eq!(m.observe(40.0, t, true, 100, 60), 100);
++            }
++        }
++    }
++
++    #[test]
++    fn lost_timestamps_do_not_suppress_the_frame_fallback_forever() {
++        let mut m = MotionFocus::default();
++        assert_eq!(m.observe(40.0, Some(10.0), true, 100, 60), 100);
++        assert_eq!(run(&mut m, 23, 40.0, None, true), 100);
++        assert_eq!(run(&mut m, 6, 40.0, None, true), 75);
++    }
++
++    #[test]
++    fn untimed_or_invalid_timestamps_use_frame_pressure_not_a_fake_gpu_time() {
++        for gpu in [None, Some(f32::NAN), Some(f32::INFINITY), Some(-1.0), Some(0.0)] {
++            let mut m = MotionFocus::default();
++            assert_eq!(run(&mut m, 120, 18.0, gpu, true), 100);
++            assert_eq!(run(&mut m, 20, 20.0, gpu, true), 88);
++            assert_eq!(run(&mut m, 100, 20.0, gpu, true), 75);
++        }
++    }
++
++    #[test]
++    fn respect_a_lower_cap_and_reset_evidence_when_the_target_changes() {
++        let mut m = MotionFocus::default();
++        assert_eq!(run(&mut m, 5, 40.0, None, true), 100);
++        for _ in 0..600 {
++            assert_eq!(m.observe(33.34, None, true, 100, 30), 100);
++        }
++        assert_eq!(m.observe(40.0, None, true, 100, 60), 100);
++        assert_eq!(run(&mut m, 5, 40.0, None, true), 75);
++    }
++
++    #[test]
++    fn two_bands_at_most_while_held_under_load() {
++        let mut m = MotionFocus::default();
++        let mut changes = vec![];
++        let mut old = 100;
++        for i in 1..=3_000 {
++            let scale = m.observe(20.0, Some(19.0), true, 100, 60);
++            if scale != old {
++                changes.push((i, scale));
++                old = scale;
++            }
++        }
++        assert_eq!(changes, [(12, 88), (84, 75)]);
++    }
++
++    #[test]
++    fn a_still_camera_restores_even_if_heavy_then_waits_to_reduce_again() {
++        let mut m = MotionFocus::default();
++        assert_eq!(run(&mut m, 6, 40.0, None, true), 75);
++        assert_eq!(run(&mut m, 49, 40.0, None, false), 75);
++        assert_eq!(run(&mut m, 1, 40.0, None, false), 100);
++        assert_eq!(run(&mut m, 35, 40.0, None, true), 100);
++        assert_eq!(run(&mut m, 1, 40.0, None, true), 75);
++    }
++
++    #[test]
++    fn moving_recovery_requires_headroom_for_the_larger_world() {
++        let mut m = MotionFocus::default();
++        assert_eq!(run(&mut m, 6, 40.0, Some(28.0), true), 75);
++        assert_eq!(run(&mut m, 600, 16.0, Some(14.0), true), 75);
++        assert_eq!(run(&mut m, 100, 16.0, Some(8.0), true), 75);
++        assert_eq!(run(&mut m, 60, 16.0, Some(8.0), true), 88);
++        assert_eq!(run(&mut m, 240, 16.0, Some(8.0), true), 100);
++    }
++
++    #[test]
++    fn resets_and_discontinuities_do_not_replay_stale_motion() {
++        for dt in [f32::NAN, f32::INFINITY, -1.0, 0.0, 1_000.0] {
++            let mut m = MotionFocus::default();
++            assert_eq!(run(&mut m, 6, 40.0, None, true), 75);
++            assert_eq!(m.observe(dt, None, true, 100, 60), 100);
++            assert_eq!(run(&mut m, 6, 40.0, None, true), 100);
++            m.reset();
++            assert_eq!(run(&mut m, 1, 40.0, None, true), 100);
++        }
++    }
++
++    #[test]
++    fn every_ceiling_stays_in_range_and_updates_immediately() {
++        let mut m = MotionFocus::default();
++        for cap in 25..=200 {
++            let min = if (51..=100).contains(&cap) {
++                (cap * 3_u32).div_ceil(4).max(50)
++            } else {
++                cap
++            };
++            assert_eq!(m.observe(40.0, None, true, cap, 60), cap);
++            for _ in 1..6 {
++                let scale = m.observe(40.0, None, true, cap, 60);
++                assert!((min..=cap).contains(&scale));
++            }
++            assert_eq!(m.observe(40.0, None, true, cap, 60), min);
++        }
++    }
++}

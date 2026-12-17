@@ -1,0 +1,167 @@
+diff --git a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+index d4f7395..6d24fe9 100644
+--- a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
++++ b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+@@ -17,6 +17,9 @@ pub(super) struct Frame {
+     pub requested_lite: bool,
+     pub lite_active: bool,
+     pub settled_active: bool,
++    pub motion_focus_eligible: bool,
++    pub motion_focus_active: bool,
++    pub motion_focus_reduced: bool,
+     pub solid_draws: u32,
+     pub world_size: [u32; 2],
+ }
+@@ -27,6 +30,10 @@ pub(super) struct Recorder {
+     selected: bool,
+     requested_lite: bool,
+     lite: u64,
++    requested_motion: bool,
++    motion_eligible: u64,
++    motion_active: u64,
++    motion_reduced: u64,
+     frames: Vec<f32>,
+     cpu_sum: f64,
+     encode_sum: f64,
+@@ -51,11 +58,23 @@ impl Recorder {
+         self.gpu_count = 0;
+         self.active = 0;
+         self.lite = 0;
++        self.motion_eligible = 0;
++        self.motion_active = 0;
++        self.motion_reduced = 0;
+         self.settled = 0;
+         self.empty = 0;
+         self.reasons = [0; 10];
+     }
+ 
++    // Motion Focus is independent of the selected terrain pipeline. Never blend
++    // measurements from before and after the switch into one diagnostics window.
++    fn set_motion_request(&mut self, requested: bool) {
++        if self.requested_motion != requested {
++            self.reset_window();
++            self.requested_motion = requested;
++        }
++    }
++
+     /// Counts a successfully displayed world frame. GPU queries are asynchronous and may
+     /// describe older frames; they are only window averages, never attributed to a single path.
+     fn add(&mut self, now: Instant, f: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32]) -> bool {
+@@ -84,6 +103,13 @@ impl Recorder {
+         self.lite += u64::from(f.lite_active && f.solid_draws > 0);
+         self.settled += u64::from(f.settled_active && f.solid_draws > 0);
+         self.empty += u64::from(f.solid_draws == 0);
++        // This is a world post pass, not a solid-terrain draw. A sky-only frame
++        // still incurs its cost. Keep native standby separate from fallback.
++        if self.requested_motion && f.motion_focus_eligible {
++            self.motion_eligible += 1;
++            self.motion_active += u64::from(f.motion_focus_active);
++            self.motion_reduced += u64::from(f.motion_focus_reduced);
++        }
+         if f.conditions.selected && f.solid_draws > 0 && !f.galaxy_active {
+             let c = f.conditions;
+             let reasons = [!f.device_supported, f.device_supported && !f.pipeline_available,
+@@ -99,19 +125,24 @@ impl Recorder {
+         let count = self.frames.len();
+         let total: f64 = self.frames.iter().map(|&x| f64::from(x)).sum();
+         self.frames.sort_by(|a, b| a.total_cmp(b));
++        let p50 = (self.frames[(count - 1) / 2] + self.frames[count / 2]) * 0.5;
+         let p95 = self.frames[(count - 1) * 95 / 100];
+         let p99 = self.frames[(count - 1) * 99 / 100];
+         let reasons: serde_json::Map<String, serde_json::Value> = REASONS.iter().zip(self.reasons)
+             .map(|(key, value)| ((*key).to_owned(), value.into())).collect();
+         serde_json::json!({
+             "frames":count, "fps":if total > 0.0 { Some(count as f64 * 1000.0 / total) } else { None },
+-            "frame_ms_p95":p95, "frame_ms_p99":p99,
++            "frame_ms_p50":p50, "frame_ms_p95":p95, "frame_ms_p99":p99,
+             "cpu_frame_ms_avg":self.cpu_sum / count as f64,
+             "cpu_encode_ms_avg":self.encode_sum / count as f64,
+             "wait_ms_avg":self.wait_sum / count as f64,
+             "gpu_frame_ms_avg":(self.gpu_count > 0).then(|| self.gpu_sum / self.gpu_count as f64),
+             "gpu_samples":self.gpu_count,
+             "selected": if self.requested_lite { "gles_lite" } else if self.selected { "galaxy_a16" } else { "standard" },
++            "motion_focus_requested": self.requested_motion,
++            "motion_focus_eligible_frames": self.motion_eligible,
++            "motion_focus_active_frames": self.motion_active,
++            "motion_focus_reduced_frames": self.motion_reduced,
+             "gles_lite_active_frames": self.lite,
+             "galaxy_active_frames":self.active, "standard_settled_frames":self.settled,
+             "no_solid_draw_frames":self.empty, "fallback_reasons":reasons
+@@ -189,6 +220,67 @@ mod tests {
+         assert_eq!(switched["gles_lite_active_frames"], 0);
+     }
+ 
++    #[test]
++    fn motion_windows_split_on_toggle_and_count_standby_reconstruction_and_fallback() {
++        let now = Instant::now();
++        let mut r = Recorder::default();
++        let add = |r: &mut Recorder, f, ms| {
++            assert!(!r.add(now, f, Duration::from_millis(ms), Duration::ZERO,
++                Duration::ZERO, Duration::ZERO, &[]));
++        };
++        let mut frame = Frame::default();
++        add(&mut r, frame, 80);
++        assert_eq!(r.summary()["motion_focus_requested"], false);
++        r.set_motion_request(true);
++        assert!(r.frames.is_empty());
++        add(&mut r, frame, 20); // unsupported
++        frame.motion_focus_eligible = true;
++        add(&mut r, frame, 30); // native standby
++        frame.motion_focus_active = true;
++        r.set_motion_request(true); // no reset
++        add(&mut r, frame, 10); // already manually scaled
++        frame.motion_focus_reduced = true;
++        add(&mut r, frame, 40); // reduced and filtered
++        let v = r.summary();
++        assert_eq!(v["selected"], "standard");
++        assert_eq!(v["motion_focus_requested"], true);
++        assert_eq!(v["frames"], 4);
++        assert_eq!(v["motion_focus_eligible_frames"], 3);
++        assert_eq!(v["motion_focus_active_frames"], 2);
++        assert_eq!(v["motion_focus_reduced_frames"], 1);
++        assert_eq!(v["no_solid_draw_frames"], 4);
++        assert_eq!(v["frame_ms_p50"], 25.0);
++        assert_eq!(v["frame_ms_p95"], 30.0); // Keep the existing floor-rank convention.
++        assert!(v["gpu_frame_ms_avg"].is_null());
++        r.set_motion_request(false);
++        add(&mut r, frame, 18);
++        let v = r.summary();
++        assert_eq!(v["frames"], 1);
++        assert_eq!(v["motion_focus_eligible_frames"], 0);
++        assert_eq!(v["motion_focus_active_frames"], 0);
++        assert_eq!(v["motion_focus_reduced_frames"], 0);
++        assert_eq!(v["frame_ms_p50"], 18.0);
++    }
++
++    #[test]
++    fn motion_window_resets_on_pause_and_keeps_the_request() {
++        let mut r = Recorder::default();
++        r.set_motion_request(true);
++        let frame = Frame { motion_focus_eligible: true, motion_focus_active: true,
++            motion_focus_reduced: true, ..Frame::default() };
++        let mut observe = |play| {
++            r.observe(true, play, frame, Duration::from_millis(16), Duration::ZERO,
++                Duration::ZERO, Duration::ZERO, &[], || panic!("too early to write"));
++            (r.frames.len(), r.motion_active, r.motion_reduced, r.motion_eligible)
++        };
++        assert_eq!(observe(true), (1, 1, 1, 1));
++        assert_eq!(observe(false), (0, 0, 0, 0));
++        assert_eq!(observe(true), (1, 1, 1, 1));
++        r.reset_window();
++        assert!(r.requested_motion);
++        assert_eq!(r.motion_active, 0);
++    }
++
+     #[test]
+     fn galaxy_diagnostics_counts_paths_and_reasons_without_inventing_gpu_times() {
+         let mut r = Recorder::default();
+@@ -228,6 +320,9 @@ impl super::Renderer {
+         }
+         let filtering = self.texture_filtering;
+         let supported = self.gpu_timer.is_some();
++        if self.render_diagnostics_enabled {
++            self.galaxy_diagnostics.set_motion_request(settings.sunrise.motion_focus);
++        }
+         self.galaxy_diagnostics.observe(
+             self.render_diagnostics_enabled,
+             playing,

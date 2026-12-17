@@ -1,0 +1,135 @@
+diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -610,6 +610,9 @@
+     pub paced_elsewhere: bool,
+     /// Suspended without a window at all (`suspend`), not just minimized.
+     pub detached: bool,
++    /// Android resumed with no usable swapchain yet. A resize may now retry;
++    /// resize alone must never reattach a window that is still in the background.
++    pub(crate) resume_pending: bool,
+     /// Consecutive frames whose surface acquisition failed validation. The
+     /// first gets the swapchain a fresh configuration; later ones reattach
+     /// the window, as a lost surface does.
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2897,6 +2897,7 @@
+             info,
+             suspended: waits_for_window || !drawable_size(size.width, size.height, max_side),
+             detached: waits_for_window,
++            resume_pending: false,
+             acquire_validation_failures: 0,
+             surface_unconfigured: false,
+             drawn_sections: 0,
+diff --git a/crates/sunrise-client-render/src/gfx/boot.rs b/crates/sunrise-client-render/src/gfx/boot.rs
+--- a/crates/sunrise-client-render/src/gfx/boot.rs
++++ b/crates/sunrise-client-render/src/gfx/boot.rs
+@@ -192,10 +192,11 @@
+         if width == 0 || height == 0 || width > max || height > max {
+             return Ok(());
+         }
++        // Leave the previous config paired with its depth if creation fails.
++        let surface = self.instance.create_surface(self.window.clone())?;
+         let resized = [width, height] != [self.config.width, self.config.height];
+         self.config.width = width;
+         self.config.height = height;
+-        let surface = self.instance.create_surface(self.window.clone())?;
+         surface.configure(&self.device, &self.config);
+         self.surface = Some(surface);
+         if resized {
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+@@ -119,6 +119,22 @@
+     /// Follows the window to `width` x `height`. A size the swapchain can't take
+     /// ([`drawable_size`]) keeps the last one and draws nothing until the next.
+     pub fn resize(&mut self, width: u32, height: u32) {
++        self.world_post.reset_motion_focus();
++        if self.detached {
++            // A late resize after suspend is not permission to draw. Only
++            // retry if the OS has already announced the new window.
++            if self.resume_pending
++                && let Err(error) = self.resume(width, height)
++            {
++                log::warn!("Starling: could not reattach the resized window: {error}");
++            }
++            return;
++        }
++        // A surface can be lent to a replacement. A window without its
++        // surface must never silently become an offscreen camera.
++        if self.surface.is_none() && self.offscreen.is_none() {
++            return;
++        }
+         let max = self.device.limits().max_texture_dimension_2d;
+         self.suspended = !drawable_size(width, height, max);
+         if self.suspended {
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle/starling.rs
+@@ -25,6 +25,7 @@
+             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+         self.suspended = true;
+         self.detached = true;
++        self.resume_pending = false;
+     }
+ 
+     /// The loading screen's surface (`BootRenderer::give_surface`) for a renderer made on its
+@@ -47,15 +48,33 @@
+     /// The window is back, maybe at another size: a new surface on it.
+     pub fn resume(&mut self, width: u32, height: u32) -> Result<()> {
+         if !drawable_size(width, height, self.device.limits().max_texture_dimension_2d) {
++            self.suspended = true;
++            self.resume_pending = self.detached;
+             return Ok(());
+         }
+-        let resized = [width, height] != [self.config.width, self.config.height];
++        let previous = [self.config.width, self.config.height];
+         self.config.width = width;
+         self.config.height = height;
+-        self.recreate_surface()?;
+-        if resized {
+-            self.depth = Self::depth(&self.device, &self.config);
++        if let Err(error) = self.recreate_surface() {
++            // Do not publish a new size with the old depth: a retry at the
++            // same size would otherwise incorrectly skip its allocation.
++            [self.config.width, self.config.height] = previous;
++            self.suspended = true;
++            self.detached = true;
++            self.resume_pending = true;
++            return Err(error);
+         }
++        if [width, height] != previous {
++            if self.offscreen.is_some() {
++                self.offscreen = Some(Self::offscreen_target(&self.device, &self.config));
++            }
++            self.swap_world_depth(Self::depth(&self.device, &self.config));
++            self.refresh_mod_frame_views();
++            if let Some(pipeline) = &mut self.external {
++                pipeline.resize([width, height]);
++            }
++        }
++        self.resume_pending = false;
+         self.suspended = false;
+         self.detached = false;
+         Ok(())
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/loading_screen.rs
+@@ -319,6 +319,16 @@
+         if self.window.as_ref().is_none_or(|w| w.id() != id) {
+             return;
+         }
++        // Android may resume with a zero-size window. A detached boot
++        // renderer cannot rely on its draw loop to acquire another surface.
++        if !self.suspended
++            && let WindowEvent::Resized(size) = &event
++            && let Some(boot) = &mut self.boot_renderer
++            && boot.detached
++            && let Err(error) = boot.resume(size.width, size.height)
++        {
++            log::warn!("Starling: could not reattach the boot window: {error}");
++        }
+         if self.show_startup_console()
+             && matches!(
+                 event,
