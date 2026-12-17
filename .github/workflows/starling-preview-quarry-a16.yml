@@ -1,0 +1,184 @@
+name: Starling Preview 36 Quarry ARM64 update
+on:
+  push:
+    branches: [preview-quarry-a16]
+    paths:
+      - '.github/workflows/starling-preview-quarry-a16.yml'
+      - 'tools/starling-092/preview-quarry/**'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: preview-quarry-a16
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/preview-quarry-a16'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      SUNRISE_TELEMETRY_URL: 'off'
+      STARLING_EXPERIMENTAL_BACKGROUND_TICKS: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '25'
+          distribution: temurin
+          overwrite-settings: false
+      - name: Install Android SDK and pinned Rust
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install             "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          printf '%s\n' 'RUSTUP_TOOLCHAIN=1.99.1' >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --component rust-src --target aarch64-linux-android
+          cargo +1.99.1 install cargo-ndk --version 3.5.4 --locked
+      - name: Prepare the Preview baseline and apply the reviewed port
+        run: |
+          set -euo pipefail
+          tools=tools/starling-092
+          src="$RUNNER_TEMP/preview-source"
+          bash "$tools/prepare.sh" "$src"
+          python3 "$tools/resource-export/apply.py" "$src"
+          bash "$tools/feature-port/apply-foundation.sh" "$src"
+          python3 "$tools/earshot/apply.py" "$src" "$tools/earshot/earshot.smod"
+          for layer in material-ui sound-web clone-chorus quick-ui studio-ui clone-ai launcher-studio launcher-soundpad live-performance launcher-redesign; do
+            bash "$tools/$layer/apply.sh" "$src"
+          done
+          port="$PWD/$tools/preview-render"
+          (cd "$port" && sha256sum -c patches.sha256)
+          (cd "$src" && sha256sum -c "$port/preserved.sha256")
+          for patch in "$port"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          (cd "$src" && sha256sum -c "$port/preserved.sha256")
+          grep -qx 'VERSION_CODE = 32' "$src/packaging/android/build_apk.py"
+          polish="$PWD/$tools/preview-polish"
+          (cd "$polish" && sha256sum -c patches.sha256)
+          # Retain exact old source for the protected storage and launcher checks.
+          cp -a "$src" "$RUNNER_TEMP/preview-32-reference"
+          for patch in "$polish"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          python3 "$polish/verify-source.py" "$RUNNER_TEMP/preview-32-reference" "$src"
+          quality="$PWD/$tools/preview-quality"
+          (cd "$quality" && sha256sum -c patches.sha256)
+          cp -a "$src" "$RUNNER_TEMP/preview-33-reference"
+          for patch in "$quality"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          python3 "$quality/verify-source.py" "$RUNNER_TEMP/preview-33-reference" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 34
+          motion="$PWD/$tools/preview-motion"
+          bash "$motion/apply.sh" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 35
+          bash "$tools/preview-quarry/apply.sh" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 36
+      - name: Build aligned unsigned ARM64 Preview
+        working-directory: ${{ runner.temp }}/preview-source
+        run: |
+          set -euo pipefail
+          python3 packaging/android/build_apk.py --preview --abi arm64-v8a --profile fast --unsigned-only
+          mkdir -p "$RUNNER_TEMP/unsigned-preview"
+          install -m 0644 target/android/aligned.apk "$RUNNER_TEMP/unsigned-preview/aligned.apk"
+          (cd "$RUNNER_TEMP/unsigned-preview" && sha256sum aligned.apk > sha256.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Unsigned-Starling-Preview-36
+          path: ${{ runner.temp }}/unsigned-preview/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/preview-quarry-a16'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Install SDK signing and validation tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+      - name: Download the unsigned artifact from this run only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=Unsigned-Starling-Preview-36"             --jq '.artifacts | map(select(.expired == false)) | if length == 1 then .[0].id else error("Expected one unsigned artifact") end')
+          mkdir "$RUNNER_TEMP/unsigned-preview"
+          cd "$RUNNER_TEMP/unsigned-preview"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > source.zip
+          diff -u <(printf '%s\n' aligned.apk sha256.txt) <(unzip -Z1 source.zip | sort)
+          unzip -q source.zip
+          grep -Ex '[0-9a-f]{64}  aligned.apk' sha256.txt
+          sha256sum -c sha256.txt
+          unzip -tq aligned.apk
+          unzip -p aligned.apk assets/notices/LICENSE | grep -Fx 'Required Notice: Copyright The Sunrise contributors (https://github.com/sunrise-org/sunrise)'
+          unzip -p aligned.apk assets/notices/SOURCE.txt | grep -Fx "Starling source and build workflow: https://github.com/abaundorune-tech/starling/tree/$GITHUB_SHA"
+          unzip -Z1 aligned.apk | grep -Fx 'assets/notices/LICENSES/MIT-Horizon.txt'
+          unzip -Z1 aligned.apk | grep -Fx 'assets/notices/THIRD_PARTY_NOTICES.md'
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/zipalign" -c -P 16 4 aligned.apk
+          "$sdk/aapt2" dump xmltree --file AndroidManifest.xml aligned.apk | sed -E 's/ \(line=[0-9]+\)//g' > xml.normalized
+          # All compiled manifest fields except versionCode must match the verified Preview 32.
+          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)36$/\132/' xml.normalized > xml.normalized.v32
+          printf '%s  %s\n' a16b73faf9ede787e19970ac20126efab21b2cb1fe0d830d49ba84abee2cde1a xml.normalized.v32 | sha256sum -c
+          rm -f xml.normalized.v32
+          "$sdk/aapt2" dump badging aligned.apk > badging.txt
+          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='36' versionName='0.9.2-preview'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          if grep -Fxq application-debuggable badging.txt; then exit 1; fi
+      - name: Sign only the verified APK with the existing Preview key
+        env:
+          PREVIEW_KEY: ${{ secrets.STARLING_PREVIEW_KEYSTORE_B64 }}
+          PREVIEW_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PREVIEW_KEY" && test -n "$PREVIEW_PASSWORD"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/preview-signing.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$PREVIEW_KEY" | base64 --decode > "$key"
+          unset PREVIEW_KEY
+          out="$RUNNER_TEMP/signed-preview"
+          mkdir "$out"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias starling-preview             --ks-pass env:PREVIEW_PASSWORD --key-pass env:PREVIEW_PASSWORD             --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false             --out "$out/starling-preview-36-arm64.apk" "$RUNNER_TEMP/unsigned-preview/aligned.apk"
+      - name: Verify the Preview 32 certificate and final APK
+        working-directory: ${{ runner.temp }}/signed-preview
+        run: |
+          set -euo pipefail
+          apk=starling-preview-36-arm64.apk
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > certificates.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 6355c0a028ce176db4749e36b7bf70186aaefc93106039ce842a823ebafd834a' certificates.txt
+          grep -Fx 'Number of signers: 1' certificates.txt
+          grep -E '^Verified using v2 scheme.*: true$' certificates.txt
+          grep -E '^Verified using v3 scheme.*: true$' certificates.txt
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk"
+          "$sdk/aapt2" dump badging "$apk" > badging.txt
+          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='36' versionName='0.9.2-preview'" badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          if grep -Fxq application-debuggable badging.txt; then exit 1; fi
+          "$sdk/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | sed -E 's/ \(line=[0-9]+\)//g' > manifest.txt
+          # All compiled manifest fields except versionCode must match the verified Preview 32.
+          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)36$/\132/' manifest.txt > manifest.txt.v32
+          printf '%s  %s\n' a16b73faf9ede787e19970ac20126efab21b2cb1fe0d830d49ba84abee2cde1a manifest.txt.v32 | sha256sum -c
+          rm -f manifest.txt.v32
+          sha256sum "$apk" > sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Starling-Preview-36-ARM64
+          path: ${{ runner.temp }}/signed-preview/*
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error

@@ -1,0 +1,1305 @@
+diff --git a/crates/sunrise-client/assets/sunrise/lang/de_de.json b/crates/sunrise-client/assets/sunrise/lang/de_de.json
+--- a/crates/sunrise-client/assets/sunrise/lang/de_de.json
++++ b/crates/sunrise-client/assets/sunrise/lang/de_de.json
+@@ -1,4 +1,6 @@
+ {
++  "Quarry (experimental)": "Quarry (experimentell)",
++  "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.": "Vulkan. Mali Fast Terrain aus. Mit HDR und Shaderpaketen gilt Standard.",
+   "Motion Focus": "Bewegungsfokus",
+   "Motion Focus (paused)": "Bewegungsfokus · Pause",
+   "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "Senkt bei Last die Weltauflösung in Kurven. Das HUD bleibt scharf. Nur Vulkan.",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1,4 +1,6 @@
+ {
++  "Quarry (experimental)": "Quarry (experimental)",
++  "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.": "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.",
+   "Motion Focus": "Motion Focus",
+   "Motion Focus (paused)": "Motion Focus (paused)",
+   "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "On turns, scales the world under load. HUD stays sharp. Vulkan only.",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -1,4 +1,6 @@
+ {
++  "Quarry (experimental)": "Quarry (эксп.)",
++  "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.": "Vulkan. Отключи Mali Fast Terrain. С HDR и шейдерами рендер штатный.",
+   "Motion Focus": "Фокус в движении",
+   "Motion Focus (paused)": "Фокус · пауза",
+   "On turns, scales the world under load. HUD stays sharp. Vulkan only.": "При нагрузке снижает разрешение мира на поворотах. Интерфейс остаётся чётким. Только Vulkan.",
+diff --git a/crates/sunrise-client/src/ha_launcher/catalog.rs b/crates/sunrise-client/src/ha_launcher/catalog.rs
+--- a/crates/sunrise-client/src/ha_launcher/catalog.rs
++++ b/crates/sunrise-client/src/ha_launcher/catalog.rs
+@@ -651,6 +651,8 @@
+ }
+ 
+ pub struct Catalog {
++    /// Cached label only. Per-profile graphics are authoritative at launch.
++    pub quarry_selected: bool,
+     pub local: Vec<LocalItem>,
+     pub bundled_enabled: std::collections::BTreeSet<String>,
+     pub sections: [bool; 3],
+@@ -744,6 +746,7 @@
+     pub fn new(home: &Path) -> Self {
+         let config = Config::load(home);
+         let mut result = Self {
++            quarry_selected: false,
+             local: vec![],
+             bundled_enabled: Default::default(),
+             sections: [true, true, true],
+@@ -831,6 +834,7 @@
+         self.bundled_enabled = on.enabled.difference(&on.disabled).cloned().collect();
+         let settings =
+             crate::ha_launcher::client::settings::Settings::load(&game.join("options.txt"));
++        self.quarry_selected = settings.sunrise.quarry_selected();
+         self.local.clear();
+         for kind in crate::ha_launcher::client::content_files::Kind::ALL {
+             let dir = game.join(kind.folder());
+diff --git a/crates/sunrise-client/src/ha_launcher/chooser.rs b/crates/sunrise-client/src/ha_launcher/chooser.rs
+--- a/crates/sunrise-client/src/ha_launcher/chooser.rs
++++ b/crates/sunrise-client/src/ha_launcher/chooser.rs
+@@ -198,6 +198,7 @@
+                 let profile = c.profile;
+                 let graphics = super::play_deck::saved_graphics(&c.game_home(&self.home));
+                 let renderer = graphics.as_ref().map_or(c.renderer, |g| super::pages::profile_renderer(c.renderer, g));
++                let quarry = graphics.as_ref().is_ok_and(|g| g.quarry_selected());
+                 let (label, hint, action) = match graphics {
+                     Ok(g) => super::pages::motion_focus_control(profile, &g),
+                     Err(_) => (
+@@ -208,18 +209,20 @@
+                 };
+                 let mode = |backend: RendererMode, text: &str| {
+                     let name = backend.label();
+-                    (get_or(name, name), get_or(text, text), Action::ChooseRenderer(backend), renderer == backend)
++                    (get_or(name, name), get_or(text, text), Action::ChooseRenderer(backend), !quarry && renderer == backend)
+                 };
+-                (
+-                    "Rendering mode",
+-                    "Choose a backend for this profile",
+-                    vec![
+-                        (get_or(label, label), get_or(hint, hint), action, false),
+-                        mode(RendererMode::OpenGl, "For older GPUs. Requires ES 3.0+."),
+-                        mode(RendererMode::Vulkan, "Groups terrain draws to reduce CPU work."),
+-                        mode(RendererMode::VulkanCompatibility, "Standard Vulkan terrain path."),
+-                    ],
+-                )
++                let mut choices = vec![
++                    (get_or(label, label), get_or(hint, hint), action, false),
++                    mode(RendererMode::OpenGl, "For older GPUs. Requires ES 3.0+."),
++                    mode(RendererMode::Vulkan, "Groups terrain draws to reduce CPU work."),
++                    mode(RendererMode::VulkanCompatibility, "Standard Vulkan terrain path."),
++                ];
++                if crate::ha_launcher::client::graphics::ANDROID_VULKAN.get() != Some(&false) {
++                    let name = "Quarry (experimental)";
++                    let hint = "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.";
++                    choices.insert(1, (get_or(name, name), get_or(hint, hint), Action::ChooseQuarry(profile), quarry));
++                }
++                ("Rendering mode", "Choose a backend for this profile", choices)
+             }
+             Kind::Profile => {
+                 let mut ids = vec![0, c.profile];
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -301,6 +301,7 @@
+     InputHost,
+     ChooseInputHost(crate::ha_launcher::catalog::InputHost),
+     ChooseDisplay(DisplayOption, i32),
++    ChooseQuarry(u32),
+     ChooseRenderer(crate::ha_launcher::catalog::RendererMode),
+     ChooseProfile(u32),
+     /// Starling: a profile's Delete, then its confirmation (the profile's folder goes).
+@@ -2337,6 +2338,7 @@
+             ui.rounded(gx, gy, gw, gh, 16.0, th.surface);
+         }
+         let mode = match self.catalog.config.renderer {
++            _ if self.catalog.quarry_selected => "Quarry".to_owned(),
+             RendererMode::Vulkan => "Vulkan".to_owned(),
+             RendererMode::OpenGl => "OpenGL ES".to_owned(),
+             RendererMode::VulkanCompatibility => get_or("starling.launcher.deck.compat", "Vulkan · safe"),
+@@ -4205,7 +4207,11 @@
+         match cat {
+             SettingsCategory::Video => {
+                 let c = &self.catalog.config;
+-                let renderer = profile_renderer(c.renderer, &opts.sunrise).label();
++                let renderer = if opts.sunrise.quarry_selected() {
++                    "Quarry (experimental)"
++                } else {
++                    profile_renderer(c.renderer, &opts.sunrise).label()
++                };
+                 let renderer_str = format!("{} ›", pref(renderer, renderer));
+                 let (focus_label, focus_hint, focus_action) = motion_focus_control(c.profile, &opts.sunrise);
+                 let res_pct = opts.sunrise.resolution_scale;
+@@ -6362,10 +6368,26 @@
+                 self.chooser = None;
+                 crate::ha_launcher::configure_input_mode(mode);
+             }
+-            Some(Action::ChooseRenderer(mode)) => {
+-                self.catalog.config.renderer = mode;
+-                self.catalog.config.save(&self.home)?;
+-                self.catalog.config.apply_renderer_to_game(&self.home);
++            Some(action @ (Action::ChooseRenderer(_) | Action::ChooseQuarry(_))) => {
++                use crate::ha_launcher::catalog::RendererMode;
++                let (mode, quarry) = match action {
++                    Action::ChooseRenderer(mode) => (mode, false),
++                    Action::ChooseQuarry(profile) if profile == self.catalog.config.profile
++                        && crate::ha_launcher::client::graphics::ANDROID_VULKAN.get() != Some(&false) =>
++                    {
++                        (RendererMode::VulkanCompatibility, true)
++                    }
++                    _ => return Ok(()),
++                };
++                let home = self.catalog.config.game_home(&self.home);
++                if let Err(e) = super::play_deck::choose_renderer(&home, mode == RendererMode::OpenGl, quarry) {
++                    log::warn!("Could not change profile renderer: {e}");
++                    self.catalog.status = sunrise_client::lang::get_or("Could not save graphics", "Could not save graphics");
++                } else {
++                    self.catalog.quarry_selected = quarry;
++                    self.catalog.config.renderer = mode;
++                    self.catalog.config.save(&self.home)?;
++                }
+                 self.chooser = None;
+             }
+             Some(Action::ChooseProfile(profile)) => {
+diff --git a/crates/sunrise-client/src/ha_launcher/play_deck.rs b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+--- a/crates/sunrise-client/src/ha_launcher/play_deck.rs
++++ b/crates/sunrise-client/src/ha_launcher/play_deck.rs
+@@ -126,6 +126,25 @@
+     out
+ }
+ 
++// Do not put an unfamiliar renderer enum into android-launcher.json.
++// Old builds then still understand the launcher. Only the active instance
++// opts into the terrain backend. Keep unknown settings and scale undo.
++fn renderer_text(text: &str, gl: bool, quarry: bool) -> String {
++    let mut out: String = text.split_inclusive('\n')
++        .filter(|line| !line.split_once(':').is_some_and(|(key, _)| {
++            matches!(key.trim(), "graphicsApi" | "terrainRenderer" | "galaxyA16Renderer")
++        }))
++        .collect();
++    if !out.is_empty() && !out.ends_with('\n') {
++        out.push('\n');
++    }
++    out.push_str(if gl { "graphicsApi:opengl\n" } else { "graphicsApi:auto\n" });
++    if !gl && quarry {
++        out.push_str("terrainRenderer:quarry\n");
++    }
++    out
++}
++
+ fn read(dir: &Path) -> io::Result<String> {
+     use sunrise_hooks::settings::engine;
+     use crate::ha_launcher::client::graphics::FILE;
+@@ -140,6 +159,14 @@
+     }
+ }
+ 
++pub(super) fn choose_renderer(dir: &Path, gl: bool, quarry: bool) -> io::Result<()> {
++    use crate::ha_launcher::client::graphics::FILE;
++    let text = renderer_text(&read(dir)?, gl, quarry);
++    std::fs::create_dir_all(dir)?;
++    sunrise_hooks::settings::engine::replace(&dir.join(FILE), &text)?;
++    Ok(())
++}
++
+ pub(super) fn saved_graphics(
+     dir: &Path,
+ ) -> io::Result<crate::ha_launcher::client::graphics::Graphics> {
+@@ -193,6 +220,16 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    #[test]
++    fn quarry_switch_retains_profile_bytes_and_has_a_stock_exit() {
++        let saved = "thirdParty:abc\r\nresolutionScale:91\nstarlingLauncherScaleBefore:100\n";
++        let old = format!("{saved}graphicsApi:gles-lite\ngalaxyA16Renderer:true\nterrainRenderer:no");
++        let selected = renderer_text(&old, false, true);
++        assert_eq!(selected, format!("{saved}graphicsApi:auto\nterrainRenderer:quarry\n"));
++        assert_eq!(renderer_text(&selected, false, false), format!("{saved}graphicsApi:auto\n"));
++        assert_eq!(renderer_text(&selected, true, true), format!("{saved}graphicsApi:opengl\n"));
++    }
++
+     #[test]
+     fn play_stays_usable_in_split_and_portrait() {
+         let short = layout(320.0, 84.0).unwrap();
+diff --git a/crates/sunrise-client-gameplay/src/game/game_client.rs b/crates/sunrise-client-gameplay/src/game/game_client.rs
+--- a/crates/sunrise-client-gameplay/src/game/game_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/game_client.rs
+@@ -5276,7 +5276,9 @@
+                 } else {
+                     sunrise_client::debug_overlay::GPU_TIMING_GAP
+                 });
+-                renderer.galaxy_a16_renderer = self.client.settings.sunrise.galaxy_a16_renderer;
++                renderer.quarry_renderer = cfg!(target_os = "android") && self.client.settings.sunrise.quarry_selected();
++                renderer.galaxy_a16_renderer = self.client.settings.sunrise.galaxy_a16_renderer
++                    && !renderer.quarry_renderer;
+                 renderer.render_diagnostics_enabled = self.client.settings.sunrise.render_diagnostics;
+                 renderer.stage_prepared_draws(&prepared_draws);
+                 self.client.render_snapshot.set(Some(RenderSnapshot {
+diff --git a/crates/sunrise-client-render/src/gfx/draw_frame.rs b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+--- a/crates/sunrise-client-render/src/gfx/draw_frame.rs
++++ b/crates/sunrise-client-render/src/gfx/draw_frame.rs
+@@ -873,6 +873,56 @@
+                     && visible.len() >= c.min_sections
+             })
+             .and_then(|cull| cull.begin().then_some(cull));
++        // Compile the camera's solid meshes directly into Quarry's rank tables.
++        // Do this before generating ordinary solid draws: a refusal or a bad
++        // page simply leaves the complete standard traversal below in charge.
++        let format = self.output.frame.format;
++        let [write, linear] = linear_blend::frame_constants(format, self.output.frame.linear_light);
++        let quarry_frame = quarry::Frame {
++            android: cfg!(target_os = "android"),
++            vulkan: self.info.backend == wgpu::Backend::Vulkan,
++            storage: self.flat.is_some(),
++            title: frame.title,
++            hdr: self.hdr.is_some(),
++            pack: pack_terrain || self.native.is_some() || self.pack_post.is_some()
++                || self.external.is_some() || self.world_views.sections.sections().next().is_some(),
++            // Never change a device's two-pass opaque-before-cutout ordering.
++            split: splits_solid(&self.info),
++            reflection: mirror_plane.is_some(),
++            shadow: shadow_view.is_some(),
++            culling: gpu_frame || sourced_frame || cull.is_some(),
++        };
++        let quarry = self.quarry.prepare(
++            self.quarry_renderer,
++            quarry_frame.compatible(),
++            &self.device,
++            &self.terrain_layout,
++            format,
++            &[
++                ("SPRITE_ARRAYS", self.terrain_sprites[0]),
++                ("SPRITE_SPLIT", self.terrain_sprites[1]),
++                ("HDR_LIGHTING", 0.0),
++                write,
++                linear,
++            ],
++            |page| self.arena.has_page(page).then(|| self.arena.buffer(page)),
++            |batch| {
++                let mut collect = |s: &SectionGpu, origin, distance, index: usize| {
++                    let instance = self.origins[index];
++                    facing_runs(&s.sides, eye, origin, |first, len| {
++                        batch.span(s.page, distance, s.solid_base(), first, len, instance);
++                    });
++                };
++                for (i, section) in visible.iter().enumerate() {
++                    collect(self.sections.get(section.slot), section.origin, section.distance, i);
++                }
++                for (i, tile) in visible_lods.iter().enumerate() {
++                    collect(self.lods[&tile.key].drawn(), tile.origin, tile.distance, visible.len() + i);
++                }
++            },
++            |buffer, bytes| self.uploads.buffer(&mut encoder, buffer, 0, bytes),
++        );
++        let quarry_stats = quarry.unwrap_or_default();
+         self.phase2_draws.clear();
+         self.phase2_pages.clear();
+         self.solid_runs.clear();
+@@ -905,7 +955,10 @@
+         let mut gpu_solid = 0;
+         self.translucent_tests.clear();
+         self.translucent_tests.resize(visible.len(), cull::NO_TEST);
+-        for (i, v) in visible.iter().enumerate() {
++        // This loop only emits solid draws and optional cull weights. The
++        // independent sorted-water traversal below still sees every section.
++        let stock_near = if quarry.is_some() { &visible[..0] } else { &visible[..] };
++        for (i, v) in stock_near.iter().enumerate() {
+             let s = self.sections.get(v.slot);
+             if gpu_frame
+                 && s.gpu_draws_solid(crate::streaming::in_view_distance(
+@@ -990,7 +1043,8 @@
+         // The sourced-geometry pass draws the solid quads of the whole meshes it has records
+         // of; listed for their water, their instance stays.
+         let mut sourced_gpu_solid = 0;
+-        for (i, v) in visible_lods.iter().enumerate() {
++        let stock_far = if quarry.is_some() { &visible_lods[..0] } else { &visible_lods[..] };
++        for (i, v) in stock_far.iter().enumerate() {
+             if sourced_frame && self.sourced.draws_solid(v.key) {
+                 sourced_gpu_solid += 1;
+                 continue;
+@@ -2485,7 +2539,7 @@
+             || (self.native.is_none() && self.pack_post.is_none());
+         let flat_frame = match &mut self.flat {
+             Some(flat)
+-                if self.flat_on
++                if quarry.is_none() && self.flat_on
+                     // They copy the CPU's lists alone (GPU culling is never offered
+                     // where vanilla frames draw flat).
+                     && !gpu_frame
+@@ -2584,8 +2638,8 @@
+         // water the CPU still draws are its kept records too, once).
+         let cpu = [
+             (if sourced_frame { visible.len() } else { listed }) - gpu_solid,
+-            section_draws,
+-            section_draw_calls,
++            section_draws + quarry_stats.spans,
++            section_draw_calls + quarry_stats.calls,
+         ];
+         let sourced_cpu = [visible_lods.len() - sourced_gpu_solid, 0, 0];
+         if gpu_frame && let Some(gpu) = &mut self.gpu_culling {
+@@ -2834,7 +2888,7 @@
+                 && solid_paths::can_use_settled(&self.origins, self.texture_filtering)
+         });
+         let galaxy_frame = galaxy_a16::Frame {
+-            selected: self.galaxy_a16_renderer,
++            selected: self.galaxy_a16_renderer && quarry.is_none(),
+             hdr,
+             title: frame.title,
+             flat: flat_frame,
+@@ -2863,7 +2917,12 @@
+                     && !flat_frame
+                     && !gpu_frame,
+                 settled_active: self.settled_single_active,
+-                solid_draws: solid_draws.saturating_add(gpu_solid as u32),
++                quarry_requested: self.quarry_renderer,
++                quarry_calls: quarry_stats.calls as u32,
++                quarry_spans: quarry_stats.spans as u32,
++                quarry_upload: quarry_stats.uploaded as u32,
++                solid_draws: solid_draws.saturating_add(gpu_solid as u32)
++                    .saturating_add(quarry_stats.spans as u32),
+                 world_size: [world_depth.texture().width(), world_depth.texture().height()],
+             };
+         }
+@@ -3062,6 +3121,13 @@
+                 .as_ref()
+                 .filter(|_| flat_frame && !pack_draws_terrain)
+             {
++                _ if quarry.is_some() => {
++                    pass.stage(self.own_timing.as_mut(), "Quarry terrain");
++                    self.quarry.draw(&mut pass, &self.group);
++                    // Restore state for the engine's sky, entities and sorted liquids.
++                    pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
++                    pass.set_vertex_buffer(1, self.instances.slice(..));
++                }
+                 _ if pack_draws_terrain => {
+                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                 }
+@@ -4788,6 +4854,8 @@
+         if self.device_lost() {
+             return Err(super::in_flight::LOST.into());
+         }
++        // Checked captures can report Ok(true) after losing their copy.
++        let commit_quarry = quarry.is_some() && !reconfigure && checks.is_none();
+         let result = self.submit_and_present_frame(
+             encoder,
+             SubmitFrameArgs {
+@@ -4809,6 +4877,9 @@
+         );
+         if matches!(&result, Ok(true)) {
+             self.origin_upload.submitted(origin_action, &mut self.origins);
++            if commit_quarry {
++                self.quarry.submitted();
++            }
+         }
+         result
+     }
+diff --git a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+--- a/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
++++ b/crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs
+@@ -20,6 +20,10 @@
+     pub motion_focus_eligible: bool,
+     pub motion_focus_active: bool,
+     pub motion_focus_reduced: bool,
++    pub quarry_requested: bool,
++    pub quarry_calls: u32,
++    pub quarry_spans: u32,
++    pub quarry_upload: u32,
+     pub solid_draws: u32,
+     pub world_size: [u32; 2],
+ }
+@@ -31,6 +35,11 @@
+     requested_lite: bool,
+     lite: u64,
+     requested_motion: bool,
++    requested_quarry: bool,
++    quarry_frames: u64,
++    quarry_calls: u64,
++    quarry_spans: u64,
++    quarry_upload: u64,
+     motion_eligible: u64,
+     motion_active: u64,
+     motion_reduced: u64,
+@@ -58,6 +67,10 @@
+         self.gpu_count = 0;
+         self.active = 0;
+         self.lite = 0;
++        self.quarry_frames = 0;
++        self.quarry_calls = 0;
++        self.quarry_spans = 0;
++        self.quarry_upload = 0;
+         self.motion_eligible = 0;
+         self.motion_active = 0;
+         self.motion_reduced = 0;
+@@ -79,7 +92,8 @@
+     /// describe older frames; they are only window averages, never attributed to a single path.
+     fn add(&mut self, now: Instant, f: Frame, elapsed: Duration, cpu: Duration, encode: Duration, wait: Duration, gpu: &[f32]) -> bool {
+         if self.start.is_some()
+-            && (self.selected != f.conditions.selected || self.requested_lite != f.requested_lite)
++            && (self.selected != f.conditions.selected || self.requested_lite != f.requested_lite
++                || self.requested_quarry != f.quarry_requested)
+         {
+             self.reset_window();
+         }
+@@ -87,6 +101,7 @@
+             self.start = Some(now);
+             self.selected = f.conditions.selected;
+             self.requested_lite = f.requested_lite;
++            self.requested_quarry = f.quarry_requested;
+         }
+         // Bound memory even on an uncapped device; stop the window at the cap.
+         self.frames.push(elapsed.as_secs_f32() * 1000.0);
+@@ -99,6 +114,10 @@
+                 self.gpu_count += 1;
+             }
+         }
++        self.quarry_frames += u64::from(f.quarry_calls != 0);
++        self.quarry_calls += u64::from(f.quarry_calls);
++        self.quarry_spans += u64::from(f.quarry_spans);
++        self.quarry_upload += u64::from(f.quarry_upload);
+         self.active += u64::from(f.galaxy_active && f.solid_draws > 0);
+         self.lite += u64::from(f.lite_active && f.solid_draws > 0);
+         self.settled += u64::from(f.settled_active && f.solid_draws > 0);
+@@ -138,7 +157,11 @@
+             "wait_ms_avg":self.wait_sum / count as f64,
+             "gpu_frame_ms_avg":(self.gpu_count > 0).then(|| self.gpu_sum / self.gpu_count as f64),
+             "gpu_samples":self.gpu_count,
+-            "selected": if self.requested_lite { "gles_lite" } else if self.selected { "galaxy_a16" } else { "standard" },
++            "quarry_active_frames": self.quarry_frames,
++            "quarry_draw_calls": self.quarry_calls,
++            "quarry_input_spans": self.quarry_spans,
++            "quarry_table_upload_bytes": self.quarry_upload,
++            "selected": if self.requested_quarry { "quarry" } else if self.requested_lite { "gles_lite" } else if self.selected { "galaxy_a16" } else { "standard" },
+             "motion_focus_requested": self.requested_motion,
+             "motion_focus_eligible_frames": self.motion_eligible,
+             "motion_focus_active_frames": self.motion_active,
+diff --git a/crates/sunrise-client-render/src/gfx/quarry.rs b/crates/sunrise-client-render/src/gfx/quarry.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/quarry.rs
+@@ -0,0 +1,462 @@
++//! Quarry: opt-in camera terrain renderer for Android Vulkan.
++//!
++//! The input is the game's visible mesh runs, *not* standard draw commands.
++//! A page's solid and alpha-tested terrain is one indexed stream split only
++//! at page changes and 16-bit index limits. No indirect draw, extra render
++//! pass or compute flatten, and no mesh copies. The post chain, liquids,
++//! sky and HUD remain the engine's. A rejected frame emits no GPU commands.
++use std::collections::HashMap;
++
++const CHUNK: u32 = 1 << 14; // 65536 vertices, no primitive restart on lists.
++const MAX_WORDS: usize = 1 << 20; // 4 MiB limit on per-frame GPU metadata.
++const MAX_SPANS: usize = 1 << 16;
++const MAX_PAGES: usize = 128;
++const PACKED: u32 = 0x1000_0000;
++const FAR: u32 = 0x2000_0000;
++
++#[derive(Clone, Copy)]
++struct Span {
++    band: u32,
++    page: u32,
++    seq: u32,
++    base: u32,
++    len: u32,
++    origin: [u32; 4],
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Call {
++    page: u32,
++    first: u32,
++    len: u32,
++}
++
++#[derive(Default)]
++pub(super) struct Batch {
++    spans: Vec<Span>,
++    calls: Vec<Call>,
++    words: Vec<u32>,
++    // Largest referenced record end (bytes) per page. The engine is
++    // responsible for spill pointers inside uploaded packed records.
++    ends: HashMap<u32, u64>,
++    quads: u32,
++    rejected: bool,
++}
++
++impl Batch {
++    fn reset(&mut self) {
++        self.spans.clear();
++        self.calls.clear();
++        self.words.clear();
++        self.ends.clear();
++        self.quads = 0;
++        self.rejected = false;
++    }
++
++    /// The mesher emits runs in source order. Distances are squared f64 bits.
++    pub(super) fn span(
++        &mut self,
++        page: u32,
++        distance: u64,
++        base: u32,
++        first: u32,
++        len: u32,
++        origin: [f32; 4],
++    ) {
++        if self.rejected || len == 0 {
++            return;
++        }
++        let end = u64::from(base) + 4 * (u64::from(first) + u64::from(len));
++        let bytes = if base >= PACKED {
++            let tag = if base >= FAR { FAR } else { PACKED };
++            if base % 4 != 0 || (base < FAR && end > u64::from(FAR)) {
++                self.rejected = true;
++                return;
++            }
++            ((end - u64::from(tag)) / 4) * 24
++        } else {
++            if end > u64::from(PACKED) {
++                self.rejected = true;
++                return;
++            }
++            end * 24
++        };
++        // Untrusted offsets, unexpectedly large scenes or an invalid pose
++        // reject the whole frame. Never draw the partial prefix.
++        if end > u64::from(u32::MAX)
++            || self.spans.len() >= MAX_SPANS
++            || u64::from(self.quads) + u64::from(len) > 16 * MAX_WORDS as u64
++            || !origin.iter().all(|v| v.is_finite())
++        {
++            self.rejected = true;
++            return;
++        }
++        let required = self.ends.entry(page).or_default();
++        *required = (*required).max(bytes);
++        if self.ends.len() > MAX_PAGES {
++            self.rejected = true;
++            return;
++        }
++        self.spans.push(Span {
++            band: (f64::from_bits(distance).sqrt() / 64.0) as u32,
++            page,
++            seq: self.spans.len() as u32,
++            base: (end - 4 * u64::from(len)) as u32,
++            len,
++            origin: origin.map(f32::to_bits),
++        });
++        self.quads += len;
++    }
++
++    fn compile(&mut self) -> bool {
++        let start = 1 + self.quads.div_ceil(32) as usize * 2;
++        let size = start + 5 * self.spans.len();
++        if self.rejected || self.spans.is_empty() || size > MAX_WORDS {
++            return false;
++        }
++        if self.ends.len() > 1 {
++            // The same band/page order as PageRuns; seq keeps coplanar
++            // overlays after their base even with an unstable in-place sort.
++            // One page never changes order, even when LOD bands restart.
++            self.spans.sort_unstable_by_key(|s| (s.band, s.page, s.seq));
++        }
++        self.words.reserve(size);
++        self.words.push(start as u32);
++        let mut q = 0_u32;
++        for (i, s) in self.spans.iter().enumerate() {
++            if q & 31 != 0 {
++                *self.words.last_mut().unwrap() |= 1_u32 << (q & 31);
++            }
++            let until = q + s.len;
++            for _ in q.div_ceil(32)..until.div_ceil(32) {
++                self.words.extend_from_slice(&[i as u32, 0]);
++            }
++            while q < until {
++                if self.calls.last().is_none_or(|c| c.page != s.page || c.len == CHUNK) {
++                    self.calls.push(Call { page: s.page, first: q, len: 0 });
++                }
++                let call = self.calls.last_mut().unwrap();
++                let n = (CHUNK - call.len).min(until - q);
++                call.len += n;
++                q += n;
++            }
++        }
++        debug_assert_eq!(self.words.len(), start);
++        let mut first = 0;
++        for s in &self.spans {
++            self.words.push(s.base.wrapping_sub(first * 4));
++            self.words.extend_from_slice(&s.origin);
++            first += s.len;
++        }
++        debug_assert_eq!(first, self.quads);
++        debug_assert_eq!(self.words.len(), size);
++        true
++    }
++}
++
++struct Page {
++    arena: wgpu::Buffer,
++    group: wgpu::BindGroup,
++}
++
++struct Gpu {
++    pipeline: wgpu::RenderPipeline,
++    indices: wgpu::Buffer,
++    layout: wgpu::BindGroupLayout,
++    table: wgpu::Buffer,
++    pages: HashMap<u32, Page>,
++}
++
++// No scope or polling on the steady-state path: only initial pipeline,
++// resized buffer and replaced page bindings are fallible operations.
++fn checked<T>(device: &wgpu::Device, f: impl FnOnce() -> T) -> Option<T> {
++    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
++    let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
++    let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
++    let result = f();
++    let memory = pollster::block_on(memory.pop());
++    let internal = pollster::block_on(internal.pop());
++    let validation = pollster::block_on(validation.pop());
++    if let Some(error) = memory.or(internal).or(validation) {
++        log::warn!("Quarry: using standard terrain: {error}");
++        return None;
++    }
++    Some(result)
++}
++
++fn table(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
++    device.create_buffer(&wgpu::BufferDescriptor {
++        label: Some("Quarry span ranks"),
++        size: size.max(65536).next_power_of_two(),
++        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
++        mapped_at_creation: false,
++    })
++}
++
++impl Gpu {
++    fn new(
++        device: &wgpu::Device,
++        terrain_layout: &wgpu::BindGroupLayout,
++        format: wgpu::TextureFormat,
++        constants: &[(&str, f64)],
++        bytes: u64,
++    ) -> Option<Self> {
++        let source = super::terrain_shader() + include_str!("quarry.wgsl");
++        let gpu = checked(device, || {
++            let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
++                label: Some("Quarry terrain"),
++                source: wgpu::ShaderSource::Wgsl(source.into()),
++            });
++            let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
++                label: Some("Quarry mesh and ranks"),
++                entries: &[19, 20].map(|binding| wgpu::BindGroupLayoutEntry {
++                    binding,
++                    visibility: wgpu::ShaderStages::VERTEX,
++                    ty: wgpu::BindingType::Buffer {
++                        ty: wgpu::BufferBindingType::Storage { read_only: true },
++                        has_dynamic_offset: false,
++                        min_binding_size: None,
++                    },
++                    count: None,
++                }),
++            });
++            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
++                label: Some("Quarry camera layout"),
++                bind_group_layouts: &[Some(terrain_layout), Some(&layout)],
++                ..Default::default()
++            });
++            let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
++                label: Some("Quarry camera terrain"),
++                layout: Some(&pipeline_layout),
++                vertex: wgpu::VertexState {
++                    module: &shader,
++                    entry_point: Some("vs_quarry"),
++                    compilation_options: Default::default(),
++                    buffers: &[],
++                },
++                fragment: Some(wgpu::FragmentState {
++                    module: &shader,
++                    entry_point: Some("fs_quarry"),
++                    compilation_options: wgpu::PipelineCompilationOptions {
++                        constants,
++                        ..Default::default()
++                    },
++                    targets: &[Some(wgpu::ColorTargetState {
++                        format,
++                        blend: None,
++                        write_mask: wgpu::ColorWrites::ALL,
++                    })],
++                }),
++                primitive: wgpu::PrimitiveState {
++                    topology: wgpu::PrimitiveTopology::TriangleList,
++                    cull_mode: Some(wgpu::Face::Back),
++                    ..Default::default()
++                },
++                depth_stencil: Some(wgpu::DepthStencilState {
++                    format: wgpu::TextureFormat::Depth32Float,
++                    depth_write_enabled: Some(true),
++                    depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
++                    stencil: Default::default(),
++                    bias: Default::default(),
++                }),
++                multisample: Default::default(),
++                multiview_mask: None,
++                cache: None,
++            });
++            let indices = device.create_buffer(&wgpu::BufferDescriptor {
++                label: Some("Quarry uint16 quad indices"),
++                size: u64::from(CHUNK) * 12,
++                usage: wgpu::BufferUsages::INDEX,
++                mapped_at_creation: true,
++            });
++            Self { pipeline, layout, indices, table: table(device, bytes), pages: HashMap::new() }
++        })?;
++        {
++            let mut mapped = gpu.indices.get_mapped_range_mut(..).ok()?;
++            let mut indices = Vec::with_capacity(CHUNK as usize * 6);
++            for q in 0..CHUNK {
++                let b = (q * 4) as u16;
++                indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
++            }
++            mapped.copy_from_slice(bytemuck::cast_slice(&indices));
++        }
++        gpu.indices.unmap();
++        Some(gpu)
++    }
++
++    fn bind<'a>(
++        &mut self,
++        device: &wgpu::Device,
++        batch: &Batch,
++        arena: &impl Fn(u32) -> Option<&'a wgpu::Buffer>,
++    ) -> Option<()> {
++        let bytes = batch.words.len() as u64 * 4;
++        if self.table.size() < bytes {
++            self.table = checked(device, || table(device, bytes))?;
++            self.pages.clear();
++        }
++        self.pages.retain(|page, cached| {
++            batch.ends.contains_key(page) && arena(*page) == Some(&cached.arena)
++        });
++        for &page in batch.ends.keys() {
++            if self.pages.contains_key(&page) {
++                continue;
++            }
++            let buffer = arena(page)?;
++            let group = checked(device, || device.create_bind_group(&wgpu::BindGroupDescriptor {
++                label: Some("Quarry page"),
++                layout: &self.layout,
++                entries: &[
++                    wgpu::BindGroupEntry { binding: 19, resource: buffer.as_entire_binding() },
++                    wgpu::BindGroupEntry { binding: 20, resource: self.table.as_entire_binding() },
++                ],
++            }))?;
++            self.pages.insert(page, Page { group, arena: buffer.clone() });
++        }
++        Some(())
++    }
++}
++
++// A recovered renderer must not immediately repeat work that may have
++// caused a device loss. This quarantine is process-local, not a settings edit.
++static LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++
++#[derive(Clone, Copy, Default)]
++pub(super) struct Frame {
++    pub(super) android: bool,
++    pub(super) vulkan: bool,
++    pub(super) storage: bool,
++    pub(super) title: bool,
++    pub(super) hdr: bool,
++    pub(super) pack: bool,
++    pub(super) split: bool,
++    pub(super) reflection: bool,
++    pub(super) shadow: bool,
++    pub(super) culling: bool,
++}
++
++impl Frame {
++    pub(super) fn compatible(self) -> bool {
++        self.android && self.vulkan && self.storage && !self.title && !self.hdr
++            && !self.pack && !self.split && !self.reflection && !self.shadow && !self.culling
++    }
++}
++
++// One extra CPU vector only for small tables. Never trust a staged write
++// until it has actually been accepted on this renderer's queue.
++const REUSE_WORDS: usize = 32768;
++
++#[derive(Default)]
++pub(super) struct Quarry {
++    batch: Batch,
++    gpu: Option<Gpu>,
++    failed: bool,
++    active: bool,
++    previous: Vec<u32>,
++    accepted: bool,
++}
++
++#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
++pub(super) struct Stats {
++    pub(super) spans: usize,
++    pub(super) calls: usize,
++    pub(super) uploaded: usize,
++}
++
++impl Quarry {
++    pub(super) fn clear_level(&mut self) {
++        self.active = false;
++        self.accepted = false;
++        if let Some(gpu) = &mut self.gpu {
++            gpu.pages.clear();
++        }
++    }
++
++    pub(super) fn on_device_loss(&self) {
++        if self.active {
++            LOST.store(true, std::sync::atomic::Ordering::Relaxed);
++            log::warn!("Quarry: disabled until restart after device loss");
++        }
++    }
++
++    pub(super) fn submitted(&mut self) {
++        if self.active && self.batch.words.capacity() <= REUSE_WORDS {
++            std::mem::swap(&mut self.previous, &mut self.batch.words);
++            self.accepted = true;
++        }
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn prepare<'a>(
++        &mut self,
++        selected: bool,
++        compatible: bool,
++        device: &wgpu::Device,
++        layout: &wgpu::BindGroupLayout,
++        format: wgpu::TextureFormat,
++        constants: &[(&str, f64)],
++        arena: impl Fn(u32) -> Option<&'a wgpu::Buffer>,
++        collect: impl FnOnce(&mut Batch),
++        upload: impl FnOnce(&wgpu::Buffer, &[u8]),
++    ) -> Option<Stats> {
++        let accepted = std::mem::take(&mut self.accepted);
++        self.active = false;
++        if !selected || LOST.load(std::sync::atomic::Ordering::Relaxed) {
++            if self.gpu.is_some() || self.failed || self.batch.quads > 0 {
++                *self = Self::default();
++            }
++            return None;
++        }
++        if !compatible || self.failed {
++            self.clear_level();
++            return None;
++        }
++        self.batch.reset();
++        collect(&mut self.batch);
++        if !self.batch.compile() || !self.batch.ends.iter().all(|(&page, &required)| {
++            arena(page).is_some_and(|buffer| {
++                buffer.usage().contains(wgpu::BufferUsages::STORAGE) && buffer.size() >= required
++            })
++        }) {
++            self.clear_level();
++            return None;
++        }
++        if self.gpu.is_none() {
++            self.gpu = Gpu::new(device, layout, format, constants, self.batch.words.len() as u64 * 4);
++        }
++        if self.gpu.as_mut().and_then(|gpu| gpu.bind(device, &self.batch, &arena)).is_none() {
++            self.gpu = None;
++            self.failed = true; // do not retry failed driver allocations every frame
++            return None;
++        }
++        let gpu = self.gpu.as_ref()?;
++        let mut uploaded = 0;
++        if !accepted || self.previous != self.batch.words {
++            let bytes = bytemuck::cast_slice(&self.batch.words);
++            upload(&gpu.table, bytes);
++            uploaded = bytes.len();
++        }
++        self.active = true;
++        Some(Stats { spans: self.batch.spans.len(), calls: self.batch.calls.len(), uploaded })
++    }
++
++    pub(super) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, terrain: &wgpu::BindGroup) {
++        debug_assert!(self.active);
++        let gpu = self.gpu.as_ref().expect("prepared Quarry camera");
++        pass.set_pipeline(&gpu.pipeline);
++        pass.set_bind_group(0, terrain, &[]);
++        pass.set_index_buffer(gpu.indices.slice(..), wgpu::IndexFormat::Uint16);
++        let mut bound = None;
++        for call in &self.batch.calls {
++            if bound != Some(call.page) {
++                pass.set_bind_group(1, &gpu.pages[&call.page].group, &[]);
++                bound = Some(call.page);
++            }
++            pass.draw_indexed(0..call.len * 6, 0, call.first..call.first + 1);
++        }
++    }
++}
++
++#[cfg(test)]
++#[path = "quarry_tests.rs"]
++mod tests;
+diff --git a/crates/sunrise-client-render/src/gfx/quarry.wgsl b/crates/sunrise-client-render/src/gfx/quarry.wgsl
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/quarry.wgsl
+@@ -0,0 +1,27 @@
++
++// Quarry: every draw indexes a run of <= 16384 quads within one storage page.
++// The instance is the global first quad of the draw, not a section number.
++// At each 32-quad boundary: first span and bits for later span starts.
++// rank(mask, q) selects the span in constant time without a compute prepass.
++@group(1) @binding(20) var<storage, read> quarry_table: array<u32>;
++
++@vertex
++fn vs_quarry(@builtin(vertex_index) local: u32,
++             @builtin(instance_index) first: u32) -> TerrainWire {
++    let q = first + (local >> 2u);
++    let at = 1u + 2u * (q >> 5u);
++    let mask = quarry_table[at + 1u] & (0xffffffffu >> (31u - (q & 31u)));
++    let span = quarry_table[at] + countOneBits(mask);
++    let data = quarry_table[0] + span * 5u;
++    let origin = bitcast<vec4<f32>>(vec4(
++        quarry_table[data + 1u], quarry_table[data + 2u],
++        quarry_table[data + 3u], quarry_table[data + 4u]));
++    // Bias is base - first_quad * 4, with unsigned wrap on both CPU and GPU.
++    let vertex = quarry_table[data] + (q << 2u) + (local & 3u);
++    return to_wire(corner_vertex(section_corner(vertex).c, origin));
++}
++
++@fragment
++fn fs_quarry(wire: TerrainWire) -> @location(0) vec4<f32> {
++    return solid_color(from_wire(wire));
++}
+diff --git a/crates/sunrise-client-render/src/gfx/quarry_tests.rs b/crates/sunrise-client-render/src/gfx/quarry_tests.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-render/src/gfx/quarry_tests.rs
+@@ -0,0 +1,115 @@
++use super::*;
++
++fn at(batch: &Batch, q: u32) -> (u32, [u32; 4]) {
++    let i = (1 + 2 * (q >> 5)) as usize;
++    let mask = batch.words[i + 1] & (u32::MAX >> (31 - (q & 31)));
++    let span = batch.words[i] + mask.count_ones();
++    let data = (batch.words[0] + span * 5) as usize;
++    (batch.words[data].wrapping_add(q * 4), batch.words[data + 1..data + 5].try_into().unwrap())
++}
++
++#[test]
++fn rank_masks_round_trip_tiny_spans_packed_and_far_on_many_pages() {
++    let mut batch = Batch::default();
++    let mut seed = 0x7fda29bdu32;
++    for i in 0..4096 {
++        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
++        let tag = [0, PACKED, FAR][i % 3];
++        let count = if i < 128 { 1 } else { (seed >> 24) + 1 };
++        let page = if i < 128 { 3 } else { seed % 5 };
++        let origin = [i as f32, -(i as f32), 0.125, -0.75];
++        batch.span(page, ((i as f64).powi(2)).to_bits(), tag, seed % 7, count, origin);
++    }
++    assert!(batch.compile());
++    let mut q = 0;
++    for span in &batch.spans {
++        for j in 0..span.len {
++            assert_eq!(at(&batch, q), (span.base + j * 4, span.origin));
++            q += 1;
++        }
++    }
++    assert_eq!(batch.quads, q);
++    let mut next = 0;
++    for call in &batch.calls {
++        assert_eq!(call.first, next);
++        assert!(call.len > 0 && call.len <= CHUNK);
++        next += call.len;
++    }
++    assert_eq!(batch.quads, next);
++}
++
++#[test]
++fn exactly_one_quad_past_u16_and_page_change_at_nonzero_instance() {
++    let mut batch = Batch::default();
++    for &(page, count) in &[(0, CHUNK - 1), (0, 2), (1, 1)] {
++        batch.span(page, 0, 0, 0, count, [0.; 4]);
++    }
++    assert!(batch.compile());
++    assert_eq!(batch.calls, [
++        Call {page:0, first:0, len: CHUNK},
++        Call {page:0, first:CHUNK, len:1},
++        Call {page:1, first:CHUNK+1, len:1},
++    ]);
++    assert_eq!(at(&batch, CHUNK).0, 4);
++    assert_eq!(at(&batch, CHUNK + 1).0, 0);
++}
++
++#[test]
++fn rejection_is_all_or_nothing_and_not_sticky_next_frame() {
++    let mut batch = Batch::default();
++    for &(base, first, len) in &[
++        (0, 0, u32::MAX), (0, u32::MAX, 1), (PACKED - 4, 0, 2),
++        (PACKED + 1, 0, 1), (FAR - 4, 0, 2), (FAR, 0, 16 * MAX_WORDS as u32),
++    ] {
++        batch.reset();
++        batch.span(0, 0, 0, 0, 1, [1.; 4]);
++        batch.span(0, 0, base, first, len, [1.; 4]);
++        assert!(!batch.compile());
++    }
++    batch.reset();
++    assert!(!batch.compile());
++    batch.span(0, 0, 0, 0, 1, [f32::NAN; 4]);
++    assert!(!batch.compile());
++    batch.reset();
++    batch.span(0, 0, 0, 0, 1, [0.; 4]);
++    assert!(batch.compile());
++    assert_eq!(batch.words.len(), 8);
++}
++
++#[test]
++fn preflight_tracks_true_bytes_not_the_encoded_vertex_number() {
++    let mut batch = Batch::default();
++    batch.span(1, 0, 100, 4, 3, [0.; 4]);
++    batch.span(2, 0, PACKED + 100, 4, 3, [0.; 4]);
++    batch.span(3, 0, FAR + 100, 4, 3, [0.; 4]);
++    assert_eq!(batch.ends[&1], (100 + 4 * (4 + 3)) * 24);
++    assert_eq!(batch.ends[&2], (25 + 4 + 3) * 24);
++    assert_eq!(batch.ends[&3], batch.ends[&2]);
++}
++
++#[test]
++fn equal_band_and_page_keep_input_order() {
++    let mut batch = Batch::default();
++    for (i, (page, distance)) in [(2, 4.0_f64), (1, 5.), (2, 6.), (0, 72.)].into_iter().enumerate() {
++        batch.span(page, (distance * distance).to_bits(), 4 * i as u32, 0, 1, [0.; 4]);
++    }
++    assert!(batch.compile());
++    assert_eq!((0..4).map(|q| at(&batch, q).0).collect::<Vec<_>>(), [4, 0, 8, 12]);
++    assert_eq!(batch.calls.len(), 3);
++}
++
++#[test]
++fn supports_plain_android_vulkan_world_frames_only() {
++    let frame = Frame { android: true, vulkan: true, storage: true, ..Frame::default() };
++    assert!(frame.compatible());
++    assert!(!Frame { android: false, ..frame }.compatible());
++    assert!(!Frame { vulkan: false, ..frame }.compatible());
++    assert!(!Frame { storage: false, ..frame }.compatible());
++    assert!(!Frame { title: true, ..frame }.compatible());
++    assert!(!Frame { hdr: true, ..frame }.compatible());
++    assert!(!Frame { pack: true, ..frame }.compatible());
++    assert!(!Frame { split: true, ..frame }.compatible());
++    assert!(!Frame { reflection: true, ..frame }.compatible());
++    assert!(!Frame { shadow: true, ..frame }.compatible());
++    assert!(!Frame { culling: true, ..frame }.compatible());
++}
+diff --git a/crates/sunrise-client-render/src/gfx/renderer.rs b/crates/sunrise-client-render/src/gfx/renderer.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer.rs
+@@ -61,6 +61,8 @@
+     pub(crate) solid_settled_single: Option<wgpu::RenderPipeline>,
+     pub(crate) galaxy_a16_solid: Option<wgpu::RenderPipeline>,
+     pub galaxy_a16_renderer: bool,
++    pub quarry_renderer: bool,
++    pub(super) quarry: quarry::Quarry,
+     /// The shader and sampler chosen on this device. A menu change takes
+     /// effect at restart, including during an intervening resource reload.
+     pub(crate) gles_lite: bool,
+@@ -691,6 +693,7 @@
+         if !self.device_lost() {
+             return;
+         }
++        self.quarry.on_device_loss();
+         std::mem::forget(self.surface.take());
+         std::mem::forget(
+             self.spare_surface
+diff --git a/crates/sunrise-client-render/src/gfx/renderer_construction.rs b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+--- a/crates/sunrise-client-render/src/gfx/renderer_construction.rs
++++ b/crates/sunrise-client-render/src/gfx/renderer_construction.rs
+@@ -2582,6 +2582,8 @@
+             solid_settled_single,
+             galaxy_a16_solid,
+             galaxy_a16_renderer: false,
++            quarry_renderer: false,
++            quarry: Default::default(),
+             gles_lite,
+             render_diagnostics_enabled: false,
+             galaxy_diagnostics: Default::default(),
+diff --git a/crates/sunrise-client-render/src/gfx/section_upload.rs b/crates/sunrise-client-render/src/gfx/section_upload.rs
+--- a/crates/sunrise-client-render/src/gfx/section_upload.rs
++++ b/crates/sunrise-client-render/src/gfx/section_upload.rs
+@@ -988,6 +988,7 @@
+     }
+     /// Drops every section, for a level whose chunks hold `layout`.
+     pub fn clear_sections(&mut self, layout: crate::chunk::ColumnLayout) {
++        self.quarry.clear_level();
+         if let Some(copies) = &mut self.capture_copies {
+             *copies = capture::Copies::default();
+         }
+diff --git a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+--- a/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
++++ b/crates/sunrise-client-render/src/gfx/surface_lifecycle.rs
+@@ -9,6 +9,7 @@
+     /// the same device (it takes `spare_surface`).
+     #[sunrise_mod_api_macros::replaceable]
+     pub fn release_surface(&mut self) {
++        self.quarry.clear_level();
+         self.world_post.reset_motion_focus();
+         self.frame_gen.stop();
+         self.queue.wait();
+@@ -20,6 +21,7 @@
+     }
+     /// Reattach a window after surface loss or a failed renderer replacement.
+     pub fn recreate_surface(&mut self) -> Result<()> {
++        self.quarry.clear_level();
+         self.world_post.reset_motion_focus();
+         self.origin_upload.invalidate();
+         self.queue.wait();
+diff --git a/crates/sunrise-client-render/src/gfx.rs b/crates/sunrise-client-render/src/gfx.rs
+--- a/crates/sunrise-client-render/src/gfx.rs
++++ b/crates/sunrise-client-render/src/gfx.rs
+@@ -90,6 +90,7 @@
+ mod block_entity_positions;
+ mod culling_control;
+ mod draw_frame;
++mod quarry;
+ mod entity_draw;
+ mod hdr_config;
+ #[cfg(test)]
+diff --git a/crates/sunrise-client-render/src/graphics/gles_lite.rs b/crates/sunrise-client-render/src/graphics/gles_lite.rs
+--- a/crates/sunrise-client-render/src/graphics/gles_lite.rs
++++ b/crates/sunrise-client-render/src/graphics/gles_lite.rs
+@@ -45,6 +45,7 @@
+ pub(crate) enum TerrainRenderer {
+     Standard,
+     GalaxyA16,
++    Quarry,
+     GlesLite,
+ }
+ 
+@@ -56,13 +57,14 @@
+         } else if vulkan == Some(false) {
+             &[Standard, GlesLite]
+         } else {
+-            &[Standard, GalaxyA16, GlesLite]
++            &[Standard, Quarry, GalaxyA16, GlesLite]
+         }
+     }
+ 
+     pub(crate) fn label(self) -> &'static str {
+         match self {
+             Self::Standard => "Standard",
++            Self::Quarry => "Quarry (experimental)",
+             Self::GalaxyA16 => "Galaxy A16 (Mali Vulkan)",
+             Self::GlesLite => GraphicsApi::GlesLite.label(),
+         }
+@@ -70,20 +72,26 @@
+ }
+ 
+ impl Graphics {
++    pub fn quarry_selected(&self) -> bool {
++        self.quarry_renderer && !self.api.for_device().is_gles()
++    }
++
+     pub(crate) fn terrain_renderer(&self) -> TerrainRenderer {
+         match self.api.for_device() {
+             GraphicsApi::GlesLite => TerrainRenderer::GlesLite,
+             GraphicsApi::OpenGl => TerrainRenderer::Standard,
++            _ if self.quarry_selected() => TerrainRenderer::Quarry,
+             _ if self.galaxy_a16_renderer => TerrainRenderer::GalaxyA16,
+             _ => TerrainRenderer::Standard,
+         }
+     }
+ 
+     pub(crate) fn select_renderer(&mut self, choice: TerrainRenderer) {
++        self.quarry_renderer = choice == TerrainRenderer::Quarry;
+         self.galaxy_a16_renderer = choice == TerrainRenderer::GalaxyA16;
+         self.api = match choice {
+             TerrainRenderer::GlesLite => GraphicsApi::GlesLite,
+-            TerrainRenderer::GalaxyA16 if self.api.is_gles() => GraphicsApi::Auto,
++            TerrainRenderer::Quarry | TerrainRenderer::GalaxyA16 if self.api.is_gles() => GraphicsApi::Auto,
+             // Standard on a phone without Vulkan is the full OpenGL ES renderer.
+             TerrainRenderer::Standard if ANDROID_VULKAN.get() == Some(&false) => {
+                 GraphicsApi::OpenGl
+@@ -96,6 +104,7 @@
+     pub fn select_api(&mut self, api: GraphicsApi) {
+         self.api = api;
+         if api.is_gles() {
++            self.quarry_renderer = false;
+             self.galaxy_a16_renderer = false;
+         }
+     }
+@@ -126,6 +135,27 @@
+     }
+ 
+     #[test]
++    fn quarry_is_a_separate_opt_in_and_never_a_graphics_preset() {
++        let mut g = Graphics::parse("graphicsApi:gles-lite\ngalaxyA16Renderer:true\n");
++        assert!(!g.quarry_selected());
++        assert!(!Graphics::parse("terrainRenderer:unknown").quarry_selected());
++        assert!(!TerrainRenderer::choices(true, Some(false)).contains(&TerrainRenderer::Quarry));
++        assert!(TerrainRenderer::choices(true, Some(true)).contains(&TerrainRenderer::Quarry));
++        let old = g.clone();
++        g.select_renderer(TerrainRenderer::Quarry);
++        let mut g = Graphics::parse(&g.serialize());
++        assert_eq!(g.terrain_renderer(), TerrainRenderer::Quarry);
++        assert_eq!(g.preset, old.preset);
++        assert_eq!(g.resolution_scale, old.resolution_scale);
++        assert!(!g.galaxy_a16_renderer);
++        g.select_renderer(TerrainRenderer::Standard);
++        assert!(!g.serialize().contains("terrainRenderer:quarry"));
++        g.select_renderer(TerrainRenderer::Quarry);
++        g.select_api(OpenGl);
++        assert!(!g.quarry_renderer);
++    }
++
++    #[test]
+     fn legacy_galaxy_and_lite_round_trip_without_changing_the_players_preset() {
+         let mut g = Graphics::parse("galaxyA16Renderer:true\nrenderDiagnostics:true\n");
+         assert_eq!(g.terrain_renderer(), TerrainRenderer::GalaxyA16);
+diff --git a/crates/sunrise-client-render/src/graphics.rs b/crates/sunrise-client-render/src/graphics.rs
+--- a/crates/sunrise-client-render/src/graphics.rs
++++ b/crates/sunrise-client-render/src/graphics.rs
+@@ -907,6 +907,8 @@
+     pub api: GraphicsApi,
+     /// Selects the experimental Galaxy A16 Mali terrain renderer, independently of presets.
+     pub galaxy_a16_renderer: bool,
++    /// Experimental, opt-in. Absent and unknown values retain the stock path.
++    pub quarry_renderer: bool,
+     /// Local-only, opt-in renderer measurement log.
+     pub render_diagnostics: bool,
+     /// Translucent quads in vertex buffers of their own (`gfx`'s translucent arena), so their
+@@ -1104,6 +1106,7 @@
+             shadow_cache: false,
+             api: GraphicsApi::Auto,
+             galaxy_a16_renderer: false,
++            quarry_renderer: false,
+             render_diagnostics: false,
+             translucent_batching: true,
+             hdr_smooth_gradients: true,
+@@ -1371,6 +1374,7 @@
+                 "shaderPackGuard" => g.shader_pack_guard = flag(g.shader_pack_guard),
+                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
+                 "galaxyA16Renderer" => g.galaxy_a16_renderer = flag(g.galaxy_a16_renderer),
++                "terrainRenderer" => g.quarry_renderer = value == "quarry",
+                 "renderDiagnostics" => g.render_diagnostics = flag(g.render_diagnostics),
+                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
+                 // Starling's pick before it took this page's key (`off`: none).
+@@ -1489,6 +1493,9 @@
+         if self.motion_focus {
+             text += "motionFocus:true\n";
+         }
++        if self.quarry_renderer {
++            text += "terrainRenderer:quarry\n";
++        }
+         if self.mali_fast_terrain {
+             text += "maliFastTerrain:true\n";
+         }
+@@ -1935,6 +1942,7 @@
+             shadow_cache: true,
+             api: GraphicsApi::Dx12,
+             galaxy_a16_renderer: true,
++            quarry_renderer: false,
+             render_diagnostics: true,
+             translucent_batching: false,
+             hdr_smooth_gradients: false,

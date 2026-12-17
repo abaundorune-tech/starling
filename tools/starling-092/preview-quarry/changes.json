@@ -1,0 +1,86 @@
+{
+  "crates/sunrise-client-gameplay/src/game/game_client.rs": [
+    "-:5cf2aeab98251d1847c074b4d56edc5924bf7fa7f85e00ba9dc3c12f3930efb9",
+    "-:7a5a286cce8587bcffcd95dc85bcf1995f4d2ebe959570569515fe921d7093fb"
+  ],
+  "crates/sunrise-client-render/src/gfx.rs": [
+    "-:a4521b7d8b81063748cb6119bc90926aee105649e45cd85e8d2d5e496c660216",
+    "-:9e099add92906502562e5e625d296fa7c0903177e978ec7b50dbfbe1550d2c02"
+  ],
+  "crates/sunrise-client-render/src/gfx/draw_frame.rs": [
+    "-:4010ee38d02a683c82d6ebe23b081f49818f153215d4128cc9587983682506b0",
+    "-:b0b8fca4d70efedc3faf5de7d58f442a2cc6699774ba8a5c511f4b35721c1c4c"
+  ],
+  "crates/sunrise-client-render/src/gfx/galaxy_diagnostics.rs": [
+    "-:b0af7dc731be20d804d209ddf0e902b88351c3adb9dcbda358dde05ced979ba4",
+    "-:22c73aeb8570295296307f621f51c4e400f45a64d358a1f65775746cff0a6a32"
+  ],
+  "crates/sunrise-client-render/src/gfx/quarry.rs": [
+    null,
+    "-:8360d785a3f5d5756fd2c850f6e8f770b63cfac0425613d02c999457114d5a82"
+  ],
+  "crates/sunrise-client-render/src/gfx/quarry.wgsl": [
+    null,
+    "-:65b7d618dbd58e9090afaa56d323d3c1969fa851aa3128ebe21d44c1e80ad15f"
+  ],
+  "crates/sunrise-client-render/src/gfx/quarry_tests.rs": [
+    null,
+    "-:702bfa5ca3200ef8351c53f34a280272f073c92808b9394a187e538e13260d82"
+  ],
+  "crates/sunrise-client-render/src/gfx/renderer.rs": [
+    "-:8c6efec370587bf646e163ae968353aacbf7b375d8078a186e4941eeddbed683",
+    "-:81fca766097771d5eed6e4dd9222636582dce4b37e904d449fa5c4b9129f7709"
+  ],
+  "crates/sunrise-client-render/src/gfx/renderer_construction.rs": [
+    "-:5cfcd94cd9ba2538088c2673c1bd1f638a3c389cd517646c4786a62845b3ae01",
+    "-:773d1a538999776a3689806edb59afab1968e8318b7cf23f97848675b7602cf8"
+  ],
+  "crates/sunrise-client-render/src/gfx/section_upload.rs": [
+    "-:7f872636f8a2368c4bcee39f3c60c8bca380bf536a92856bc8b1f95da0804a2b",
+    "-:1b40c236237beb368b6a59a9027d74d65a57d4a7e6bb800493216abf930f6722"
+  ],
+  "crates/sunrise-client-render/src/gfx/surface_lifecycle.rs": [
+    "-:a0901b583cf1012871a637ee48c74bce9d98142ab032fad72b948ef1b28cc38e",
+    "-:58c07c6ef7800349c2a363009f2d4377a1edb651ef3d9ed590c26f99f03cb776"
+  ],
+  "crates/sunrise-client-render/src/graphics.rs": [
+    "-:bf74cf4721ea38c3cd457ef417572918b316d1cc8651cc69174690c0642c621c",
+    "-:12fc08cf0c941cb7421f3fcb0bff3f8c65f98a7a6208f76dc4f043fad074ce58"
+  ],
+  "crates/sunrise-client-render/src/graphics/gles_lite.rs": [
+    "-:7a54ff0c5c470b53b74a43897241a4684b8ef297b277594b0d24beb7fbab790e",
+    "-:415e8328c1587717cc86505f0cae3e81113faa9635c7af7e6b1a7013dc0762a0"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/de_de.json": [
+    "-:b643d8778e192b7b7a410c084b07a2df24ad7738b701bd12117d254ff48c93b4",
+    "-:a6fc34c58d546d67fea7228d5439669fcbe6feeb66e54afc3fda1999c9a2bbaf"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/en_us.json": [
+    "-:6a93cb165329f00b17d41a19b11af6d2d86e03fb2d652c795d269569939e7a0f",
+    "-:2600f9f3c93f3ad08c3e97fc82a0f07901d6a4a452c43884187831412b600947"
+  ],
+  "crates/sunrise-client/assets/sunrise/lang/ru_ru.json": [
+    "-:e6eed5a35d40b29c1c20e5294996c6fc31a687ff861da019fa0f032921eebff7",
+    "-:820c19032c69677584a73464e9735de25fd45357f1e05580a688fb65dc1b61b1"
+  ],
+  "crates/sunrise-client/src/ha_launcher/catalog.rs": [
+    "-:1acdf07f6db0d24368606a280791b5fa024087f875851f81148829d5d46363ef",
+    "-:441e037f9246edd044cb6ed70c87f4d3a0d43075f27f996b89564ffd4b251367"
+  ],
+  "crates/sunrise-client/src/ha_launcher/chooser.rs": [
+    "-:c66c00be8333d2c49c8d09d1ec629483711a6a9b241eaf6c334423191e1460c3",
+    "-:c08f086fa3e21cdc5d662bebdcc607fab8f3a54405fbd79961cf9c4f486f124e"
+  ],
+  "crates/sunrise-client/src/ha_launcher/launcher_pages.rs": [
+    "-:3308e8a7801bb2987b7fa7e35f3fabe966053da8b16b030b5658f275840a263a",
+    "-:29f9ba16212fbce9254f62098a844cc89b9c243a5adb9bce061f25306f9f89b7"
+  ],
+  "crates/sunrise-client/src/ha_launcher/play_deck.rs": [
+    "-:ce7582fda53f551d6fd465a8d9d2bd12ba977e820177b0eec2a6ce9ecba94074",
+    "-:c3f6312733a345db4419e79872885eaccfbbdfe7472315c7e9e27dd16eff8baf"
+  ],
+  "packaging/android/build_apk.py": [
+    "-:42f9c7f337b213d14b3dc1c9aae0a318ed882fa71f0dba93b1cee489abdda686",
+    "-:7407800b93fb3d0c32f8741bacdb8c36f46fb2452da0520d6b2382951392307a"
+  ]
+}
