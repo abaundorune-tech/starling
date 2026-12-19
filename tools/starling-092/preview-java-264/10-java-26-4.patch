@@ -1,0 +1,3675 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 448a160..c630998 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -50,10 +50,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "b169f7a6d4742236a0a00c541b845991d0ac43e546831af1249753ab4c3aa3a0"
+ dependencies = [
+  "cfg-if",
+- "cipher",
++ "cipher 0.4.4",
+  "cpufeatures 0.2.17",
+ ]
+ 
++[[package]]
++name = "aes"
++version = "0.9.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "fc0fc36d7440d015b45468ba08a21e80e056ebbd014c611c6298bb7503e04bd1"
++dependencies = [
++ "cipher 0.5.2",
++ "cpubits",
++ "cpufeatures 0.3.1",
++]
++
+ [[package]]
+ name = "ahash"
+ version = "0.8.12"
+@@ -170,7 +181,7 @@ dependencies = [
+  "objc2-foundation 0.3.2",
+  "parking_lot",
+  "percent-encoding",
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+  "wl-clipboard-rs",
+  "x11rb",
+ ]
+@@ -466,6 +477,15 @@ version = "1.12.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "fc652a48c352aef3ea3aed32080501cf3ef6ed5da78602a020c991775b0aff04"
+ 
++[[package]]
++name = "bytestring"
++version = "1.6.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "07acef387a61fe24ed2ee3924f1fe89ac9f4b862dfd72b110109133158d7f9f8"
++dependencies = [
++ "bytes",
++]
++
+ [[package]]
+ name = "calloop"
+ version = "0.13.0"
+@@ -577,7 +597,7 @@ version = "0.1.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "26b52a9543ae338f279b96b0b9fed9c8093744685043739079ce85cd58f289a6"
+ dependencies = [
+- "cipher",
++ "cipher 0.4.4",
+ ]
+ 
+ [[package]]
+@@ -598,6 +618,15 @@ version = "1.1.0"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "6d43a04d8753f35258c91f8ec639f792891f748a1edbd759cf1dcea3382ad83c"
+ 
++[[package]]
++name = "cfb8"
++version = "0.9.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "7f2b823af3723db9d6326eed3102949445a3323378bab7d6ecb9107ff3cb9a08"
++dependencies = [
++ "cipher 0.5.2",
++]
++
+ [[package]]
+ name = "cfg-if"
+ version = "1.0.5"
+@@ -617,7 +646,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c3613f74bd2eac03dad61bd53dbe620703d4371614fe0bc3b9f04dd36fe4e818"
+ dependencies = [
+  "cfg-if",
+- "cipher",
++ "cipher 0.4.4",
+  "cpufeatures 0.2.17",
+ ]
+ 
+@@ -640,7 +669,7 @@ checksum = "10cd79432192d1c0f4e1a0fef9527696cc039165d729fb41b3f4f4f354c2dc35"
+ dependencies = [
+  "aead",
+  "chacha20 0.9.1",
+- "cipher",
++ "cipher 0.4.4",
+  "poly1305",
+  "zeroize",
+ ]
+@@ -664,10 +693,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "773f3b9af64447d2ce9850330c473515014aa235e6a783b02db81ff39e4a3dad"
+ dependencies = [
+  "crypto-common 0.1.7",
+- "inout",
++ "inout 0.1.4",
+  "zeroize",
+ ]
+ 
++[[package]]
++name = "cipher"
++version = "0.5.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e8cf2a2c93cd704877c0858356ed03480ff301ee950b43f1cbe4573b088bfa6c"
++dependencies = [
++ "crypto-common 0.2.2",
++ "inout 0.2.6",
++]
++
+ [[package]]
+ name = "clipboard-win"
+ version = "5.4.1"
+@@ -686,6 +725,12 @@ dependencies = [
+  "cc",
+ ]
+ 
++[[package]]
++name = "cmov"
++version = "0.5.4"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
++
+ [[package]]
+ name = "cms"
+ version = "0.2.3"
+@@ -841,6 +886,12 @@ dependencies = [
+  "windows 0.54.0",
+ ]
+ 
++[[package]]
++name = "cpubits"
++version = "0.1.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "15b85f9c39137c3a891689859392b1bd49812121d0d61c9caf00d46ed5ce06ae"
++
+ [[package]]
+ name = "cpufeatures"
+ version = "0.2.17"
+@@ -881,7 +932,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e75b2483e97a5a7da73ac68a05b629f9c53cff58d8ed1c77866079e18b00dba5"
+ dependencies = [
+  "digest 0.10.7",
+- "spin",
++ "spin 0.10.1",
+ ]
+ 
+ [[package]]
+@@ -953,6 +1004,15 @@ dependencies = [
+  "hybrid-array",
+ ]
+ 
++[[package]]
++name = "ctutils"
++version = "0.4.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "46e5308b8efe0682b61acf9a49226e64aadfad52dfe9d6e21566550b0bc3ae13"
++dependencies = [
++ "cmov",
++]
++
+ [[package]]
+ name = "cty"
+ version = "0.2.2"
+@@ -978,6 +1038,7 @@ dependencies = [
+  "rand_core 0.6.4",
+  "rustc_version",
+  "subtle",
++ "zeroize",
+ ]
+ 
+ [[package]]
+@@ -1078,7 +1139,7 @@ version = "0.8.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ffdd80ce8ce993de27e9f063a444a4d53ce8e8db4c1f00cc03af5ad5a9867a1e"
+ dependencies = [
+- "cipher",
++ "cipher 0.4.4",
+ ]
+ 
+ [[package]]
+@@ -1088,6 +1149,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
+ dependencies = [
+  "block-buffer 0.10.4",
++ "const-oid 0.9.6",
+  "crypto-common 0.1.7",
+  "subtle",
+ ]
+@@ -1101,6 +1163,7 @@ dependencies = [
+  "block-buffer 0.12.1",
+  "const-oid 0.10.3",
+  "crypto-common 0.2.2",
++ "ctutils",
+ ]
+ 
+ [[package]]
+@@ -1170,7 +1233,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+ name = "earshot-core"
+ version = "2.0.7"
+ dependencies = [
+- "aes",
++ "aes 0.8.4",
+  "cpal",
+  "getrandom 0.3.4",
+  "serde_json",
+@@ -1221,7 +1284,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
+ dependencies = [
+  "libc",
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -1501,6 +1564,38 @@ dependencies = [
+  "wasm-bindgen",
+ ]
+ 
++[[package]]
++name = "ghast-auth"
++version = "0.8.0"
++source = "git+https://github.com/Crefax/Ghast.git?rev=5b31e1f6117b301350e04baafd8563131391de7e#5b31e1f6117b301350e04baafd8563131391de7e"
++dependencies = [
++ "hkdf 0.13.0",
++ "hmac 0.13.0",
++ "md-5",
++ "rand_core 0.6.4",
++ "rsa",
++ "sha1",
++ "sha2 0.11.1",
++ "thiserror 2.0.21",
++ "tokio",
++ "uuid",
++ "x25519-dalek",
++]
++
++[[package]]
++name = "ghast-protocol"
++version = "0.8.0"
++source = "git+https://github.com/Crefax/Ghast.git?rev=5b31e1f6117b301350e04baafd8563131391de7e#5b31e1f6117b301350e04baafd8563131391de7e"
++dependencies = [
++ "aes 0.9.4",
++ "bytes",
++ "bytestring",
++ "cfb8",
++ "flate2",
++ "thiserror 2.0.21",
++ "uuid",
++]
++
+ [[package]]
+ name = "gif"
+ version = "0.14.2"
+@@ -1706,7 +1801,16 @@ version = "0.12.4"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
+ dependencies = [
+- "hmac",
++ "hmac 0.12.1",
++]
++
++[[package]]
++name = "hkdf"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "4aaa26c720c68b866f2c96ef5c1264b3e6f473fe5d4ce61cd44bbe913e553018"
++dependencies = [
++ "hmac 0.13.0",
+ ]
+ 
+ [[package]]
+@@ -1718,6 +1822,15 @@ dependencies = [
+  "digest 0.10.7",
+ ]
+ 
++[[package]]
++name = "hmac"
++version = "0.13.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
++dependencies = [
++ "digest 0.11.3",
++]
++
+ [[package]]
+ name = "hybrid-array"
+ version = "0.4.15"
+@@ -1949,6 +2062,15 @@ dependencies = [
+  "generic-array",
+ ]
+ 
++[[package]]
++name = "inout"
++version = "0.2.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3a580c13f0ffc335ef42dd3f6b1a41b726051c5e1656d9a3aa6fddb3c5dfbbf9"
++dependencies = [
++ "hybrid-array",
++]
++
+ [[package]]
+ name = "io-enum"
+ version = "1.3.0"
+@@ -2191,7 +2313,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
+ dependencies = [
+  "scopeguard",
+- "windows-sys 0.61.2",
++ "windows-sys 0.59.0",
+ ]
+ 
+ [[package]]
+@@ -2216,6 +2338,9 @@ name = "lazy_static"
+ version = "1.5.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
++dependencies = [
++ "spin 0.9.9",
++]
+ 
+ [[package]]
+ name = "libc"
+@@ -2743,6 +2868,22 @@ dependencies = [
+  "num-traits",
+ ]
+ 
++[[package]]
++name = "num-bigint-dig"
++version = "0.8.6"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "e661dda6640fad38e827a6d4a310ff4763082116fe217f279885c97f511bb0b7"
++dependencies = [
++ "lazy_static",
++ "libm",
++ "num-integer",
++ "num-iter",
++ "num-traits",
++ "rand 0.8.8",
++ "smallvec",
++ "zeroize",
++]
++
+ [[package]]
+ name = "num-conv"
+ version = "0.2.2"
+@@ -2769,6 +2910,16 @@ dependencies = [
+  "num-traits",
+ ]
+ 
++[[package]]
++name = "num-iter"
++version = "0.1.46"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c92800bd69a1eac91786bcfe9da64a897eb72911b8dc3095decbd07429e8048b"
++dependencies = [
++ "num-integer",
++ "num-traits",
++]
++
+ [[package]]
+ name = "num-traits"
+ version = "0.2.19"
+@@ -3224,7 +3375,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "7d8fae84b431384b68627d0f9b3b1245fcf9f46f6c0e3dc902e9dce64edd1967"
+ dependencies = [
+  "libc",
+- "windows-sys 0.61.2",
++ "windows-sys 0.45.0",
+ ]
+ 
+ [[package]]
+@@ -3248,7 +3399,7 @@ dependencies = [
+  "der",
+  "des",
+  "hex",
+- "hmac",
++ "hmac 0.12.1",
+  "pkcs12",
+  "pkcs5",
+  "rand 0.10.3",
+@@ -3289,7 +3440,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+ dependencies = [
+  "digest 0.10.7",
+- "hmac",
++ "hmac 0.12.1",
+ ]
+ 
+ [[package]]
+@@ -3392,6 +3543,17 @@ version = "0.2.17"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+ 
++[[package]]
++name = "pkcs1"
++version = "0.7.5"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c8ffb9f10fa047879315e6625af03c164b16962a5368d724ed16323b68ace47f"
++dependencies = [
++ "der",
++ "pkcs8",
++ "spki",
++]
++
+ [[package]]
+ name = "pkcs12"
+ version = "0.1.0"
+@@ -3413,7 +3575,7 @@ version = "0.7.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "e847e2c91a18bfa887dd028ec33f2fe6f25db77db3619024764914affe8b69a6"
+ dependencies = [
+- "aes",
++ "aes 0.8.4",
+  "cbc",
+  "der",
+  "pbkdf2",
+@@ -3422,6 +3584,16 @@ dependencies = [
+  "spki",
+ ]
+ 
++[[package]]
++name = "pkcs8"
++version = "0.10.2"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "f950b2377845cebe5cf8b5165cb3cc1a5e0fa5cfa3e1f7f55707d8fd82e0a7b7"
++dependencies = [
++ "der",
++ "spki",
++]
++
+ [[package]]
+ name = "pkg-config"
+ version = "0.3.34"
+@@ -3752,7 +3924,7 @@ dependencies = [
+  "once_cell",
+  "socket2",
+  "tracing",
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -3882,7 +4054,7 @@ version = "0.8.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "62c64daa8e9438b84aaae55010a93f396f8e60e3911590fcba770d04643fc1dd"
+ dependencies = [
+- "cipher",
++ "cipher 0.4.4",
+ ]
+ 
+ [[package]]
+@@ -3990,6 +4162,26 @@ dependencies = [
+  "windows-sys 0.52.0",
+ ]
+ 
++[[package]]
++name = "rsa"
++version = "0.9.10"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "b8573f03f5883dcaebdfcf4725caa1ecb9c15b2ef50c43a07b816e06799bb12d"
++dependencies = [
++ "const-oid 0.9.6",
++ "digest 0.10.7",
++ "num-bigint-dig",
++ "num-integer",
++ "num-traits",
++ "pkcs1",
++ "pkcs8",
++ "rand_core 0.6.4",
++ "signature",
++ "spki",
++ "subtle",
++ "zeroize",
++]
++
+ [[package]]
+ name = "rusqlite"
+ version = "0.41.1"
+@@ -4063,7 +4255,7 @@ dependencies = [
+  "errno",
+  "libc",
+  "linux-raw-sys 0.12.1",
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -4166,7 +4358,7 @@ version = "0.10.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "97a22f5af31f73a954c10289c93e8a50cc23d971e80ee446f1f6f7137a088213"
+ dependencies = [
+- "cipher",
++ "cipher 0.4.4",
+ ]
+ 
+ [[package]]
+@@ -4332,6 +4524,16 @@ version = "2.0.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
+ 
++[[package]]
++name = "signature"
++version = "2.2.0"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "77549399552de45a898a580c1b41d445bf730df867cc44e6c0233bbc4b8329de"
++dependencies = [
++ "digest 0.10.7",
++ "rand_core 0.6.4",
++]
++
+ [[package]]
+ name = "sigstore-bundle"
+ version = "0.17.0"
+@@ -4584,11 +4786,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c5482afe85a0b6ce956c945401598dbc527593c77ba51d0a87a586938b1b893a"
+ dependencies = [
+  "curve25519-dalek 4.1.3",
+- "hkdf",
++ "hkdf 0.12.4",
+  "rand_core 0.6.4",
+  "sha2 0.10.9",
+ ]
+ 
++[[package]]
++name = "spin"
++version = "0.9.9"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
++
+ [[package]]
+ name = "spin"
+ version = "0.10.1"
+@@ -4792,7 +5000,7 @@ dependencies = [
+  "cap-fs-ext",
+  "cap-std",
+  "chrono",
+- "cipher",
++ "cipher 0.4.4",
+  "crypto-common 0.1.7",
+  "digest 0.10.7",
+  "flate2",
+@@ -5179,7 +5387,7 @@ version = "0.1.0"
+ dependencies = [
+  "chacha20poly1305",
+  "getrandom 0.3.4",
+- "hkdf",
++ "hkdf 0.12.4",
+  "if-addrs",
+  "serde",
+  "serde_json",
+@@ -5848,10 +6056,12 @@ dependencies = [
+ name = "sunrise-protocol"
+ version = "0.1.0"
+ dependencies = [
+- "aes",
++ "aes 0.8.4",
+  "base64 0.22.1",
+  "flate2",
+  "getrandom 0.3.4",
++ "ghast-auth",
++ "ghast-protocol",
+  "ipconfig",
+  "log",
+  "serde",
+@@ -6279,7 +6489,7 @@ dependencies = [
+  "getrandom 0.4.3",
+  "once_cell",
+  "rustix 1.1.5",
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -6425,10 +6635,11 @@ dependencies = [
+ 
+ [[package]]
+ name = "tokio"
+-version = "1.53.3"
++version = "1.54.1"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "ce3335fa71841cda333a58d7615b03901380ecf09d59b3296d21f8bbac0dde4e"
++checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+ dependencies = [
++ "bytes",
+  "libc",
+  "mio",
+  "pin-project-lite",
+@@ -7151,7 +7362,7 @@ version = "0.1.11"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
+ dependencies = [
+- "windows-sys 0.61.2",
++ "windows-sys 0.52.0",
+ ]
+ 
+ [[package]]
+@@ -7608,6 +7819,17 @@ version = "0.13.2"
+ source = "registry+https://github.com/rust-lang/crates.io-index"
+ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
+ 
++[[package]]
++name = "x25519-dalek"
++version = "2.0.1"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
++dependencies = [
++ "curve25519-dalek 4.1.3",
++ "rand_core 0.6.4",
++ "zeroize",
++]
++
+ [[package]]
+ name = "x509-cert"
+ version = "0.2.5"
+diff --git a/LICENSES/MIT-Ghast.txt b/LICENSES/MIT-Ghast.txt
+new file mode 100644
+index 0000000..76d0fd7
+--- /dev/null
++++ b/LICENSES/MIT-Ghast.txt
+@@ -0,0 +1,25 @@
++Copyright (c) 2026 Crefax
++
++Permission is hereby granted, free of charge, to any
++person obtaining a copy of this software and associated
++documentation files (the "Software"), to deal in the
++Software without restriction, including without
++limitation the rights to use, copy, modify, merge,
++publish, distribute, sublicense, and/or sell copies of
++the Software, and to permit persons to whom the Software
++is furnished to do so, subject to the following
++conditions:
++
++The above copyright notice and this permission notice
++shall be included in all copies or substantial portions
++of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
++ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
++TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
++PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
++SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
++CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
++OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
++IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++DEALINGS IN THE SOFTWARE.
+diff --git a/LICENSES/NOTICE-Ghast-minecraft-data.txt b/LICENSES/NOTICE-Ghast-minecraft-data.txt
+new file mode 100644
+index 0000000..38a30fc
+--- /dev/null
++++ b/LICENSES/NOTICE-Ghast-minecraft-data.txt
+@@ -0,0 +1,25 @@
++The files in this directory are generated by `codegen/protocol` (ghast-codegen-protocol)
++from the protocol definitions of PrismarineJS minecraft-data 3.119.0
++(https://github.com/PrismarineJS/minecraft-data), used under the MIT License:
++
++The MIT License (MIT)
++
++Copyright (c) 2015 PrismarineJS
++
++Permission is hereby granted, free of charge, to any person obtaining a copy
++of this software and associated documentation files (the "Software"), to deal
++in the Software without restriction, including without limitation the rights
++to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++copies of the Software, and to permit persons to whom the Software is
++furnished to do so, subject to the following conditions:
++
++The above copyright notice and this permission notice shall be included in all
++copies or substantial portions of the Software.
++
++THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++SOFTWARE.
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+index ea8f52e..3397fb4 100644
+--- a/THIRD_PARTY_NOTICES.md
++++ b/THIRD_PARTY_NOTICES.md
+@@ -1176,3 +1176,11 @@ It bundles [Sigstore's public-good TUF target](https://github.com/sigstore/root-
+ unchanged, under [Apache-2.0](crates/sunrise-attestation/LICENSE-APACHE-SIGSTORE). Its offline test
+ fixture is a public [Ruff release attestation](crates/sunrise-attestation/tests/fixtures/README.md)
+ from the GitHub attestation API, not the release asset itself.
++
++## Ghast Java 26.4 networking
++
++The optional Java 26.4 beta links `ghast-protocol` and `ghast-auth` from
++[Ghast, revision 5b31e1f6117b301350e04baafd8563131391de7e](https://github.com/Crefax/Ghast/tree/5b31e1f6117b301350e04baafd8563131391de7e).
++The MIT option is included in `LICENSES/MIT-Ghast.txt`. Attribution for the
++generated protocol definitions is retained in `LICENSES/NOTICE-Ghast-minecraft-data.txt`.
++The original Mojang reports used to compare registry names are not distributed.
+diff --git a/crates/sunrise-android/Cargo.toml b/crates/sunrise-android/Cargo.toml
+index f587e2f..ec74a4f 100644
+--- a/crates/sunrise-android/Cargo.toml
++++ b/crates/sunrise-android/Cargo.toml
+@@ -49,6 +49,7 @@ starling-pad-bridge = { path = "../starling-pad-bridge" }
+ log = "0.4"
+ 
+ [features]
++protocol-778-dev = ["sunrise-client/protocol-778-dev"]
+ default = ["audio"]
+ audio = ["sunrise-client/audio"]
+ 
+diff --git a/crates/sunrise-client-lib/Cargo.toml b/crates/sunrise-client-lib/Cargo.toml
+index 20849a6..0a25c65 100644
+--- a/crates/sunrise-client-lib/Cargo.toml
++++ b/crates/sunrise-client-lib/Cargo.toml
+@@ -129,6 +129,7 @@ wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+ wgpu = { version = "30.0.1", default-features = false, features = ["gles"] }
+ 
+ [features]
++protocol-778-dev = ["sunrise-sim/protocol-778-dev"]
+ # Thread-local menu callbacks for resource-backed game fixtures only.
+ test-menu-validity = ["sunrise-sim/test-menu-validity"]
+ # Scoped observations for compiled-guest executor tests only.
+diff --git a/crates/sunrise-client/Cargo.toml b/crates/sunrise-client/Cargo.toml
+index f8473d7..72a5a23 100644
+--- a/crates/sunrise-client/Cargo.toml
++++ b/crates/sunrise-client/Cargo.toml
+@@ -130,6 +130,7 @@ libc = { version = "0.2", features = ["extra_traits"], optional = true }
+ sunrise-game-discovery = { path = "../sunrise-game-discovery" }
+ 
+ [features]
++protocol-778-dev = ["sunrise-client-lib/protocol-778-dev"]
+ parity-fixtures = [
+     "test-support",
+     "dep:bytemuck",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index a10f93b..964e94b 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -479,6 +479,8 @@
+   "sunrise.multiplayer.connected_friend_direct": "Connected straight to your friend...",
+   "sunrise.multiplayer.connected_friend_relay": "Connected to your friend through the relay...",
+   "sunrise.multiplayer.finding_friend": "Finding your friend's world...",
++  "sunrise.multiplayer.java_version.beta": "Server version: Java 26.4 (beta)",
++  "sunrise.multiplayer.java_version.native": "Server version: Java 26.3",
+   "sunrise.multiplayer.invalid_address": "Invalid server address: %s",
+   "sunrise.multiplayer.invite_code": "Invite Code",
+   "sunrise.multiplayer.join": "Join",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 1789ccc..304a0c4 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -384,6 +384,8 @@
+   "sunrise.multiplayer.connected_friend_direct": "Установлено прямое соединение с другом…",
+   "sunrise.multiplayer.connected_friend_relay": "Соединение с другом через релей…",
+   "sunrise.multiplayer.finding_friend": "Ищем мир друга…",
++  "sunrise.multiplayer.java_version.beta": "Версия сервера: Java 26.4 (бета)",
++  "sunrise.multiplayer.java_version.native": "Версия сервера: Java 26.3",
+   "sunrise.multiplayer.invalid_address": "Недействительный адрес сервера: %s",
+   "sunrise.multiplayer.invite_code": "Код приглашения",
+   "sunrise.multiplayer.join": "Подключиться",
+diff --git a/crates/sunrise-client/src/multiplayer.rs b/crates/sunrise-client/src/multiplayer.rs
+index 4f1232f..7de2a47 100644
+--- a/crates/sunrise-client/src/multiplayer.rs
++++ b/crates/sunrise-client/src/multiplayer.rs
+@@ -305,7 +305,9 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path)
+                             }
+                         }
+                         // OnlineServerEntry: SUCCESSFUL only for this game's protocol.
+-                        if protocol == i64::from(sunrise_protocol::PROTOCOL_VERSION) {
++                        if protocol == i64::from(sunrise_protocol::PROTOCOL_VERSION)
++                            || (cfg!(feature = "protocol-778-dev") && protocol == 778)
++                        {
+                             Ping::Ok {
+                                 motd,
+                                 players,
+@@ -407,7 +409,12 @@ fn pack_setting_label(packs: Option<bool>) -> String {
+ 
+ /// JoinMultiplayerScreen's `HeaderAndFooterLayout(33, 60)`.
+ const HEADER: f32 = 33.0;
++#[cfg(not(feature = "protocol-778-dev"))]
+ const FOOTER: f32 = 60.0;
++#[cfg(feature = "protocol-778-dev")]
++const FOOTER: f32 = 84.0;
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_BETA_BUTTON: u8 = 48;
+ /// ServerSelectionList: rows 305 wide and 36 high.
+ const ROW_WIDTH: f32 = 305.0;
+ const ROW_HEIGHT: f32 = 36.0;
+@@ -642,7 +649,7 @@ impl Screen {
+                 let x = ((w - 308.0) / 2.0).floor();
+                 let saved = selected.is_some_and(|i| i < servers.len());
+                 let label = |key: &str, fallback: &str| crate::lang::get_or(key, fallback);
+-                vec![
++                let buttons = vec![
+                     b(
+                         x,
+                         h - 52.0,
+@@ -699,7 +706,25 @@ impl Screen {
+                         true,
+                         46,
+                     ),
+-                ]
++                ];
++                #[cfg(feature = "protocol-778-dev")]
++                let buttons = {
++                    let mut buttons = buttons;
++                    let value = if crate::net::java_26_4_beta_selected() {
++                        label(
++                            "sunrise.multiplayer.java_version.beta",
++                            "Server version: Java 26.4 (beta)",
++                        )
++                    } else {
++                        label(
++                            "sunrise.multiplayer.java_version.native",
++                            "Server version: Java 26.3",
++                        )
++                    };
++                    buttons.push(b(x, h - 76.0, 308.0, &value, true, JAVA_BETA_BUTTON));
++                    buttons
++                };
++                buttons
+             }
+             Self::Edit { address, packs, .. } => vec![
+                 // ManageServerScreen's CycleButton, above Done.
+@@ -1489,6 +1514,11 @@ impl Screen {
+                     return Outcome::Connect { address, name, lan };
+                 }
+             }
++            #[cfg(feature = "protocol-778-dev")]
++            (Self::List { .. }, Some(JAVA_BETA_BUTTON)) => {
++                crate::net::toggle_java_26_4_beta();
++                return Outcome::None;
++            }
+             (Self::List { .. }, Some(41)) => return Outcome::Open(Box::new(Self::direct())),
+             (Self::List { .. }, Some(47)) => return Outcome::Open(Box::new(Self::friend(false))),
+             (Self::List { .. }, Some(42)) => return Outcome::Open(Box::new(Self::add_server())),
+diff --git a/crates/sunrise-client/src/net.rs b/crates/sunrise-client/src/net.rs
+index ac7641a..80e5972 100644
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -732,52 +732,57 @@ impl Session {
+             .stack_size(sunrise_threads::GAME_THREAD_STACK_BYTES)
+             .name("sunrise-net".into());
+         let read = move || {
+-                sunrise_threads::favour_current();
+-                let mut after_login = false;
+-                let result = captured_payloads.map_err(Reason::plain).and_then(|_| {
+-                    run(
+-                        local,
+-                        &address_owned,
+-                        &name_owned,
+-                        auth.as_deref(),
+-                        info,
+-                        &lang,
+-                        &send,
+-                        &thread_writer,
+-                        &thread_configuring,
+-                        &thread_counters,
+-                        &thread_cookies,
+-                        &thread_far,
+-                        transfer_from,
+-                        &resources,
+-                        lan,
+-                        &thread_recorder,
+-                        &thread_payloads,
+-                        &thread_pings,
+-                        &reports,
+-                        &inventory,
+-                        &thread_lifecycle,
+-                        &mut after_login,
+-                    )
+-                });
+-                // No connection can be registered after the worker exits.
+-                // Release the independent login closer even if login failed
+-                // before the ordinary writer was published.
+-                let closer = {
+-                    let mut state = thread_lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+-                    state.cancelled = true;
+-                    state.closer.take()
+-                };
+-                if let Some(closer) = closer { closer.close(); }
+-                // The physical close is immediate. Session::disconnect retires
+-                // the payload epoch when main drops the listener, so a bundle
+-                // already in its member loop still has its handler table.
+-                report_connection_end(result, &thread_writer, &send, after_login);
+-                thread_far.cancel();
++            sunrise_threads::favour_current();
++            let mut after_login = false;
++            let result = captured_payloads.map_err(Reason::plain).and_then(|_| {
++                run(
++                    local,
++                    &address_owned,
++                    &name_owned,
++                    auth.as_deref(),
++                    info,
++                    &lang,
++                    &send,
++                    &thread_writer,
++                    &thread_configuring,
++                    &thread_counters,
++                    &thread_cookies,
++                    &thread_far,
++                    transfer_from,
++                    &resources,
++                    lan,
++                    &thread_recorder,
++                    &thread_payloads,
++                    &thread_pings,
++                    &reports,
++                    &inventory,
++                    &thread_lifecycle,
++                    &mut after_login,
++                )
++            });
++            // No connection can be registered after the worker exits.
++            // Release the independent login closer even if login failed
++            // before the ordinary writer was published.
++            let closer = {
++                let mut state = thread_lifecycle.lock().unwrap_or_else(|e| e.into_inner());
++                state.cancelled = true;
++                state.closer.take()
+             };
++            if let Some(closer) = closer {
++                closer.close();
++            }
++            // The physical close is immediate. Session::disconnect retires
++            // the payload epoch when main drops the listener, so a bundle
++            // already in its member loop still has its handler table.
++            report_connection_end(result, &thread_writer, &send, after_login);
++            thread_far.cancel();
++        };
+         #[cfg(target_os = "android")]
+         let spawned = sunrise_hooks::helper_workers::spawn(
+-            sunrise_hooks::seat(), sunrise_hooks::helper_workers::Kind::Reader, builder, read,
++            sunrise_hooks::seat(),
++            sunrise_hooks::helper_workers::Kind::Reader,
++            builder,
++            read,
+         );
+         #[cfg(not(target_os = "android"))]
+         let spawned = builder.spawn(read).map(Some);
+@@ -791,7 +796,8 @@ impl Session {
+                     after_login: false,
+                 });
+             })
+-            .ok().flatten();
++            .ok()
++            .flatten();
+         let debug = std::env::var_os("SUNRISE_NET_DEBUG").is_some();
+         Self {
+             lifecycle,
+@@ -1084,7 +1090,9 @@ impl Session {
+             lifecycle.cancelled = true;
+             lifecycle.closer.take()
+         };
+-        if let Some(closer) = closer { closer.close(); }
++        if let Some(closer) = closer {
++            closer.close();
++        }
+         self.payloads.close();
+         if let Some(w) = self.writer.lock().unwrap().take()
+             && !w.is_terminal()
+@@ -1603,6 +1611,25 @@ fn vanilla_clientbound_class_name(state: sunrise_protocol::State, id: i32) -> &'
+         .unwrap_or("?")
+ }
+ 
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_BETA_KEY: &str = "serverJava26_4Beta";
++
++#[cfg(feature = "protocol-778-dev")]
++pub(crate) fn java_26_4_beta_selected() -> bool {
++    std::env::current_dir()
++        .ok()
++        .and_then(|dir| crate::ui_theme::preference(&dir, JAVA_BETA_KEY))
++        .is_some_and(|s| s == "on")
++}
++
++#[cfg(feature = "protocol-778-dev")]
++pub(crate) fn toggle_java_26_4_beta() {
++    if let Ok(dir) = std::env::current_dir() {
++        let value = (!java_26_4_beta_selected()).then_some("on");
++        crate::ui_theme::set_preference(&dir, JAVA_BETA_KEY, value);
++    }
++}
++
+ /// `ClientHandshakePacketListenerImpl.handleHello`: the whole connection.
+ /// Ok: why it ended for good (the server's reason, or
+ /// a refusal no retry fixes); Err: the connection failed.
+@@ -1630,7 +1657,11 @@ fn run(
+     lifecycle: &Arc<Mutex<ConnectLifecycle>>,
+     after_login: &mut bool,
+ ) -> Result<Reason, Reason> {
+-    if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
++    if lifecycle
++        .lock()
++        .unwrap_or_else(|e| e.into_inner())
++        .cancelled
++    {
+         return Err(Reason::plain("Connection cancelled"));
+     }
+     let singleplayer = local.is_some();
+@@ -1652,17 +1683,23 @@ fn run(
+                 (target.0, target.1, Vec::new())
+             }
+         };
+-        if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
++        if lifecycle
++            .lock()
++            .unwrap_or_else(|e| e.into_inner())
++            .cancelled
++        {
+             return Err(Reason::plain("Connection cancelled"));
+         }
+-        let (c, host, port) =
+-            connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
+-                .map_err(Reason::plain)?;
++        let (c, host, port) = connect_tcp(&host, port, address.starts_with(FRIEND), READ_TIMEOUT)
++            .map_err(Reason::plain)?;
+         (host, port, c, token)
+     };
+     // DNS and connect may already be in progress when cancelled. Register a
+     // closer before sending anything, or close immediately if cancellation won.
+-    let closer = c.writer.closer().map_err(|e| Reason::plain(e.to_string()))?;
++    let closer = c
++        .writer
++        .closer()
++        .map_err(|e| Reason::plain(e.to_string()))?;
+     {
+         let mut state = lifecycle.lock().unwrap_or_else(|e| e.into_inner());
+         if state.cancelled {
+@@ -1673,7 +1710,9 @@ fn run(
+     }
+     // The tunnel's port takes only the client that sends its token first.
+     if !token.is_empty() {
+-        c.writer.write_raw(&token).map_err(|e| Reason::plain(e.to_string()))?;
++        c.writer
++            .write_raw(&token)
++            .map_err(|e| Reason::plain(e.to_string()))?;
+     }
+     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
+     let e = |e: sunrise_protocol::Error| connection_lost(e, lang);
+@@ -1684,120 +1723,186 @@ fn run(
+         let snapshot = source.lock().unwrap().clone();
+         *cookies.lock().unwrap() = snapshot;
+     }
+-    c.send(
+-        &handshake::Serverbound::Intention(handshake::Intention {
+-            protocol: PROTOCOL_VERSION,
+-            host: host.clone(),
+-            port,
+-            intent: if transferred {
+-                handshake::TRANSFER
+-            } else {
+-                handshake::LOGIN
++    #[cfg(feature = "protocol-778-dev")]
++    let java_26_4 = !singleplayer
++        && !lan
++        && !transferred
++        && !address.starts_with(FRIEND)
++        && token.is_empty()
++        && java_26_4_beta_selected();
++    #[cfg(not(feature = "protocol-778-dev"))]
++    let java_26_4 = false;
++    #[cfg(feature = "protocol-778-dev")]
++    let early_profile = if java_26_4 {
++        use sunrise_protocol::java_26_4::v26_4_connection::{LoginTarget, Transport};
++        let (transport, profile) = Transport::login_connection(
++            c,
++            LoginTarget {
++                host: &host,
++                port,
++                username: name,
++                uuid: auth.map_or_else(|| offline_uuid(name), |a| a.uuid),
+             },
+-        })
+-        .encode(),
+-    )
+-    .map_err(e)?;
+-    // Vanilla's login sends the account's profile id, or the offline one.
+-    let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
+-    c.send(
+-        &login::Serverbound::Hello(login::ServerHello {
+-            name: name.to_owned(),
+-            uuid,
+-        })
+-        .encode(),
+-    )
+-    .map_err(e)?;
+-    let profile = loop {
+-        let (id, payload) = c.recv().map_err(e)?;
+-        match login::Clientbound::decode(id, &payload).map_err(e)? {
+-            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+-            login::Clientbound::LoginFinished(p) => {
+-                // ClientHandshakePacketListenerImpl.handleLoginFinished installs
+-                // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
+-                // before sending LoginAcknowledged.
+-                *after_login = true;
+-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+-                    .map_err(e)?;
+-                break p.profile;
+-            }
+-            login::Clientbound::Disconnect(p) => {
+-                return Ok(Reason::component(&p.reason_json, lang));
+-            }
+-            login::Clientbound::Hello(hello) => {
++            |digest| {
+                 status(send, &tr(lang, "connect.authorizing"));
+-                let key = RsaPublicKey::from_der(&hello.public_key)
+-                    .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
+-                let secret = generate_secret().map_err(e)?;
+-                if hello.should_authenticate {
+-                    let signed_in = auth.is_some();
+-                    let authenticated = auth
+-                        .ok_or_else(|| Reason::keyed("sunrise.multiplayer.not_signed_in", lang))
+-                        .and_then(|account| {
+-                            if lifecycle.lock().unwrap_or_else(|e| e.into_inner()).cancelled {
+-                                return Err(Reason::plain("Connection cancelled"));
+-                            }
+-                            let hash = server_hash(&hello.server_id, &secret, &hello.public_key);
+-                            // The session service's refusal: the wrapped
+-                            // `disconnect.loginFailedInfo` text is shown, and
+-                            // the reason retains the inner key.
+-                            crate::auth::join_server(account, &hash).map_err(|err| {
+-                                let (reason, key) = match err.reason() {
+-                                    Ok(key) => (tr(lang, key), Some(key.to_owned())),
+-                                    Err(message) => (message.to_owned(), None),
+-                                };
+-                                Reason {
+-                                    text: plain(
+-                                        &translatable("disconnect.loginFailedInfo", &[&reason]),
+-                                        lang,
+-                                    ),
+-                                    key,
+-                                    from_server: false,
++                if lifecycle
++                    .lock()
++                    .unwrap_or_else(|e| e.into_inner())
++                    .cancelled
++                {
++                    return Err(std::io::Error::other("Connection cancelled"));
++                }
++                let account = auth.ok_or_else(|| {
++                    std::io::Error::other(tr(lang, "sunrise.multiplayer.not_signed_in"))
++                })?;
++                crate::auth::join_server(account, digest).map_err(|error| {
++                    let message = match error.reason() {
++                        Ok(key) => tr(lang, key),
++                        Err(reason) => reason.to_owned(),
++                    };
++                    std::io::Error::other(message)
++                })
++            },
++            |key| cookies.lock().unwrap().get(key).cloned(),
++        )
++        .map_err(|error| Reason::plain(error.to_string()))?;
++        c = transport.into_connection();
++        *after_login = true;
++        Some((profile.uuid.as_u128(), profile.username.to_string()))
++    } else {
++        None
++    };
++    #[cfg(not(feature = "protocol-778-dev"))]
++    let early_profile = None;
++    let (uuid, profile_name) = match early_profile {
++        Some(profile) => profile,
++        None => {
++            c.send(
++                &handshake::Serverbound::Intention(handshake::Intention {
++                    protocol: PROTOCOL_VERSION,
++                    host: host.clone(),
++                    port,
++                    intent: if transferred {
++                        handshake::TRANSFER
++                    } else {
++                        handshake::LOGIN
++                    },
++                })
++                .encode(),
++            )
++            .map_err(e)?;
++            // Vanilla's login sends the account's profile id, or the offline one.
++            let uuid = auth.map_or_else(|| offline_uuid(name), |a| a.uuid);
++            c.send(
++                &login::Serverbound::Hello(login::ServerHello {
++                    name: name.to_owned(),
++                    uuid,
++                })
++                .encode(),
++            )
++            .map_err(e)?;
++            loop {
++                let (id, payload) = c.recv().map_err(e)?;
++                match login::Clientbound::decode(id, &payload).map_err(e)? {
++                    login::Clientbound::Compression(p) => c.set_compression(p.threshold),
++                    login::Clientbound::LoginFinished(p) => {
++                        // ClientHandshakePacketListenerImpl.handleLoginFinished installs
++                        // ClientConfigurationPacketListenerImpl (a ClientCommonPacketListenerImpl)
++                        // before sending LoginAcknowledged.
++                        *after_login = true;
++                        c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
++                            .map_err(e)?;
++                        break (p.profile.uuid, p.profile.name);
++                    }
++                    login::Clientbound::Disconnect(p) => {
++                        return Ok(Reason::component(&p.reason_json, lang));
++                    }
++                    login::Clientbound::Hello(hello) => {
++                        status(send, &tr(lang, "connect.authorizing"));
++                        let key = RsaPublicKey::from_der(&hello.public_key)
++                            .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
++                        let secret = generate_secret().map_err(e)?;
++                        if hello.should_authenticate {
++                            let signed_in = auth.is_some();
++                            let authenticated = auth
++                                .ok_or_else(|| {
++                                    Reason::keyed("sunrise.multiplayer.not_signed_in", lang)
++                                })
++                                .and_then(|account| {
++                                    if lifecycle
++                                        .lock()
++                                        .unwrap_or_else(|e| e.into_inner())
++                                        .cancelled
++                                    {
++                                        return Err(Reason::plain("Connection cancelled"));
++                                    }
++                                    let hash =
++                                        server_hash(&hello.server_id, &secret, &hello.public_key);
++                                    // The session service's refusal: the wrapped
++                                    // `disconnect.loginFailedInfo` text is shown, and
++                                    // the reason retains the inner key.
++                                    crate::auth::join_server(account, &hash).map_err(|err| {
++                                        let (reason, key) = match err.reason() {
++                                            Ok(key) => (tr(lang, key), Some(key.to_owned())),
++                                            Err(message) => (message.to_owned(), None),
++                                        };
++                                        Reason {
++                                            text: plain(
++                                                &translatable(
++                                                    "disconnect.loginFailedInfo",
++                                                    &[&reason],
++                                                ),
++                                                lang,
++                                            ),
++                                            key,
++                                            from_server: false,
++                                        }
++                                    })
++                                });
++                            if let Err(reason) = authenticated {
++                                if !continues_after_failed_join(lan, signed_in) {
++                                    return Err(reason);
+                                 }
+-                            })
+-                        });
+-                    if let Err(reason) = authenticated {
+-                        if !continues_after_failed_join(lan, signed_in) {
+-                            return Err(reason);
++                                log::warn!("Authentication failed: {}", reason.text);
++                            }
+                         }
+-                        log::warn!("Authentication failed: {}", reason.text);
++                        status(send, &tr(lang, "connect.encrypting"));
++                        c.send(
++                            &login::Serverbound::Key(login::Key {
++                                key: key.encrypt(&secret).map_err(e)?,
++                                challenge: key.encrypt(&hello.challenge).map_err(e)?,
++                            })
++                            .encode(),
++                        )
++                        .map_err(e)?;
++                        c.enable_encryption(&secret);
++                    }
++                    login::Clientbound::CustomQuery(q) => {
++                        c.send(
++                            &login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
++                                transaction: q.transaction,
++                                payload: None,
++                            })
++                            .encode(),
++                        )
++                        .map_err(e)?;
+                     }
++                    // ClientHandshakePacketListenerImpl.handleRequestCookie: the
++                    // cookies a transfer carried over (none on a plain join).
++                    login::Clientbound::CookieRequest(q) => {
++                        let payload = cookies.lock().unwrap().get(&q.key).cloned();
++                        c.send(
++                            &login::Serverbound::CookieResponse(login::CookieResponse {
++                                key: q.key,
++                                payload,
++                            })
++                            .encode(),
++                        )
++                        .map_err(e)?;
++                    }
++                    login::Clientbound::Unknown(..) => {}
+                 }
+-                status(send, &tr(lang, "connect.encrypting"));
+-                c.send(
+-                    &login::Serverbound::Key(login::Key {
+-                        key: key.encrypt(&secret).map_err(e)?,
+-                        challenge: key.encrypt(&hello.challenge).map_err(e)?,
+-                    })
+-                    .encode(),
+-                )
+-                .map_err(e)?;
+-                c.enable_encryption(&secret);
+             }
+-            login::Clientbound::CustomQuery(q) => {
+-                c.send(
+-                    &login::Serverbound::CustomQueryAnswer(login::CustomQueryAnswer {
+-                        transaction: q.transaction,
+-                        payload: None,
+-                    })
+-                    .encode(),
+-                )
+-                .map_err(e)?;
+-            }
+-            // ClientHandshakePacketListenerImpl.handleRequestCookie: the
+-            // cookies a transfer carried over (none on a plain join).
+-            login::Clientbound::CookieRequest(q) => {
+-                let payload = cookies.lock().unwrap().get(&q.key).cloned();
+-                c.send(
+-                    &login::Serverbound::CookieResponse(login::CookieResponse {
+-                        key: q.key,
+-                        payload,
+-                    })
+-                    .encode(),
+-                )
+-                .map_err(e)?;
+-            }
+-            login::Clientbound::Unknown(..) => {}
+         }
+     };
+     status(send, &tr(lang, "connect.joining"));
+@@ -1810,11 +1915,21 @@ fn run(
+     c.send(&cfg::Serverbound::ClientInformation(info).encode())
+         .map_err(e)?;
+     let (mut reader, writer) = c.split();
+-    let writer = QueuedWriter::new(writer).map_err(|error| Reason::plain(error.to_string()))?;
+-    if let Some(queue) = payloads
+-        .connection
+-        .as_ref()
+-        .and_then(|connection| connection.droppable())
++    #[cfg(feature = "protocol-778-dev")]
++    let writer = if java_26_4 {
++        QueuedWriter::new_778(writer)
++    } else {
++        QueuedWriter::new(writer)
++    };
++    #[cfg(not(feature = "protocol-778-dev"))]
++    let writer = QueuedWriter::new(writer);
++    let writer = writer.map_err(|error| Reason::plain(error.to_string()))?;
++    // The 778 beta handles only vanilla payloads; do not attach native mod lanes.
++    if !java_26_4
++        && let Some(queue) = payloads
++            .connection
++            .as_ref()
++            .and_then(|connection| connection.droppable())
+     {
+         writer.attach_droppable(queue.clone());
+     }
+@@ -1846,8 +1961,8 @@ fn run(
+         registries: registries.clone(),
+         datapacks,
+         custom_registries: custom_registries_synced,
+-        uuid: profile.uuid,
+-        name: profile.name,
++        uuid,
++        name: profile_name,
+     })
+     .map_err(|error| Reason::plain(error.to_string()))?;
+     receive_play(
+@@ -2197,6 +2312,20 @@ fn receive_play(
+         })
+     };
+     let mut io = new_listener();
++    let java_26_4 = shared_writer
++        .lock()
++        .unwrap()
++        .as_ref()
++        .is_some_and(QueuedWriter::is_778);
++    #[cfg(feature = "protocol-778-dev")]
++    let mut beta = if java_26_4 {
++        Some(
++            sunrise_protocol::java_26_4::v26_4_play::Inbound::new(registries.clone())
++                .map_err(|e| connection_lost(e, lang))?,
++        )
++    } else {
++        None
++    };
+     let mut bundle = PlayBundle::default();
+     loop {
+         #[cfg(feature = "test-support")]
+@@ -2213,11 +2342,11 @@ fn receive_play(
+             items: resources,
+             block_state_count: inventory.block_state_count,
+         };
+-        let packet = match play::Clientbound::decode_reader(
++        let decode_stock = || match play::Clientbound::decode_reader(
+             id,
+             Reader::with_payload_codecs(&payload, &payloads.local.codecs).with_names(&decode_names),
+         ) {
+-            Ok(p) => p,
++            Ok(p) => Ok(p),
+             Err(err) => {
+                 let name = sunrise_protocol::ids::name(
+                     sunrise_protocol::State::Play,
+@@ -2226,14 +2355,29 @@ fn receive_play(
+                 )
+                 .unwrap_or("?");
+                 log::warn!("Sunrise: play packet decode failed ({name}, id={id}): {err}");
+-                return Err(packet_decode_reason(
++                Err(packet_decode_reason(
+                     sunrise_protocol::State::Play,
+                     id,
+                     &err,
+                     lang,
+-                ));
++                ))
+             }
+         };
++        #[cfg(feature = "protocol-778-dev")]
++        let packet = if let Some(beta) = &mut beta {
++            match beta.decode(id, &payload) {
++                Ok(Some(p)) => p,
++                Ok(None) => continue,
++                Err(error) => {
++                    log::warn!("Java 26.4 beta could not translate packet {id}: {error}");
++                    continue;
++                }
++            }
++        } else {
++            decode_stock()?
++        };
++        #[cfg(not(feature = "protocol-778-dev"))]
++        let packet = decode_stock()?;
+         // Standalone handleDebugSample runs on the reader. Refuse its logger fault
+         // before capture, but keep the fault in member order if packing a bundle.
+         let oversized_sample = match &packet {
+@@ -2253,7 +2397,8 @@ fn receive_play(
+         }
+         // A malformed sample is not a recordable packet in either path. In
+         // a bundle only the ordered fault survives, never its body.
+-        if oversized_sample.is_none()
++        if !java_26_4
++            && oversized_sample.is_none()
+             && let Some(rec) = recorder.lock().unwrap().as_ref()
+             && rec.is_active()
+         {
+@@ -2460,6 +2605,11 @@ fn configure(
+     Reason,
+ > {
+     use sunrise_protocol::payload_negotiation::Phase;
++    let java_26_4 = writer
++        .lock()
++        .unwrap()
++        .as_ref()
++        .is_some_and(QueuedWriter::is_778);
+     let io = CommonIo::new(writer, cookies, Phase::Configuration);
+     let config = Arc::new(Configuration::default());
+     let mut menu_extra_revision = 0;
+@@ -2499,6 +2649,11 @@ fn configure(
+                 return Err(connection_lost(e, lang));
+             }
+         };
++        if java_26_4 && id == sunrise_protocol::ids::configuration::clientbound::TRANSFER {
++            return Err(Reason::plain(
++                "Server transfers are not enabled in Java 26.4 beta",
++            ));
++        }
+         let packet = cfg::Clientbound::decode_reader(
+             id,
+             Reader::with_payload_codecs(&payload, &payloads.local.codecs).with_names(&decode_names),
+diff --git a/crates/sunrise-protocol/Cargo.toml b/crates/sunrise-protocol/Cargo.toml
+index 780e95f..64729f4 100644
+--- a/crates/sunrise-protocol/Cargo.toml
++++ b/crates/sunrise-protocol/Cargo.toml
+@@ -7,11 +7,14 @@ rust-version.workspace = true
+ description = "Sunrise's Minecraft Java Edition 26.3 network protocol (version 777)"
+ 
+ [features]
++protocol-778-dev = ["dep:ghast-protocol", "dep:ghast-auth"]
+ test-receive-progress = []
+ # Named by `prepared_test_root`, which this crate's tests include with `#[path]`.
+ test-support = []
+ 
+ [dependencies]
++ghast-auth = { git = "https://github.com/Crefax/Ghast.git", rev = "5b31e1f6117b301350e04baafd8563131391de7e", default-features = false, optional = true }
++ghast-protocol = { git = "https://github.com/Crefax/Ghast.git", rev = "5b31e1f6117b301350e04baafd8563131391de7e", default-features = false, features = ["v26_4"], optional = true }
+ sunrise-mod-runtime = { path = "../sunrise-mod-runtime" }
+ sunrise-core = { path = "../sunrise-core" }
+ sunrise-world = { path = "../sunrise-world" }
+@@ -53,3 +56,7 @@ sunrise-core = { path = "../sunrise-core", features = ["test-support"] }
+ 
+ [lints]
+ workspace = true
++
++[[example]]
++name = "local_26_4_login"
++required-features = ["protocol-778-dev"]
+diff --git a/crates/sunrise-protocol/examples/local_26_4_login.rs b/crates/sunrise-protocol/examples/local_26_4_login.rs
+new file mode 100644
+index 0000000..6d83ced
+--- /dev/null
++++ b/crates/sunrise-protocol/examples/local_26_4_login.rs
+@@ -0,0 +1,170 @@
++//! QA for the Starling protocol crate's 26.4 transport, loopback only.
++//! No authentication token is required or accepted by this test fixture.
++use std::{io, net::TcpStream, sync::Arc, time::Duration};
++
++use ghast_protocol::{
++    PacketSet,
++    v26_4::configuration::{clientbound::ClientboundConfigurationPacket as C, serverbound as cs},
++};
++use sunrise_protocol::{
++    java_26_4::v26_4_connection::{LoginTarget, Transport},
++    java_26_4::v26_4_play,
++    crypto::offline_uuid,
++    packets::{
++        Empty, configuration,
++        play::{self, Clientbound as P, Serverbound as S},
++    },
++    registry::Dynamic,
++};
++
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let port = std::env::args()
++        .nth(1)
++        .map(|p| p.parse())
++        .transpose()?
++        .unwrap_or(25579);
++    let username = "walker264";
++    let socket =
++        TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))?;
++    socket.set_read_timeout(Some(Duration::from_secs(10)))?;
++    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
++    let (mut link, profile) = Transport::login(
++        socket,
++        LoginTarget {
++            host: "localhost",
++            port,
++            username,
++            uuid: offline_uuid(username),
++        },
++        |_| {
++            Err(io::Error::other(
++                "this test uses only an allowlisted local test profile",
++            ))
++        },
++        |_| None,
++    )?;
++    if profile.username.as_str() != username {
++        return Err("server returned a different test profile".into());
++    }
++    println!("Starling 778 login complete: {}", profile.username);
++    link.send(&cs::Settings {
++        locale: "en_us".into(),
++        view_distance: 2,
++        chat_flags: 0,
++        chat_colors: true,
++        skin_parts: 0x7f,
++        main_hand: 1,
++        enable_text_filtering: false,
++        enable_server_listing: true,
++        particle_status: cs::SettingsParticleStatus(0),
++    })?;
++    link.send(&cs::CustomPayload {
++        channel: "minecraft:mod_list".into(),
++        data: vec![0].into(),
++    })?;
++    let mut configured = false;
++    let mut registries = Dynamic::default();
++    for _ in 0..512 {
++        let raw = link.receive()?;
++        match C::decode_raw(&raw)? {
++            C::SelectKnownPacks(_) => link.send(&cs::SelectKnownPacks { packs: vec![] })?,
++            C::RegistryData(_) => {
++                let configuration::Clientbound::RegistryData(data) =
++                    configuration::Clientbound::decode(raw.id, &raw.body)?
++                else {
++                    return Err("server registry did not use the expected layout".into());
++                };
++                registries.add(data);
++            }
++            C::Ping(p) => link.send(&cs::Pong { id: p.id })?,
++            C::KeepAlive(p) => link.send(&cs::KeepAlive {
++                keep_alive_id: p.keep_alive_id,
++            })?,
++            C::FinishConfiguration(_) => {
++                link.send(&cs::FinishConfiguration {})?;
++                configured = true;
++                break;
++            }
++            C::Disconnect(_) => return Err("server refused configuration".into()),
++            _ => {}
++        }
++    }
++    if !configured {
++        return Err("configuration timed out".into());
++    }
++    println!("Starling 778 configuration complete");
++    let mut inbound = v26_4_play::Inbound::new(Arc::new(registries))?;
++    let (mut reader, mut writer) = link.into_connection().split();
++    let mut send = |p: S| -> Result<(), Box<dyn std::error::Error>> {
++        writer.send(&v26_4_play::outgoing(&p.encode())?)?;
++        Ok(())
++    };
++    let mut position = None;
++    let mut decoded_chunk = false;
++    let mut batch = false;
++    let mut world = false;
++    for _ in 0..512 {
++        let (id, body) = reader.recv()?;
++        let Some(packet) = inbound.decode(id, &body)? else {
++            continue;
++        };
++        match packet {
++            P::Login(p) => {
++                assert_eq!(p.spawn.dimension, "minecraft:overworld");
++                world = true;
++            }
++            P::PlayerPosition(pos) if position.is_none() => {
++                assert_eq!(pos.relatives, 0);
++                let [x, y, z] = pos.position;
++                send(S::AcceptTeleportation(play::AcceptTeleportation {
++                    id: pos.teleport,
++                    x,
++                    y,
++                    z,
++                    yaw: pos.yaw,
++                    pitch: pos.pitch,
++                }))?;
++                send(S::PlayerLoaded(Empty))?;
++                position = Some((x, y, z));
++            }
++            P::KeepAlive(p) => send(S::KeepAlive(p))?,
++            P::Ping(p) => send(S::Pong(p))?,
++            P::ChunkBatchFinished(_) => {
++                send(S::ChunkBatchReceived(play::ChunkBatchReceived {
++                    chunks_per_tick: 10.0,
++                }))?;
++                batch = true;
++            }
++            P::LevelChunkWithLight(chunk) if !decoded_chunk => {
++                if chunk.chunk.buffer.is_empty() {
++                    return Err("no translated terrain in flat-world fixture".into());
++                }
++                println!("translated native chunk at {},{}", chunk.x, chunk.z);
++                decoded_chunk = true;
++            }
++            P::Disconnect(_) => return Err("server kicked client during join".into()),
++            _ => {}
++        }
++        if let Some((x, y, z)) = position
++            && decoded_chunk
++            && world
++            && batch
++        {
++            println!("starting at {x},{y},{z}");
++            for step in 1..=4 {
++                std::thread::sleep(Duration::from_millis(55));
++                send(S::MovePlayerPos(play::MovePlayerPos {
++                    x: x + f64::from(step) / 10.0,
++                    y,
++                    z,
++                    flags: 1,
++                }))?;
++                send(S::ClientTickEnd(Empty))?;
++            }
++            println!("movement expected x={}", x + 0.4);
++            std::thread::sleep(Duration::from_secs(2));
++            return Ok(());
++        }
++    }
++    Err("server did not send position and chunk in the test window".into())
++}
+diff --git a/crates/sunrise-protocol/src/chunk.rs b/crates/sunrise-protocol/src/chunk.rs
+index 38c31a5..daddbf6 100644
+--- a/crates/sunrise-protocol/src/chunk.rs
++++ b/crates/sunrise-protocol/src/chunk.rs
+@@ -1,6 +1,9 @@
+ //! Chunk column payloads: ClientboundLevelChunkPacketData (heightmaps, the
+ //! serialized LevelChunkSections with their PalettedContainers, block
+ //! entities) and ClientboundLightUpdatePacketData (sky/block DataLayers).
++#[cfg(feature = "protocol-778-dev")]
++pub mod v26_4;
++
+ use crate::{
+     Error, Result,
+     buf::{BitSet, Bytes, Codec, Longs, Reader, VarInt},
+diff --git a/crates/sunrise-protocol/src/chunk/v26_4.rs b/crates/sunrise-protocol/src/chunk/v26_4.rs
+new file mode 100644
+index 0000000..8a7a6d7
+--- /dev/null
++++ b/crates/sunrise-protocol/src/chunk/v26_4.rs
+@@ -0,0 +1,294 @@
++//! Translate Java 26.4 chunk and biome-update buffers to Starling's existing
++//! 26.3 section model. Registry translation belongs to the connection; an
++//! unmapped ID is an error, never an air block with different collisions.
++//! This does not opt the client into protocol 778.
++
++use super::{BIOMES, BLOCKS, ChunkData, Paletted, Section, Strategy, storage_get, storage_len};
++use crate::{Error, Result, buf::Reader};
++
++pub mod state_map;
++
++const MAX_SECTIONS: usize = 256;
++
++/// Bit widths of the input block registry and the two destination registries.
++#[derive(Clone, Copy)]
++pub struct RegistryWidths {
++    pub source_blocks: u8,
++    pub target_blocks: u8,
++    pub target_biomes: u8,
++}
++
++/// Convert the contiguous section buffer from a 26.4 chunk packet. The caller
++/// supplies the section count from the server's dimension registry and the
++/// block/biome ID maps for this connection. Block maps must retain the
++/// occupancy and fluid classifications, since the wire counts are preserved.
++pub fn sections(
++    bytes: &[u8],
++    count: usize,
++    widths: RegistryWidths,
++    block: impl Fn(i32) -> Option<i32>,
++    biome: impl Fn(i32) -> Option<i32>,
++) -> Result<Vec<Section>> {
++    checked_count(count)?;
++    check_width(widths.source_blocks)?;
++    check_width(widths.target_blocks)?;
++    check_width(widths.target_biomes)?;
++    let mut r = Reader::new(bytes);
++    let mut out = Vec::with_capacity(count);
++    let mut states = [0; BLOCKS];
++    for _ in 0..count {
++        let non_empty = read_count(&mut r)?;
++        let fluids = read_count(&mut r)?;
++        let wire = r.u8()?;
++        let (has_palette, bits) = Strategy::Blocks.configuration(wire, widths.source_blocks);
++        let raw = read_storage(&mut r, bits, has_palette)?;
++        let states = if raw.bits == 0 {
++            Paletted::from_values(
++                &[map_id(raw_id(&raw, 0)?, widths.target_blocks, &block)?],
++                Strategy::Blocks,
++                widths.target_blocks,
++            )
++        } else {
++            for (i, dst) in states.iter_mut().enumerate() {
++                *dst = map_id(raw_id(&raw, i)?, widths.target_blocks, &block)?;
++            }
++            Paletted::from_values(&states, Strategy::Blocks, widths.target_blocks)
++        };
++        let biomes = read_biomes(&mut r, widths.target_biomes, &biome)?;
++        out.push(Section {
++            non_empty,
++            fluids,
++            states,
++            biomes,
++        });
++    }
++    finish(&r)?;
++    Ok(out)
++}
++
++/// Convert a complete 26.4 `chunks_biomes` column to 26.3 biome palettes.
++pub fn biomes(
++    bytes: &[u8],
++    count: usize,
++    target_bits: u8,
++    biome: impl Fn(i32) -> Option<i32>,
++) -> Result<Vec<Paletted>> {
++    checked_count(count)?;
++    check_width(target_bits)?;
++    let mut r = Reader::new(bytes);
++    let converted = (0..count)
++        .map(|_| read_biomes(&mut r, target_bits, &biome))
++        .collect::<Result<_>>()?;
++    finish(&r)?;
++    Ok(converted)
++}
++
++/// Kept at the wire boundary so the existing world reader remains unchanged.
++pub fn section_buffer(
++    bytes: &[u8],
++    count: usize,
++    widths: RegistryWidths,
++    block: impl Fn(i32) -> Option<i32>,
++    biome: impl Fn(i32) -> Option<i32>,
++) -> Result<Vec<u8>> {
++    Ok(ChunkData::from_sections(&sections(
++        bytes, count, widths, block, biome,
++    )?))
++}
++
++fn read_biomes(
++    r: &mut Reader,
++    target_bits: u8,
++    map: &impl Fn(i32) -> Option<i32>,
++) -> Result<Paletted> {
++    // With no global-width floor, the reader uses the biome width declared
++    // on the 778 wire. In 26.3 the renderer has only 64 biome cells: sample
++    // the centre-offset block (2,2,2) of each 4×4×4 cell.
++    let bits = r.u8()?;
++    let raw = read_storage(r, bits, bits <= 8)?;
++    let mut ids = [0; BIOMES];
++    for (i, dst) in ids.iter_mut().enumerate() {
++        let (x, y, z) = (i % 4, i / 16, (i / 4) % 4);
++        let sample = ((4 * y + 2) * 16 + (4 * z + 2)) * 16 + (4 * x + 2);
++        *dst = map_id(raw_id(&raw, sample)?, target_bits, map)?;
++    }
++    Ok(Paletted::from_values(&ids, Strategy::Biomes, target_bits))
++}
++
++fn read_storage(r: &mut Reader<'_>, bits: u8, has_palette: bool) -> Result<Paletted> {
++    if bits > 31 {
++        return Err(Error::new("unsupported 26.4 palette bit width"));
++    }
++    let palette = match (has_palette, bits) {
++        (false, _) => Vec::new(),
++        (true, 0) => vec![r.varint()?],
++        (true, n) => {
++            let count = r.count(1usize << n)?;
++            if count == 0 {
++                return Err(Error::new("empty 26.4 local palette"));
++            }
++            (0..count).map(|_| r.varint()).collect::<Result<_>>()?
++        }
++    };
++    let data = r.fixed_longs(storage_len(bits, BLOCKS))?;
++    Ok(Paletted {
++        bits,
++        palette,
++        data,
++    })
++}
++
++fn raw_id(palette: &Paletted, index: usize) -> Result<i32> {
++    if palette.bits == 0 {
++        return palette
++            .palette
++            .first()
++            .copied()
++            .ok_or_else(|| Error::new("missing 26.4 single palette ID"));
++    }
++    let raw = storage_get(&palette.data, palette.bits, index);
++    if palette.palette.is_empty() {
++        i32::try_from(raw).map_err(|_| Error::new("26.4 palette ID out of range"))
++    } else {
++        palette
++            .palette
++            .get(raw as usize)
++            .copied()
++            .ok_or_else(|| Error::new("26.4 local palette index out of range"))
++    }
++}
++
++fn map_id(raw: i32, width: u8, map: &impl Fn(i32) -> Option<i32>) -> Result<i32> {
++    if raw < 0 {
++        return Err(Error::new("negative 26.4 registry ID"));
++    }
++    map(raw)
++        .filter(|&id| id >= 0 && (id as u32) < (1u32 << width))
++        .ok_or_else(|| Error::new(format!("unmapped 26.4 registry ID {raw}")))
++}
++
++fn checked_count(count: usize) -> Result<()> {
++    if count > MAX_SECTIONS {
++        return Err(Error::new("too many 26.4 chunk sections"));
++    }
++    Ok(())
++}
++
++fn read_count(reader: &mut Reader) -> Result<i16> {
++    let count = reader.i16()?;
++    if !(0..=BLOCKS as i16).contains(&count) {
++        return Err(Error::new("26.4 section block/fluid count out of range"));
++    }
++    Ok(count)
++}
++
++fn check_width(width: u8) -> Result<()> {
++    if !(1..=31).contains(&width) {
++        return Err(Error::new("invalid 26.4 registry width"));
++    }
++    Ok(())
++}
++
++fn finish(reader: &Reader) -> Result<()> {
++    if reader.remaining() != 0 {
++        return Err(Error::new("trailing bytes in 26.4 section buffer"));
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use sunrise_core::vanilla_bytes::Writer;
++
++    const WIDTHS: RegistryWidths = RegistryWidths {
++        source_blocks: 16,
++        target_blocks: 16,
++        target_biomes: 6,
++    };
++
++    fn fixture() -> (Vec<u8>, Vec<u8>) {
++        let values = (0..BLOCKS).map(|i| (i % 16 / 4) as u64).collect::<Vec<_>>();
++        let mut b = Writer::new();
++        Paletted {
++            bits: 2,
++            palette: vec![10, 11, 12, 13],
++            data: super::super::pack(&values, 2, |&i| i),
++        }
++        .write(&mut b);
++        let mut w = Writer::new();
++        w.i16(1);
++        w.i16(0);
++        let mut blocks = [0; BLOCKS];
++        blocks[13] = 123;
++        Paletted::from_values(&blocks, Strategy::Blocks, 16).write(&mut w);
++        w.data.extend_from_slice(&b.data);
++        (w.data, b.data)
++    }
++
++    #[test]
++    fn native_26_3_reader_accepts_converted_26_4_chunk_sections() {
++        let (packet, _) = fixture();
++        let data = section_buffer(
++            &packet,
++            1,
++            WIDTHS,
++            |id| match id {
++                0 => Some(0),
++                123 => Some(300),
++                _ => None,
++            },
++            |id| Some(id + 10),
++        )
++        .unwrap();
++        let mut reader = Reader::new(&data);
++        let section = Section::read(&mut reader, 16, 6).unwrap();
++        assert_eq!(reader.remaining(), 0);
++        assert_eq!(section.non_empty, 1);
++        assert_eq!(section.states.get(13), 300);
++        assert_eq!(section.states.get(12), 0);
++        for i in 0..BIOMES {
++            assert_eq!(section.biomes.get(i), 20 + (i % 4) as i32);
++        }
++    }
++
++    #[test]
++    fn converts_biome_updates_with_one_value_or_a_full_direct_palette() {
++        let (_, b) = fixture();
++        let mut w = Writer::new();
++        Paletted {
++            bits: 0,
++            palette: vec![50],
++            data: Vec::new(),
++        }
++        .write(&mut w);
++        w.data.extend_from_slice(&b);
++        let direct = (0..BLOCKS).map(|i| (i % 300) as u64).collect::<Vec<_>>();
++        Paletted {
++            bits: 9,
++            palette: Vec::new(),
++            data: super::super::pack(&direct, 9, |&i| i),
++        }
++        .write(&mut w);
++        let out = biomes(&w.data, 3, 9, Some).unwrap();
++        assert_eq!(out[0].get(42), 50);
++        assert_eq!(out[1].get(3), 13);
++        assert_eq!(out[2].get(0), (2 * 256 + 2 * 16 + 2) % 300);
++    }
++
++    #[test]
++    fn rejects_bad_columns_and_missing_registry_mappings() {
++        let (mut packet, mut b) = fixture();
++        assert!(sections(&packet, 1, WIDTHS, |_| None, Some).is_err());
++        assert!(sections(&packet, MAX_SECTIONS + 1, WIDTHS, Some, Some).is_err());
++        assert!(sections(&packet[..packet.len() - 1], 1, WIDTHS, Some, Some).is_err());
++        packet[0] = 0xff;
++        assert!(sections(&packet, 1, WIDTHS, Some, Some).is_err());
++        b.push(0);
++        assert!(biomes(&b, 1, 6, Some).is_err());
++        assert!(biomes(&[0, 0], 1, 6, |_| Some(64)).is_err());
++        let mut empty_indirect = vec![1, 0];
++        empty_indirect.resize(514, 0);
++        assert!(biomes(&empty_indirect, 1, 6, Some).is_err());
++    }
++}
+diff --git a/crates/sunrise-protocol/src/chunk/v26_4/block_state_runs.rs b/crates/sunrise-protocol/src/chunk/v26_4/block_state_runs.rs
+new file mode 100644
+index 0000000..875f352
+--- /dev/null
++++ b/crates/sunrise-protocol/src/chunk/v26_4/block_state_runs.rs
+@@ -0,0 +1,29 @@
++// Generated by tools/generate_26_4_block_states.py. Do not edit.
++pub(super) const SOURCE_STATES: usize = 37840;
++pub(super) const TARGET_STATES: usize = 35723;
++pub(super) const TO_26_3: &[(u16, u16, u16)] = &[
++    (0, 0, 8599),
++    (9010, 8599, 34),
++    (9048, 8635, 6127),
++    (15587, 14762, 2064),
++    (17655, 16826, 9934),
++    (27601, 26760, 3758),
++    (32594, 30518, 621),
++    (33216, 31139, 2427),
++    (35683, 33566, 2157),
++];
++pub(super) const TO_26_4: &[(u16, u16, u16)] = &[
++    (0, 0, 8599),
++    (8599, 9010, 34),
++    (8635, 9048, 6127),
++    (14762, 15587, 2064),
++    (16826, 17655, 9934),
++    (26760, 27601, 3758),
++    (30518, 32594, 621),
++    (31139, 33216, 2427),
++    (33566, 35683, 2157),
++];
++#[cfg(test)]
++pub(super) const MOVED: (i32, i32) = (9010, 8599);
++#[cfg(test)]
++pub(super) const UNMAPPED: i32 = 8599;
+diff --git a/crates/sunrise-protocol/src/chunk/v26_4/state_map.rs b/crates/sunrise-protocol/src/chunk/v26_4/state_map.rs
+new file mode 100644
+index 0000000..919253b
+--- /dev/null
++++ b/crates/sunrise-protocol/src/chunk/v26_4/state_map.rs
+@@ -0,0 +1,147 @@
++//! Names and properties, not equal integers, identify a block state across
++//! protocol versions. Dynamic biome IDs are scoped to one configuration.
++
++#[path = "block_state_runs.rs"]
++mod block_state_runs;
++
++use super::{RegistryWidths, section_buffer};
++use crate::{Error, Result, java_26_4::Remap, registry::Ids};
++
++use block_state_runs::{SOURCE_STATES, TARGET_STATES, TO_26_3, TO_26_4};
++
++const BLOCK_STATES: Remap = Remap::Runs {
++    up: TO_26_3,
++    down: TO_26_4,
++};
++
++pub fn block_state_to_26_3(id: i32) -> Option<i32> {
++    BLOCK_STATES.up(id)
++}
++
++pub fn block_state_to_26_4(id: i32) -> Option<i32> {
++    BLOCK_STATES.down(id)
++}
++
++fn required_width(count: usize) -> u8 {
++    (usize::BITS - count.saturating_sub(1).leading_zeros()).max(1) as u8
++}
++
++/// Build once from the source and destination biome registries, and rebuild
++/// after reconfiguration. Preserve unknown IDs as absent. The block table
++/// is fixed for the two specified vanilla releases.
++pub struct ChunkRegistryMap {
++    biome: Vec<Option<i32>>,
++    widths: RegistryWidths,
++}
++impl ChunkRegistryMap {
++    pub fn from_biomes(source: &Ids, destination: &Ids) -> Result<Self> {
++        if source.names.is_empty() || destination.names.is_empty() {
++            return Err(Error::new("missing 26.4 or 26.3 biome registry"));
++        }
++        let biome = source
++            .names
++            .iter()
++            .map(|name| (!name.is_empty()).then(|| destination.id(name)).flatten())
++            .collect();
++        Ok(Self {
++            biome,
++            widths: RegistryWidths {
++                source_blocks: required_width(SOURCE_STATES),
++                target_blocks: required_width(TARGET_STATES),
++                target_biomes: required_width(destination.names.len()),
++            },
++        })
++    }
++
++    pub fn biome_to_26_3(&self, id: i32) -> Option<i32> {
++        self.biome.get(usize::try_from(id).ok()?).copied().flatten()
++    }
++
++    pub fn translate_sections(&self, input: &[u8], section_count: usize) -> Result<Vec<u8>> {
++        section_buffer(
++            input,
++            section_count,
++            self.widths,
++            block_state_to_26_3,
++            |id| self.biome_to_26_3(id),
++        )
++    }
++
++    pub fn translate_biomes(
++        &self,
++        input: &[u8],
++        section_count: usize,
++    ) -> Result<Vec<crate::chunk::Paletted>> {
++        super::biomes(input, section_count, self.widths.target_biomes, |id| {
++            self.biome_to_26_3(id)
++        })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::{
++        buf::Reader,
++        chunk::{Paletted, Section},
++    };
++
++    use sunrise_core::vanilla_bytes::Writer;
++
++    #[test]
++    fn exact_vanilla_state_mappings_are_bidirectional_and_never_fill_gaps() {
++        let (source, target) = block_state_runs::MOVED;
++        assert_ne!(source, target);
++        assert_eq!(block_state_to_26_3(source), Some(target));
++        assert_eq!(block_state_to_26_4(target), Some(source));
++        assert_eq!(block_state_to_26_3(block_state_runs::UNMAPPED), None);
++        assert_eq!(block_state_to_26_3(-1), None);
++        assert_eq!(block_state_to_26_3(SOURCE_STATES as i32), None);
++        assert_eq!(block_state_to_26_4(TARGET_STATES as i32), None);
++        for source in 0..SOURCE_STATES as i32 {
++            if let Some(target) = block_state_to_26_3(source) {
++                assert_eq!(block_state_to_26_4(target), Some(source));
++            }
++        }
++        assert_eq!(required_width(SOURCE_STATES), 16);
++        assert_eq!(required_width(TARGET_STATES), 16);
++    }
++
++    #[test]
++    fn translates_a_chunk_into_native_ids_and_rejects_unknown_biomes() {
++        let src = Ids::from_names(vec![
++            "minecraft:desert".into(),
++            "minecraft:ice_caves".into(),
++        ]);
++        let dst = Ids::from_names(vec!["minecraft:plains".into(), "minecraft:desert".into()]);
++        let maps = ChunkRegistryMap::from_biomes(&src, &dst).unwrap();
++        assert_eq!(maps.biome_to_26_3(0), Some(1));
++        assert_eq!(maps.biome_to_26_3(1), None);
++        assert_eq!(maps.biome_to_26_3(-1), None);
++
++        let (source, target) = block_state_runs::MOVED;
++        let mut w = Writer::new();
++        Section {
++            non_empty: 4096,
++            fluids: 0,
++            states: Paletted {
++                bits: 0,
++                palette: vec![source],
++                data: vec![],
++            },
++            biomes: Paletted {
++                bits: 0,
++                palette: vec![0],
++                data: vec![],
++            },
++        }
++        .write(&mut w);
++        let converted = maps.translate_sections(&w.data, 1).unwrap();
++        let mut r = Reader::new(&converted);
++        let s = Section::read(&mut r, 16, 1).unwrap();
++        assert_eq!(r.remaining(), 0);
++        assert_eq!(s.states.get(4095), target);
++        assert_eq!(s.biomes.get(63), 1);
++        assert!(maps.translate_biomes(&[0, 1], 1).is_err());
++    }
++}
+diff --git a/crates/sunrise-protocol/src/connection.rs b/crates/sunrise-protocol/src/connection.rs
+index 383844e..ad88391 100644
+--- a/crates/sunrise-protocol/src/connection.rs
++++ b/crates/sunrise-protocol/src/connection.rs
+@@ -292,12 +292,19 @@ impl Connection {
+     }
+     /// Connection.setEncryptionKey: both directions keyed with the shared secret.
+     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
+-        let mut decrypt = Cfb8::new(secret, secret);
+-        // Bytes already read past the last packet were sent encrypted.
++        self.enable_inbound_encryption(secret, secret);
++        self.enable_outbound_encryption(secret, secret);
++    }
++
++    pub(crate) fn enable_inbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
++        let mut decrypt = Cfb8::new(key, iv);
+         let r = &mut self.reader;
+         decrypt.decrypt(&mut r.buffer[r.start..r.end]);
+-        self.reader.decrypt = Some(decrypt);
+-        self.writer.encrypt = Some(Cfb8::new(secret, secret));
++        r.decrypt = Some(decrypt);
++    }
++
++    pub(crate) fn enable_outbound_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
++        self.writer.encrypt = Some(Cfb8::new(key, iv));
+     }
+     pub fn send(&mut self, body: &[u8]) -> Result<()> {
+         self.writer.send(body)
+diff --git a/crates/sunrise-protocol/src/java_26_4.rs b/crates/sunrise-protocol/src/java_26_4.rs
+new file mode 100644
+index 0000000..7c9abd6
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4.rs
+@@ -0,0 +1,31 @@
++//! Experimental Java 26.4 networking for Sunrise's 26.3 engine.
++pub mod v26_4_chunks;
++pub mod v26_4_connection;
++pub mod v26_4_login;
++pub mod v26_4_play;
++mod v26_4_registry_ids;
++
++pub(crate) enum Remap {
++    Runs {
++        up: &'static [(u16, u16, u16)],
++        down: &'static [(u16, u16, u16)],
++    },
++}
++fn lookup(runs: &[(u16, u16, u16)], id: i32) -> Option<i32> {
++    let id = u16::try_from(id).ok()?;
++    let i = runs
++        .partition_point(|&(from, _, _)| from <= id)
++        .checked_sub(1)?;
++    let (from, to, length) = runs[i];
++    (id - from < length).then(|| i32::from(to + (id - from)))
++}
++impl Remap {
++    pub(crate) fn up(&self, id: i32) -> Option<i32> {
++        let Self::Runs { up, .. } = self;
++        lookup(up, id)
++    }
++    pub(crate) fn down(&self, id: i32) -> Option<i32> {
++        let Self::Runs { down, .. } = self;
++        lookup(down, id)
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_26_4/v26_4_chunks.rs b/crates/sunrise-protocol/src/java_26_4/v26_4_chunks.rs
+new file mode 100644
+index 0000000..7261a10
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4/v26_4_chunks.rs
+@@ -0,0 +1,72 @@
++//! Turn a decoded Java 26.4 chunk packet into the packet the native Starling
++//! world already consumes. Registry IDs are converted explicitly; do not
++//! silently delete tile entities or keep unsupported IDs.
++
++use crate::{
++    Error, Result,
++    buf::Reader,
++    chunk::{BlockEntityInfo, ChunkData, LightData, v26_4::state_map::ChunkRegistryMap},
++    packets::play::LevelChunkWithLight,
++};
++use ghast_protocol::v26_4::play::clientbound::MapChunk;
++use sunrise_core::nbt::Tag;
++
++pub fn translate(
++    source: &MapChunk,
++    sections: usize,
++    ids: &ChunkRegistryMap,
++    block_entity: impl Fn(i32) -> Option<i32>,
++) -> Result<LevelChunkWithLight> {
++    let entities = source
++        .block_entities
++        .iter()
++        .map(|entry| {
++            let kind = block_entity(entry.r#type)
++                .filter(|&id| id >= 0)
++                .ok_or_else(|| Error::new("unsupported 26.4 block entity type"))?;
++            let tag = if let Some(tag) = &entry.nbt_data {
++                let mut reader = Reader::new(tag.as_bytes());
++                let tag = reader.nbt()?;
++                if reader.remaining() != 0 {
++                    return Err(Error::new("trailing bytes in 26.4 block entity NBT"));
++                }
++                tag
++            } else {
++                Tag::End
++            };
++            Ok(BlockEntityInfo {
++                packed_xz: ((entry.x << 4) | entry.z) as i8,
++                y: entry.y,
++                kind,
++                tag,
++            })
++        })
++        .collect::<Result<Vec<_>>>()?;
++    let layers = |v: &[Vec<u8>]| -> Result<Vec<Vec<u8>>> {
++        if v.iter().any(|layer| layer.len() != 2048) {
++            return Err(Error::new("invalid Java 26.4 light layer length"));
++        }
++        Ok(v.to_vec())
++    };
++    Ok(LevelChunkWithLight {
++        x: source.x,
++        z: source.z,
++        chunk: ChunkData {
++            heightmaps: source
++                .heightmaps
++                .iter()
++                .map(|h| (h.r#type.0, h.data.clone()))
++                .collect(),
++            buffer: ids.translate_sections(&source.chunk_data, sections)?,
++            block_entities: entities,
++        },
++        light: LightData {
++            sky_mask: source.sky_light_mask.to_vec(),
++            block_mask: source.block_light_mask.to_vec(),
++            empty_sky_mask: source.empty_sky_light_mask.to_vec(),
++            empty_block_mask: source.empty_block_light_mask.to_vec(),
++            sky: layers(&source.sky_light)?,
++            block: layers(&source.block_light)?,
++        },
++    })
++}
+diff --git a/crates/sunrise-protocol/src/java_26_4/v26_4_connection.rs b/crates/sunrise-protocol/src/java_26_4/v26_4_connection.rs
+new file mode 100644
+index 0000000..3c4e381
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4/v26_4_connection.rs
+@@ -0,0 +1,147 @@
++//! Protocol 778 login over the native Starling connection. The same
++//! halves leave login, preserving buffered frames and connection options.
++
++use super::v26_4_login::{Boundary, LoginOptions, LoginWire};
++use crate::connection::Connection;
++use ghast_auth::key_exchange::StreamKey;
++use ghast_protocol::{
++    Packet, PacketSet, RawPacket,
++    types::Uuid,
++    v26_4::{
++        handshaking::serverbound::SetProtocol,
++        login::{clientbound as cb, serverbound as sb},
++    },
++};
++use std::{io, net::TcpStream};
++use sunrise_core::vanilla_bytes::write_varint;
++
++pub const PROTOCOL: i32 = 778;
++const MAX_LOGIN_PACKETS: usize = 256;
++
++pub struct Transport(Connection);
++
++pub struct LoginTarget<'a> {
++    pub host: &'a str,
++    pub port: u16,
++    pub username: &'a str,
++    pub uuid: u128,
++}
++
++fn invalid(message: impl Into<String>) -> io::Error {
++    io::Error::new(io::ErrorKind::InvalidData, message.into())
++}
++
++impl Transport {
++    /// Start a real 26.4 login. The caller sets socket timeouts and supplies its
++    /// existing session-service join callback for authenticated servers. Any
++    /// failed phase drops the stream rather than falling back to offline login.
++    pub fn login(
++        stream: TcpStream,
++        target: LoginTarget<'_>,
++        join_server: impl FnMut(&str) -> io::Result<()>,
++        cookie: impl FnMut(&str) -> Option<Vec<u8>>,
++    ) -> io::Result<(Self, cb::Success)> {
++        Self::login_connection(
++            Connection::from_stream(stream).map_err(io::Error::other)?,
++            target,
++            join_server,
++            cookie,
++        )
++    }
++
++    pub fn login_connection(
++        conn: Connection,
++        target: LoginTarget<'_>,
++        mut join_server: impl FnMut(&str) -> io::Result<()>,
++        mut cookie: impl FnMut(&str) -> Option<Vec<u8>>,
++    ) -> io::Result<(Self, cb::Success)> {
++        let mut transport = Self(conn);
++        transport.send(&SetProtocol {
++            protocol_version: PROTOCOL,
++            server_host: target.host.into(),
++            server_port: target.port,
++            next_state: 2,
++        })?;
++        transport.send(&sb::LoginStart {
++            username: target.username.into(),
++            player_uuid: Uuid::from_u128(target.uuid),
++        })?;
++        let mut options = LoginOptions::default();
++        for _ in 0..MAX_LOGIN_PACKETS {
++            let frame = transport.receive()?;
++            use cb::ClientboundLoginPacket as P;
++            match P::decode_raw(&frame).map_err(io::Error::other)? {
++                P::Disconnect(p) => return Err(invalid(p.reason)),
++                P::Key(p) => {
++                    options.key_on(&p, target.username, &mut join_server, &mut transport)?
++                }
++                P::SetupCompression(p) => options.setup_compression(p.threshold)?,
++                P::ApplyOptions(p) => {
++                    options.acknowledge_on(Boundary::ApplyOptions, p.options, &mut transport)?
++                }
++                P::Success(p) => {
++                    options.acknowledge_on(Boundary::LoginFinished, p.options, &mut transport)?;
++                    return Ok((transport, p));
++                }
++                P::LoginPluginRequest(p) => transport.send(&sb::LoginPluginResponse {
++                    message_id: p.message_id,
++                    data: None,
++                })?,
++                P::CookieRequest(p) => transport.send(&sb::CookieResponse {
++                    value: cookie(p.cookie.as_str())
++                        .filter(|data| data.len() <= 5120)
++                        .map(Into::into),
++                    key: p.cookie,
++                })?,
++            }
++        }
++        Err(invalid("too many Java 26.4 login packets"))
++    }
++
++    pub fn send<P: Packet>(&mut self, packet: &P) -> io::Result<()> {
++        self.0.send(&packet_body(packet)?).map_err(io::Error::other)
++    }
++
++    pub fn receive(&mut self) -> io::Result<RawPacket> {
++        let (id, body) = self.0.recv().map_err(io::Error::other)?;
++        Ok(RawPacket::new(id, body.into()))
++    }
++
++    // Framing has already switched to configuration. Packet translation is
++    // owned by the caller, not by the connection or the socket.
++    pub fn into_connection(self) -> Connection {
++        self.0
++    }
++}
++
++pub fn packet_body<P: Packet>(packet: &P) -> io::Result<Vec<u8>> {
++    let raw = RawPacket::from_packet(packet).map_err(io::Error::other)?;
++    let mut body = Vec::with_capacity(raw.body.len() + 5);
++    write_varint(&mut body, raw.id);
++    body.extend_from_slice(&raw.body);
++    Ok(body)
++}
++
++impl LoginWire for Transport {
++    fn send<P: Packet>(&mut self, packet: &P) -> io::Result<()> {
++        Transport::send(self, packet)
++    }
++
++    fn inbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>) {
++        if let Some(k) = keys {
++            self.0.enable_inbound_encryption(&k.key, &k.iv);
++        }
++        if let Some(n) = compression {
++            self.0.reader.threshold = usize::try_from(n).ok();
++        }
++    }
++
++    fn outbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>) {
++        if let Some(k) = keys {
++            self.0.enable_outbound_encryption(&k.key, &k.iv);
++        }
++        if let Some(n) = compression {
++            self.0.writer.threshold = usize::try_from(n).ok();
++        }
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_26_4/v26_4_login.rs b/crates/sunrise-protocol/src/java_26_4/v26_4_login.rs
+new file mode 100644
+index 0000000..6e8d5c0
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4/v26_4_login.rs
+@@ -0,0 +1,409 @@
++//! Protocol 778 only, for a client with a persistent native or test framing.
++//! Login control packets must be dispatched individually, before decoding the next frame.
++//! The caller owns the socket, account and profile, and retains the codecs for Configuration
++//! and Play. On any error, close this connection; never retry the acknowledgement.
++//! Existing Starling account authentication belongs in the `join` callback passed to `key`.
++//! Dependencies: ghast-auth 0.8 and ghast-protocol 0.8 (feature v26_4).
++
++use ghast_auth::key_exchange::{KeyResponse, ServerKey, StreamKey, respond_to_key_packet};
++use ghast_protocol::v26_4::login::{clientbound, serverbound};
++use ghast_protocol::{Packet, login::ConnectionOptions as Flags};
++use std::io;
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Boundary {
++    ApplyOptions,
++    LoginFinished,
++}
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
++enum Phase {
++    #[default]
++    Login,
++    Configuration,
++    Failed,
++}
++
++#[derive(Default)]
++pub struct LoginOptions {
++    phase: Phase,
++    keys: Option<KeyResponse>,
++    encrypted: bool,
++    // Vanilla pendingCompressionThreshold defaults to zero even without setup_compression.
++    threshold: i32,
++}
++
++fn invalid(s: &'static str) -> io::Error {
++    io::Error::new(io::ErrorKind::InvalidData, s)
++}
++pub(crate) trait LoginWire {
++    fn send<P: Packet>(&mut self, packet: &P) -> io::Result<()>;
++    fn inbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>);
++    fn outbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>);
++}
++
++impl LoginOptions {
++    pub fn configuration_ready(&self) -> bool {
++        self.phase == Phase::Configuration
++    }
++
++    fn login(&self) -> io::Result<()> {
++        if self.phase == Phase::Login {
++            Ok(())
++        } else {
++            Err(invalid("login is closed"))
++        }
++    }
++
++    /// This packet stages the threshold; it does not switch either codec.
++    pub fn setup_compression(&mut self, n: i32) -> io::Result<()> {
++        self.login()?;
++        self.threshold = n;
++        Ok(())
++    }
++
++    /// Pass the exact profile name from login_start. When authentication is requested, `join`
++    /// must call the normal account session service; missing account or denied session is an
++    /// error. No access token travels to the game server or enters this component.
++    pub(crate) fn key_on(
++        &mut self,
++        k: &clientbound::Key,
++        profile: &str,
++        join: impl FnOnce(&str) -> io::Result<()>,
++        wire: &mut impl LoginWire,
++    ) -> io::Result<()> {
++        self.login()?;
++        // Including when writing or flushing a fraction of a packet fails.
++        self.phase = Phase::Failed;
++        if self.keys.is_some() || self.encrypted {
++            return Err(invalid("duplicate key request"));
++        }
++        let peer = ServerKey {
++            server_id: &k.server_id,
++            server_key: &k.server_key,
++            salt: k.salt,
++            should_authenticate: k.should_authenticate,
++        };
++        let response = respond_to_key_packet(&peer, profile, 778)
++            .map_err(|_| invalid("invalid protocol 778 server key"))?;
++        if k.should_authenticate {
++            join(response.join_digest())?;
++        }
++        wire.send(&serverbound::Key {
++            client_key: response.client_key().as_slice().to_vec().into(),
++            signature: response.signature().as_slice().to_vec().into(),
++        })?;
++        self.keys = Some(response);
++        self.phase = Phase::Login;
++        Ok(())
++    }
++
++    /// For login_finished the caller must also preserve the packet's profile and session ID.
++    /// Options are flags to apply now, not a replacement set of active options.
++    pub(crate) fn acknowledge_on(
++        &mut self,
++        boundary: Boundary,
++        flags: Flags,
++        wire: &mut impl LoginWire,
++    ) -> io::Result<()> {
++        self.login()?;
++        self.phase = Phase::Failed;
++        let known = Flags::ENCRYPTION.with(Flags::COMPRESSION);
++        if flags.0 & !known.0 != 0 {
++            return Err(invalid("unrecognized framing option"));
++        }
++        let keys = if flags.contains(Flags::ENCRYPTION) {
++            Some(
++                self.keys
++                    .take()
++                    .ok_or_else(|| invalid("encryption without pending key exchange"))?,
++            )
++        } else {
++            None
++        };
++        if boundary == Boundary::LoginFinished && self.keys.is_some() {
++            return Err(invalid(
++                "login ended before negotiated encryption was enabled",
++            ));
++        }
++        let compression = flags.contains(Flags::COMPRESSION).then_some(self.threshold);
++        wire.inbound(keys.as_ref().map(KeyResponse::inbound), compression);
++        // Change outbound framing only after successfully writing the ACK.
++        match boundary {
++            Boundary::ApplyOptions => wire.send(&serverbound::OptionsApplied {})?,
++            Boundary::LoginFinished => wire.send(&serverbound::LoginAcknowledged {})?,
++        }
++        wire.outbound(keys.as_ref().map(KeyResponse::outbound), compression);
++        self.encrypted |= keys.is_some();
++        self.phase = if boundary == Boundary::LoginFinished {
++            Phase::Configuration
++        } else {
++            Phase::Login
++        };
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use ghast_auth::key_exchange::ClientKeyPair;
++    use ghast_protocol::{FrameDecoder, FrameEncoder, RawPacket};
++    use std::io::Write;
++
++    struct TestWire<'a, W> {
++        dec: &'a mut FrameDecoder,
++        enc: &'a mut FrameEncoder,
++        out: &'a mut W,
++    }
++
++    impl<W: Write> LoginWire for TestWire<'_, W> {
++        fn send<P: Packet>(&mut self, packet: &P) -> io::Result<()> {
++            self.enc.write_packet(packet).map_err(io::Error::other)?;
++            self.out.write_all(&self.enc.take())?;
++            self.out.flush()
++        }
++        fn inbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>) {
++            if let Some(k) = keys {
++                self.dec.enable_encryption_with_iv(&k.key, &k.iv);
++            }
++            if let Some(n) = compression {
++                self.dec.set_compression(n);
++            }
++        }
++        fn outbound(&mut self, keys: Option<&StreamKey>, compression: Option<i32>) {
++            if let Some(k) = keys {
++                self.enc.enable_encryption_with_iv(&k.key, &k.iv);
++            }
++            if let Some(n) = compression {
++                self.enc.set_compression(n);
++            }
++        }
++    }
++
++    impl LoginOptions {
++        fn key(
++            &mut self,
++            k: &clientbound::Key,
++            profile: &str,
++            join: impl FnOnce(&str) -> io::Result<()>,
++            enc: &mut FrameEncoder,
++            out: &mut impl Write,
++        ) -> io::Result<()> {
++            self.key_on(
++                k,
++                profile,
++                join,
++                &mut TestWire {
++                    dec: &mut FrameDecoder::new(),
++                    enc,
++                    out,
++                },
++            )
++        }
++
++        fn acknowledge(
++            &mut self,
++            boundary: Boundary,
++            flags: Flags,
++            dec: &mut FrameDecoder,
++            enc: &mut FrameEncoder,
++            out: &mut impl Write,
++        ) -> io::Result<()> {
++            self.acknowledge_on(boundary, flags, &mut TestWire { dec, enc, out })
++        }
++    }
++
++    fn codecs() -> (LoginOptions, FrameDecoder, FrameEncoder, Vec<u8>) {
++        (
++            LoginOptions::default(),
++            FrameDecoder::new(),
++            FrameEncoder::new(),
++            Vec::new(),
++        )
++    }
++
++    #[test]
++    fn old_ack_then_new_frames_in_both_directions() {
++        let (mut l, mut dec, mut enc, mut wire) = codecs();
++        l.setup_compression(7).unwrap();
++        assert!(!dec.compression());
++        let next = RawPacket {
++            id: 33,
++            body: vec![1; 88].into(),
++        };
++        let mut server = FrameEncoder::new();
++        server.set_compression(7);
++        server.write_raw(&next).unwrap();
++        // Simulates bytes already in the receive buffer behind login_finished.
++        dec.push(&server.take());
++        l.acknowledge(
++            Boundary::LoginFinished,
++            Flags::COMPRESSION,
++            &mut dec,
++            &mut enc,
++            &mut wire,
++        )
++        .unwrap();
++        assert!(l.configuration_ready());
++        assert_eq!(
++            wire.as_slice(),
++            &[1, serverbound::LoginAcknowledged::ID as u8]
++        );
++        assert_eq!(dec.next_packet().unwrap().unwrap(), next);
++        enc.write_raw(&next).unwrap();
++        let mut peer = FrameDecoder::new();
++        peer.set_compression(7);
++        peer.push(&enc.take());
++        assert_eq!(peer.next_packet().unwrap().unwrap(), next);
++        assert!(
++            l.acknowledge(
++                Boundary::LoginFinished,
++                Flags::default(),
++                &mut dec,
++                &mut enc,
++                &mut wire
++            )
++            .is_err()
++        );
++    }
++
++    #[test]
++    fn staged_zero_threshold_and_multiple_boundaries() {
++        let (mut l, mut dec, mut enc, mut wire) = codecs();
++        l.acknowledge(
++            Boundary::ApplyOptions,
++            Flags::COMPRESSION,
++            &mut dec,
++            &mut enc,
++            &mut wire,
++        )
++        .unwrap();
++        assert_eq!(wire.as_slice(), &[1, serverbound::OptionsApplied::ID as u8]);
++        assert!(!l.configuration_ready());
++        wire.clear();
++        // Zero flags here must not turn off compression activated by the earlier packet.
++        l.acknowledge(
++            Boundary::LoginFinished,
++            Flags::default(),
++            &mut dec,
++            &mut enc,
++            &mut wire,
++        )
++        .unwrap();
++        assert!(dec.compression());
++        let mut peer = FrameDecoder::new();
++        peer.set_compression(0);
++        peer.push(&wire);
++        let got = peer.next_packet().unwrap().unwrap();
++        assert_eq!(got.id, serverbound::LoginAcknowledged::ID);
++        assert!(got.body.is_empty());
++    }
++
++    #[test]
++    fn join_denial_writes_nothing_and_poisoned_connection_cannot_continue() {
++        let (mut l, mut dec, mut enc, mut wire) = codecs();
++        let challenge = clientbound::Key {
++            salt: 3,
++            server_id: "fixture".into(),
++            server_key: ClientKeyPair::generate().public_key_der().to_vec().into(),
++            should_authenticate: true,
++        };
++        let mut called = false;
++        let err = l
++            .key(
++                &challenge,
++                "testprofile",
++                |_| {
++                    called = true;
++                    Err(io::Error::new(
++                        io::ErrorKind::PermissionDenied,
++                        "join denied",
++                    ))
++                },
++                &mut enc,
++                &mut wire,
++            )
++            .unwrap_err();
++        assert!(called);
++        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
++        assert!(wire.is_empty());
++        assert!(
++            l.acknowledge(
++                Boundary::LoginFinished,
++                Flags::default(),
++                &mut dec,
++                &mut enc,
++                &mut wire
++            )
++            .is_err()
++        );
++    }
++
++    #[test]
++    fn prebuffered_encrypted_frame_and_plain_options_ack() {
++        // Transport fixture only: no sockets, account, login_start or login_finished.
++        let (mut l, mut dec, mut enc, mut wire) = codecs();
++        let server_key = ClientKeyPair::generate().public_key_der();
++        let peer = ServerKey {
++            salt: 17,
++            server_id: "fixture",
++            server_key: &server_key,
++            should_authenticate: true,
++        };
++        let keys = respond_to_key_packet(&peer, "framing-fixture", 778).unwrap();
++        let mut server_write = FrameEncoder::new();
++        server_write.enable_encryption_with_iv(&keys.inbound().key, &keys.inbound().iv);
++        let mut server_read = FrameDecoder::new();
++        server_read.enable_encryption_with_iv(&keys.outbound().key, &keys.outbound().iv);
++        let next = RawPacket {
++            id: 8,
++            body: vec![42; 33].into(),
++        };
++        server_write.write_raw(&next).unwrap();
++        dec.push(&server_write.take());
++        l.keys = Some(keys);
++        l.acknowledge(
++            Boundary::ApplyOptions,
++            Flags::ENCRYPTION,
++            &mut dec,
++            &mut enc,
++            &mut wire,
++        )
++        .unwrap();
++        assert_eq!(wire.as_slice(), &[1, serverbound::OptionsApplied::ID as u8]);
++        assert_eq!(dec.next_packet().unwrap().unwrap(), next);
++        enc.write_raw(&next).unwrap();
++        server_read.push(&enc.take());
++        assert_eq!(server_read.next_packet().unwrap().unwrap(), next);
++    }
++
++    #[test]
++    fn invalid_switches_are_terminal() {
++        for flags in [Flags::ENCRYPTION, Flags::new(0x80)] {
++            let (mut l, mut dec, mut enc, mut wire) = codecs();
++            assert!(
++                l.acknowledge(Boundary::ApplyOptions, flags, &mut dec, &mut enc, &mut wire)
++                    .is_err()
++            );
++            assert!(wire.is_empty());
++            assert!(l.setup_compression(0).is_err());
++        }
++    }
++
++    #[test]
++    fn partial_ack_is_never_retried() {
++        let (mut l, mut dec, mut enc, _) = codecs();
++        let mut too_short = [0u8; 1];
++        let r = l.acknowledge(
++            Boundary::ApplyOptions,
++            Flags::COMPRESSION,
++            &mut dec,
++            &mut enc,
++            &mut too_short.as_mut_slice(),
++        );
++        assert_eq!(r.unwrap_err().kind(), io::ErrorKind::WriteZero);
++        assert_eq!(too_short, [1]);
++        assert!(l.setup_compression(256).is_err());
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_26_4/v26_4_play.rs b/crates/sunrise-protocol/src/java_26_4/v26_4_play.rs
+new file mode 100644
+index 0000000..fccb473
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4/v26_4_play.rs
+@@ -0,0 +1,421 @@
++//! Protocol 778 play projection for a 777 engine. Unimplemented layouts
++//! are identified explicitly rather than being decoded with old packet IDs.
++use super::{v26_4_chunks, v26_4_registry_ids as registry};
++use crate::{
++    Error, Result,
++    buf::Reader,
++    chunk::v26_4::state_map::{ChunkRegistryMap, block_state_to_26_3},
++    ids::play as ids,
++    packets::play::{self as play, Clientbound as N},
++    registry::{Dynamic, Ids},
++};
++use ghast_protocol::{
++    Packet, PacketSet, RawPacket,
++    v26_4::play::{clientbound as cb, serverbound as sb},
++};
++use sunrise_core::vanilla_bytes::write_varint;
++
++pub struct Inbound {
++    registries: std::sync::Arc<Dynamic>,
++    chunks: ChunkRegistryMap,
++    dimension_sections: Option<usize>,
++}
++impl Inbound {
++    pub fn new(registries: std::sync::Arc<Dynamic>) -> Result<Self> {
++        let entries = registries
++            .registries
++            .get("minecraft:worldgen/biome")
++            .ok_or_else(|| Error::new("26.4 server omitted biome registry"))?;
++        let ids = Ids::from_names(entries.iter().map(|(n, _)| n.clone()).collect());
++        // The game consumes its dynamic registry in server order.
++        let chunks = ChunkRegistryMap::from_biomes(&ids, &ids)?;
++        Ok(Self {
++            registries,
++            chunks,
++            dimension_sections: None,
++        })
++    }
++
++    fn set_dimension(&mut self, ty: i32) -> Result<()> {
++        self.registries
++            .name("minecraft:dimension_type", ty)
++            .ok_or_else(|| Error::new("26.4 play packet referenced an unknown dimension type"))?;
++        self.dimension_sections = Some((self.registries.dimension(ty).height / 16) as usize);
++        Ok(())
++    }
++
++    pub fn packet_name(id: i32) -> Option<&'static str> {
++        cb::ClientboundPlayPacket::name_of(id)
++    }
++
++    pub fn decode(&mut self, id: i32, body: &[u8]) -> Result<Option<N>> {
++        macro_rules! read {
++            ($p:ty) => {{
++                let raw = RawPacket::new(id, body.to_vec().into());
++                raw.decode_as::<$p>()
++                    .map_err(|e| Error::new(e.to_string()))?
++            }};
++        }
++        let p = match id {
++            cb::MapChunk::ID => {
++                let p = read!(cb::MapChunk);
++                let sections = self
++                    .dimension_sections
++                    .ok_or_else(|| Error::new("chunk arrived before 26.4 dimension"))?;
++                N::LevelChunkWithLight(v26_4_chunks::translate(&p, sections, &self.chunks, |id| {
++                    static_id(registry::BLOCK_ENTITY, id).ok()
++                })?)
++            }
++            cb::Login::ID => {
++                let p = read!(cb::Login);
++                self.set_dimension(p.world_state.dimension)?;
++                N::Login(play::Login {
++                    player_id: p.entity_id,
++                    hardcore: p.is_hardcore,
++                    levels: p.world_names.iter().map(ToString::to_string).collect(),
++                    max_players: p.max_players,
++                    chunk_radius: p.view_distance,
++                    simulation_distance: p.simulation_distance,
++                    reduced_debug_info: p.reduced_debug_info,
++                    show_death_screen: p.enable_respawn_screen,
++                    limited_crafting: p.do_limited_crafting,
++                    spawn: spawn(p.world_state),
++                    online_mode: p.online_mode,
++                    enforces_secure_chat: p.enforces_secure_chat,
++                })
++            }
++            cb::Respawn::ID => {
++                let p = read!(cb::Respawn);
++                self.set_dimension(p.world_state.dimension)?;
++                N::Respawn(play::Respawn {
++                    spawn: spawn(p.world_state),
++                    keep: p.copy_metadata as i8,
++                })
++            }
++            cb::WindowItems::ID => {
++                let p = read!(cb::WindowItems);
++                N::ContainerSetContent(play::ContainerSetContent {
++                    container: p.window_id,
++                    state: p.state_id,
++                    items: p.items.into_iter().map(item_stack).collect::<Result<_>>()?,
++                    carried: item_stack(p.carried_item)?,
++                })
++            }
++            cb::SetSlot::ID => {
++                let p = read!(cb::SetSlot);
++                N::ContainerSetSlot(play::ContainerSetSlot {
++                    container: p.window_id,
++                    state: p.state_id,
++                    slot: p.slot,
++                    item: item_stack(p.item)?,
++                })
++            }
++            cb::SetCursorItem::ID => N::SetCursorItem(play::SetCursorItem {
++                item: item_stack(read!(cb::SetCursorItem).contents)?,
++            }),
++            cb::SetPlayerInventory::ID => {
++                let p = read!(cb::SetPlayerInventory);
++                N::SetPlayerInventory(play::SetPlayerInventory {
++                    slot: p.slot_id,
++                    item: item_stack(p.contents)?,
++                })
++            }
++            cb::SpawnEntity::ID => {
++                let N::AddEntity(mut p) = N::decode(ids::clientbound::ADD_ENTITY, body)? else {
++                    return Err(Error::new("invalid 26.4 entity spawn layout"));
++                };
++                if p.kind == registry::FALLING_BLOCK {
++                    p.data = block_state_to_26_3(p.data)
++                        .ok_or_else(|| Error::new("unknown falling block state"))?;
++                }
++                p.kind = static_id(registry::ENTITY, p.kind)?;
++                N::AddEntity(p)
++            }
++            cb::MultiBlockChange::ID => {
++                let p = read!(cb::MultiBlockChange);
++                let at = p.chunk_coordinates;
++                let changes = p
++                    .records
++                    .into_iter()
++                    .map(|packed| {
++                        let wire = i32::try_from(packed >> 12)
++                            .map_err(|_| Error::new("invalid 26.4 block-state field"))?;
++                        let target = block_state_to_26_3(wire)
++                            .ok_or_else(|| Error::new("unknown 26.4 block state"))?;
++                        Ok((i64::from(target) << 12) | (packed & 0xfff))
++                    })
++                    .collect::<Result<Vec<_>>>()?;
++                N::SectionBlocksUpdate(play::SectionBlocksUpdate {
++                    section: [at.x, at.y, at.z],
++                    changes,
++                })
++            }
++            cb::TileEntityData::ID => {
++                let N::BlockEntityData(mut p) =
++                    N::decode(ids::clientbound::BLOCK_ENTITY_DATA, body)?
++                else {
++                    return Err(Error::new("invalid 26.4 block entity layout"));
++                };
++                p.kind = static_id(registry::BLOCK_ENTITY, p.kind)?;
++                N::BlockEntityData(p)
++            }
++            cb::BlockChange::ID => {
++                let p = read!(cb::BlockChange);
++                let state = block_state_to_26_3(p.r#type)
++                    .ok_or_else(|| Error::new("unknown 26.4 block state"))?;
++                N::BlockUpdate(play::BlockUpdate {
++                    pos: [p.location.x, p.location.y, p.location.z],
++                    state,
++                })
++            }
++            _ => {
++                // These shared Ghast packet definitions have the same layouts
++                // and do not depend on unresolved versioned registry references.
++                use ids::clientbound as dst;
++                let id = match id {
++                    cb::EntityDestroy::ID => dst::REMOVE_ENTITIES,
++                    cb::EntityHeadRotation::ID => dst::ROTATE_HEAD,
++                    cb::EntityVelocity::ID => dst::SET_ENTITY_MOTION,
++                    cb::EntityStatus::ID => dst::ENTITY_EVENT,
++                    cb::EntityLook::ID => dst::MOVE_ENTITY_ROT,
++                    cb::Animation::ID => dst::ANIMATE,
++                    cb::UpdateLight::ID => dst::LIGHT_UPDATE,
++                    cb::SetPassengers::ID => dst::SET_PASSENGERS,
++                    cb::SystemChat::ID => dst::SYSTEM_CHAT,
++                    cb::ProfilelessChat::ID => dst::DISGUISED_CHAT,
++                    cb::PlayerChat::ID => dst::PLAYER_CHAT,
++                    cb::AddResourcePack::ID => dst::RESOURCE_PACK_PUSH,
++                    cb::RemoveResourcePack::ID => dst::RESOURCE_PACK_POP,
++                    cb::Position::ID => dst::PLAYER_POSITION,
++                    cb::PlayerRotation::ID => dst::PLAYER_ROTATION,
++                    cb::SpawnPosition::ID => dst::SET_DEFAULT_SPAWN_POSITION,
++                    cb::BundleDelimiter::ID => dst::BUNDLE_DELIMITER,
++                    cb::ChunkBatchStart::ID => dst::CHUNK_BATCH_START,
++                    cb::ChunkBatchFinished::ID => dst::CHUNK_BATCH_FINISHED,
++                    cb::KeepAlive::ID => dst::KEEP_ALIVE,
++                    cb::Ping::ID => dst::PING,
++                    cb::KickDisconnect::ID => dst::DISCONNECT,
++                    cb::Difficulty::ID => dst::CHANGE_DIFFICULTY,
++                    cb::Abilities::ID => dst::PLAYER_ABILITIES,
++                    cb::PlayerInfo::ID => dst::PLAYER_INFO_UPDATE,
++                    cb::HeldItemSlot::ID => dst::SET_HELD_SLOT,
++                    cb::InitializeWorldBorder::ID => dst::INITIALIZE_BORDER,
++                    cb::GameStateChange::ID => dst::GAME_EVENT,
++                    cb::SetTickingState::ID => dst::TICKING_STATE,
++                    cb::StepTick::ID => dst::TICKING_STEP,
++                    cb::UpdateViewPosition::ID => dst::SET_CHUNK_CACHE_CENTER,
++                    cb::UpdateViewDistance::ID => dst::SET_CHUNK_CACHE_RADIUS,
++                    cb::SimulationDistance::ID => dst::SET_SIMULATION_DISTANCE,
++                    cb::UnloadChunk::ID => dst::FORGET_LEVEL_CHUNK,
++                    cb::UpdateHealth::ID => dst::SET_HEALTH,
++                    cb::Experience::ID => dst::SET_EXPERIENCE,
++                    cb::UpdateTime::ID => dst::SET_TIME,
++                    _ => return Ok(None),
++                };
++                N::decode(id, body)?
++            }
++        };
++        Ok(Some(p))
++    }
++}
++fn static_id(up: &'static [(u16, u16, u16)], id: i32) -> Result<i32> {
++    super::Remap::Runs { up, down: &[] }
++        .up(id)
++        .ok_or_else(|| Error::new(format!("unmapped 26.4 vanilla registry id {id}")))
++}
++
++fn item_stack(src: ghast_protocol::v26_4::types::Slot) -> Result<Option<crate::item::Stack>> {
++    use crate::item::{Component, Stack, component as k};
++    use ghast_protocol::v26_4::types::SlotComponentData as D;
++    let Some(body) = src.body else {
++        return if src.item_count == 0 {
++            Ok(None)
++        } else {
++            Err(Error::new("invalid 26.4 item count"))
++        };
++    };
++    if src.item_count <= 0 {
++        return Err(Error::new("invalid 26.4 item count"));
++    }
++    let mut stack = Stack::new(static_id(registry::ITEM, body.item_id)?, src.item_count);
++    let text = |p: &ghast_protocol::nbt::AnonNbt| -> Result<_> {
++        let mut reader = Reader::new(p.as_bytes());
++        let tag = reader.nbt()?;
++        if reader.remaining() != 0 {
++            return Err(Error::new("trailing bytes in 26.4 item component"));
++        }
++        Ok(tag)
++    };
++    for part in body.components {
++        let (kind, component) = match part.data {
++            D::MaxStackSize(n) => (k::MAX_STACK_SIZE, Component::Int(n)),
++            D::MaxDamage(n) => (k::MAX_DAMAGE, Component::Int(n)),
++            D::Damage(n) => (k::DAMAGE, Component::Int(n)),
++            D::RepairCost(n) => (k::REPAIR_COST, Component::Int(n)),
++            D::Unbreakable => (k::UNBREAKABLE, Component::Unit),
++            D::EnchantmentGlintOverride(v) => (k::ENCHANTMENT_GLINT_OVERRIDE, Component::Bool(v)),
++            D::CustomName(p) => (k::CUSTOM_NAME, Component::Text(text(&p)?)),
++            D::ItemName(p) => (k::ITEM_NAME, Component::Text(text(&p)?)),
++            D::Lore(parts) => (
++                k::LORE,
++                Component::Lore(parts.iter().map(text).collect::<Result<_>>()?),
++            ),
++            _ => return Err(Error::new("unhandled 26.4 item component")),
++        };
++        if static_id(registry::COMPONENT, part.r#type.0)? != kind {
++            return Err(Error::new("inconsistent 26.4 item component id"));
++        }
++        stack.added.push((kind, component));
++    }
++    stack.removed = body
++        .remove_components
++        .into_iter()
++        .map(|p| static_id(registry::COMPONENT, p.r#type.0))
++        .collect::<Result<_>>()?;
++    Ok(Some(stack))
++}
++
++fn spawn(p: cb::SpawnInfo) -> play::SpawnInfo {
++    play::SpawnInfo {
++        dimension_type: p.dimension,
++        dimension: p.name.to_string(),
++        // 26.4 removed these fields. The 777 light/biome engine cannot
++        // reproduce every 26.4 rendering detail from the new world data.
++        seed: 0,
++        debug: false,
++        flat: p.is_flat,
++        game_type: p.gamemode.0,
++        previous_game_type: p.previous_gamemode.checked_sub(1).filter(|n| *n >= 0),
++        last_death: p.death.map(|p| play::GlobalPos {
++            dimension: p.dimension_name.to_string(),
++            pos: [p.location.x, p.location.y, p.location.z],
++        }),
++        portal_cooldown: p.portal_cooldown,
++        sea_level: p.sea_level,
++    }
++}
++
++/// Translate confirmed ordinary movement/control bodies; reject unhandled
++/// outgoing operations rather than forwarding them with an assumed layout.
++pub fn outgoing(body: &[u8]) -> Result<Vec<u8>> {
++    use ids::serverbound as src;
++    let mut r = Reader::new(body);
++    let id = match r.varint()? {
++        src::ACCEPT_TELEPORTATION => sb::TeleportConfirm::ID,
++        src::CHUNK_BATCH_RECEIVED => sb::ChunkBatchReceived::ID,
++        src::CLIENT_TICK_END => sb::TickEnd::ID,
++        src::CLIENT_INFORMATION => sb::Settings::ID,
++        src::KEEP_ALIVE => sb::KeepAlive::ID,
++        src::MOVE_PLAYER_POS => sb::Position::ID,
++        src::MOVE_PLAYER_POS_ROT => sb::PositionLook::ID,
++        src::MOVE_PLAYER_ROT => sb::Look::ID,
++        src::MOVE_PLAYER_STATUS_ONLY => sb::Flying::ID,
++        src::PLAYER_INPUT => sb::PlayerInput::ID,
++        src::PLAYER_LOADED => sb::PlayerLoaded::ID,
++        src::PONG => sb::Pong::ID,
++        src::PLAYER_ACTION => sb::BlockDig::ID,
++        src::USE_ITEM_ON => sb::BlockPlace::ID,
++        src::PUNCH => sb::Punch::ID,
++        src::ATTACK => sb::Attack::ID,
++        src::PADDLE_BOAT => sb::SteerBoat::ID,
++        src::PICK_ITEM_FROM_BLOCK => sb::PickItemFromBlock::ID,
++        src::PICK_ITEM_FROM_ENTITY => sb::PickItemFromEntity::ID,
++        src::USE_ITEM => sb::UseItem::ID,
++        src::INTERACT => sb::UseEntity::ID,
++        src::SET_CARRIED_ITEM => sb::HeldItemSlot::ID,
++        src::CLIENT_COMMAND => sb::ClientCommand::ID,
++        src::PLAYER_COMMAND => sb::EntityAction::ID,
++        src::CONTAINER_CLOSE => sb::CloseWindow::ID,
++        src::CHAT => sb::ChatMessage::ID,
++        src::CHAT_COMMAND => sb::ChatCommand::ID,
++        src::CHAT_COMMAND_SIGNED => sb::ChatCommandSigned::ID,
++        src::CHAT_ACK => sb::MessageAcknowledgement::ID,
++        src::CHAT_SESSION_UPDATE => sb::ChatSessionUpdate::ID,
++        src::RESOURCE_PACK => sb::ResourcePackReceive::ID,
++        src::PLAYER_ABILITIES => sb::Abilities::ID,
++        src::MOVE_VEHICLE => sb::VehicleMove::ID,
++        _ => return Err(Error::new("unsupported 26.4 outgoing gameplay packet")),
++    };
++    let mut out = Vec::with_capacity(body.len());
++    write_varint(&mut out, id);
++    out.extend_from_slice(r.rest());
++    Ok(out)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn inventory_preserves_known_component_and_refuses_new_item_ids() {
++        use ghast_protocol::v26_4::types::{
++            Slot, SlotBodyDefault, SlotComponent, SlotComponentData, SlotComponentType,
++        };
++        let slot = |item_id| Slot {
++            item_count: 7,
++            body: Some(SlotBodyDefault {
++                item_id,
++                added_component_count: 1,
++                removed_component_count: 0,
++                components: vec![SlotComponent {
++                    r#type: SlotComponentType::DAMAGE,
++                    data: SlotComponentData::Damage(2),
++                }],
++                remove_components: vec![],
++            }),
++        };
++        let stack = item_stack(slot(24)).unwrap().unwrap();
++        assert_eq!((stack.item, stack.count, stack.damage()), (12, 7, 2));
++        assert!(item_stack(slot(12)).is_err());
++    }
++
++    #[test]
++    fn entity_type_is_mapped_before_the_packet_reaches_the_game() {
++        let mut dynamic = Dynamic::default();
++        dynamic.registries.insert(
++            "minecraft:worldgen/biome".into(),
++            vec![("minecraft:plains".into(), None)],
++        );
++        let mut decoder = Inbound::new(std::sync::Arc::new(dynamic)).unwrap();
++        let kind = (0..256)
++            .find(|&id| static_id(registry::ENTITY, id).is_ok_and(|new| id != new))
++            .unwrap();
++        let body = N::AddEntity(play::AddEntity {
++            id: 8,
++            uuid: 12,
++            kind,
++            position: [1., 2., 3.],
++            velocity: [0.; 3],
++            pitch: 0,
++            yaw: 0,
++            head_yaw: 0,
++            data: 0,
++        })
++        .encode();
++        let mut reader = Reader::new(&body);
++        reader.varint().unwrap();
++        let Some(N::AddEntity(translated)) =
++            decoder.decode(cb::SpawnEntity::ID, reader.rest()).unwrap()
++        else {
++            panic!("expected supported spawn");
++        };
++        assert_eq!(translated.kind, static_id(registry::ENTITY, kind).unwrap());
++        assert_eq!(translated.position, [1., 2., 3.]);
++    }
++
++    #[test]
++    fn native_movement_encodes_as_778() {
++        let native = play::Serverbound::MovePlayerPos(play::MovePlayerPos {
++            x: 2.5,
++            y: 64.0,
++            z: -13.1,
++            flags: 1,
++        })
++        .encode();
++        let body = outgoing(&native).unwrap();
++        let mut r = Reader::new(&body);
++        let pkt = RawPacket::new(r.varint().unwrap(), r.rest().to_vec().into())
++            .decode_as::<sb::Position>()
++            .unwrap();
++        assert_eq!((pkt.x, pkt.y, pkt.z, pkt.flags.0), (2.5, 64.0, -13.1, 1));
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_26_4/v26_4_registry_ids.rs b/crates/sunrise-protocol/src/java_26_4/v26_4_registry_ids.rs
+new file mode 100644
+index 0000000..3afc0a2
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_26_4/v26_4_registry_ids.rs
+@@ -0,0 +1,17 @@
++// Generated by tools/generate_26_4_registry_ids.py. Do not edit.
++pub(super) const ITEM: &[(u16, u16, u16)] = &[
++    (0, 0, 12),
++    (24, 12, 401),
++    (429, 413, 94),
++    (524, 507, 91),
++    (620, 598, 189),
++    (810, 787, 346),
++    (1157, 1133, 193),
++    (1351, 1326, 142),
++    (1494, 1468, 103),
++    (1599, 1571, 87),
++];
++pub(super) const BLOCK_ENTITY: &[(u16, u16, u16)] = &[(0, 0, 49)];
++pub(super) const ENTITY: &[(u16, u16, u16)] = &[(0, 0, 57), (58, 57, 12), (71, 69, 92)];
++pub(super) const COMPONENT: &[(u16, u16, u16)] = &[(0, 0, 45), (46, 45, 77)];
++pub(super) const FALLING_BLOCK: i32 = 52;
+diff --git a/crates/sunrise-protocol/src/lib.rs b/crates/sunrise-protocol/src/lib.rs
+index 2aaa09b..cb232ab 100644
+--- a/crates/sunrise-protocol/src/lib.rs
++++ b/crates/sunrise-protocol/src/lib.rs
+@@ -11,6 +11,8 @@ pub mod chunk;
+ pub mod chunk_batch;
+ pub mod collider_sync;
+ pub mod connection;
++#[cfg(feature = "protocol-778-dev")]
++pub mod java_26_4;
+ pub mod connection_groups;
+ pub mod crypto;
+ pub mod custom_book;
+diff --git a/crates/sunrise-sim/Cargo.toml b/crates/sunrise-sim/Cargo.toml
+index b3213aa..b926fd5 100644
+--- a/crates/sunrise-sim/Cargo.toml
++++ b/crates/sunrise-sim/Cargo.toml
+@@ -50,6 +50,7 @@ sunrise-hooks = { path = "../sunrise-hooks" }
+ rustix = { version = "1", default-features = false, features = ["std", "time", "process", "fs"] }
+ 
+ [features]
++protocol-778-dev = ["sunrise-protocol/protocol-778-dev"]
+ test-support = []
+ test-menu-validity = []
+ test-payload-probe = []
+diff --git a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+index a144485..a43039c 100644
+--- a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
++++ b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+@@ -49,6 +49,8 @@ pub struct Inner {
+     terminal: Arc<AtomicBool>,
+     done: Arc<(Mutex<bool>, Condvar)>,
+     phase: Mutex<(u64, Phase)>,
++    java_26_4: bool,
++    beta_play: AtomicBool,
+ }
+ impl std::ops::Deref for QueuedWriter {
+     type Target = Inner;
+@@ -229,12 +231,18 @@ impl QueuedWriter {
+         let Some(sender) = sender.as_ref() else {
+             return Err(Error::new("writer retired"));
+         };
++        if self.java_26_4 && (phase.1 != Phase::Configuration || protocol != Phase::Play) {
++            return Err(Error::new("unsupported Java 26.4 beta phase switch"));
++        }
+         if phase.1 == Phase::Play {
+             sender.revoke_pending();
+         }
+         self.send_with(sender, ack, false)
+             .map_err(SendFailure::into_error)?;
+         *phase = (generation, protocol);
++        if self.java_26_4 {
++            self.beta_play.store(true, Ordering::Release);
++        }
+         Ok(())
+     }
+     pub fn prepare_packet(
+@@ -250,6 +258,16 @@ impl QueuedWriter {
+         {
+             return Err(PrepareRefusal::Failed(SendPacketError::NotInPlay));
+         }
++        #[cfg(feature = "protocol-778-dev")]
++        let body = if self.java_26_4 {
++            sunrise_protocol::java_26_4::v26_4_play::outgoing(&body).map_err(|error| {
++                PrepareRefusal::Failed(SendPacketError::EncodeFailed {
++                    message: error.to_string(),
++                })
++            })?
++        } else {
++            body
++        };
+         let payload = self
+             .prepare_contents(body, true)
+             .map_err(|error| match error {
+@@ -278,7 +296,18 @@ impl QueuedWriter {
+         let framing = writer.framing();
+         Self::with_framing(writer, framing)
+     }
+-    pub fn with_framing(mut writer: ConnWriter, framing: Framing) -> Result<Self> {
++    pub fn with_framing(writer: ConnWriter, framing: Framing) -> Result<Self> {
++        Self::with_wire(writer, framing, false)
++    }
++    #[cfg(feature = "protocol-778-dev")]
++    pub fn new_778(writer: ConnWriter) -> Result<Self> {
++        let framing = writer.framing();
++        Self::with_wire(writer, framing, true)
++    }
++    pub fn is_778(&self) -> bool {
++        self.java_26_4
++    }
++    fn with_wire(mut writer: ConnWriter, framing: Framing, java_26_4: bool) -> Result<Self> {
+         let closer = Arc::new(writer.closer()?);
+         let alive = Arc::new(AtomicBool::new(true));
+         let (sender, receiver) = byte_channel::channel(CAPACITY).expect("nonzero writer capacity");
+@@ -381,6 +410,8 @@ impl QueuedWriter {
+             closer,
+             alive,
+             phase: Mutex::new((0, Phase::Configuration)),
++            java_26_4,
++            beta_play: AtomicBool::new(false),
+         })))
+     }
+     /// Stop acceptance, cancel unpublished reservations and drain published writes.
+@@ -390,7 +421,9 @@ impl QueuedWriter {
+         sender.take();
+         drop(sender);
+         #[cfg(target_os = "android")]
+-        let writer = self.worker.join()
++        let writer = self
++            .worker
++            .join()
+             .ok_or_else(|| Error::new("writer already taken"))?
+             .map_err(|_| Error::new("writer panicked"))?;
+         #[cfg(not(target_os = "android"))]
+@@ -487,6 +520,13 @@ impl QueuedWriter {
+         body: &[u8],
+         bypass_revocable: bool,
+     ) -> std::result::Result<(), SendFailure> {
++        #[cfg(feature = "protocol-778-dev")]
++        let owned = if self.java_26_4 && self.beta_play.load(Ordering::Acquire) {
++            sunrise_protocol::java_26_4::v26_4_play::outgoing(body).map_err(SendFailure::Failed)?
++        } else {
++            body.to_vec()
++        };
++        #[cfg(not(feature = "protocol-778-dev"))]
+         let owned = body.to_vec();
+         let capacity = owned.capacity();
+         let result = if bypass_revocable {
+@@ -569,6 +609,10 @@ impl QueuedWriter {
+     }
+ 
+     pub fn disconnect(&self, body: Vec<u8>) {
++        if self.java_26_4 {
++            self.close_after_pending();
++            return;
++        }
+         let mut sender = self.sender.lock().unwrap();
+         self.seal_droppable();
+         self.terminal.store(true, Ordering::Release);
+@@ -586,6 +630,11 @@ impl QueuedWriter {
+         body: Vec<u8>,
+         id: &PayloadId,
+     ) -> std::result::Result<PreparedPayload, PayloadSendError> {
++        if self.java_26_4 {
++            return Err(PayloadSendError::EncodeFailed(
++                "26.4 beta mod payloads are not enabled".into(),
++            ));
++        }
+         self.prepare_contents(body, false)
+             .map_err(|failure| match failure {
+                 PrepareFailure::Closed => PayloadSendError::Disconnected,
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+index 941ac6b..c79acdc 100644
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -44,7 +44,7 @@ LABEL = "Starling"
+ DEV_SUFFIX = ".dev"
+ VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+ VERSION_NAME = "0.9.2"
+-VERSION_CODE = 36
++VERSION_CODE = 37
+ MIN_SDK = 26  # AAudio (cpal)
+ TARGET_SDK = 35
+ PLATFORM = 36
+@@ -164,7 +164,7 @@ def emutls_shared(ndk, abi):
+     return path
+ 
+ 
+-def build_library(profile, ndk, sdk, abi=ABI, packages=("sunrise-android",), messages=False, check=False):
++def build_library(profile, ndk, sdk, abi=ABI, packages=("sunrise-android",), messages=False, check=False, protocol_778_dev=False):
+     """Builds `packages` for `abi`. With `messages`, cargo's JSON messages come back as text with whether it built,
+     instead of the output going to the console and a failure ending the script (android_native_sdk.py's Horizon
+     layer reads the compiler's errors to fix a mod and build again). With `check`, `cargo check` with the same
+@@ -203,11 +203,12 @@ def build_library(profile, ndk, sdk, abi=ABI, packages=("sunrise-android",), mes
+     if not (Path(sysroot) / "lib" / "rustlib" / "src" / "rust" / "library").is_dir():
+         sys.exit("build_apk: the Rust toolchain has no rust-src, which the std build needs: "
+                  "rustup component add rust-src")
++    features = ("--features", "sunrise-android/protocol-778-dev") if protocol_778_dev else ()
+     command = [
+         "cargo", "ndk", "-t", abi, "--platform", MIN_SDK,
+         # More packages than the game only for native mod libraries (tools/android_native_sdk.py `mods`), built
+         # beside it with the same features and flags, so the game's crates are the ones the APK ships.
+-        "check" if check else "build", BUILD_STD, "--profile", profile, *(flag for p in packages for flag in ("-p", p)),
++        "check" if check else "build", BUILD_STD, "--profile", profile, *features, *(flag for p in packages for flag in ("-p", p)),
+     ]
+     if messages:
+         done = subprocess.run([*map(str, command), "--keep-going", "--message-format=json"], cwd=ROOT, env=env,
+@@ -574,7 +575,11 @@ def main():
+         help="only `cargo check` the library's crates, as they build: no library, no APK",
+     )
+     parser.add_argument("--abi", choices=TARGETS, default=ABI, help="Android ABI (default: arm64-v8a)")
++    parser.add_argument("--protocol-778-dev", action="store_true",
++                        help="include the experimental Java 26.4 multiplayer beta")
+     args = parser.parse_args()
++    if args.protocol_778_dev and (not args.preview or args.no_build):
++        parser.error("--protocol-778-dev requires a source build of --preview")
+     triple, _, _ = TARGETS[args.abi]
+     # starling_account::OFFLINE reads it as the crate builds: an environment variable, not a Cargo feature,
+     # so the game's symbol names stay the same in both builds and a mod store library loads in either.
+@@ -592,10 +597,10 @@ def main():
+             sys.exit(f"build_apk: missing {path}")
+ 
+     if args.check:
+-        build_library(args.profile, ndk, sdk, args.abi, check=True)
++        build_library(args.profile, ndk, sdk, args.abi, check=True, protocol_778_dev=args.protocol_778_dev)
+         return
+     if not args.no_build:
+-        build_library(args.profile, ndk, sdk, args.abi)
++        build_library(args.profile, ndk, sdk, args.abi, protocol_778_dev=args.protocol_778_dev)
+     profile_dir = "debug" if args.profile == "dev" else args.profile
+     built = ROOT / "target" / triple / profile_dir / f"lib{LIBRARY}.so"
+     if not built.is_file():
+diff --git a/tools/generate_26_4_block_states.py b/tools/generate_26_4_block_states.py
+new file mode 100644
+index 0000000..b41bdd9
+--- /dev/null
++++ b/tools/generate_26_4_block_states.py
+@@ -0,0 +1,73 @@
++#!/usr/bin/env python3
++"""Generate strict 26.4 ↔ 26.3 block-state ID runs from vanilla blocks.json reports.
++
++The inputs are produced by Mojang's data generator for the two releases.
++This script reads local inputs and writes only the numeric ID relationships.
++"""
++
++import argparse
++import json
++from pathlib import Path
++
++
++def states(path):
++    out = {}
++    seen = set()
++    for name, block in json.loads(path.read_text(encoding="utf-8")).items():
++        for state in block["states"]:
++            key = name, tuple(sorted(state.get("properties", {}).items()))
++            number = state["id"]
++            if not isinstance(number, int) or not 0 <= number < 65535:
++                raise ValueError(f"{path}: bad block ID {number}")
++            if key in out or number in seen:
++                raise ValueError(f"{path}: duplicate block state or ID: {key}")
++            seen.add(number)
++            out[key] = number
++    if not out or len(seen) != max(seen) + 1:
++        raise ValueError(f"{path}: missing block IDs")
++    return out
++
++
++def runs(pairs):
++    out = []
++    for source, target in sorted(pairs):
++        if out:
++            last_source, last_target, length = out[-1]
++            if (source, target) == (last_source + length, last_target + length):
++                out[-1] = last_source, last_target, length + 1
++                continue
++        out.append((source, target, 1))
++    return out
++
++
++def render(name, pairs):
++    rows = "".join(f"    ({a}, {b}, {n}),\n" for a, b, n in runs(pairs))
++    return f"pub(super) const {name}: &[(u16, u16, u16)] = &[\n{rows}];\n"
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--v26-3", type=Path, required=True)
++    parser.add_argument("--v26-4", type=Path, required=True)
++    parser.add_argument("--out", type=Path, required=True)
++    args = parser.parse_args()
++    old, new = states(args.v26_3), states(args.v26_4)
++    pairs = [(value, old[key]) for key, value in new.items() if key in old]
++    moved = next((a, b) for a, b in sorted(pairs) if a != b)
++    missing = min(new[key] for key in new.keys() - old.keys())
++    out = (
++        "// Generated by tools/generate_26_4_block_states.py. Do not edit.\n"
++        f"pub(super) const SOURCE_STATES: usize = {len(new)};\n"
++        f"pub(super) const TARGET_STATES: usize = {len(old)};\n"
++        + render("TO_26_3", pairs)
++        + render("TO_26_4", [(b, a) for a, b in pairs])
++        + f"#[cfg(test)]\npub(super) const MOVED: (i32, i32) = {moved};\n"
++        + f"#[cfg(test)]\npub(super) const UNMAPPED: i32 = {missing};\n"
++    )
++    args.out.write_text(out, encoding="utf-8")
++    print(f"26.4={len(new)}, 26.3={len(old)}, common={len(pairs)}, "
++          f"renumbered={sum(a != b for a, b in pairs)}, only_26.4={len(new)-len(pairs)}")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/generate_26_4_registry_ids.py b/tools/generate_26_4_registry_ids.py
+new file mode 100644
+index 0000000..d2d201d
+--- /dev/null
++++ b/tools/generate_26_4_registry_ids.py
+@@ -0,0 +1,39 @@
++#!/usr/bin/env python3
++"""Convert vanilla registry IDs by name without distributing registry dumps."""
++import argparse
++import json
++from pathlib import Path
++from generate_26_4_block_states import render
++
++REGISTRIES = {
++    "ITEM": "minecraft:item",
++    "BLOCK_ENTITY": "minecraft:block_entity_type",
++    "ENTITY": "minecraft:entity_type",
++    "COMPONENT": "minecraft:data_component_type",
++}
++
++def registry(report, key):
++    ids = {k: v["protocol_id"] for k, v in report[key]["entries"].items()}
++    if not ids or len(ids) > 65535 or set(ids.values()) != set(range(len(ids))):
++        raise ValueError(f"{key}: not a complete registry")
++    return ids
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("old", type=Path)
++    parser.add_argument("new", type=Path)
++    parser.add_argument("out", type=Path)
++    args = parser.parse_args()
++    old = json.loads(args.old.read_text(encoding="utf-8"))
++    new = json.loads(args.new.read_text(encoding="utf-8"))
++    output = "// Generated by tools/generate_26_4_registry_ids.py. Do not edit.\n"
++    for label, key in REGISTRIES.items():
++        dest, src = registry(old, key), registry(new, key)
++        ids = [(number, dest[name]) for name, number in src.items() if name in dest]
++        output += render(label, ids)
++    falling_block = registry(new, "minecraft:entity_type")["minecraft:falling_block"]
++    output += f"pub(super) const FALLING_BLOCK: i32 = {falling_block};\n"
++    args.out.write_text(output, encoding="utf-8")
++
++if __name__ == "__main__":
++    main()
