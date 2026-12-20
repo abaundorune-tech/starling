@@ -1166,7 +1166,7 @@ new file mode 100644
 index 0000000..d51e923
 --- /dev/null
 +++ b/crates/sunrise-protocol/src/java_older/layout.rs
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,387 @@
 +//! Adapted from Horizon 0.9.0 (MIT), Ludovic Marie and contributors.
 +use sunrise_core::vanilla_bytes::Writer;
 +use crate::{Result, buf::{Codec,Reader},chunk::{Paletted,Section,Strategy}, ids as packet_ids,packets::{play,configuration}};
@@ -1241,7 +1241,8 @@ index 0000000..d51e923
 +        None => false,
 +    });
 +    let light = light(&mut r)?;
-+    let (old_bits, new_bits) = ids.state_bits();
++    let bits = |count: u32| (u32::BITS - count.saturating_sub(1).leading_zeros()) as u8;
++    let (old_bits, new_bits) = (bits(ids.states.0), bits(ids.states.1));
 +    let mut sections = Reader::new(&buffer);
 +    let mut out = Vec::new();
 +    while sections.remaining() > 0 {
