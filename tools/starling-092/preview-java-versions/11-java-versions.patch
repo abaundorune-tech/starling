@@ -1160,7 +1160,7 @@ index 0000000..a5b134a
 +    };
 +}
 +
-+/// Whether an older server's packet is being read on this thread.
++// End of the shared registry table definitions.
 diff --git a/crates/sunrise-protocol/src/java_older/layout.rs b/crates/sunrise-protocol/src/java_older/layout.rs
 new file mode 100644
 index 0000000..d51e923
