@@ -1,0 +1,3296 @@
+diff --git a/THIRD_PARTY_NOTICES.md b/THIRD_PARTY_NOTICES.md
+index 3397fb4..9e61537 100644
+--- a/THIRD_PARTY_NOTICES.md
++++ b/THIRD_PARTY_NOTICES.md
+@@ -1184,3 +1184,12 @@ The optional Java 26.4 beta links `ghast-protocol` and `ghast-auth` from
+ The MIT option is included in `LICENSES/MIT-Ghast.txt`. Attribution for the
+ generated protocol definitions is retained in `LICENSES/NOTICE-Ghast-minecraft-data.txt`.
+ The original Mojang reports used to compare registry names are not distributed.
++
++## Legacy Java protocol compatibility
++
++The packet and registry mapping tables and portions of their transforms in
++`crates/sunrise-protocol/src/java_older` are adapted from
++[Horizon v0.9.0, revision ff303502a4f7982551a0e0d3622d9268efe9e829](https://github.com/starling-client/starling/tree/ff303502a4f7982551a0e0d3622d9268efe9e829).
++Copyright (c) 2026 Ludovic Marie and the Horizon contributors.
++The MIT license is included in `LICENSES/MIT-Horizon.txt`.
++The original version reports used to generate mappings are not distributed.
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index 964e94b..ffeff00 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -479,6 +479,9 @@
+   "sunrise.multiplayer.connected_friend_direct": "Connected straight to your friend...",
+   "sunrise.multiplayer.connected_friend_relay": "Connected to your friend through the relay...",
+   "sunrise.multiplayer.finding_friend": "Finding your friend's world...",
++  "sunrise.multiplayer.java_version.title": "Server version",
++  "sunrise.multiplayer.java_version.selected": "Selected",
++  "sunrise.multiplayer.java_version.experimental": "beta",
+   "sunrise.multiplayer.java_version.beta": "Server version: Java 26.4 (beta)",
+   "sunrise.multiplayer.java_version.native": "Server version: Java 26.3",
+   "sunrise.multiplayer.invalid_address": "Invalid server address: %s",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index 304a0c4..e4ffdec 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -384,6 +384,9 @@
+   "sunrise.multiplayer.connected_friend_direct": "Установлено прямое соединение с другом…",
+   "sunrise.multiplayer.connected_friend_relay": "Соединение с другом через релей…",
+   "sunrise.multiplayer.finding_friend": "Ищем мир друга…",
++  "sunrise.multiplayer.java_version.title": "Версия сервера",
++  "sunrise.multiplayer.java_version.selected": "Выбрано",
++  "sunrise.multiplayer.java_version.experimental": "бета",
+   "sunrise.multiplayer.java_version.beta": "Версия сервера: Java 26.4 (бета)",
+   "sunrise.multiplayer.java_version.native": "Версия сервера: Java 26.3",
+   "sunrise.multiplayer.invalid_address": "Недействительный адрес сервера: %s",
+diff --git a/crates/sunrise-client/src/multiplayer.rs b/crates/sunrise-client/src/multiplayer.rs
+index 7de2a47..9953388 100644
+--- a/crates/sunrise-client/src/multiplayer.rs
++++ b/crates/sunrise-client/src/multiplayer.rs
+@@ -109,6 +109,12 @@ pub enum Screen {
+         /// moves servers only with Shift+arrows and the icon's arrows).
+         held: Option<Held>,
+     },
++    /// Select the Java wire version for remote multiplayer.
++    #[cfg(feature = "protocol-778-dev")]
++    JavaVersion {
++        list: Box<Screen>,
++        page: usize,
++    },
+     /// Add (index None) or edit a server entry.
+     Edit {
+         index: Option<usize>,
+@@ -185,6 +191,8 @@ impl Screen {
+     pub fn id(&self) -> &'static str {
+         match self {
+             Self::List { .. } => "multiplayer",
++            #[cfg(feature = "protocol-778-dev")]
++            Self::JavaVersion { .. } => "multiplayer_java_version",
+             Self::Edit { index: None, .. } => "add_server",
+             Self::Edit { index: Some(_), .. } => "edit_server",
+             Self::Direct { .. } => "direct_connect",
+@@ -305,9 +313,13 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path)
+                             }
+                         }
+                         // OnlineServerEntry: SUCCESSFUL only for this game's protocol.
+-                        if protocol == i64::from(sunrise_protocol::PROTOCOL_VERSION)
+-                            || (cfg!(feature = "protocol-778-dev") && protocol == 778)
+-                        {
++                        #[cfg(feature = "protocol-778-dev")]
++                        let compatible = crate::net::java_versions()
++                            .iter()
++                            .any(|&(id, _)| i64::from(id) == protocol);
++                        #[cfg(not(feature = "protocol-778-dev"))]
++                        let compatible = false;
++                        if protocol == i64::from(sunrise_protocol::PROTOCOL_VERSION) || compatible {
+                             Ping::Ok {
+                                 motd,
+                                 players,
+@@ -414,7 +426,33 @@ const FOOTER: f32 = 60.0;
+ #[cfg(feature = "protocol-778-dev")]
+ const FOOTER: f32 = 84.0;
+ #[cfg(feature = "protocol-778-dev")]
+-const JAVA_BETA_BUTTON: u8 = 48;
++const JAVA_VERSION_BUTTON: u8 = 48;
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_FIRST_ROW: u8 = 80;
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_PREVIOUS: u8 = 96;
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_NEXT: u8 = 97;
++#[cfg(feature = "protocol-778-dev")]
++const JAVA_BACK: u8 = 98;
++
++#[cfg(feature = "protocol-778-dev")]
++fn java_page(height: f32, page: usize, total: usize) -> (usize, usize, usize) {
++    let rows = (((height - 66.0) / 23.0).floor() as usize).clamp(1, 8);
++    let pages = total.div_ceil(rows).max(1);
++    (page.min(pages - 1), rows, pages)
++}
++#[cfg(feature = "protocol-778-dev")]
++fn java_label(protocol: i32, version: &str, selected: bool) -> String {
++    let marker = crate::lang::get_or("sunrise.multiplayer.java_version.selected", "Selected");
++    let beta = crate::lang::get_or("sunrise.multiplayer.java_version.experimental", "beta");
++    match (protocol != sunrise_protocol::PROTOCOL_VERSION, selected) {
++        (true, true) => format!("{version} ({beta}, {marker})"),
++        (true, false) => format!("{version} ({beta})"),
++        (false, true) => format!("{version} ({marker})"),
++        (false, false) => version.to_owned(),
++    }
++}
+ /// ServerSelectionList: rows 305 wide and 36 high.
+ const ROW_WIDTH: f32 = 305.0;
+ const ROW_HEIGHT: f32 = 36.0;
+@@ -710,22 +748,56 @@ impl Screen {
+                 #[cfg(feature = "protocol-778-dev")]
+                 let buttons = {
+                     let mut buttons = buttons;
+-                    let value = if crate::net::java_26_4_beta_selected() {
+-                        label(
+-                            "sunrise.multiplayer.java_version.beta",
+-                            "Server version: Java 26.4 (beta)",
+-                        )
+-                    } else {
+-                        label(
+-                            "sunrise.multiplayer.java_version.native",
+-                            "Server version: Java 26.3",
+-                        )
+-                    };
+-                    buttons.push(b(x, h - 76.0, 308.0, &value, true, JAVA_BETA_BUTTON));
++                    let protocol = crate::net::selected_java_version();
++                    let version = crate::net::java_versions()
++                        .iter()
++                        .find(|(id, _)| *id == protocol)
++                        .map_or("26.3", |(_, label)| *label);
++                    let prefix = label("sunrise.multiplayer.java_version.title", "Server version");
++                    let value = format!("{prefix}: {}", java_label(protocol, version, false));
++                    buttons.push(b(x, h - 76.0, 308.0, &value, true, JAVA_VERSION_BUTTON));
+                     buttons
+                 };
+                 buttons
+             }
++            #[cfg(feature = "protocol-778-dev")]
++            Self::JavaVersion { page, .. } => {
++                let versions = crate::net::java_versions();
++                let selected = crate::net::selected_java_version();
++                let (page, rows, pages) = java_page(h, *page, versions.len());
++                let width = (w - 12.0).clamp(1.0, 220.0);
++                let x = half(w) - width * 0.5;
++                let start = (page * rows).min(versions.len());
++                let mut buttons = versions[start..]
++                    .iter()
++                    .take(rows)
++                    .enumerate()
++                    .map(|(i, &(id, v))| {
++                        b(
++                            x,
++                            32.0 + i as f32 * 23.0,
++                            width,
++                            &java_label(id, v, id == selected),
++                            true,
++                            JAVA_FIRST_ROW + i as u8,
++                        )
++                    })
++                    .collect::<Vec<_>>();
++                let nav = ((width - 8.0) / 3.0).max(1.0);
++                let y = h - 26.0;
++                let cancel = crate::lang::get_or("gui.cancel", "Cancel");
++                buttons.push(b(x, y, nav, "<", page > 0, JAVA_PREVIOUS));
++                buttons.push(b(x + nav + 4.0, y, nav, &cancel, true, JAVA_BACK));
++                buttons.push(b(
++                    x + 2.0 * (nav + 4.0),
++                    y,
++                    nav,
++                    ">",
++                    page + 1 < pages,
++                    JAVA_NEXT,
++                ));
++                buttons
++            }
+             Self::Edit { address, packs, .. } => vec![
+                 // ManageServerScreen's CycleButton, above Done.
+                 b(
+@@ -883,6 +955,11 @@ impl Screen {
+             Self::List { .. } => {
+                 ScreenInfo::new("multiplayer", get("multiplayer.title", "Play Multiplayer"))
+             }
++            #[cfg(feature = "protocol-778-dev")]
++            Self::JavaVersion { .. } => ScreenInfo::new(
++                "multiplayer/java_version",
++                get("sunrise.multiplayer.java_version.title", "Server version"),
++            ),
+             Self::Edit { index, .. } => ScreenInfo::new(
+                 "multiplayer/edit",
+                 if index.is_some() {
+@@ -1377,6 +1454,18 @@ impl Screen {
+                     centered(batch, &line.plain(), top + 17.0 + i as f32 * 9.0, u32::MAX);
+                 }
+             }
++            #[cfg(feature = "protocol-778-dev")]
++            Self::JavaVersion { page, .. } => {
++                let (page, _, pages) = java_page(h, *page, crate::net::java_versions().len());
++                let title =
++                    crate::lang::get_or("sunrise.multiplayer.java_version.title", "Server version");
++                centered(
++                    batch,
++                    &format!("{title} · {}/{pages}", page + 1),
++                    13.0,
++                    u32::MAX,
++                );
++            }
+             Self::Page(form) => form.draw(atlas, batch, caret, focused_at),
+             Self::Friend {
+                 code, relay, focus, ..
+@@ -1498,6 +1587,34 @@ impl Screen {
+         if let Self::Page(form) = self {
+             return form.click(id, x, y);
+         }
++        #[cfg(feature = "protocol-778-dev")]
++        {
++            if matches!(self, Self::List { .. }) && id == Some(JAVA_VERSION_BUTTON) {
++                return Outcome::Open(Box::new(Self::JavaVersion {
++                    list: Box::new(self.clone()),
++                    page: 0,
++                }));
++            }
++            if let Self::JavaVersion { list, page } = self {
++                let versions = crate::net::java_versions();
++                let (current, rows, pages) = java_page(h, *page, versions.len());
++                match id {
++                    Some(JAVA_PREVIOUS) => *page = current.saturating_sub(1),
++                    Some(JAVA_NEXT) => *page = (current + 1).min(pages - 1),
++                    Some(JAVA_BACK) => return Outcome::Open(list.clone()),
++                    Some(row) if (JAVA_FIRST_ROW..JAVA_FIRST_ROW + rows as u8).contains(&row) => {
++                        if let Some(&(protocol, _)) =
++                            versions.get(current * rows + (row - JAVA_FIRST_ROW) as usize)
++                        {
++                            crate::net::set_java_version(protocol);
++                            return Outcome::Open(list.clone());
++                        }
++                    }
++                    _ => {}
++                }
++                return Outcome::None;
++            }
++        }
+         match (&mut *self, id) {
+             (
+                 Self::List {
+@@ -1514,11 +1631,6 @@ impl Screen {
+                     return Outcome::Connect { address, name, lan };
+                 }
+             }
+-            #[cfg(feature = "protocol-778-dev")]
+-            (Self::List { .. }, Some(JAVA_BETA_BUTTON)) => {
+-                crate::net::toggle_java_26_4_beta();
+-                return Outcome::None;
+-            }
+             (Self::List { .. }, Some(41)) => return Outcome::Open(Box::new(Self::direct())),
+             (Self::List { .. }, Some(47)) => return Outcome::Open(Box::new(Self::friend(false))),
+             (Self::List { .. }, Some(42)) => return Outcome::Open(Box::new(Self::add_server())),
+@@ -2027,6 +2139,21 @@ impl Screen {
+         if let Self::Page(form) = self {
+             return form.tab_dir(reverse, buttons, button);
+         }
++        #[cfg(feature = "protocol-778-dev")]
++        if matches!(self, Self::JavaVersion { .. }) {
++            let at = button.and_then(|id| buttons.iter().position(|&b| b == id));
++            *button = match (at, reverse) {
++                (Some(i), false) => buttons.get(i + 1).or_else(|| buttons.first()).copied(),
++                (Some(i), true) => i
++                    .checked_sub(1)
++                    .and_then(|i| buttons.get(i))
++                    .or_else(|| buttons.last())
++                    .copied(),
++                (None, false) => buttons.first().copied(),
++                (None, true) => buttons.last().copied(),
++            };
++            return;
++        }
+         let (Self::Edit { focus, .. } | Self::Friend { focus, .. }) = self else {
+             return;
+         };
+@@ -2059,6 +2186,8 @@ impl Screen {
+             } => Outcome::Back,
+             // ConfirmScreen.keyPressed: Escape answers no.
+             Self::ConfirmDelete { list, .. } => Outcome::Open(list.clone()),
++            #[cfg(feature = "protocol-778-dev")]
++            Self::JavaVersion { list, .. } => Outcome::Open(list.clone()),
+             _ => Outcome::Open(Box::new(Self::list(saves))),
+         }
+     }
+@@ -2184,6 +2313,50 @@ pub fn wrap(text: &str, width: f32, atlas: &HudAtlas) -> Vec<String> {
+ mod tests {
+     use super::*;
+ 
++    #[cfg(feature = "protocol-778-dev")]
++    #[test]
++    fn java_version_picker_gets_to_later_pages_on_short_screens() {
++        assert_eq!(java_page(114.0, 0, 14), (0, 2, 7));
++        assert_eq!(java_page(114.0, 99, 14), (6, 2, 7));
++        assert_eq!(java_page(360.0, 99, 0), (0, 8, 1));
++    }
++
++    #[cfg(feature = "protocol-778-dev")]
++    #[test]
++    fn java_version_picker_opens_from_server_list_and_escapes_to_it() {
++        let saves = Path::new("/nonexistent/preview-test/saves");
++        let (w, h) = (360.0, 160.0);
++        let mut screen = Screen::list(saves);
++        assert!(
++            screen
++                .buttons(w, h)
++                .iter()
++                .any(|b| b.5 == JAVA_VERSION_BUTTON)
++        );
++        click(
++            &mut screen,
++            Some(JAVA_VERSION_BUTTON),
++            0.0,
++            0.0,
++            (w, h),
++            saves,
++        );
++        assert_eq!(screen.id(), "multiplayer_java_version");
++        let enabled: Vec<u8> = screen
++            .buttons(w, h)
++            .iter()
++            .filter(|b| b.4)
++            .map(|b| b.5)
++            .collect();
++        let mut focus = None;
++        screen.tab_dir(false, &enabled, &mut focus);
++        assert_eq!(focus, Some(JAVA_FIRST_ROW));
++        let Outcome::Open(next) = screen.escape(saves) else {
++            panic!("expected server list")
++        };
++        assert_eq!(next.id(), "multiplayer");
++    }
++
+     /// `Screen::click` as the title applies it: an `Open` replaces the screen.
+     fn click(
+         screen: &mut Screen,
+diff --git a/crates/sunrise-client/src/net.rs b/crates/sunrise-client/src/net.rs
+index 80e5972..61574e2 100644
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -1611,25 +1611,23 @@ fn vanilla_clientbound_class_name(state: sunrise_protocol::State, id: i32) -> &'
+         .unwrap_or("?")
+ }
+ 
+-#[cfg(feature = "protocol-778-dev")]
+-const JAVA_BETA_KEY: &str = "serverJava26_4Beta";
+-
+-#[cfg(feature = "protocol-778-dev")]
+-pub(crate) fn java_26_4_beta_selected() -> bool {
+-    std::env::current_dir()
+-        .ok()
+-        .and_then(|dir| crate::ui_theme::preference(&dir, JAVA_BETA_KEY))
+-        .is_some_and(|s| s == "on")
++#[cfg(feature="protocol-778-dev")]
++pub(crate) fn java_versions()-> &'static [(i32,&'static str)] {
++ &[(778,"26.4"),(777,"26.3"),(776,"26.2"),(775,"26.1–26.1.2"),(774,"1.21.11"),(773,"1.21.9–1.21.10")]
+ }
+-
+-#[cfg(feature = "protocol-778-dev")]
+-pub(crate) fn toggle_java_26_4_beta() {
+-    if let Ok(dir) = std::env::current_dir() {
+-        let value = (!java_26_4_beta_selected()).then_some("on");
+-        crate::ui_theme::set_preference(&dir, JAVA_BETA_KEY, value);
+-    }
++#[cfg(feature="protocol-778-dev")]
++pub(crate) fn selected_java_version()->i32 {
++ let Ok(dir)=std::env::current_dir() else{return PROTOCOL_VERSION;};
++ if let Some(p)=crate::ui_theme::preference(&dir,"serverJavaProtocol") {
++   return p.parse().ok().filter(|v|java_versions().iter().any(|(id,_)|id==v)).unwrap_or(PROTOCOL_VERSION);
++ }
++ if crate::ui_theme::preference(&dir,"serverJava26_4Beta").as_deref()==Some("on"){778}else{PROTOCOL_VERSION}
++}
++#[cfg(feature="protocol-778-dev")]
++pub(crate) fn set_java_version(v:i32){
++ if java_versions().iter().any(|(id,_)|*id==v) && let Ok(dir)=std::env::current_dir(){
++ crate::ui_theme::set_preference(&dir,"serverJavaProtocol",Some(&v.to_string()));}
+ }
+-
+ /// `ClientHandshakePacketListenerImpl.handleHello`: the whole connection.
+ /// Ok: why it ended for good (the server's reason, or
+ /// a refusal no retry fixes); Err: the connection failed.
+@@ -1723,15 +1721,13 @@ fn run(
+         let snapshot = source.lock().unwrap().clone();
+         *cookies.lock().unwrap() = snapshot;
+     }
+-    #[cfg(feature = "protocol-778-dev")]
+-    let java_26_4 = !singleplayer
+-        && !lan
+-        && !transferred
+-        && !address.starts_with(FRIEND)
+-        && token.is_empty()
+-        && java_26_4_beta_selected();
+-    #[cfg(not(feature = "protocol-778-dev"))]
+-    let java_26_4 = false;
++    #[cfg(feature="protocol-778-dev")]
++    let protocol=if !singleplayer && !lan && !transferred && !address.starts_with(FRIEND) && token.is_empty(){selected_java_version()}else{PROTOCOL_VERSION};
++    #[cfg(not(feature="protocol-778-dev"))]
++    let protocol=PROTOCOL_VERSION;
++    let java_26_4=protocol==778;
++    let older=sunrise_protocol::java_older::Version::from_protocol(protocol);
++    let mut authenticates=false;
+     #[cfg(feature = "protocol-778-dev")]
+     let early_profile = if java_26_4 {
+         use sunrise_protocol::java_26_4::v26_4_connection::{LoginTarget, Transport};
+@@ -1779,7 +1775,7 @@ fn run(
+         None => {
+             c.send(
+                 &handshake::Serverbound::Intention(handshake::Intention {
+-                    protocol: PROTOCOL_VERSION,
++                    protocol,
+                     host: host.clone(),
+                     port,
+                     intent: if transferred {
+@@ -1802,7 +1798,11 @@ fn run(
+             )
+             .map_err(e)?;
+             loop {
+-                let (id, payload) = c.recv().map_err(e)?;
++                let (id,payload)=c.recv().map_err(e)?;
++                let (id,payload)=if let Some(v)=older {
++                    let Some(f)=v.incoming(sunrise_protocol::State::Login,id,payload,false).map_err(e)? else{continue};
++                    f
++                }else{(id,payload)};
+                 match login::Clientbound::decode(id, &payload).map_err(e)? {
+                     login::Clientbound::Compression(p) => c.set_compression(p.threshold),
+                     login::Clientbound::LoginFinished(p) => {
+@@ -1817,7 +1817,7 @@ fn run(
+                     login::Clientbound::Disconnect(p) => {
+                         return Ok(Reason::component(&p.reason_json, lang));
+                     }
+-                    login::Clientbound::Hello(hello) => {
++                    login::Clientbound::Hello(hello) => { authenticates=hello.should_authenticate;
+                         status(send, &tr(lang, "connect.authorizing"));
+                         let key = RsaPublicKey::from_der(&hello.public_key)
+                             .map_err(|err| Reason::plain(format!("Protocol error: {err}")))?;
+@@ -1918,6 +1918,7 @@ fn run(
+     #[cfg(feature = "protocol-778-dev")]
+     let writer = if java_26_4 {
+         QueuedWriter::new_778(writer)
++    } else if let Some(v)=older {QueuedWriter::new_older(writer,v,authenticates)
+     } else {
+         QueuedWriter::new(writer)
+     };
+@@ -1925,7 +1926,7 @@ fn run(
+     let writer = QueuedWriter::new(writer);
+     let writer = writer.map_err(|error| Reason::plain(error.to_string()))?;
+     // The 778 beta handles only vanilla payloads; do not attach native mod lanes.
+-    if !java_26_4
++    if !java_26_4 && older.is_none()
+         && let Some(queue) = payloads
+             .connection
+             .as_ref()
+@@ -2317,6 +2318,7 @@ fn receive_play(
+         .unwrap()
+         .as_ref()
+         .is_some_and(QueuedWriter::is_778);
++    let older=shared_writer.lock().unwrap().as_ref().and_then(QueuedWriter::older);
+     #[cfg(feature = "protocol-778-dev")]
+     let mut beta = if java_26_4 {
+         Some(
+@@ -2337,15 +2339,20 @@ fn receive_play(
+                 .store(counters.received.load(Ordering::Relaxed), Ordering::Release);
+         }
+         let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;
++        let (id,payload)=if let Some((v,auth))=older {
++            let Some(f)=v.incoming(sunrise_protocol::State::Play,id,payload,auth).map_err(|e|connection_lost(e,lang))? else{continue};
++            f
++        }else{(id,payload)};
++
+         let decode_names = ClientboundDecodeNames {
+             registries: registries.as_ref(),
+             items: resources,
+             block_state_count: inventory.block_state_count,
+         };
+-        let decode_stock = || match play::Clientbound::decode_reader(
++        let decode_stock = || match sunrise_protocol::java_older::decode_with(older.map(|v|v.0), || play::Clientbound::decode_reader(
+             id,
+             Reader::with_payload_codecs(&payload, &payloads.local.codecs).with_names(&decode_names),
+-        ) {
++        )) {
+             Ok(p) => Ok(p),
+             Err(err) => {
+                 let name = sunrise_protocol::ids::name(
+@@ -2397,7 +2404,7 @@ fn receive_play(
+         }
+         // A malformed sample is not a recordable packet in either path. In
+         // a bundle only the ordered fault survives, never its body.
+-        if !java_26_4
++        if !java_26_4 && older.is_none()
+             && oversized_sample.is_none()
+             && let Some(rec) = recorder.lock().unwrap().as_ref()
+             && rec.is_active()
+@@ -2610,6 +2617,7 @@ fn configure(
+         .unwrap()
+         .as_ref()
+         .is_some_and(QueuedWriter::is_778);
++    let older=writer.lock().unwrap().as_ref().and_then(QueuedWriter::older);
+     let io = CommonIo::new(writer, cookies, Phase::Configuration);
+     let config = Arc::new(Configuration::default());
+     let mut menu_extra_revision = 0;
+@@ -2649,7 +2657,12 @@ fn configure(
+                 return Err(connection_lost(e, lang));
+             }
+         };
+-        if java_26_4 && id == sunrise_protocol::ids::configuration::clientbound::TRANSFER {
++
++        let (id,payload)=if let Some((v,auth))=older {
++            let Some(f)=v.incoming(sunrise_protocol::State::Configuration,id,payload,auth).map_err(|e|connection_lost(e,lang))? else{continue};
++            f
++        }else{(id,payload)};
++        if (java_26_4 || older.is_some()) && id == sunrise_protocol::ids::configuration::clientbound::TRANSFER {
+             return Err(Reason::plain(
+                 "Server transfers are not enabled in Java 26.4 beta",
+             ));
+@@ -2799,7 +2812,7 @@ fn configure(
+                 receive_brand(&p, send);
+             }
+             cfg::Clientbound::Ping(p) => config.queue(&io, send, ConfigurationAction::Ping(p))?,
+-            cfg::Clientbound::SelectKnownPacks(p) => {
++            cfg::Clientbound::SelectKnownPacks(mut p) => { if older.is_some(){p.packs.clear();}
+                 config.queue(&io, send, ConfigurationAction::SelectKnownPacks(p))?;
+             }
+             cfg::Clientbound::UpdateEnabledFeatures(p) => features = Some(p.features),
+@@ -2856,7 +2869,7 @@ fn configure(
+                 io.queue_transfer(send, p)?;
+             }
+             cfg::Clientbound::Disconnect(d) => return Err(Reason::tag(&d.reason, lang)),
+-            cfg::Clientbound::FinishConfiguration(_) => {
++            cfg::Clientbound::FinishConfiguration(_) => { if let Some((v,_))=older && let Some(data)=v.synthetic_registry(){config.queue(&io,send,ConfigurationAction::RegistryData(data))?;}
+                 use configuration::{FinishConfiguration, PlayPreparation};
+                 // A prior callback may still hold main work. Let the reader
+                 // wait for it, but hand off either outcome in FIFO order.
+diff --git a/crates/sunrise-protocol/examples/local_older_login.rs b/crates/sunrise-protocol/examples/local_older_login.rs
+new file mode 100644
+index 0000000..e9dbb84
+--- /dev/null
++++ b/crates/sunrise-protocol/examples/local_older_login.rs
+@@ -0,0 +1,246 @@
++//! Loopback QA for ordinary login, configuration and common play on older vanilla.
++use std::time::Duration;
++use sunrise_protocol::{
++    State,
++    buf::Reader,
++    connection::Connection,
++    crypto::offline_uuid,
++    java_older::Version,
++    packets::{
++        Empty, configuration as cfg, handshake, login,
++        play::{self, Clientbound as P, Serverbound as S},
++    },
++    registry::{Builtin, Dynamic, SyncedNames},
++};
++fn send(c: &mut Connection, v: Version, state: State, b: Vec<u8>) -> sunrise_protocol::Result<()> {
++    if let Some(b) = v.outgoing(state, &b)? {
++        c.send(&b)?;
++    }
++    Ok(())
++}
++fn read(
++    c: &mut Connection,
++    v: Version,
++    state: State,
++) -> sunrise_protocol::Result<Option<(i32, Vec<u8>)>> {
++    let (id, body) = c.recv()?;
++    v.incoming(state, id, body, false)
++}
++fn main() -> Result<(), Box<dyn std::error::Error>> {
++    let mut args = std::env::args().skip(1);
++    let version = match args.next().as_deref() {
++        Some("26.2") => Version::V26_2,
++        Some("26.1" | "26.1.1" | "26.1.2") => Version::V26_1,
++        Some("1.21.11") => Version::V1_21_11,
++        Some("1.21.9" | "1.21.10") => Version::V1_21_10,
++        _ => return Err("unsupported local fixture version".into()),
++    };
++    let port: u16 = args.next().ok_or("expected loopback port")?.parse()?;
++    let host = "127.0.0.1";
++    let name = "walkerOlder";
++    let mut c = Connection::connect(host, port, Duration::from_secs(5))?;
++    c.reader.set_read_timeout(Some(Duration::from_secs(10)))?;
++    c.send(
++        &handshake::Serverbound::Intention(handshake::Intention {
++            protocol: version.protocol(),
++            host: host.into(),
++            port,
++            intent: handshake::LOGIN,
++        })
++        .encode(),
++    )?;
++    send(
++        &mut c,
++        version,
++        State::Login,
++        login::Serverbound::Hello(login::ServerHello {
++            name: name.into(),
++            uuid: offline_uuid(name),
++        })
++        .encode(),
++    )?;
++    loop {
++        let Some((id, data)) = read(&mut c, version, State::Login)? else {
++            continue;
++        };
++        match login::Clientbound::decode(id, &data)? {
++            login::Clientbound::Compression(p) => c.set_compression(p.threshold),
++            login::Clientbound::LoginFinished(p) => {
++                if p.profile.name != name {
++                    return Err("wrong profile".into());
++                }
++                send(
++                    &mut c,
++                    version,
++                    State::Login,
++                    login::Serverbound::LoginAcknowledged(Empty).encode(),
++                )?;
++                break;
++            }
++            login::Clientbound::Disconnect(p) => return Err(p.reason_json.into()),
++            login::Clientbound::Hello(_) => {
++                return Err("requires a loopback fixture without online authentication".into());
++            }
++            _ => {}
++        }
++    }
++    println!("Starling {} login complete: {name}", version.protocol());
++    let mut registries = Dynamic::default();
++    let mut configured = false;
++    send(
++        &mut c,
++        version,
++        State::Configuration,
++        cfg::Serverbound::ClientInformation(cfg::ClientInformation::new(4)).encode(),
++    )?;
++    for _ in 0..512 {
++        let Some((id, data)) = read(&mut c, version, State::Configuration)? else {
++            continue;
++        };
++        let res = match cfg::Clientbound::decode(id, &data)? {
++            cfg::Clientbound::SelectKnownPacks(_) => {
++                cfg::Serverbound::SelectKnownPacks(cfg::SelectKnownPacks { packs: vec![] })
++            }
++            cfg::Clientbound::RegistryData(p) => {
++                registries.add(p);
++                continue;
++            }
++            cfg::Clientbound::Ping(p) => cfg::Serverbound::Pong(p),
++            cfg::Clientbound::KeepAlive(p) => cfg::Serverbound::KeepAlive(p),
++            cfg::Clientbound::FinishConfiguration(_) => {
++                send(
++                    &mut c,
++                    version,
++                    State::Configuration,
++                    cfg::Serverbound::FinishConfiguration(Empty).encode(),
++                )?;
++                configured = true;
++                break;
++            }
++            cfg::Clientbound::Disconnect(_) => return Err("configuration refused".into()),
++            _ => continue,
++        };
++        send(&mut c, version, State::Configuration, res.encode())?;
++    }
++    if !configured {
++        return Err("configuration incomplete".into());
++    }
++    println!("configuration complete");
++    if let Some(data) = version.synthetic_registry() {
++        registries.add(data);
++    }
++    let builtin = Builtin::default();
++    let names = SyncedNames {
++        builtin: &builtin,
++        dynamic: &registries,
++    };
++    let mut position = None;
++    let mut decoded_chunk = false;
++    let mut batch = false;
++    let mut world = false;
++    for _ in 0..512 {
++        let Some((id, body)) = read(&mut c, version, State::Play)? else {
++            continue;
++        };
++        let packet = sunrise_protocol::java_older::decode_with(Some(version), || {
++            P::decode_reader(id, Reader::new(&body).with_names(&names))
++        })
++        .map_err(|e| {
++            format!(
++                "play packet {id:#x} {}: {e}",
++                sunrise_protocol::ids::name(
++                    State::Play,
++                    sunrise_protocol::Direction::Clientbound,
++                    id
++                )
++                .unwrap_or("?")
++            )
++        })?;
++        match packet {
++            P::Login(p) => {
++                assert_eq!(p.spawn.dimension, "minecraft:overworld");
++                world = true;
++            }
++            P::PlayerPosition(pos) if position.is_none() => {
++                assert_eq!(pos.relatives, 0);
++                let [x, y, z] = pos.position;
++                send(
++                    &mut c,
++                    version,
++                    State::Play,
++                    (S::AcceptTeleportation(play::AcceptTeleportation {
++                        id: pos.teleport,
++                        x,
++                        y,
++                        z,
++                        yaw: pos.yaw,
++                        pitch: pos.pitch,
++                    }))
++                    .encode(),
++                )?;
++                send(
++                    &mut c,
++                    version,
++                    State::Play,
++                    (S::PlayerLoaded(Empty)).encode(),
++                )?;
++                position = Some((x, y, z));
++            }
++            P::KeepAlive(p) => send(&mut c, version, State::Play, (S::KeepAlive(p)).encode())?,
++            P::Ping(p) => send(&mut c, version, State::Play, (S::Pong(p)).encode())?,
++            P::ChunkBatchFinished(_) => {
++                send(
++                    &mut c,
++                    version,
++                    State::Play,
++                    (S::ChunkBatchReceived(play::ChunkBatchReceived {
++                        chunks_per_tick: 10.0,
++                    }))
++                    .encode(),
++                )?;
++                batch = true;
++            }
++            P::LevelChunkWithLight(chunk) if !decoded_chunk => {
++                if chunk.chunk.buffer.is_empty() {
++                    return Err("no translated terrain in flat-world fixture".into());
++                }
++                println!("translated native chunk at {},{}", chunk.x, chunk.z);
++                decoded_chunk = true;
++            }
++            P::Disconnect(_) => return Err("server kicked client during join".into()),
++            _ => {}
++        }
++        if let Some((x, y, z)) = position
++            && decoded_chunk
++            && world
++            && batch
++        {
++            println!("starting at {x},{y},{z}");
++            for step in 1..=4 {
++                std::thread::sleep(Duration::from_millis(55));
++                send(
++                    &mut c,
++                    version,
++                    State::Play,
++                    (S::MovePlayerPos(play::MovePlayerPos {
++                        x: x + f64::from(step) / 10.0,
++                        y,
++                        z,
++                        flags: 1,
++                    }))
++                    .encode(),
++                )?;
++                send(
++                    &mut c,
++                    version,
++                    State::Play,
++                    (S::ClientTickEnd(Empty)).encode(),
++                )?;
++            }
++            println!("movement expected x={}", x + 0.4);
++            std::thread::sleep(Duration::from_secs(2));
++            return Ok(());
++        }
++    }
++    Err("server did not send position and chunk in the test window".into())
++}
+diff --git a/crates/sunrise-protocol/src/entity_data.rs b/crates/sunrise-protocol/src/entity_data.rs
+index 39d025b..512d104 100644
+--- a/crates/sunrise-protocol/src/entity_data.rs
++++ b/crates/sunrise-protocol/src/entity_data.rs
+@@ -329,7 +329,7 @@ impl Particle {
+         self.id == MOD_PARTICLE_ID
+     }
+     pub fn read(r: &mut Reader) -> Result<Particle> {
+-        let id = r.varint()?;
++        let id = crate::java_older::particle(r.varint()?);
+         if id == MOD_PARTICLE_ID {
+             let name = r.string(32767)?;
+             if !name.contains(':') {
+diff --git a/crates/sunrise-protocol/src/item.rs b/crates/sunrise-protocol/src/item.rs
+index 0ece3a9..69031fe 100644
+--- a/crates/sunrise-protocol/src/item.rs
++++ b/crates/sunrise-protocol/src/item.rs
+@@ -711,7 +711,7 @@ impl WirePatch {
+ fn read_removed(r: &mut Reader, negative: usize) -> Result<Vec<i32>> {
+     let mut removed = Vec::with_capacity(negative.min(64));
+     for _ in 0..negative {
+-        removed.push(r.varint()?);
++        removed.push(crate::java_older::component(r.varint()?));
+     }
+     Ok(removed)
+ }
+@@ -745,7 +745,7 @@ impl WirePatch {
+         let negative = r.count(65536)?;
+         let mut added = Vec::with_capacity(positive.min(64));
+         for _ in 0..positive {
+-            let kind = r.varint()?;
++            let kind = crate::java_older::component(r.varint()?);
+             let len = r.count(r.remaining())?;
+             let mut value = r.subreader(len)?;
+             if !include(kind) {
+@@ -863,13 +863,13 @@ fn read_stack(r: &mut Reader, delimited: bool) -> Result<Option<Stack>> {
+     if count <= 0 {
+         return Ok(None);
+     }
+-    let item = r.varint()?;
++    let item = crate::java_older::item(r.varint()?);
+     let positive = r.count(65536)?;
+     let negative = r.count(65536)?;
+     let mut added = Vec::with_capacity(positive.min(64));
+     let mut values = Vec::with_capacity(positive.min(64));
+     for _ in 0..positive {
+-        let kind = r.varint()?;
++        let kind = crate::java_older::component(r.varint()?);
+         let (component, value) = if delimited {
+             let len = r.count(r.remaining())?;
+             let mut component_reader = r.subreader(len)?;
+@@ -940,7 +940,7 @@ impl Codec<Option<Stack>> for DelimitedSlot {
+ pub struct Template;
+ impl Codec<Stack> for Template {
+     fn read(r: &mut Reader) -> Result<Stack> {
+-        let item = r.varint()?;
++        let item = crate::java_older::item(r.varint()?);
+         let count = r.varint()?;
+         if item <= 0 || count == 0 {
+             return Err(crate::Error::new(
+@@ -951,7 +951,7 @@ impl Codec<Stack> for Template {
+         let negative = r.count(65536)?;
+         let mut added = Vec::with_capacity(positive.min(64));
+         for _ in 0..positive {
+-            let kind = r.varint()?;
++            let kind = crate::java_older::component(r.varint()?);
+             let (component, _) = read_added(kind, r)?;
+             added.push((kind, component));
+         }
+@@ -1008,7 +1008,7 @@ impl Codec<Option<Hashed>> for HashedSlot {
+         if !r.bool()? {
+             return Ok(None);
+         }
+-        let item = r.varint()?;
++        let item = crate::java_older::item(r.varint()?);
+         let count = r.varint()?;
+         // HashedPatchMap.STREAM_CODEC reads a map (last value wins) and a set.
+         let n = r.count(256)?;
+diff --git a/crates/sunrise-protocol/src/java_older.rs b/crates/sunrise-protocol/src/java_older.rs
+new file mode 100644
+index 0000000..f8bc5c9
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older.rs
+@@ -0,0 +1,82 @@
++//! Older vanilla Java protocols; adapted from Horizon 0.9.0 (MIT).
++mod ids;
++mod layout;
++mod v1_21_10;
++mod v1_21_10_ids;
++mod v1_21_11;
++mod v1_21_11_ids;
++mod v26_1_2;
++mod v26_1_2_ids;
++mod v26_2;
++mod v26_2_ids;
++use crate::{Result, State, buf::{Codec,Reader}, ids as packet_ids, packets::{configuration,play}};
++use sunrise_core::vanilla_bytes::Writer;
++use std::cell::Cell;
++#[derive(Clone,Copy,Debug,Eq,PartialEq)]
++pub enum Version { V1_21_10, V1_21_11, V26_1, V26_2 }
++impl Version {
++ pub fn from_protocol(id:i32)->Option<Self>{Some(match id {773=>Self::V1_21_10,774=>Self::V1_21_11,775=>Self::V26_1,776=>Self::V26_2,_=>return None})}
++ pub const fn protocol(self)->i32 {match self{Self::V1_21_10=>773,Self::V1_21_11=>774,Self::V26_1=>775,Self::V26_2=>776}}
++ fn old(self)->bool {matches!(self,Self::V1_21_10|Self::V1_21_11)}
++ fn ids(self)->&'static ids::Ids{match self {Self::V1_21_10=>&v1_21_10_ids::IDS,Self::V1_21_11=>&v1_21_11_ids::IDS,Self::V26_1=>&v26_1_2_ids::IDS,Self::V26_2=>&v26_2_ids::IDS}}
++ pub fn synthetic_registry(self)->Option<configuration::RegistryData>{self.old().then(|| configuration::RegistryData::read(&mut Reader::new(&layout::world_clocks())).expect("fixed registry"))}
++ pub fn incoming(self,state:State,id:i32, mut p:Vec<u8>,auth:bool)->Result<Option<(i32,Vec<u8>)>>{
++ let map=match self{Self::V1_21_10=>v1_21_10::clientbound(state),Self::V1_21_11=>v1_21_11::clientbound(state),Self::V26_1=>v26_1_2::clientbound(state),Self::V26_2=>v26_2::clientbound(state)};
++ let Some(id)=usize::try_from(id).ok().and_then(|i| map.get(i)).copied().flatten().map(i32::from) else {return Ok(None)};
++ if state==State::Login && id==packet_ids::login::clientbound::LOGIN_FINISHED && self!=Self::V26_2 {p.extend([0;16]);}
++ if state==State::Play {use packet_ids::play::clientbound as cb;
++ p=match id{
++ cb::LOGIN=>layout::login(&p,(self!=Self::V26_2).then_some(auth))?,
++ cb::RESPAWN=>layout::respawn(&p)?,
++ cb::LEVEL_CHUNK_WITH_LIGHT if self.old()=>layout::chunk(self.ids(),&layout::fluid_count(&p)?)?,
++ cb::LEVEL_CHUNK_WITH_LIGHT=>layout::chunk(self.ids(),&p)?,
++ cb::SET_TIME if self.old()=>layout::set_time(&p)?,
++ cb::LIGHT_UPDATE=>layout::light_update(&p)?,
++ cb::MOVE_ENTITY_POS=>layout::move_entity(&p,true,false)?,
++ cb::MOVE_ENTITY_POS_ROT=>layout::move_entity(&p,true,true)?,
++ cb::MOVE_ENTITY_ROT=>layout::move_entity(&p,false,true)?,
++ cb::ENTITY_POSITION_SYNC=>layout::position_sync(&p)?,
++ cb::SET_PLAYER_TEAM if self!=Self::V26_2=>layout::team(&p)?,
++ cb::ANIMATE=>return layout::animate(&p).map(Some),
++ cb::EXPLODE=>{p.push(1);p},
++ cb::UPDATE_ADVANCEMENTS=>layout::advancements(self.ids(),&p)?,
++ cb::LEVEL_PARTICLES=>layout::particles(self.ids(),&p)?,
++ cb::BLOCK_UPDATE=>{
++ let mut x=play::BlockUpdate::read(&mut Reader::new(&p))?;
++ x.state=self.ids().block_state.up(x.state).unwrap_or(0);
++ let mut w=Writer::new();play::BlockUpdate::write(&x,&mut w);w.data},
++ cb::SECTION_BLOCKS_UPDATE=>{
++ let mut x=play::SectionBlocksUpdate::read(&mut Reader::new(&p))?;
++ for c in &mut x.changes {*c=i64::from(self.ids().block_state.up((*c>>12) as i32).unwrap_or(0))<<12 | (*c&4095);}
++ let mut w=Writer::new();play::SectionBlocksUpdate::write(&x,&mut w);w.data},
++ _=>p};}
++ Ok(Some((id,p)))
++ }
++ pub fn outgoing(self,state:State,body:&[u8])->Result<Option<Vec<u8>>>{
++ let mut r=Reader::new(body);let id=r.varint()?;
++ let map=match self{Self::V1_21_10=>v1_21_10::serverbound(state),Self::V1_21_11=>v1_21_11::serverbound(state),Self::V26_1=>v26_1_2::serverbound(state),Self::V26_2=>v26_2::serverbound(state)};
++ let mut w=Writer::new();use packet_ids::play::serverbound as sb;
++ if state==State::Play && id==sb::PUNCH {w.varint(if self.old(){60}else{63});w.varint(0);return Ok(Some(w.data));}
++ let Some(wire)=usize::try_from(id).ok().and_then(|i|map.get(i)).copied().flatten() else{return Ok(None)};
++ w.varint(i32::from(wire));
++ match (state,id){
++ (State::Play,sb::ACCEPT_TELEPORTATION)=>w.varint(r.varint()?),
++ (State::Play,sb::PLAYER_ACTION)=>match r.varint()?{1|8=>return Ok(None),n=>{w.varint(if n==0{0}else{n-1});w.bytes(r.rest());}},
++ _=>w.bytes(r.rest()),
++ }
++ Ok(Some(w.data))
++ }
++}
++thread_local!{static ACTIVE:Cell<Option<&'static ids::Ids>>=const{Cell::new(None)};}
++struct Guard(Option<&'static ids::Ids>);
++impl Drop for Guard{fn drop(&mut self){ACTIVE.set(self.0);}}
++fn scope(v:Option<&'static ids::Ids>)->Guard{Guard(ACTIVE.replace(v))}
++pub fn decode_with<T>(v:Option<Version>,f:impl FnOnce()->T)->T{let _g=scope(v.map(Version::ids));f()}
++pub fn reading_older()->bool{ACTIVE.get().is_some()}
++fn map(id:i32,pick:impl FnOnce(&ids::Ids)->ids::Remap)->i32{ACTIVE.get().and_then(|r|pick(r).up(id)).unwrap_or(id)}
++pub fn slot_display(id:i32)->i32{map(id,|i|i.slot_display)}
++pub fn item(id:i32)->i32{map(id,|i|i.item)}
++pub fn component(id:i32)->i32{map(id,|i|i.data_component_type)}
++pub fn command(id:i32)->i32{map(id,|i|i.command_argument_type)}
++pub fn particle(id:i32)->i32{map(id,|i|i.particle_type)}
++pub fn sound(id:i32)->i32{map(id,|i|i.sound_event)}
+diff --git a/crates/sunrise-protocol/src/java_older/ids.rs b/crates/sunrise-protocol/src/java_older/ids.rs
+new file mode 100644
+index 0000000..a5b134a
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/ids.rs
+@@ -0,0 +1,191 @@
++//! Registry ids an older server numbers differently: the tables `tools/generate_registry_id_adapter.py`
++//! writes, and the per-thread context the item and particle readers consult while a packet from such a
++//! server is decoded (an id there decides how the bytes after it read, so it must be renumbered as it is
++//! read, not afterwards).
++use std::{
++    cell::{Cell, RefCell},
++    collections::HashMap,
++    sync::{Arc, Mutex},
++};
++
++/// How one registry's ids differ between an older version and the pinned one.
++#[derive(Clone, Copy, Debug)]
++pub enum Remap {
++    /// Numbered alike.
++    Same,
++    /// Runs `(from, to, length)`: ids `from..from + length` map to `to..to + length`. `up` goes from the older
++    /// version to the pinned one, `down` back. An id in no run has no entry on the other side.
++    Runs {
++        up: &'static [(u16, u16, u16)],
++        down: &'static [(u16, u16, u16)],
++    },
++}
++
++fn lookup(runs: &[(u16, u16, u16)], id: i32) -> Option<i32> {
++    let id = u16::try_from(id).ok()?;
++    let i = runs
++        .partition_point(|&(from, _, _)| from <= id)
++        .checked_sub(1)?;
++    let (from, to, length) = runs[i];
++    (id - from < length).then(|| i32::from(to + (id - from)))
++}
++
++impl Remap {
++    /// The pinned id of the older version's `id`; `None` when the pinned version has no such entry.
++    pub fn up(self, id: i32) -> Option<i32> {
++        match self {
++            Self::Same => Some(id),
++            Self::Runs { up, .. } => lookup(up, id),
++        }
++    }
++    /// The older version's id of the pinned `id`; `None` when the older version has no such entry.
++    pub fn down(self, id: i32) -> Option<i32> {
++        match self {
++            Self::Same => Some(id),
++            Self::Runs { down, .. } => lookup(down, id),
++        }
++    }
++}
++
++/// Block states and every registry the protocol sends by id, for one older version.
++#[derive(Clone, Copy, Debug)]
++pub struct Ids {
++    /// How the older version lays out what the shared readers decode.
++    pub quirks: Quirks,
++    /// How many block states the older version and the pinned one have.
++    pub states: (u32, u32),
++    pub block_state: Remap,
++    pub item: Remap,
++    pub entity_type: Remap,
++    pub particle_type: Remap,
++    pub sound_event: Remap,
++    pub data_component_type: Remap,
++    pub command_argument_type: Remap,
++    pub custom_stat: Remap,
++    pub map_decoration_type: Remap,
++    pub block: Remap,
++    pub block_entity_type: Remap,
++    pub menu: Remap,
++    pub mob_effect: Remap,
++    pub attribute: Remap,
++    pub stat_type: Remap,
++    pub fluid: Remap,
++    pub game_event: Remap,
++    pub recipe_serializer: Remap,
++    pub slot_display: Remap,
++    pub recipe_display: Remap,
++    pub recipe_book_category: Remap,
++    pub villager_type: Remap,
++    pub villager_profession: Remap,
++    pub position_source_type: Remap,
++    pub consume_effect_type: Remap,
++    pub enchantment_effect_component_type: Remap,
++    /// The data components the older version has and the pinned one lacks: their older ids and names.
++    pub dropped_components: &'static [(u16, &'static str)],
++    /// EntityDataSerializers' registration order (not a registry).
++    pub entity_data_serializer: Remap,
++    /// What a client of the older version is shown in place of pinned entries it lacks.
++    pub substitutes: Substitutes,
++}
++
++/// For a server sending to an older client: pinned entries the older version lacks, each with the pinned
++/// entry that stands in for it there, as runs `(from, to, length)` in the pinned numbering (a stand-in is
++/// one the older version has). An entry in no run has none: what carries it is dropped or emptied.
++#[derive(Clone, Copy, Debug)]
++pub struct Substitutes {
++    pub block_state: &'static [(u16, u16, u16)],
++    pub block: &'static [(u16, u16, u16)],
++    pub item: &'static [(u16, u16, u16)],
++    pub entity_type: &'static [(u16, u16, u16)],
++    pub particle_type: &'static [(u16, u16, u16)],
++    pub sound_event: &'static [(u16, u16, u16)],
++}
++impl Substitutes {
++    pub const NONE: Self = Self {
++        block_state: &[],
++        block: &[],
++        item: &[],
++        entity_type: &[],
++        particle_type: &[],
++        sound_event: &[],
++    };
++}
++
++/// The older version's id of the pinned `id`, or of the entry standing in for it there (`substitutes`).
++pub fn down_or_substitute(remap: Remap, substitutes: &[(u16, u16, u16)], id: i32) -> Option<i32> {
++    remap
++        .down(id)
++        .or_else(|| remap.down(lookup(substitutes, id)?))
++}
++
++/// Layout differences inside structures the pinned readers decode while ids are renumbered up.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Quirks {
++    /// `SlotDisplay` type 6 holds a bare tag id (TagSlotDisplay) instead of a HolderSet (26.2).
++    pub tag_slot_display_is_id: bool,
++    /// `pot_decorations` is a list of up to four item ids, a brick for an undecorated side, instead of four
++    /// optional item stack templates (26.2).
++    pub pot_decorations_are_items: bool,
++    /// `damage_type`, `instrument`, `provides_trim_material`, `jukebox_playable`, `chicken/variant` and
++    /// `zombie_nautilus/variant` are EitherHolders (a flag, then an entry's holder or key) instead of
++    /// holders, and `damage_resistant` a bare damage type tag instead of a HolderSet (1.21.11).
++    pub either_holders_and_tag_resistance: bool,
++    /// `use_remainder` holds an ItemStack and `container` a list of optional ones (a count first, 0 for
++    /// none) instead of item stack templates (1.21.11).
++    pub stacks_in_components: bool,
++    /// Before 1.21.9, player shoulder parrots were compound tags (serializer 16), not optional variants.
++    pub shoulder_parrots_as_nbt: bool,
++    /// Before 1.21.6, attribute modifiers had no display and equippables no shearing fields.
++    pub components_before_1_21_6: bool,
++    /// The 1.21.4 component patch has per-component tooltip flags and older nested codecs.
++    pub components_before_1_21_5: bool,
++    /// These releases use count-first ItemStack.STREAM_CODEC where the pinned version uses templates.
++    pub count_first_templates: bool,
++    /// Optional name/UUID and properties, without the pinned profile tag or skin patch.
++    pub optional_profile_fields: bool,
++    /// Before 1.21.4, custom model data was one VarInt instead of four lists.
++    pub integer_custom_model_data: bool,
++    /// Before 1.21.4, trail options left the lifetime to the client particle provider.
++    pub trail_without_duration: bool,
++    /// Before 1.21.2, food combined consumption effects and several packet/component layouts differed.
++    pub components_before_1_21_2: bool,
++    /// Before 1.21, food had no remainder and attribute modifiers used UUIDs and names.
++    pub components_before_1_21: bool,
++    /// 1.21 through 1.21.4 encoded wolf variants as registry-or-inline holders.
++    pub wolf_variant_holder: bool,
++    /// Before 1.20.5 an item stack carried a single legacy NBT tag instead of a component patch.
++    pub legacy_item_nbt: bool,
++    /// Saved-item data version at the legacy wire boundary (zero when components are native).
++    pub legacy_item_data_version: i32,
++    /// Before 1.20.3, component fields inside entity data use UTF JSON rather than NBT.
++    pub components_as_json: bool,
++    /// Before 1.20.3, vibration position sources start with a resource identifier.
++    pub vibration_source_identifier: bool,
++    /// Through 1.21.8 these particle types carried no options at all.
++    pub simple_spell_particles: bool,
++}
++impl Quirks {
++    pub const NONE: Self = Self {
++        tag_slot_display_is_id: false,
++        pot_decorations_are_items: false,
++        either_holders_and_tag_resistance: false,
++        stacks_in_components: false,
++        shoulder_parrots_as_nbt: false,
++        components_before_1_21_6: false,
++        components_before_1_21_5: false,
++        count_first_templates: false,
++        optional_profile_fields: false,
++        integer_custom_model_data: false,
++        trail_without_duration: false,
++        components_before_1_21_2: false,
++        components_before_1_21: false,
++        wolf_variant_holder: false,
++        legacy_item_nbt: false,
++        legacy_item_data_version: 0,
++        components_as_json: false,
++        vibration_source_identifier: false,
++        simple_spell_particles: false,
++    };
++}
++
++/// Whether an older server's packet is being read on this thread.
+diff --git a/crates/sunrise-protocol/src/java_older/layout.rs b/crates/sunrise-protocol/src/java_older/layout.rs
+new file mode 100644
+index 0000000..d51e923
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/layout.rs
+@@ -0,0 +1,386 @@
++//! Adapted from Horizon 0.9.0 (MIT), Ludovic Marie and contributors.
++use sunrise_core::vanilla_bytes::Writer;
++use crate::{Result, buf::{Codec,Reader},chunk::{Paletted,Section,Strategy}, ids as packet_ids,packets::{play,configuration}};
++use super::ids::Ids;
++pub(super) fn spawn_info(r: &mut Reader) -> Result<play::SpawnInfo>{
++    let dimension_type = r.varint()?;
++    let dimension = r.string(32767)?;
++    let seed = r.i64()?;
++    let game_type = i32::from(r.i8()?);
++    let previous = r.i8()?;
++    let debug = r.bool()?;
++    let flat = r.bool()?;
++    let last_death = <crate::buf::Opt<play::GlobalPos>>::read(r)?;
++    Ok(play::SpawnInfo {
++        dimension_type,
++        dimension,
++        seed,
++        game_type,
++        previous_game_type: (previous >= 0).then_some(i32::from(previous)),
++        debug,
++        flat,
++        last_death,
++        portal_cooldown: r.varint()?,
++        // Before the field was synced, ClientLevel inherited Level.getSeaLevel() = 63.
++        sea_level: r.varint()?,
++    })
++}
++
++pub(super) fn login(payload: &[u8], auth: Option<bool>) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let mut w = Writer::new();
++    w.i32(r.i32()?);
++    w.bool(r.bool()?);
++    let n = r.count(r.remaining())?;
++    w.varint(n as i32);
++    for _ in 0..n {
++        w.string(&r.string(32767)?);
++    }
++    for _ in 0..3 {
++        w.varint(r.varint()?);
++    }
++    for _ in 0..3 {
++        w.bool(r.bool()?);
++    }
++    play::SpawnInfo::write(&spawn_info(&mut r)?, &mut w);
++    if let Some(auth) = auth { w.bool(auth); }
++    w.bytes(r.rest());
++    Ok(w.data)
++}
++
++pub(super) fn respawn(payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let mut w = Writer::new();
++    play::SpawnInfo::write(&spawn_info(&mut r)?, &mut w);
++    w.bytes(r.rest());
++    Ok(w.data)
++}
++
++pub(super) fn chunk(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let x = r.i32()?;
++    let z = r.i32()?;
++    let heightmaps = crate::chunk::Heightmaps::read(&mut r)?;
++    let buffer = r.byte_array(r.remaining())?;
++    let mut block_entities = <crate::buf::List<crate::chunk::BlockEntityInfo>>::read(&mut r)?;
++    // A block entity type the pinned version dropped (26.1's bed) goes; the block still draws.
++    block_entities.retain_mut(|b| match ids.block_entity_type.up(b.kind) {
++        Some(kind) => {
++            b.kind = kind;
++            true
++        }
++        None => false,
++    });
++    let light = light(&mut r)?;
++    let (old_bits, new_bits) = ids.state_bits();
++    let mut sections = Reader::new(&buffer);
++    let mut out = Vec::new();
++    while sections.remaining() > 0 {
++        let mut s = Section::read(&mut sections, old_bits, 0)?;
++        s.states = renumber_states(ids, &s.states, new_bits);
++        out.push(s);
++    }
++    let mut w = Writer::new();
++    play::LevelChunkWithLight::write(
++        &play::LevelChunkWithLight {
++            x,
++            z,
++            chunk: crate::chunk::ChunkData {
++                heightmaps,
++                buffer: crate::chunk::ChunkData::from_sections(&out),
++                block_entities,
++            },
++            light,
++        },
++        &mut w,
++    );
++    Ok(w.data)
++}
++
++pub(super) fn light(r: &mut Reader) -> Result<crate::chunk::LightData>{
++    let mut mask = || -> Result<Vec<u8>> {
++        let longs = r.long_array()?;
++        let mut bytes: Vec<u8> = longs.iter().flat_map(|l| l.to_le_bytes()).collect();
++        let len = bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1);
++        bytes.truncate(len);
++        Ok(bytes)
++    };
++    let sky_mask = mask()?;
++    let block_mask = mask()?;
++    let empty_sky_mask = mask()?;
++    let empty_block_mask = mask()?;
++    Ok(crate::chunk::LightData {
++        sky_mask,
++        block_mask,
++        empty_sky_mask,
++        empty_block_mask,
++        sky: crate::chunk::Layers::read(r)?,
++        block: crate::chunk::Layers::read(r)?,
++    })
++}
++
++pub(super) fn light_update(payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let x = r.varint()?;
++    let z = r.varint()?;
++    let light = light(&mut r)?;
++    let mut w = Writer::new();
++    play::LightUpdate::write(&play::LightUpdate { x, z, light }, &mut w);
++    Ok(w.data)
++}
++
++pub(super) fn renumber_states(ids: &Ids, states: &Paletted, new_bits: u8) -> Paletted{
++    let up = |id: i32| ids.block_state.up(id).unwrap_or(0);
++    if !states.palette.is_empty() {
++        // A palette: renumbering its entries is enough.
++        let mut out = states.clone();
++        out.palette.iter_mut().for_each(|p| *p = up(*p));
++        return out;
++    }
++    let values: Vec<i32> = (0..crate::chunk::BLOCKS)
++        .map(|i| up(states.get(i)))
++        .collect();
++    Paletted::from_values(&values, Strategy::Blocks, new_bits)
++}
++
++pub(super) fn advancements(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let mut w = Writer::new();
++    w.bool(r.bool()?);
++    let n = r.count(r.remaining())?;
++    w.varint(n as i32);
++    for _ in 0..n {
++        w.string(&r.string(32767)?);
++        let parent = r.bool()?;
++        w.bool(parent);
++        if parent {
++            w.string(&r.string(32767)?);
++        }
++        let mut position = (0.0, 0.0);
++        let display = r.bool()?;
++        w.bool(display);
++        if display {
++            w.nbt(&r.nbt()?);
++            w.nbt(&r.nbt()?);
++            let icon = {
++                let _up = super::scope(Some(ids));
++                crate::item::Template::read(&mut r)?
++            };
++            crate::item::Template::write(&icon, &mut w);
++            w.varint(r.varint()?);
++            let flags = r.i32()?;
++            w.i32(flags);
++            if flags & 1 != 0 {
++                w.string(&r.string(32767)?);
++            }
++            position = (r.f32()?, r.f32()?);
++        }
++        let groups = r.count(r.remaining())?;
++        w.varint(groups as i32);
++        for _ in 0..groups {
++            let k = r.count(r.remaining())?;
++            w.varint(k as i32);
++            for _ in 0..k {
++                w.string(&r.string(32767)?);
++            }
++        }
++        w.bool(r.bool()?);
++        w.f32(position.0);
++        w.f32(position.1);
++    }
++    w.bytes(r.rest());
++    Ok(w.data)
++}
++
++pub(super) fn particles(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let override_limiter = r.bool()?;
++    let always_show = r.bool()?;
++    let pos = [r.f64()?, r.f64()?, r.f64()?];
++    let dist = [r.f32()?, r.f32()?, r.f32()?];
++    let speed = r.f32()?;
++    let count = r.i32()?;
++    let particle = {
++        let _up = super::scope(Some(ids));
++        crate::entity_data::Particle::read(&mut r)?
++    };
++    let mut w = Writer::new();
++    play::LevelParticles::write(
++        &play::LevelParticles {
++            particle,
++            override_limiter,
++            always_show,
++            pos,
++            dist,
++            max_speed: [speed; 3],
++            count,
++            randomization: 0,
++        },
++        &mut w,
++    );
++    Ok(w.data)
++}
++
++pub(super) fn move_entity(payload: &[u8], pos: bool, rot: bool) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let id = r.varint()?;
++    let delta = if pos {
++        Some(play::VecDelta::Linear([r.i16()?, r.i16()?, r.i16()?]))
++    } else {
++        None
++    };
++    let rotation = if rot { Some((r.i8()?, r.i8()?)) } else { None };
++    let on_ground = r.bool()?;
++    let m = play::MoveEntity {
++        id,
++        delta,
++        rotation,
++        on_ground,
++    };
++    let mut w = Writer::new();
++    match (pos, rot) {
++        (true, false) => play::MoveEntityPos::write(&play::MoveEntityPos(m), &mut w),
++        (true, true) => play::MoveEntityPosRot::write(&play::MoveEntityPosRot(m), &mut w),
++        _ => play::MoveEntityRot::write(&play::MoveEntityRot(m), &mut w),
++    }
++    Ok(w.data)
++}
++
++pub(super) fn position_sync(payload: &[u8]) -> Result<Vec<u8>>{
++    let mut r = Reader::new(payload);
++    let id = r.varint()?;
++    let position = [r.f64()?, r.f64()?, r.f64()?];
++    let _motion = [r.f64()?, r.f64()?, r.f64()?];
++    let yaw = r.f32()?;
++    let pitch = r.f32()?;
++    let on_ground = r.bool()?;
++    let mut w = Writer::new();
++    play::EntityPositionSync::write(
++        &play::EntityPositionSync {
++            id,
++            path: play::PositionPath::Linear(position),
++            yaw,
++            pitch,
++            on_ground,
++        },
++        &mut w,
++    );
++    Ok(w.data)
++}
++
++pub(super) fn animate(payload: &[u8]) -> Result<(i32, Vec<u8>)>{
++    let mut r = Reader::new(payload);
++    let id = r.varint()?;
++    let action = r.u8()?;
++    let mut w = Writer::new();
++    if action == 0 || action == 3 {
++        // A plain swing: SwingAnimationType WHACK over the default 6 ticks.
++        play::SwingAnimation::write(
++            &play::SwingAnimation {
++                id,
++                hand: i32::from(action == 3),
++                kind: 1,
++                duration: 6,
++            },
++            &mut w,
++        );
++        return Ok((packet_ids::play::clientbound::SWING_ANIMATION, w.data));
++    }
++    let action = match action {
++        2 => 0,
++        4 => 1,
++        5 => 2,
++        other => other,
++    };
++    w.varint(id);
++    w.u8(action);
++    Ok((packet_ids::play::clientbound::ANIMATE, w.data))
++}
++
++pub(super) fn fluid_count(payload: &[u8]) -> Result<Vec<u8>>{
++        let mut r = Reader::new(payload);
++        let x = r.i32()?;
++        let z = r.i32()?;
++        let heightmaps = crate::chunk::Heightmaps::read(&mut r)?;
++        let buffer = r.byte_array(r.remaining())?;
++        let mut sections = Reader::new(&buffer);
++        let mut out = Writer::new();
++        while sections.remaining() > 0 {
++            out.i16(sections.i16()?);
++            out.i16(0);
++            Paletted::read(&mut sections, Strategy::Blocks, 0)?.write(&mut out);
++            Paletted::read(&mut sections, Strategy::Biomes, 0)?.write(&mut out);
++        }
++        let mut w = Writer::new();
++        w.i32(x);
++        w.i32(z);
++        crate::chunk::Heightmaps::write(&heightmaps, &mut w);
++        w.byte_array(&out.data);
++        w.bytes(r.rest());
++        Ok(w.data)
++    }
++
++pub(super) fn set_time(payload: &[u8]) -> Result<Vec<u8>>{
++        let mut r = Reader::new(payload);
++        let game_time = r.i64()?;
++        let day_time = r.i64()?;
++        let ticking = r.bool()?;
++        let mut w = Writer::new();
++        play::SetTime::write(
++            &play::SetTime {
++                game_time,
++                clocks: vec![play::ClockState {
++                    clock: 0,
++                    total_ticks: day_time,
++                    partial_tick: 0.0,
++                    rate: if ticking { 1.0 } else { 0.0 },
++                }],
++            },
++            &mut w,
++        );
++        Ok(w.data)
++    }
++
++pub(super) fn world_clocks() -> Vec<u8>{
++        let mut w = Writer::new();
++        configuration::RegistryData::write(
++            &configuration::RegistryData {
++                registry: "minecraft:world_clock".into(),
++                entries: vec![configuration::RegistryEntry {
++                    id: "minecraft:overworld".into(),
++                    data: None,
++                }],
++            },
++            &mut w,
++        );
++        w.data
++    }
++
++pub(super) fn team(payload: &[u8]) -> Result<Vec<u8>>{
++        let mut r = Reader::new(payload);
++        let mut w = Writer::new();
++        w.string(&r.string(32767)?);
++        let method = r.i8()?;
++        w.i8(method);
++        if method == 0 || method == 2 {
++            let name = r.nbt()?;
++            let options = r.i8()?;
++            let visibility = r.varint()?;
++            let collision = r.varint()?;
++            let color = r.varint()?;
++            let prefix = r.nbt()?;
++            let suffix = r.nbt()?;
++            w.nbt(&name);
++            w.nbt(&prefix);
++            w.nbt(&suffix);
++            w.varint(visibility);
++            w.varint(collision);
++            <crate::buf::Opt<crate::buf::VarInt>>::write(
++                &(0..16).contains(&color).then_some(color),
++                &mut w,
++            );
++            w.i8(options);
++        }
++        w.bytes(r.rest());
++        Ok(w.data)
++    }
+\ No newline at end of file
+diff --git a/crates/sunrise-protocol/src/java_older/v1_21_10.rs b/crates/sunrise-protocol/src/java_older/v1_21_10.rs
+new file mode 100644
+index 0000000..a5c1b8a
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v1_21_10.rs
+@@ -0,0 +1,84 @@
++//! Packet ids of protocol 773 (1.21.10) against the pinned 777 (26.3).
++//! Generated by tools/generate_packet_id_adapter.py from both versions' packets reports;
++//! do not edit by hand.
++use crate::State;
++
++pub const PROTOCOL: i32 = 773;
++pub const NAME: &str = "1.21.10";
++
++#[rustfmt::skip]
++const HANDSHAKE_CLIENTBOUND: &[Option<u8>] = &[
++];
++#[rustfmt::skip]
++const HANDSHAKE_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++];
++#[rustfmt::skip]
++const STATUS_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const STATUS_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const LOGIN_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5),
++];
++#[rustfmt::skip]
++const LOGIN_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4),
++];
++#[rustfmt::skip]
++const CONFIGURATION_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(11), Some(12),
++    Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20),
++];
++#[rustfmt::skip]
++const CONFIGURATION_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9),
++];
++#[rustfmt::skip]
++const PLAY_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(38), Some(39), Some(41), Some(42), Some(43), Some(44), Some(45), Some(46), Some(47), Some(48), Some(49),
++    Some(50), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58), Some(59), Some(60), Some(61), Some(62),
++    Some(63), Some(64), Some(65), Some(66), Some(67), Some(68), Some(69), Some(70), Some(71), Some(72), Some(73), Some(74),
++    Some(75), Some(76), Some(77), Some(78), Some(79), Some(80), Some(81), Some(82), Some(84), Some(85), Some(86), Some(87),
++    Some(88), Some(89), Some(90), Some(91), Some(92), Some(93), Some(94), Some(95), Some(96), Some(97), Some(98), Some(99),
++    Some(100), Some(101), Some(102), Some(103), Some(104), Some(105), Some(106), Some(107), Some(108), Some(109), Some(110), Some(111),
++    Some(112), Some(113), Some(114), Some(115), Some(116), Some(117), Some(118), Some(119), Some(120), Some(121), Some(122), Some(124),
++    Some(125), Some(126), Some(127), Some(128), Some(129), Some(130), Some(131), Some(132), Some(133), Some(134), Some(135), Some(136),
++    Some(137), Some(138), Some(139), Some(140), Some(141), Some(142), Some(143),
++];
++#[rustfmt::skip]
++const PLAY_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), None, Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10),
++    Some(11), Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22),
++    Some(23), Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34),
++    Some(35), Some(36), Some(37), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), None, Some(45),
++    Some(46), Some(47), Some(48), Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), None, Some(56),
++    Some(57), Some(58), Some(59), None, Some(61), Some(62), Some(63), Some(64), Some(65),
++];
++/// For each id a 1.21.10 server sends in `state`, the pinned version's id of that packet.
++pub fn clientbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_CLIENTBOUND,
++        State::Status => STATUS_CLIENTBOUND,
++        State::Login => LOGIN_CLIENTBOUND,
++        State::Configuration => CONFIGURATION_CLIENTBOUND,
++        State::Play => PLAY_CLIENTBOUND,
++    }
++}
++/// For each pinned-version id Horizon sends in `state`, the id a 1.21.10 server knows it by.
++pub fn serverbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_SERVERBOUND,
++        State::Status => STATUS_SERVERBOUND,
++        State::Login => LOGIN_SERVERBOUND,
++        State::Configuration => CONFIGURATION_SERVERBOUND,
++        State::Play => PLAY_SERVERBOUND,
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_older/v1_21_10_ids.rs b/crates/sunrise-protocol/src/java_older/v1_21_10_ids.rs
+new file mode 100644
+index 0000000..d833217
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v1_21_10_ids.rs
+@@ -0,0 +1,335 @@
++//! Registry ids of 1.21.10 against the pinned 26.3: block states and the registries
++//! the protocol sends by id. Generated by tools/generate_registry_id_adapter.py from both versions'
++//! registries and blocks reports; do not edit by hand.
++
++/// Block states: 29671 in 1.21.10, 35723 pinned.
++pub const OLD_STATES: u32 = 29671;
++pub const PINNED_STATES: u32 = 35723;
++#[rustfmt::skip]
++pub const BLOCK_STATE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (27, 28, 58), (85, 88, 78), (163, 169, 35), (198, 207, 27), (225, 237, 27), (252, 267, 252), (504, 603, 877),
++    (1381, 1680, 606), (1987, 2302, 65), (2052, 2368, 57), (2109, 3801, 13), (2122, 3815, 917), (3039, 4796, 2383), (5422, 7211, 276), (5698, 7495, 712),
++    (6410, 8271, 136), (6546, 8415, 132), (6678, 8549, 811), (7489, 9424, 1803), (9292, 11235, 1146), (10438, 12382, 3), (10441, 12386, 248), (10689, 12658, 1481),
++    (12170, 14219, 1012), (13182, 15237, 18), (13200, 15322, 6), (13206, 15255, 66), (13272, 16688, 6), (13278, 15321, 1), (13279, 15328, 259), (13538, 15619, 288),
++    (13826, 15939, 544), (14370, 16547, 141), (14511, 16694, 333), (14844, 18403, 9641), (24485, 30517, 626), (25111, 31147, 2), (25113, 31152, 1), (25114, 31151, 1),
++    (25115, 31150, 1), (25116, 31149, 1), (25117, 31160, 1), (25118, 31159, 1), (25119, 31158, 1), (25120, 31157, 1), (25121, 31164, 1), (25122, 31163, 1),
++    (25123, 31162, 1), (25124, 31161, 1), (25125, 31405, 80), (25205, 31325, 80), (25285, 31245, 80), (25365, 31165, 80), (25445, 31823, 6), (25451, 31817, 6),
++    (25457, 31811, 6), (25463, 31805, 6), (25469, 31143, 1), (25470, 31145, 1), (25471, 31144, 1), (25472, 31146, 1), (25473, 31156, 1), (25474, 31155, 1),
++    (25475, 31154, 1), (25476, 31153, 1), (25477, 31725, 80), (25557, 31645, 80), (25637, 31565, 80), (25717, 31485, 80), (25797, 31847, 6), (25803, 31841, 6),
++    (25809, 31835, 6), (25815, 31829, 6), (25821, 31853, 128), (25949, 32045, 64), (26013, 31981, 64), (26077, 32109, 128), (26205, 32301, 64), (26269, 32237, 64),
++    (26333, 32365, 128), (26461, 32557, 64), (26525, 32493, 64), (26589, 32621, 128), (26717, 32813, 64), (26781, 32749, 64), (26845, 32877, 688), (27533, 33566, 20),
++    (27553, 33565, 1), (27554, 33606, 2117),
++];
++#[rustfmt::skip]
++pub const BLOCK_STATE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (28, 27, 58), (88, 85, 78), (169, 163, 35), (207, 198, 27), (237, 225, 27), (267, 252, 252), (603, 504, 877),
++    (1680, 1381, 606), (2302, 1987, 65), (2368, 2052, 57), (3801, 2109, 13), (3815, 2122, 917), (4796, 3039, 2383), (7211, 5422, 276), (7495, 5698, 712),
++    (8271, 6410, 136), (8415, 6546, 132), (8549, 6678, 811), (9424, 7489, 1803), (11235, 9292, 1146), (12382, 10438, 3), (12386, 10441, 248), (12658, 10689, 1481),
++    (14219, 12170, 1012), (15237, 13182, 18), (15255, 13206, 66), (15321, 13278, 1), (15322, 13200, 6), (15328, 13279, 259), (15619, 13538, 288), (15939, 13826, 544),
++    (16547, 14370, 141), (16688, 13272, 6), (16694, 14511, 333), (18403, 14844, 9641), (30517, 24485, 626), (31143, 25469, 1), (31144, 25471, 1), (31145, 25470, 1),
++    (31146, 25472, 1), (31147, 25111, 2), (31149, 25116, 1), (31150, 25115, 1), (31151, 25114, 1), (31152, 25113, 1), (31153, 25476, 1), (31154, 25475, 1),
++    (31155, 25474, 1), (31156, 25473, 1), (31157, 25120, 1), (31158, 25119, 1), (31159, 25118, 1), (31160, 25117, 1), (31161, 25124, 1), (31162, 25123, 1),
++    (31163, 25122, 1), (31164, 25121, 1), (31165, 25365, 80), (31245, 25285, 80), (31325, 25205, 80), (31405, 25125, 80), (31485, 25717, 80), (31565, 25637, 80),
++    (31645, 25557, 80), (31725, 25477, 80), (31805, 25463, 6), (31811, 25457, 6), (31817, 25451, 6), (31823, 25445, 6), (31829, 25815, 6), (31835, 25809, 6),
++    (31841, 25803, 6), (31847, 25797, 6), (31853, 25821, 128), (31981, 26013, 64), (32045, 25949, 64), (32109, 26077, 128), (32237, 26269, 64), (32301, 26205, 64),
++    (32365, 26333, 128), (32493, 26525, 64), (32557, 26461, 64), (32621, 26589, 128), (32749, 26781, 64), (32813, 26717, 64), (32877, 26845, 688), (33565, 27553, 1),
++    (33566, 27533, 20), (33606, 27554, 2117),
++];
++/// `minecraft:item`: 1488 in 1.21.10, 1658 pinned.
++#[rustfmt::skip]
++pub const ITEM_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (26, 53, 19), (45, 73, 13), (58, 87, 34), (92, 128, 3), (95, 121, 3), (98, 131, 4), (102, 139, 4),
++    (106, 147, 4), (110, 155, 4), (114, 124, 4), (118, 135, 4), (122, 143, 4), (126, 151, 4), (130, 159, 13), (143, 173, 14),
++    (157, 188, 11), (168, 200, 12), (180, 213, 11), (191, 227, 14), (205, 242, 24), (229, 298, 1), (230, 300, 19), (249, 320, 30),
++    (279, 351, 34), (313, 386, 40), (353, 427, 97), (450, 525, 180), (630, 737, 130), (760, 868, 16), (776, 885, 13), (789, 899, 21),
++    (810, 921, 20), (830, 942, 51), (881, 995, 116), (997, 1112, 12), (1009, 1125, 15), (1024, 1141, 29), (1053, 1186, 49), (1102, 1236, 3),
++    (1105, 1255, 25), (1130, 1291, 1), (1131, 1313, 1), (1132, 1301, 1), (1133, 1292, 2), (1135, 1354, 1), (1136, 1323, 1), (1137, 1339, 1),
++    (1138, 1288, 1), (1139, 1284, 1), (1140, 1337, 1), (1141, 1280, 1), (1142, 1302, 1), (1143, 1317, 1), (1144, 1281, 1), (1145, 1341, 1),
++    (1146, 1303, 1), (1147, 1285, 1), (1148, 1325, 1), (1149, 1342, 1), (1150, 1364, 3), (1153, 1349, 1), (1154, 1294, 1), (1155, 1304, 1),
++    (1156, 1355, 2), (1158, 1305, 1), (1159, 1295, 1), (1160, 1343, 1), (1161, 1357, 1), (1162, 1286, 1), (1163, 1326, 1), (1164, 1318, 1),
++    (1165, 1296, 1), (1166, 1358, 1), (1167, 1314, 1), (1168, 1287, 1), (1169, 1297, 2), (1171, 1289, 1), (1172, 1344, 1), (1173, 1282, 1),
++    (1174, 1359, 2), (1176, 1350, 1), (1177, 1299, 1), (1178, 1307, 1), (1179, 1300, 1), (1180, 1351, 1), (1181, 1308, 1), (1182, 1283, 1),
++    (1183, 1367, 1), (1184, 1345, 1), (1185, 1328, 2), (1187, 1346, 1), (1188, 1315, 1), (1189, 1319, 1), (1190, 1338, 1), (1191, 1309, 1),
++    (1192, 1330, 1), (1193, 1361, 1), (1194, 1310, 1), (1195, 1320, 1), (1196, 1311, 2), (1198, 1353, 1), (1199, 1321, 1), (1200, 1352, 1),
++    (1201, 1322, 1), (1202, 1347, 2), (1204, 1331, 2), (1206, 1290, 1), (1207, 1362, 1), (1208, 1340, 1), (1209, 1333, 2), (1211, 1336, 1),
++    (1212, 1363, 1), (1213, 1368, 42), (1255, 1411, 36), (1291, 1454, 9), (1300, 1464, 21), (1321, 1490, 82), (1403, 1573, 85),
++];
++#[rustfmt::skip]
++pub const ITEM_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (53, 26, 19), (73, 45, 13), (87, 58, 34), (121, 95, 3), (124, 114, 4), (128, 92, 3), (131, 98, 4),
++    (135, 118, 4), (139, 102, 4), (143, 122, 4), (147, 106, 4), (151, 126, 4), (155, 110, 4), (159, 130, 13), (173, 143, 14),
++    (188, 157, 11), (200, 168, 12), (213, 180, 11), (227, 191, 14), (242, 205, 24), (298, 229, 1), (300, 230, 19), (320, 249, 30),
++    (351, 279, 34), (386, 313, 40), (427, 353, 97), (525, 450, 180), (737, 630, 130), (868, 760, 16), (885, 776, 13), (899, 789, 21),
++    (921, 810, 20), (942, 830, 51), (995, 881, 116), (1112, 997, 12), (1125, 1009, 15), (1141, 1024, 29), (1186, 1053, 49), (1236, 1102, 3),
++    (1255, 1105, 25), (1280, 1141, 1), (1281, 1144, 1), (1282, 1173, 1), (1283, 1182, 1), (1284, 1139, 1), (1285, 1147, 1), (1286, 1162, 1),
++    (1287, 1168, 1), (1288, 1138, 1), (1289, 1171, 1), (1290, 1206, 1), (1291, 1130, 1), (1292, 1133, 2), (1294, 1154, 1), (1295, 1159, 1),
++    (1296, 1165, 1), (1297, 1169, 2), (1299, 1177, 1), (1300, 1179, 1), (1301, 1132, 1), (1302, 1142, 1), (1303, 1146, 1), (1304, 1155, 1),
++    (1305, 1158, 1), (1307, 1178, 1), (1308, 1181, 1), (1309, 1191, 1), (1310, 1194, 1), (1311, 1196, 2), (1313, 1131, 1), (1314, 1167, 1),
++    (1315, 1188, 1), (1317, 1143, 1), (1318, 1164, 1), (1319, 1189, 1), (1320, 1195, 1), (1321, 1199, 1), (1322, 1201, 1), (1323, 1136, 1),
++    (1325, 1148, 1), (1326, 1163, 1), (1328, 1185, 2), (1330, 1192, 1), (1331, 1204, 2), (1333, 1209, 2), (1336, 1211, 1), (1337, 1140, 1),
++    (1338, 1190, 1), (1339, 1137, 1), (1340, 1208, 1), (1341, 1145, 1), (1342, 1149, 1), (1343, 1160, 1), (1344, 1172, 1), (1345, 1184, 1),
++    (1346, 1187, 1), (1347, 1202, 2), (1349, 1153, 1), (1350, 1176, 1), (1351, 1180, 1), (1352, 1200, 1), (1353, 1198, 1), (1354, 1135, 1),
++    (1355, 1156, 2), (1357, 1161, 1), (1358, 1166, 1), (1359, 1174, 2), (1361, 1193, 1), (1362, 1207, 1), (1363, 1212, 1), (1364, 1150, 3),
++    (1367, 1183, 1), (1368, 1213, 42), (1411, 1255, 36), (1454, 1291, 9), (1464, 1300, 21), (1490, 1321, 82), (1573, 1403, 85),
++];
++/// `minecraft:entity_type`: 153 in 1.21.10, 161 pinned.
++#[rustfmt::skip]
++pub const ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (20, 21, 12), (32, 34, 55), (87, 90, 8), (95, 99, 7), (102, 108, 25), (127, 134, 22), (149, 157, 4),
++];
++#[rustfmt::skip]
++pub const ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (21, 20, 12), (34, 32, 55), (90, 87, 8), (99, 95, 7), (108, 102, 25), (134, 127, 22), (157, 149, 4),
++];
++/// `minecraft:particle_type`: 115 in 1.21.10, 128 pinned.
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (4, 11, 32), (36, 46, 14), (50, 62, 65),
++];
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (11, 4, 32), (46, 36, 14), (62, 50, 65),
++];
++/// `minecraft:sound_event`: 1771 in 1.21.10, 1991 pinned.
++#[rustfmt::skip]
++pub const SOUND_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 79), (79, 81, 27), (106, 117, 111), (217, 229, 6), (223, 236, 13), (236, 260, 19), (255, 288, 2), (257, 292, 2),
++    (259, 290, 1), (260, 294, 1), (261, 291, 1), (262, 295, 2), (264, 306, 44), (308, 356, 1), (309, 358, 1), (310, 352, 1),
++    (311, 357, 1), (312, 354, 1), (313, 362, 87), (400, 450, 1), (401, 452, 1), (402, 451, 1), (403, 449, 1), (404, 453, 1),
++    (405, 458, 34), (439, 496, 261), (700, 759, 95), (795, 855, 1), (796, 857, 3), (799, 861, 1), (800, 863, 1), (801, 865, 2),
++    (803, 868, 2), (805, 871, 2), (807, 874, 86), (893, 963, 74), (967, 1038, 45), (1012, 1084, 1), (1013, 1097, 78), (1091, 1179, 30),
++    (1121, 1213, 8), (1129, 1222, 14), (1143, 1237, 18), (1161, 1257, 8), (1169, 1272, 1), (1170, 1274, 1), (1171, 1273, 1), (1172, 1265, 2),
++    (1174, 1284, 94), (1268, 1387, 143), (1411, 1378, 9), (1420, 1536, 77), (1497, 1619, 176), (1673, 1796, 3), (1676, 1803, 2), (1678, 1807, 74),
++    (1752, 1882, 1), (1753, 1884, 3), (1756, 1899, 15),
++];
++#[rustfmt::skip]
++pub const SOUND_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 79), (81, 79, 27), (117, 106, 111), (229, 217, 6), (236, 223, 13), (260, 236, 19), (288, 255, 2), (290, 259, 1),
++    (291, 261, 1), (292, 257, 2), (294, 260, 1), (295, 262, 2), (306, 264, 44), (352, 310, 1), (354, 312, 1), (356, 308, 1),
++    (357, 311, 1), (358, 309, 1), (362, 313, 87), (449, 403, 1), (450, 400, 1), (451, 402, 1), (452, 401, 1), (453, 404, 1),
++    (458, 405, 34), (496, 439, 261), (759, 700, 95), (855, 795, 1), (857, 796, 3), (861, 799, 1), (863, 800, 1), (865, 801, 2),
++    (868, 803, 2), (871, 805, 2), (874, 807, 86), (963, 893, 74), (1038, 967, 45), (1084, 1012, 1), (1097, 1013, 78), (1179, 1091, 30),
++    (1213, 1121, 8), (1222, 1129, 14), (1237, 1143, 18), (1257, 1161, 8), (1265, 1172, 2), (1272, 1169, 1), (1273, 1171, 1), (1274, 1170, 1),
++    (1284, 1174, 94), (1378, 1411, 9), (1387, 1268, 143), (1536, 1420, 77), (1619, 1497, 176), (1796, 1673, 3), (1803, 1676, 2), (1807, 1678, 74),
++    (1882, 1752, 1), (1884, 1753, 3), (1899, 1756, 15),
++];
++/// `minecraft:data_component_type`: 96 in 1.21.10, 122 pinned.
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 5), (5, 6, 1), (6, 9, 21), (27, 31, 7), (34, 45, 1), (35, 47, 1), (37, 48, 32), (69, 81, 3),
++    (72, 88, 13), (85, 102, 1), (86, 104, 1), (87, 107, 6), (93, 114, 3),
++];
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 5), (6, 5, 1), (9, 6, 21), (31, 27, 7), (45, 34, 1), (47, 35, 1), (48, 37, 32), (81, 69, 3),
++    (88, 72, 13), (102, 85, 1), (104, 86, 1), (107, 87, 6), (114, 93, 3),
++];
++/// `minecraft:command_argument_type`: 57 in 1.21.10, 62 pinned.
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (55, 58, 1), (56, 61, 1),
++];
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (58, 55, 1), (61, 56, 1),
++];
++/// `minecraft:custom_stat`: 76 in 1.21.10, 78 pinned.
++#[rustfmt::skip]
++pub const CUSTOM_STAT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 22), (22, 23, 38), (60, 62, 16),
++];
++#[rustfmt::skip]
++pub const CUSTOM_STAT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 22), (23, 22, 38), (62, 60, 16),
++];
++/// `minecraft:map_decoration_type`: 35 in 1.21.10, 40 pinned.
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++/// `minecraft:block`: 1166 in 1.21.10, 1286 pinned.
++#[rustfmt::skip]
++pub const BLOCK_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (23, 24, 11), (34, 36, 24), (58, 61, 12), (70, 74, 9), (79, 84, 9), (88, 94, 9), (97, 106, 29),
++    (126, 136, 8), (134, 145, 22), (156, 199, 2), (158, 202, 31), (189, 234, 29), (218, 264, 14), (232, 279, 12), (244, 292, 10),
++    (254, 303, 15), (269, 319, 55), (324, 375, 72), (396, 448, 24), (420, 473, 3), (423, 477, 27), (450, 505, 69), (519, 575, 87),
++    (606, 663, 3), (609, 678, 1), (610, 666, 11), (621, 716, 1), (622, 677, 1), (623, 679, 11), (634, 691, 9), (643, 701, 9),
++    (652, 711, 5), (657, 717, 67), (724, 816, 272), (996, 1115, 13), (1009, 1132, 2), (1011, 1137, 1), (1012, 1136, 1), (1013, 1135, 1),
++    (1014, 1134, 1), (1015, 1145, 1), (1016, 1144, 1), (1017, 1143, 1), (1018, 1142, 1), (1019, 1149, 1), (1020, 1148, 1), (1021, 1147, 1),
++    (1022, 1146, 1), (1023, 1153, 1), (1024, 1152, 1), (1025, 1151, 1), (1026, 1150, 1), (1027, 1161, 1), (1028, 1160, 1), (1029, 1159, 1),
++    (1030, 1158, 1), (1031, 1128, 1), (1032, 1130, 1), (1033, 1129, 1), (1034, 1131, 1), (1035, 1141, 1), (1036, 1140, 1), (1037, 1139, 1),
++    (1038, 1138, 1), (1039, 1157, 1), (1040, 1156, 1), (1041, 1155, 1), (1042, 1154, 1), (1043, 1165, 1), (1044, 1164, 1), (1045, 1163, 1),
++    (1046, 1162, 1), (1047, 1166, 2), (1049, 1169, 1), (1050, 1168, 1), (1051, 1170, 2), (1053, 1173, 1), (1054, 1172, 1), (1055, 1174, 2),
++    (1057, 1177, 1), (1058, 1176, 1), (1059, 1178, 2), (1061, 1181, 1), (1062, 1180, 1), (1063, 1182, 40), (1103, 1223, 1), (1104, 1222, 1),
++    (1105, 1225, 61),
++];
++#[rustfmt::skip]
++pub const BLOCK_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (24, 23, 11), (36, 34, 24), (61, 58, 12), (74, 70, 9), (84, 79, 9), (94, 88, 9), (106, 97, 29),
++    (136, 126, 8), (145, 134, 22), (199, 156, 2), (202, 158, 31), (234, 189, 29), (264, 218, 14), (279, 232, 12), (292, 244, 10),
++    (303, 254, 15), (319, 269, 55), (375, 324, 72), (448, 396, 24), (473, 420, 3), (477, 423, 27), (505, 450, 69), (575, 519, 87),
++    (663, 606, 3), (666, 610, 11), (677, 622, 1), (678, 609, 1), (679, 623, 11), (691, 634, 9), (701, 643, 9), (711, 652, 5),
++    (716, 621, 1), (717, 657, 67), (816, 724, 272), (1115, 996, 13), (1128, 1031, 1), (1129, 1033, 1), (1130, 1032, 1), (1131, 1034, 1),
++    (1132, 1009, 2), (1134, 1014, 1), (1135, 1013, 1), (1136, 1012, 1), (1137, 1011, 1), (1138, 1038, 1), (1139, 1037, 1), (1140, 1036, 1),
++    (1141, 1035, 1), (1142, 1018, 1), (1143, 1017, 1), (1144, 1016, 1), (1145, 1015, 1), (1146, 1022, 1), (1147, 1021, 1), (1148, 1020, 1),
++    (1149, 1019, 1), (1150, 1026, 1), (1151, 1025, 1), (1152, 1024, 1), (1153, 1023, 1), (1154, 1042, 1), (1155, 1041, 1), (1156, 1040, 1),
++    (1157, 1039, 1), (1158, 1030, 1), (1159, 1029, 1), (1160, 1028, 1), (1161, 1027, 1), (1162, 1046, 1), (1163, 1045, 1), (1164, 1044, 1),
++    (1165, 1043, 1), (1166, 1047, 2), (1168, 1050, 1), (1169, 1049, 1), (1170, 1051, 2), (1172, 1054, 1), (1173, 1053, 1), (1174, 1055, 2),
++    (1176, 1058, 1), (1177, 1057, 1), (1178, 1059, 2), (1180, 1062, 1), (1181, 1061, 1), (1182, 1063, 40), (1222, 1104, 1), (1223, 1103, 1),
++    (1225, 1105, 61),
++];
++/// `minecraft:block_entity_type`: 49 in 1.21.10, 49 pinned.
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (26, 25, 23),
++];
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (25, 26, 23),
++];
++/// `minecraft:mob_effect`: 39 in 1.21.10, 40 pinned.
++#[rustfmt::skip]
++pub const MOB_EFFECT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 39),
++];
++#[rustfmt::skip]
++pub const MOB_EFFECT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 39),
++];
++/// `minecraft:attribute`: 35 in 1.21.10, 40 pinned.
++#[rustfmt::skip]
++pub const ATTRIBUTE_UP: &[(u16, u16, u16)] = &[
++    (0, 1, 5), (5, 7, 2), (7, 10, 7), (14, 18, 9), (23, 28, 12),
++];
++#[rustfmt::skip]
++pub const ATTRIBUTE_DOWN: &[(u16, u16, u16)] = &[
++    (1, 0, 5), (7, 5, 2), (10, 7, 7), (18, 14, 9), (28, 23, 12),
++];
++/// `minecraft:game_event`: 60 in 1.21.10, 61 pinned.
++#[rustfmt::skip]
++pub const GAME_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (9, 10, 51),
++];
++#[rustfmt::skip]
++pub const GAME_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (10, 9, 51),
++];
++/// `minecraft:recipe_serializer`: 22 in 1.21.10, 22 pinned.
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (3, 6, 1), (5, 7, 4), (10, 11, 2), (12, 4, 1), (13, 13, 7), (20, 21, 1), (21, 5, 1),
++];
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (4, 12, 1), (5, 21, 1), (6, 3, 1), (7, 5, 4), (11, 10, 2), (13, 13, 7), (21, 20, 1),
++];
++/// `minecraft:slot_display`: 8 in 1.21.10, 11 pinned.
++#[rustfmt::skip]
++pub const SLOT_DISPLAY_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (2, 4, 3), (5, 8, 3),
++];
++#[rustfmt::skip]
++pub const SLOT_DISPLAY_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (4, 2, 3), (8, 5, 3),
++];
++/// `minecraft:enchantment_effect_component_type`: 30 in 1.21.10, 31 pinned.
++#[rustfmt::skip]
++pub const ENCHANTMENT_EFFECT_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 7), (7, 8, 2), (9, 24, 1), (10, 10, 14), (24, 25, 6),
++];
++#[rustfmt::skip]
++pub const ENCHANTMENT_EFFECT_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 7), (8, 7, 2), (10, 10, 14), (24, 9, 1), (25, 24, 6),
++];
++/// Data components 1.21.10 has and the pinned version lacks, by their 1.21.10 id.
++pub const DROPPED_COMPONENTS: &[(u16, &str)] = &[(36, "minecraft:map_color")];
++/// Every table above, as the adapter reads them.
++pub const IDS: super::ids::Ids = super::ids::Ids {
++    dropped_components: DROPPED_COMPONENTS,
++    substitutes: super::ids::Substitutes::NONE,
++    quirks: super::ids::Quirks::NONE,
++    states: (OLD_STATES, PINNED_STATES),
++    block_state: super::ids::Remap::Runs {
++        up: BLOCK_STATE_UP,
++        down: BLOCK_STATE_DOWN,
++    },
++    item: super::ids::Remap::Runs {
++        up: ITEM_UP,
++        down: ITEM_DOWN,
++    },
++    entity_type: super::ids::Remap::Runs {
++        up: ENTITY_TYPE_UP,
++        down: ENTITY_TYPE_DOWN,
++    },
++    particle_type: super::ids::Remap::Runs {
++        up: PARTICLE_TYPE_UP,
++        down: PARTICLE_TYPE_DOWN,
++    },
++    sound_event: super::ids::Remap::Runs {
++        up: SOUND_EVENT_UP,
++        down: SOUND_EVENT_DOWN,
++    },
++    data_component_type: super::ids::Remap::Runs {
++        up: DATA_COMPONENT_TYPE_UP,
++        down: DATA_COMPONENT_TYPE_DOWN,
++    },
++    command_argument_type: super::ids::Remap::Runs {
++        up: COMMAND_ARGUMENT_TYPE_UP,
++        down: COMMAND_ARGUMENT_TYPE_DOWN,
++    },
++    custom_stat: super::ids::Remap::Runs {
++        up: CUSTOM_STAT_UP,
++        down: CUSTOM_STAT_DOWN,
++    },
++    map_decoration_type: super::ids::Remap::Runs {
++        up: MAP_DECORATION_TYPE_UP,
++        down: MAP_DECORATION_TYPE_DOWN,
++    },
++    block: super::ids::Remap::Runs {
++        up: BLOCK_UP,
++        down: BLOCK_DOWN,
++    },
++    block_entity_type: super::ids::Remap::Runs {
++        up: BLOCK_ENTITY_TYPE_UP,
++        down: BLOCK_ENTITY_TYPE_DOWN,
++    },
++    menu: super::ids::Remap::Same,
++    mob_effect: super::ids::Remap::Runs {
++        up: MOB_EFFECT_UP,
++        down: MOB_EFFECT_DOWN,
++    },
++    attribute: super::ids::Remap::Runs {
++        up: ATTRIBUTE_UP,
++        down: ATTRIBUTE_DOWN,
++    },
++    stat_type: super::ids::Remap::Same,
++    fluid: super::ids::Remap::Same,
++    game_event: super::ids::Remap::Runs {
++        up: GAME_EVENT_UP,
++        down: GAME_EVENT_DOWN,
++    },
++    recipe_serializer: super::ids::Remap::Runs {
++        up: RECIPE_SERIALIZER_UP,
++        down: RECIPE_SERIALIZER_DOWN,
++    },
++    slot_display: super::ids::Remap::Runs {
++        up: SLOT_DISPLAY_UP,
++        down: SLOT_DISPLAY_DOWN,
++    },
++    recipe_display: super::ids::Remap::Same,
++    recipe_book_category: super::ids::Remap::Same,
++    villager_type: super::ids::Remap::Same,
++    villager_profession: super::ids::Remap::Same,
++    position_source_type: super::ids::Remap::Same,
++    consume_effect_type: super::ids::Remap::Same,
++    enchantment_effect_component_type: super::ids::Remap::Runs {
++        up: ENCHANTMENT_EFFECT_COMPONENT_TYPE_UP,
++        down: ENCHANTMENT_EFFECT_COMPONENT_TYPE_DOWN,
++    },
++    // Not a registry: set by hand where a version numbers EntityDataSerializers differently.
++    entity_data_serializer: super::ids::Remap::Same,
++};
+diff --git a/crates/sunrise-protocol/src/java_older/v1_21_11.rs b/crates/sunrise-protocol/src/java_older/v1_21_11.rs
+new file mode 100644
+index 0000000..6584b55
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v1_21_11.rs
+@@ -0,0 +1,84 @@
++//! Packet ids of protocol 774 (1.21.11) against the pinned 777 (26.3).
++//! Generated by tools/generate_packet_id_adapter.py from both versions' packets reports;
++//! do not edit by hand.
++use crate::State;
++
++pub const PROTOCOL: i32 = 774;
++pub const NAME: &str = "1.21.11";
++
++#[rustfmt::skip]
++const HANDSHAKE_CLIENTBOUND: &[Option<u8>] = &[
++];
++#[rustfmt::skip]
++const HANDSHAKE_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++];
++#[rustfmt::skip]
++const STATUS_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const STATUS_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const LOGIN_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5),
++];
++#[rustfmt::skip]
++const LOGIN_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4),
++];
++#[rustfmt::skip]
++const CONFIGURATION_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(11), Some(12),
++    Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20),
++];
++#[rustfmt::skip]
++const CONFIGURATION_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9),
++];
++#[rustfmt::skip]
++const PLAY_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(38), Some(39), Some(41), Some(42), Some(43), Some(44), Some(45), Some(46), Some(47), Some(48), Some(49),
++    Some(50), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58), Some(59), Some(60), Some(61), Some(62),
++    Some(63), Some(64), Some(65), Some(66), Some(67), Some(68), Some(69), Some(70), Some(71), Some(72), Some(73), Some(74),
++    Some(75), Some(76), Some(77), Some(78), Some(79), Some(80), Some(81), Some(82), Some(84), Some(85), Some(86), Some(87),
++    Some(88), Some(89), Some(90), Some(91), Some(92), Some(93), Some(94), Some(95), Some(96), Some(97), Some(98), Some(99),
++    Some(100), Some(101), Some(102), Some(103), Some(104), Some(105), Some(106), Some(107), Some(108), Some(109), Some(110), Some(111),
++    Some(112), Some(113), Some(114), Some(115), Some(116), Some(117), Some(118), Some(119), Some(120), Some(121), Some(122), Some(124),
++    Some(125), Some(126), Some(127), Some(128), Some(129), Some(130), Some(131), Some(132), Some(133), Some(134), Some(135), Some(136),
++    Some(137), Some(138), Some(139), Some(140), Some(141), Some(142), Some(143),
++];
++#[rustfmt::skip]
++const PLAY_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), None, Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10),
++    Some(11), Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22),
++    Some(23), Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34),
++    Some(35), Some(36), Some(37), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), None, Some(45),
++    Some(46), Some(47), Some(48), Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), None, Some(56),
++    Some(57), Some(58), Some(59), None, Some(61), Some(62), Some(63), Some(64), Some(65),
++];
++/// For each id a 1.21.11 server sends in `state`, the pinned version's id of that packet.
++pub fn clientbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_CLIENTBOUND,
++        State::Status => STATUS_CLIENTBOUND,
++        State::Login => LOGIN_CLIENTBOUND,
++        State::Configuration => CONFIGURATION_CLIENTBOUND,
++        State::Play => PLAY_CLIENTBOUND,
++    }
++}
++/// For each pinned-version id Horizon sends in `state`, the id a 1.21.11 server knows it by.
++pub fn serverbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_SERVERBOUND,
++        State::Status => STATUS_SERVERBOUND,
++        State::Login => LOGIN_SERVERBOUND,
++        State::Configuration => CONFIGURATION_SERVERBOUND,
++        State::Play => PLAY_SERVERBOUND,
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_older/v1_21_11_ids.rs b/crates/sunrise-protocol/src/java_older/v1_21_11_ids.rs
+new file mode 100644
+index 0000000..1d14011
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v1_21_11_ids.rs
+@@ -0,0 +1,304 @@
++//! Registry ids of 1.21.11 against the pinned 26.3: block states and the registries
++//! the protocol sends by id. Generated by tools/generate_registry_id_adapter.py from both versions'
++//! registries and blocks reports; do not edit by hand.
++
++/// Block states: 29671 in 1.21.11, 35723 pinned.
++pub const OLD_STATES: u32 = 29671;
++pub const PINNED_STATES: u32 = 35723;
++#[rustfmt::skip]
++pub const BLOCK_STATE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (27, 28, 58), (85, 88, 78), (163, 169, 35), (198, 207, 27), (225, 237, 27), (252, 267, 252), (504, 603, 877),
++    (1381, 1680, 606), (1987, 2302, 65), (2052, 2368, 57), (2109, 3801, 13), (2122, 3815, 917), (3039, 4796, 2383), (5422, 7211, 276), (5698, 7495, 712),
++    (6410, 8271, 136), (6546, 8415, 132), (6678, 8549, 811), (7489, 9424, 1803), (9292, 11235, 1146), (10438, 12382, 3), (10441, 12386, 248), (10689, 12658, 1481),
++    (12170, 14219, 1012), (13182, 15237, 18), (13200, 15322, 6), (13206, 15255, 66), (13272, 16688, 6), (13278, 15321, 1), (13279, 15328, 259), (13538, 15619, 288),
++    (13826, 15939, 544), (14370, 16547, 141), (14511, 16694, 333), (14844, 18403, 9641), (24485, 30517, 626), (25111, 31147, 2), (25113, 31152, 1), (25114, 31151, 1),
++    (25115, 31150, 1), (25116, 31149, 1), (25117, 31160, 1), (25118, 31159, 1), (25119, 31158, 1), (25120, 31157, 1), (25121, 31164, 1), (25122, 31163, 1),
++    (25123, 31162, 1), (25124, 31161, 1), (25125, 31405, 80), (25205, 31325, 80), (25285, 31245, 80), (25365, 31165, 80), (25445, 31823, 6), (25451, 31817, 6),
++    (25457, 31811, 6), (25463, 31805, 6), (25469, 31143, 1), (25470, 31145, 1), (25471, 31144, 1), (25472, 31146, 1), (25473, 31156, 1), (25474, 31155, 1),
++    (25475, 31154, 1), (25476, 31153, 1), (25477, 31725, 80), (25557, 31645, 80), (25637, 31565, 80), (25717, 31485, 80), (25797, 31847, 6), (25803, 31841, 6),
++    (25809, 31835, 6), (25815, 31829, 6), (25821, 31853, 128), (25949, 32045, 64), (26013, 31981, 64), (26077, 32109, 128), (26205, 32301, 64), (26269, 32237, 64),
++    (26333, 32365, 128), (26461, 32557, 64), (26525, 32493, 64), (26589, 32621, 128), (26717, 32813, 64), (26781, 32749, 64), (26845, 32877, 688), (27533, 33566, 20),
++    (27553, 33565, 1), (27554, 33606, 2117),
++];
++#[rustfmt::skip]
++pub const BLOCK_STATE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (28, 27, 58), (88, 85, 78), (169, 163, 35), (207, 198, 27), (237, 225, 27), (267, 252, 252), (603, 504, 877),
++    (1680, 1381, 606), (2302, 1987, 65), (2368, 2052, 57), (3801, 2109, 13), (3815, 2122, 917), (4796, 3039, 2383), (7211, 5422, 276), (7495, 5698, 712),
++    (8271, 6410, 136), (8415, 6546, 132), (8549, 6678, 811), (9424, 7489, 1803), (11235, 9292, 1146), (12382, 10438, 3), (12386, 10441, 248), (12658, 10689, 1481),
++    (14219, 12170, 1012), (15237, 13182, 18), (15255, 13206, 66), (15321, 13278, 1), (15322, 13200, 6), (15328, 13279, 259), (15619, 13538, 288), (15939, 13826, 544),
++    (16547, 14370, 141), (16688, 13272, 6), (16694, 14511, 333), (18403, 14844, 9641), (30517, 24485, 626), (31143, 25469, 1), (31144, 25471, 1), (31145, 25470, 1),
++    (31146, 25472, 1), (31147, 25111, 2), (31149, 25116, 1), (31150, 25115, 1), (31151, 25114, 1), (31152, 25113, 1), (31153, 25476, 1), (31154, 25475, 1),
++    (31155, 25474, 1), (31156, 25473, 1), (31157, 25120, 1), (31158, 25119, 1), (31159, 25118, 1), (31160, 25117, 1), (31161, 25124, 1), (31162, 25123, 1),
++    (31163, 25122, 1), (31164, 25121, 1), (31165, 25365, 80), (31245, 25285, 80), (31325, 25205, 80), (31405, 25125, 80), (31485, 25717, 80), (31565, 25637, 80),
++    (31645, 25557, 80), (31725, 25477, 80), (31805, 25463, 6), (31811, 25457, 6), (31817, 25451, 6), (31823, 25445, 6), (31829, 25815, 6), (31835, 25809, 6),
++    (31841, 25803, 6), (31847, 25797, 6), (31853, 25821, 128), (31981, 26013, 64), (32045, 25949, 64), (32109, 26077, 128), (32237, 26269, 64), (32301, 26205, 64),
++    (32365, 26333, 128), (32493, 26525, 64), (32557, 26461, 64), (32621, 26589, 128), (32749, 26781, 64), (32813, 26717, 64), (32877, 26845, 688), (33565, 27553, 1),
++    (33566, 27533, 20), (33606, 27554, 2117),
++];
++/// `minecraft:item`: 1505 in 1.21.11, 1658 pinned.
++#[rustfmt::skip]
++pub const ITEM_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (26, 53, 19), (45, 73, 13), (58, 87, 34), (92, 128, 3), (95, 121, 3), (98, 131, 4), (102, 139, 4),
++    (106, 147, 4), (110, 155, 4), (114, 124, 4), (118, 135, 4), (122, 143, 4), (126, 151, 4), (130, 159, 13), (143, 173, 14),
++    (157, 188, 11), (168, 200, 12), (180, 213, 11), (191, 227, 14), (205, 242, 24), (229, 298, 1), (230, 300, 19), (249, 320, 30),
++    (279, 351, 34), (313, 386, 40), (353, 427, 97), (450, 525, 180), (630, 737, 130), (760, 868, 16), (776, 885, 13), (789, 899, 21),
++    (810, 921, 20), (830, 942, 51), (881, 995, 116), (997, 1112, 12), (1009, 1125, 15), (1024, 1141, 29), (1053, 1186, 49), (1102, 1236, 3),
++    (1105, 1255, 61), (1166, 1317, 146), (1312, 1464, 108), (1420, 1573, 85),
++];
++#[rustfmt::skip]
++pub const ITEM_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (53, 26, 19), (73, 45, 13), (87, 58, 34), (121, 95, 3), (124, 114, 4), (128, 92, 3), (131, 98, 4),
++    (135, 118, 4), (139, 102, 4), (143, 122, 4), (147, 106, 4), (151, 126, 4), (155, 110, 4), (159, 130, 13), (173, 143, 14),
++    (188, 157, 11), (200, 168, 12), (213, 180, 11), (227, 191, 14), (242, 205, 24), (298, 229, 1), (300, 230, 19), (320, 249, 30),
++    (351, 279, 34), (386, 313, 40), (427, 353, 97), (525, 450, 180), (737, 630, 130), (868, 760, 16), (885, 776, 13), (899, 789, 21),
++    (921, 810, 20), (942, 830, 51), (995, 881, 116), (1112, 997, 12), (1125, 1009, 15), (1141, 1024, 29), (1186, 1053, 49), (1236, 1102, 3),
++    (1255, 1105, 61), (1317, 1166, 146), (1464, 1312, 108), (1573, 1420, 85),
++];
++/// `minecraft:entity_type`: 157 in 1.21.11, 161 pinned.
++#[rustfmt::skip]
++pub const ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (33, 34, 72), (105, 108, 25), (130, 134, 27),
++];
++#[rustfmt::skip]
++pub const ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (34, 33, 72), (108, 105, 25), (134, 130, 27),
++];
++/// `minecraft:particle_type`: 115 in 1.21.11, 128 pinned.
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (4, 11, 32), (36, 46, 14), (50, 62, 65),
++];
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (11, 4, 32), (46, 36, 14), (62, 50, 65),
++];
++/// `minecraft:sound_event`: 1838 in 1.21.11, 1991 pinned.
++#[rustfmt::skip]
++pub const SOUND_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 228), (228, 229, 6), (234, 236, 43), (277, 288, 2), (279, 292, 2), (281, 290, 1), (282, 294, 1), (283, 291, 1),
++    (284, 295, 2), (286, 306, 44), (330, 356, 1), (331, 358, 1), (332, 352, 1), (333, 357, 1), (334, 354, 1), (335, 362, 87),
++    (422, 450, 1), (423, 452, 1), (424, 451, 1), (425, 449, 1), (426, 453, 1), (427, 458, 34), (461, 496, 261), (722, 759, 95),
++    (817, 855, 1), (818, 857, 3), (821, 861, 1), (822, 863, 1), (823, 865, 2), (825, 868, 2), (827, 871, 2), (829, 874, 163),
++    (992, 1038, 45), (1037, 1084, 91), (1128, 1179, 86), (1214, 1272, 1), (1215, 1274, 1), (1216, 1273, 1), (1217, 1265, 2), (1219, 1284, 329),
++    (1548, 1619, 176), (1724, 1796, 3), (1727, 1803, 2), (1729, 1807, 109),
++];
++#[rustfmt::skip]
++pub const SOUND_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 228), (229, 228, 6), (236, 234, 43), (288, 277, 2), (290, 281, 1), (291, 283, 1), (292, 279, 2), (294, 282, 1),
++    (295, 284, 2), (306, 286, 44), (352, 332, 1), (354, 334, 1), (356, 330, 1), (357, 333, 1), (358, 331, 1), (362, 335, 87),
++    (449, 425, 1), (450, 422, 1), (451, 424, 1), (452, 423, 1), (453, 426, 1), (458, 427, 34), (496, 461, 261), (759, 722, 95),
++    (855, 817, 1), (857, 818, 3), (861, 821, 1), (863, 822, 1), (865, 823, 2), (868, 825, 2), (871, 827, 2), (874, 829, 163),
++    (1038, 992, 45), (1084, 1037, 91), (1179, 1128, 86), (1265, 1217, 2), (1272, 1214, 1), (1273, 1216, 1), (1274, 1215, 1), (1284, 1219, 329),
++    (1619, 1548, 176), (1796, 1724, 3), (1803, 1727, 2), (1807, 1729, 109),
++];
++/// `minecraft:data_component_type`: 104 in 1.21.11, 122 pinned.
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (41, 45, 1), (42, 47, 1), (44, 48, 32), (76, 81, 3), (79, 88, 13), (92, 102, 1), (93, 104, 1),
++    (94, 106, 7), (101, 114, 3),
++];
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (45, 41, 1), (47, 42, 1), (48, 44, 32), (81, 76, 3), (88, 79, 13), (102, 92, 1), (104, 93, 1),
++    (106, 94, 7), (114, 101, 3),
++];
++/// `minecraft:command_argument_type`: 57 in 1.21.11, 62 pinned.
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (55, 58, 1), (56, 61, 1),
++];
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (58, 55, 1), (61, 56, 1),
++];
++/// `minecraft:custom_stat`: 77 in 1.21.11, 78 pinned.
++#[rustfmt::skip]
++pub const CUSTOM_STAT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (61, 62, 16),
++];
++#[rustfmt::skip]
++pub const CUSTOM_STAT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (62, 61, 16),
++];
++/// `minecraft:map_decoration_type`: 35 in 1.21.11, 40 pinned.
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++/// `minecraft:block`: 1166 in 1.21.11, 1286 pinned.
++#[rustfmt::skip]
++pub const BLOCK_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (23, 24, 11), (34, 36, 24), (58, 61, 12), (70, 74, 9), (79, 84, 9), (88, 94, 9), (97, 106, 29),
++    (126, 136, 8), (134, 145, 22), (156, 199, 2), (158, 202, 31), (189, 234, 29), (218, 264, 14), (232, 279, 12), (244, 292, 10),
++    (254, 303, 15), (269, 319, 55), (324, 375, 72), (396, 448, 24), (420, 473, 3), (423, 477, 27), (450, 505, 69), (519, 575, 87),
++    (606, 663, 3), (609, 678, 1), (610, 666, 11), (621, 716, 1), (622, 677, 1), (623, 679, 11), (634, 691, 9), (643, 701, 9),
++    (652, 711, 5), (657, 717, 67), (724, 816, 272), (996, 1115, 13), (1009, 1132, 2), (1011, 1137, 1), (1012, 1136, 1), (1013, 1135, 1),
++    (1014, 1134, 1), (1015, 1145, 1), (1016, 1144, 1), (1017, 1143, 1), (1018, 1142, 1), (1019, 1149, 1), (1020, 1148, 1), (1021, 1147, 1),
++    (1022, 1146, 1), (1023, 1153, 1), (1024, 1152, 1), (1025, 1151, 1), (1026, 1150, 1), (1027, 1161, 1), (1028, 1160, 1), (1029, 1159, 1),
++    (1030, 1158, 1), (1031, 1128, 1), (1032, 1130, 1), (1033, 1129, 1), (1034, 1131, 1), (1035, 1141, 1), (1036, 1140, 1), (1037, 1139, 1),
++    (1038, 1138, 1), (1039, 1157, 1), (1040, 1156, 1), (1041, 1155, 1), (1042, 1154, 1), (1043, 1165, 1), (1044, 1164, 1), (1045, 1163, 1),
++    (1046, 1162, 1), (1047, 1166, 2), (1049, 1169, 1), (1050, 1168, 1), (1051, 1170, 2), (1053, 1173, 1), (1054, 1172, 1), (1055, 1174, 2),
++    (1057, 1177, 1), (1058, 1176, 1), (1059, 1178, 2), (1061, 1181, 1), (1062, 1180, 1), (1063, 1182, 40), (1103, 1223, 1), (1104, 1222, 1),
++    (1105, 1225, 61),
++];
++#[rustfmt::skip]
++pub const BLOCK_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (24, 23, 11), (36, 34, 24), (61, 58, 12), (74, 70, 9), (84, 79, 9), (94, 88, 9), (106, 97, 29),
++    (136, 126, 8), (145, 134, 22), (199, 156, 2), (202, 158, 31), (234, 189, 29), (264, 218, 14), (279, 232, 12), (292, 244, 10),
++    (303, 254, 15), (319, 269, 55), (375, 324, 72), (448, 396, 24), (473, 420, 3), (477, 423, 27), (505, 450, 69), (575, 519, 87),
++    (663, 606, 3), (666, 610, 11), (677, 622, 1), (678, 609, 1), (679, 623, 11), (691, 634, 9), (701, 643, 9), (711, 652, 5),
++    (716, 621, 1), (717, 657, 67), (816, 724, 272), (1115, 996, 13), (1128, 1031, 1), (1129, 1033, 1), (1130, 1032, 1), (1131, 1034, 1),
++    (1132, 1009, 2), (1134, 1014, 1), (1135, 1013, 1), (1136, 1012, 1), (1137, 1011, 1), (1138, 1038, 1), (1139, 1037, 1), (1140, 1036, 1),
++    (1141, 1035, 1), (1142, 1018, 1), (1143, 1017, 1), (1144, 1016, 1), (1145, 1015, 1), (1146, 1022, 1), (1147, 1021, 1), (1148, 1020, 1),
++    (1149, 1019, 1), (1150, 1026, 1), (1151, 1025, 1), (1152, 1024, 1), (1153, 1023, 1), (1154, 1042, 1), (1155, 1041, 1), (1156, 1040, 1),
++    (1157, 1039, 1), (1158, 1030, 1), (1159, 1029, 1), (1160, 1028, 1), (1161, 1027, 1), (1162, 1046, 1), (1163, 1045, 1), (1164, 1044, 1),
++    (1165, 1043, 1), (1166, 1047, 2), (1168, 1050, 1), (1169, 1049, 1), (1170, 1051, 2), (1172, 1054, 1), (1173, 1053, 1), (1174, 1055, 2),
++    (1176, 1058, 1), (1177, 1057, 1), (1178, 1059, 2), (1180, 1062, 1), (1181, 1061, 1), (1182, 1063, 40), (1222, 1104, 1), (1223, 1103, 1),
++    (1225, 1105, 61),
++];
++/// `minecraft:block_entity_type`: 49 in 1.21.11, 49 pinned.
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (26, 25, 23),
++];
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (25, 26, 23),
++];
++/// `minecraft:attribute`: 35 in 1.21.11, 40 pinned.
++#[rustfmt::skip]
++pub const ATTRIBUTE_UP: &[(u16, u16, u16)] = &[
++    (0, 1, 5), (5, 7, 2), (7, 10, 7), (14, 18, 9), (23, 28, 12),
++];
++#[rustfmt::skip]
++pub const ATTRIBUTE_DOWN: &[(u16, u16, u16)] = &[
++    (1, 0, 5), (7, 5, 2), (10, 7, 7), (18, 14, 9), (28, 23, 12),
++];
++/// `minecraft:game_event`: 60 in 1.21.11, 61 pinned.
++#[rustfmt::skip]
++pub const GAME_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (9, 10, 51),
++];
++#[rustfmt::skip]
++pub const GAME_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (10, 9, 51),
++];
++/// `minecraft:recipe_serializer`: 22 in 1.21.11, 22 pinned.
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (3, 6, 1), (5, 7, 4), (10, 11, 2), (12, 4, 1), (13, 13, 7), (20, 21, 1), (21, 5, 1),
++];
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (4, 12, 1), (5, 21, 1), (6, 3, 1), (7, 5, 4), (11, 10, 2), (13, 13, 7), (21, 20, 1),
++];
++/// `minecraft:slot_display`: 8 in 1.21.11, 11 pinned.
++#[rustfmt::skip]
++pub const SLOT_DISPLAY_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (2, 4, 3), (5, 8, 3),
++];
++#[rustfmt::skip]
++pub const SLOT_DISPLAY_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 2), (4, 2, 3), (8, 5, 3),
++];
++/// `minecraft:enchantment_effect_component_type`: 31 in 1.21.11, 31 pinned.
++#[rustfmt::skip]
++pub const ENCHANTMENT_EFFECT_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 10), (10, 24, 1), (11, 10, 14), (25, 25, 6),
++];
++#[rustfmt::skip]
++pub const ENCHANTMENT_EFFECT_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 10), (10, 11, 14), (24, 10, 1), (25, 25, 6),
++];
++/// Data components 1.21.11 has and the pinned version lacks, by their 1.21.11 id.
++pub const DROPPED_COMPONENTS: &[(u16, &str)] = &[
++    (40, "minecraft:swing_animation"),
++    (43, "minecraft:map_color"),
++];
++/// Every table above, as the adapter reads them.
++pub const IDS: super::ids::Ids = super::ids::Ids {
++    dropped_components: DROPPED_COMPONENTS,
++    substitutes: super::ids::Substitutes::NONE,
++    quirks: super::ids::Quirks::NONE,
++    states: (OLD_STATES, PINNED_STATES),
++    block_state: super::ids::Remap::Runs {
++        up: BLOCK_STATE_UP,
++        down: BLOCK_STATE_DOWN,
++    },
++    item: super::ids::Remap::Runs {
++        up: ITEM_UP,
++        down: ITEM_DOWN,
++    },
++    entity_type: super::ids::Remap::Runs {
++        up: ENTITY_TYPE_UP,
++        down: ENTITY_TYPE_DOWN,
++    },
++    particle_type: super::ids::Remap::Runs {
++        up: PARTICLE_TYPE_UP,
++        down: PARTICLE_TYPE_DOWN,
++    },
++    sound_event: super::ids::Remap::Runs {
++        up: SOUND_EVENT_UP,
++        down: SOUND_EVENT_DOWN,
++    },
++    data_component_type: super::ids::Remap::Runs {
++        up: DATA_COMPONENT_TYPE_UP,
++        down: DATA_COMPONENT_TYPE_DOWN,
++    },
++    command_argument_type: super::ids::Remap::Runs {
++        up: COMMAND_ARGUMENT_TYPE_UP,
++        down: COMMAND_ARGUMENT_TYPE_DOWN,
++    },
++    custom_stat: super::ids::Remap::Runs {
++        up: CUSTOM_STAT_UP,
++        down: CUSTOM_STAT_DOWN,
++    },
++    map_decoration_type: super::ids::Remap::Runs {
++        up: MAP_DECORATION_TYPE_UP,
++        down: MAP_DECORATION_TYPE_DOWN,
++    },
++    block: super::ids::Remap::Runs {
++        up: BLOCK_UP,
++        down: BLOCK_DOWN,
++    },
++    block_entity_type: super::ids::Remap::Runs {
++        up: BLOCK_ENTITY_TYPE_UP,
++        down: BLOCK_ENTITY_TYPE_DOWN,
++    },
++    menu: super::ids::Remap::Same,
++    mob_effect: super::ids::Remap::Same,
++    attribute: super::ids::Remap::Runs {
++        up: ATTRIBUTE_UP,
++        down: ATTRIBUTE_DOWN,
++    },
++    stat_type: super::ids::Remap::Same,
++    fluid: super::ids::Remap::Same,
++    game_event: super::ids::Remap::Runs {
++        up: GAME_EVENT_UP,
++        down: GAME_EVENT_DOWN,
++    },
++    recipe_serializer: super::ids::Remap::Runs {
++        up: RECIPE_SERIALIZER_UP,
++        down: RECIPE_SERIALIZER_DOWN,
++    },
++    slot_display: super::ids::Remap::Runs {
++        up: SLOT_DISPLAY_UP,
++        down: SLOT_DISPLAY_DOWN,
++    },
++    recipe_display: super::ids::Remap::Same,
++    recipe_book_category: super::ids::Remap::Same,
++    villager_type: super::ids::Remap::Same,
++    villager_profession: super::ids::Remap::Same,
++    position_source_type: super::ids::Remap::Same,
++    consume_effect_type: super::ids::Remap::Same,
++    enchantment_effect_component_type: super::ids::Remap::Runs {
++        up: ENCHANTMENT_EFFECT_COMPONENT_TYPE_UP,
++        down: ENCHANTMENT_EFFECT_COMPONENT_TYPE_DOWN,
++    },
++    // Not a registry: set by hand where a version numbers EntityDataSerializers differently.
++    entity_data_serializer: super::ids::Remap::Same,
++};
+diff --git a/crates/sunrise-protocol/src/java_older/v26_1_2.rs b/crates/sunrise-protocol/src/java_older/v26_1_2.rs
+new file mode 100644
+index 0000000..853b47e
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v26_1_2.rs
+@@ -0,0 +1,84 @@
++//! Packet ids of protocol 775 (26.1.2) against the pinned 777 (26.3).
++//! Generated by tools/generate_packet_id_adapter.py from both versions' packets reports;
++//! do not edit by hand.
++use crate::State;
++
++pub const PROTOCOL: i32 = 775;
++pub const NAME: &str = "26.1.2";
++
++#[rustfmt::skip]
++const HANDSHAKE_CLIENTBOUND: &[Option<u8>] = &[
++];
++#[rustfmt::skip]
++const HANDSHAKE_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++];
++#[rustfmt::skip]
++const STATUS_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const STATUS_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const LOGIN_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5),
++];
++#[rustfmt::skip]
++const LOGIN_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4),
++];
++#[rustfmt::skip]
++const CONFIGURATION_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(11), Some(12),
++    Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20),
++];
++#[rustfmt::skip]
++const CONFIGURATION_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9),
++];
++#[rustfmt::skip]
++const PLAY_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), Some(45), Some(46), Some(47), Some(48),
++    Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58), Some(59), Some(60),
++    Some(61), Some(62), Some(63), Some(64), Some(65), Some(66), Some(67), Some(68), Some(69), Some(70), Some(71), Some(72),
++    Some(73), Some(74), Some(75), Some(76), Some(77), Some(78), Some(79), Some(80), Some(81), Some(82), Some(84), Some(85),
++    Some(86), Some(87), Some(88), Some(89), Some(90), Some(91), Some(92), Some(93), Some(94), Some(95), Some(96), Some(97),
++    Some(98), Some(99), Some(100), Some(101), Some(102), Some(103), Some(104), Some(105), Some(106), Some(107), Some(108), Some(109),
++    Some(110), Some(111), Some(112), Some(113), Some(114), Some(115), Some(116), Some(117), Some(118), Some(119), Some(120), Some(121),
++    Some(122), Some(124), Some(125), Some(126), Some(127), Some(128), Some(129), Some(130), Some(131), Some(132), Some(133), Some(134),
++    Some(135), Some(136), Some(137), Some(138), Some(139), Some(140), Some(141), Some(142), Some(143),
++];
++#[rustfmt::skip]
++const PLAY_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(37), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), Some(45), None, Some(46),
++    Some(47), Some(48), Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58),
++    Some(59), Some(60), Some(61), None, Some(64), Some(65), Some(66), Some(67), Some(68),
++];
++/// For each id a 26.1.2 server sends in `state`, the pinned version's id of that packet.
++pub fn clientbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_CLIENTBOUND,
++        State::Status => STATUS_CLIENTBOUND,
++        State::Login => LOGIN_CLIENTBOUND,
++        State::Configuration => CONFIGURATION_CLIENTBOUND,
++        State::Play => PLAY_CLIENTBOUND,
++    }
++}
++/// For each pinned-version id Horizon sends in `state`, the id a 26.1.2 server knows it by.
++pub fn serverbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_SERVERBOUND,
++        State::Status => STATUS_SERVERBOUND,
++        State::Login => LOGIN_SERVERBOUND,
++        State::Configuration => CONFIGURATION_SERVERBOUND,
++        State::Play => PLAY_SERVERBOUND,
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_older/v26_1_2_ids.rs b/crates/sunrise-protocol/src/java_older/v26_1_2_ids.rs
+new file mode 100644
+index 0000000..52e6c6a
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v26_1_2_ids.rs
+@@ -0,0 +1,264 @@
++//! Registry ids of 26.1.2 against the pinned 26.3: block states and the registries
++//! the protocol sends by id. Generated by tools/generate_registry_id_adapter.py from both versions'
++//! registries and blocks reports; do not edit by hand.
++
++/// Block states: 29873 in 26.1.2, 35723 pinned.
++pub const OLD_STATES: u32 = 29873;
++pub const PINNED_STATES: u32 = 35723;
++#[rustfmt::skip]
++pub const BLOCK_STATE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (27, 28, 58), (85, 88, 78), (163, 169, 35), (198, 207, 27), (225, 237, 27), (252, 267, 252), (504, 603, 1683),
++    (2187, 2302, 65), (2252, 2368, 57), (2309, 3801, 931), (3240, 4796, 2383), (5623, 7211, 276), (5899, 7495, 712), (6611, 8271, 136), (6747, 8415, 132),
++    (6879, 8549, 811), (7690, 9424, 1803), (9493, 11235, 1146), (10639, 12382, 252), (10891, 12658, 1481), (12372, 14219, 1012), (13384, 15237, 18), (13402, 15322, 6),
++    (13408, 15255, 66), (13474, 16688, 6), (13480, 15321, 1), (13481, 15328, 259), (13740, 15619, 288), (14028, 15939, 544), (14572, 16547, 141), (14713, 16694, 333),
++    (15046, 18403, 9641), (24687, 30517, 626), (25313, 31147, 2), (25315, 31152, 1), (25316, 31151, 1), (25317, 31150, 1), (25318, 31149, 1), (25319, 31160, 1),
++    (25320, 31159, 1), (25321, 31158, 1), (25322, 31157, 1), (25323, 31164, 1), (25324, 31163, 1), (25325, 31162, 1), (25326, 31161, 1), (25327, 31405, 80),
++    (25407, 31325, 80), (25487, 31245, 80), (25567, 31165, 80), (25647, 31823, 6), (25653, 31817, 6), (25659, 31811, 6), (25665, 31805, 6), (25671, 31143, 1),
++    (25672, 31145, 1), (25673, 31144, 1), (25674, 31146, 1), (25675, 31156, 1), (25676, 31155, 1), (25677, 31154, 1), (25678, 31153, 1), (25679, 31725, 80),
++    (25759, 31645, 80), (25839, 31565, 80), (25919, 31485, 80), (25999, 31847, 6), (26005, 31841, 6), (26011, 31835, 6), (26017, 31829, 6), (26023, 31853, 128),
++    (26151, 32045, 64), (26215, 31981, 64), (26279, 32109, 128), (26407, 32301, 64), (26471, 32237, 64), (26535, 32365, 128), (26663, 32557, 64), (26727, 32493, 64),
++    (26791, 32621, 128), (26919, 32813, 64), (26983, 32749, 64), (27047, 32877, 688), (27735, 33566, 20), (27755, 33565, 1), (27756, 33606, 2117),
++];
++#[rustfmt::skip]
++pub const BLOCK_STATE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (28, 27, 58), (88, 85, 78), (169, 163, 35), (207, 198, 27), (237, 225, 27), (267, 252, 252), (603, 504, 1683),
++    (2302, 2187, 65), (2368, 2252, 57), (3801, 2309, 931), (4796, 3240, 2383), (7211, 5623, 276), (7495, 5899, 712), (8271, 6611, 136), (8415, 6747, 132),
++    (8549, 6879, 811), (9424, 7690, 1803), (11235, 9493, 1146), (12382, 10639, 252), (12658, 10891, 1481), (14219, 12372, 1012), (15237, 13384, 18), (15255, 13408, 66),
++    (15321, 13480, 1), (15322, 13402, 6), (15328, 13481, 259), (15619, 13740, 288), (15939, 14028, 544), (16547, 14572, 141), (16688, 13474, 6), (16694, 14713, 333),
++    (18403, 15046, 9641), (30517, 24687, 626), (31143, 25671, 1), (31144, 25673, 1), (31145, 25672, 1), (31146, 25674, 1), (31147, 25313, 2), (31149, 25318, 1),
++    (31150, 25317, 1), (31151, 25316, 1), (31152, 25315, 1), (31153, 25678, 1), (31154, 25677, 1), (31155, 25676, 1), (31156, 25675, 1), (31157, 25322, 1),
++    (31158, 25321, 1), (31159, 25320, 1), (31160, 25319, 1), (31161, 25326, 1), (31162, 25325, 1), (31163, 25324, 1), (31164, 25323, 1), (31165, 25567, 80),
++    (31245, 25487, 80), (31325, 25407, 80), (31405, 25327, 80), (31485, 25919, 80), (31565, 25839, 80), (31645, 25759, 80), (31725, 25679, 80), (31805, 25665, 6),
++    (31811, 25659, 6), (31817, 25653, 6), (31823, 25647, 6), (31829, 26017, 6), (31835, 26011, 6), (31841, 26005, 6), (31847, 25999, 6), (31853, 26023, 128),
++    (31981, 26215, 64), (32045, 26151, 64), (32109, 26279, 128), (32237, 26471, 64), (32301, 26407, 64), (32365, 26535, 128), (32493, 26727, 64), (32557, 26663, 64),
++    (32621, 26791, 128), (32749, 26983, 64), (32813, 26919, 64), (32877, 27047, 688), (33565, 27755, 1), (33566, 27735, 20), (33606, 27756, 2117),
++];
++/// `minecraft:item`: 1506 in 26.1.2, 1658 pinned.
++#[rustfmt::skip]
++pub const ITEM_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (26, 53, 19), (45, 73, 13), (58, 87, 34), (92, 128, 3), (95, 121, 3), (98, 131, 4), (102, 139, 4),
++    (106, 147, 4), (110, 155, 4), (114, 124, 4), (118, 135, 4), (122, 143, 4), (126, 151, 4), (130, 159, 13), (143, 173, 14),
++    (157, 188, 11), (168, 200, 12), (180, 213, 11), (191, 227, 14), (205, 242, 24), (229, 298, 21), (250, 320, 30), (280, 351, 34),
++    (314, 386, 40), (354, 427, 97), (451, 525, 180), (631, 737, 130), (761, 868, 16), (777, 885, 13), (790, 899, 21), (811, 921, 20),
++    (831, 942, 51), (882, 995, 116), (998, 1112, 12), (1010, 1125, 15), (1025, 1141, 29), (1054, 1186, 49), (1103, 1236, 3), (1106, 1255, 61),
++    (1167, 1317, 146), (1313, 1464, 108), (1421, 1573, 85),
++];
++#[rustfmt::skip]
++pub const ITEM_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 26), (53, 26, 19), (73, 45, 13), (87, 58, 34), (121, 95, 3), (124, 114, 4), (128, 92, 3), (131, 98, 4),
++    (135, 118, 4), (139, 102, 4), (143, 122, 4), (147, 106, 4), (151, 126, 4), (155, 110, 4), (159, 130, 13), (173, 143, 14),
++    (188, 157, 11), (200, 168, 12), (213, 180, 11), (227, 191, 14), (242, 205, 24), (298, 229, 21), (320, 250, 30), (351, 280, 34),
++    (386, 314, 40), (427, 354, 97), (525, 451, 180), (737, 631, 130), (868, 761, 16), (885, 777, 13), (899, 790, 21), (921, 811, 20),
++    (942, 831, 51), (995, 882, 116), (1112, 998, 12), (1125, 1010, 15), (1141, 1025, 29), (1186, 1054, 49), (1236, 1103, 3), (1255, 1106, 61),
++    (1317, 1167, 146), (1464, 1313, 108), (1573, 1421, 85),
++];
++/// `minecraft:entity_type`: 157 in 26.1.2, 161 pinned.
++#[rustfmt::skip]
++pub const ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (33, 34, 72), (105, 108, 25), (130, 134, 27),
++];
++#[rustfmt::skip]
++pub const ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (34, 33, 72), (108, 105, 25), (134, 130, 27),
++];
++/// `minecraft:particle_type`: 117 in 26.1.2, 128 pinned.
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (4, 11, 32), (36, 46, 81),
++];
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 4), (11, 4, 32), (46, 36, 81),
++];
++/// `minecraft:sound_event`: 1902 in 26.1.2, 1991 pinned.
++#[rustfmt::skip]
++pub const SOUND_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 228), (228, 229, 6), (234, 236, 256), (490, 496, 541), (1031, 1038, 45), (1076, 1084, 529), (1605, 1619, 297),
++];
++#[rustfmt::skip]
++pub const SOUND_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 228), (229, 228, 6), (236, 234, 256), (496, 490, 541), (1038, 1031, 45), (1084, 1076, 529), (1619, 1605, 297),
++];
++/// `minecraft:data_component_type`: 110 in 26.1.2, 122 pinned.
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (41, 42, 1), (42, 45, 3), (46, 48, 32), (78, 81, 3), (81, 88, 29),
++];
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (42, 41, 1), (45, 42, 3), (48, 46, 32), (81, 78, 3), (88, 81, 29),
++];
++/// `minecraft:command_argument_type`: 57 in 26.1.2, 62 pinned.
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (55, 58, 1), (56, 61, 1),
++];
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (58, 55, 1), (61, 56, 1),
++];
++/// `minecraft:custom_stat`: 77 in 26.1.2, 78 pinned.
++#[rustfmt::skip]
++pub const CUSTOM_STAT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (61, 62, 16),
++];
++#[rustfmt::skip]
++pub const CUSTOM_STAT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (62, 61, 16),
++];
++/// `minecraft:map_decoration_type`: 35 in 26.1.2, 40 pinned.
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++/// `minecraft:block`: 1168 in 26.1.2, 1286 pinned.
++#[rustfmt::skip]
++pub const BLOCK_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (23, 24, 11), (34, 36, 24), (58, 61, 12), (70, 74, 9), (79, 84, 9), (88, 94, 9), (97, 106, 29),
++    (126, 136, 8), (134, 145, 22), (156, 199, 34), (190, 234, 29), (219, 264, 14), (233, 279, 12), (245, 292, 10), (255, 303, 15),
++    (270, 319, 55), (325, 375, 72), (397, 448, 24), (421, 473, 31), (452, 505, 69), (521, 575, 87), (608, 663, 3), (611, 678, 1),
++    (612, 666, 11), (623, 716, 1), (624, 677, 1), (625, 679, 11), (636, 691, 9), (645, 701, 9), (654, 711, 5), (659, 717, 67),
++    (726, 816, 272), (998, 1115, 13), (1011, 1132, 2), (1013, 1137, 1), (1014, 1136, 1), (1015, 1135, 1), (1016, 1134, 1), (1017, 1145, 1),
++    (1018, 1144, 1), (1019, 1143, 1), (1020, 1142, 1), (1021, 1149, 1), (1022, 1148, 1), (1023, 1147, 1), (1024, 1146, 1), (1025, 1153, 1),
++    (1026, 1152, 1), (1027, 1151, 1), (1028, 1150, 1), (1029, 1161, 1), (1030, 1160, 1), (1031, 1159, 1), (1032, 1158, 1), (1033, 1128, 1),
++    (1034, 1130, 1), (1035, 1129, 1), (1036, 1131, 1), (1037, 1141, 1), (1038, 1140, 1), (1039, 1139, 1), (1040, 1138, 1), (1041, 1157, 1),
++    (1042, 1156, 1), (1043, 1155, 1), (1044, 1154, 1), (1045, 1165, 1), (1046, 1164, 1), (1047, 1163, 1), (1048, 1162, 1), (1049, 1166, 2),
++    (1051, 1169, 1), (1052, 1168, 1), (1053, 1170, 2), (1055, 1173, 1), (1056, 1172, 1), (1057, 1174, 2), (1059, 1177, 1), (1060, 1176, 1),
++    (1061, 1178, 2), (1063, 1181, 1), (1064, 1180, 1), (1065, 1182, 40), (1105, 1223, 1), (1106, 1222, 1), (1107, 1225, 61),
++];
++#[rustfmt::skip]
++pub const BLOCK_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (24, 23, 11), (36, 34, 24), (61, 58, 12), (74, 70, 9), (84, 79, 9), (94, 88, 9), (106, 97, 29),
++    (136, 126, 8), (145, 134, 22), (199, 156, 34), (234, 190, 29), (264, 219, 14), (279, 233, 12), (292, 245, 10), (303, 255, 15),
++    (319, 270, 55), (375, 325, 72), (448, 397, 24), (473, 421, 31), (505, 452, 69), (575, 521, 87), (663, 608, 3), (666, 612, 11),
++    (677, 624, 1), (678, 611, 1), (679, 625, 11), (691, 636, 9), (701, 645, 9), (711, 654, 5), (716, 623, 1), (717, 659, 67),
++    (816, 726, 272), (1115, 998, 13), (1128, 1033, 1), (1129, 1035, 1), (1130, 1034, 1), (1131, 1036, 1), (1132, 1011, 2), (1134, 1016, 1),
++    (1135, 1015, 1), (1136, 1014, 1), (1137, 1013, 1), (1138, 1040, 1), (1139, 1039, 1), (1140, 1038, 1), (1141, 1037, 1), (1142, 1020, 1),
++    (1143, 1019, 1), (1144, 1018, 1), (1145, 1017, 1), (1146, 1024, 1), (1147, 1023, 1), (1148, 1022, 1), (1149, 1021, 1), (1150, 1028, 1),
++    (1151, 1027, 1), (1152, 1026, 1), (1153, 1025, 1), (1154, 1044, 1), (1155, 1043, 1), (1156, 1042, 1), (1157, 1041, 1), (1158, 1032, 1),
++    (1159, 1031, 1), (1160, 1030, 1), (1161, 1029, 1), (1162, 1048, 1), (1163, 1047, 1), (1164, 1046, 1), (1165, 1045, 1), (1166, 1049, 2),
++    (1168, 1052, 1), (1169, 1051, 1), (1170, 1053, 2), (1172, 1056, 1), (1173, 1055, 1), (1174, 1057, 2), (1176, 1060, 1), (1177, 1059, 1),
++    (1178, 1061, 2), (1180, 1064, 1), (1181, 1063, 1), (1182, 1065, 40), (1222, 1106, 1), (1223, 1105, 1), (1225, 1107, 61),
++];
++/// `minecraft:block_entity_type`: 49 in 26.1.2, 49 pinned.
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (26, 25, 23),
++];
++#[rustfmt::skip]
++pub const BLOCK_ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 25), (25, 26, 23),
++];
++/// `minecraft:attribute`: 35 in 26.1.2, 40 pinned.
++#[rustfmt::skip]
++pub const ATTRIBUTE_UP: &[(u16, u16, u16)] = &[
++    (0, 1, 5), (5, 7, 2), (7, 10, 7), (14, 18, 9), (23, 28, 12),
++];
++#[rustfmt::skip]
++pub const ATTRIBUTE_DOWN: &[(u16, u16, u16)] = &[
++    (1, 0, 5), (7, 5, 2), (10, 7, 7), (18, 14, 9), (28, 23, 12),
++];
++/// `minecraft:game_event`: 60 in 26.1.2, 61 pinned.
++#[rustfmt::skip]
++pub const GAME_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (9, 10, 51),
++];
++#[rustfmt::skip]
++pub const GAME_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 9), (10, 9, 51),
++];
++/// `minecraft:recipe_serializer`: 21 in 26.1.2, 22 pinned.
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (20, 21, 1),
++];
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (21, 20, 1),
++];
++/// Data components 26.1.2 has and the pinned version lacks, by their 26.1.2 id.
++pub const DROPPED_COMPONENTS: &[(u16, &str)] = &[
++    (40, "minecraft:swing_animation"),
++    (45, "minecraft:map_color"),
++];
++/// Every table above, as the adapter reads them.
++pub const IDS: super::ids::Ids = super::ids::Ids {
++    dropped_components: DROPPED_COMPONENTS,
++    substitutes: super::ids::Substitutes::NONE,
++    quirks: super::ids::Quirks::NONE,
++    states: (OLD_STATES, PINNED_STATES),
++    block_state: super::ids::Remap::Runs {
++        up: BLOCK_STATE_UP,
++        down: BLOCK_STATE_DOWN,
++    },
++    item: super::ids::Remap::Runs {
++        up: ITEM_UP,
++        down: ITEM_DOWN,
++    },
++    entity_type: super::ids::Remap::Runs {
++        up: ENTITY_TYPE_UP,
++        down: ENTITY_TYPE_DOWN,
++    },
++    particle_type: super::ids::Remap::Runs {
++        up: PARTICLE_TYPE_UP,
++        down: PARTICLE_TYPE_DOWN,
++    },
++    sound_event: super::ids::Remap::Runs {
++        up: SOUND_EVENT_UP,
++        down: SOUND_EVENT_DOWN,
++    },
++    data_component_type: super::ids::Remap::Runs {
++        up: DATA_COMPONENT_TYPE_UP,
++        down: DATA_COMPONENT_TYPE_DOWN,
++    },
++    command_argument_type: super::ids::Remap::Runs {
++        up: COMMAND_ARGUMENT_TYPE_UP,
++        down: COMMAND_ARGUMENT_TYPE_DOWN,
++    },
++    custom_stat: super::ids::Remap::Runs {
++        up: CUSTOM_STAT_UP,
++        down: CUSTOM_STAT_DOWN,
++    },
++    map_decoration_type: super::ids::Remap::Runs {
++        up: MAP_DECORATION_TYPE_UP,
++        down: MAP_DECORATION_TYPE_DOWN,
++    },
++    block: super::ids::Remap::Runs {
++        up: BLOCK_UP,
++        down: BLOCK_DOWN,
++    },
++    block_entity_type: super::ids::Remap::Runs {
++        up: BLOCK_ENTITY_TYPE_UP,
++        down: BLOCK_ENTITY_TYPE_DOWN,
++    },
++    menu: super::ids::Remap::Same,
++    mob_effect: super::ids::Remap::Same,
++    attribute: super::ids::Remap::Runs {
++        up: ATTRIBUTE_UP,
++        down: ATTRIBUTE_DOWN,
++    },
++    stat_type: super::ids::Remap::Same,
++    fluid: super::ids::Remap::Same,
++    game_event: super::ids::Remap::Runs {
++        up: GAME_EVENT_UP,
++        down: GAME_EVENT_DOWN,
++    },
++    recipe_serializer: super::ids::Remap::Runs {
++        up: RECIPE_SERIALIZER_UP,
++        down: RECIPE_SERIALIZER_DOWN,
++    },
++    slot_display: super::ids::Remap::Same,
++    recipe_display: super::ids::Remap::Same,
++    recipe_book_category: super::ids::Remap::Same,
++    villager_type: super::ids::Remap::Same,
++    villager_profession: super::ids::Remap::Same,
++    position_source_type: super::ids::Remap::Same,
++    consume_effect_type: super::ids::Remap::Same,
++    enchantment_effect_component_type: super::ids::Remap::Same,
++    // Not a registry: set by hand where a version numbers EntityDataSerializers differently.
++    entity_data_serializer: super::ids::Remap::Same,
++};
+diff --git a/crates/sunrise-protocol/src/java_older/v26_2.rs b/crates/sunrise-protocol/src/java_older/v26_2.rs
+new file mode 100644
+index 0000000..a2b05a7
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v26_2.rs
+@@ -0,0 +1,84 @@
++//! Packet ids of protocol 776 (26.2) against the pinned 777 (26.3).
++//! Generated by tools/generate_packet_id_adapter.py from both versions' packets reports;
++//! do not edit by hand.
++use crate::State;
++
++pub const PROTOCOL: i32 = 776;
++pub const NAME: &str = "26.2";
++
++#[rustfmt::skip]
++const HANDSHAKE_CLIENTBOUND: &[Option<u8>] = &[
++];
++#[rustfmt::skip]
++const HANDSHAKE_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++];
++#[rustfmt::skip]
++const STATUS_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const STATUS_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1),
++];
++#[rustfmt::skip]
++const LOGIN_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5),
++];
++#[rustfmt::skip]
++const LOGIN_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4),
++];
++#[rustfmt::skip]
++const CONFIGURATION_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(11), Some(12),
++    Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20),
++];
++#[rustfmt::skip]
++const CONFIGURATION_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9),
++];
++#[rustfmt::skip]
++const PLAY_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), Some(45), Some(46), Some(47), Some(48),
++    Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58), Some(59), Some(60),
++    Some(61), Some(62), Some(63), Some(64), Some(65), Some(66), Some(67), Some(68), Some(69), Some(70), Some(71), Some(72),
++    Some(73), Some(74), Some(75), Some(76), Some(77), Some(78), Some(79), Some(80), Some(81), Some(82), Some(84), Some(85),
++    Some(86), Some(87), Some(88), Some(89), Some(90), Some(91), Some(92), Some(93), Some(94), Some(95), Some(96), Some(97),
++    Some(98), Some(99), Some(100), Some(101), Some(102), Some(103), Some(104), Some(105), Some(106), Some(107), Some(108), Some(109),
++    Some(110), Some(111), Some(112), Some(113), Some(114), Some(115), Some(116), Some(117), Some(118), Some(119), Some(120), Some(121),
++    Some(122), Some(124), Some(125), Some(126), Some(127), Some(128), Some(129), Some(130), Some(131), Some(132), Some(133), Some(134),
++    Some(135), Some(136), Some(137), Some(138), Some(139), Some(140), Some(141), Some(142), Some(143),
++];
++#[rustfmt::skip]
++const PLAY_SERVERBOUND: &[Option<u8>] = &[
++    Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), Some(6), Some(7), Some(8), Some(9), Some(10), Some(11),
++    Some(12), Some(13), Some(14), Some(15), Some(16), Some(17), Some(18), Some(19), Some(20), Some(21), Some(22), Some(23),
++    Some(24), Some(25), Some(26), Some(27), Some(28), Some(29), Some(30), Some(31), Some(32), Some(33), Some(34), Some(35),
++    Some(36), Some(37), Some(38), Some(39), Some(40), Some(41), Some(42), Some(43), Some(44), Some(45), None, Some(46),
++    Some(47), Some(48), Some(49), Some(50), Some(51), Some(52), Some(53), Some(54), Some(55), Some(56), Some(57), Some(58),
++    Some(59), Some(60), Some(61), Some(62), Some(64), Some(65), Some(66), Some(67), Some(68),
++];
++/// For each id a 26.2 server sends in `state`, the pinned version's id of that packet.
++pub fn clientbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_CLIENTBOUND,
++        State::Status => STATUS_CLIENTBOUND,
++        State::Login => LOGIN_CLIENTBOUND,
++        State::Configuration => CONFIGURATION_CLIENTBOUND,
++        State::Play => PLAY_CLIENTBOUND,
++    }
++}
++/// For each pinned-version id Horizon sends in `state`, the id a 26.2 server knows it by.
++pub fn serverbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_SERVERBOUND,
++        State::Status => STATUS_SERVERBOUND,
++        State::Login => LOGIN_SERVERBOUND,
++        State::Configuration => CONFIGURATION_SERVERBOUND,
++        State::Play => PLAY_SERVERBOUND,
++    }
++}
+diff --git a/crates/sunrise-protocol/src/java_older/v26_2_ids.rs b/crates/sunrise-protocol/src/java_older/v26_2_ids.rs
+new file mode 100644
+index 0000000..fd17144
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/v26_2_ids.rs
+@@ -0,0 +1,275 @@
++//! Registry ids of 26.2 against the pinned 26.3: block states and the registries
++//! the protocol sends by id. Generated by tools/generate_registry_id_adapter.py from both versions'
++//! registries and blocks reports (--substitutes); do not edit by hand.
++
++/// Block states: 32366 in 26.2, 35723 pinned.
++pub const OLD_STATES: u32 = 32366;
++pub const PINNED_STATES: u32 = 35723;
++#[rustfmt::skip]
++pub const BLOCK_STATE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (27, 28, 58), (85, 88, 78), (163, 169, 35), (198, 207, 27), (225, 237, 27), (252, 267, 252), (504, 603, 1683),
++    (2187, 2302, 65), (2252, 2368, 57), (2309, 3801, 931), (3240, 4796, 2383), (5623, 7211, 276), (5899, 7495, 712), (6611, 8271, 136), (6747, 8415, 132),
++    (6879, 8549, 811), (7690, 9424, 1803), (9493, 11235, 1146), (10639, 12382, 252), (10891, 12658, 1481), (12372, 14219, 1012), (13384, 15237, 18), (13402, 15322, 6),
++    (13408, 15255, 66), (13474, 16688, 6), (13480, 15321, 1), (13481, 15328, 259), (13740, 15619, 288), (14028, 15939, 544), (14572, 16547, 141), (14713, 16694, 333),
++    (15046, 18403, 17320),
++];
++#[rustfmt::skip]
++pub const BLOCK_STATE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 27), (28, 27, 58), (88, 85, 78), (169, 163, 35), (207, 198, 27), (237, 225, 27), (267, 252, 252), (603, 504, 1683),
++    (2302, 2187, 65), (2368, 2252, 57), (3801, 2309, 931), (4796, 3240, 2383), (7211, 5623, 276), (7495, 5899, 712), (8271, 6611, 136), (8415, 6747, 132),
++    (8549, 6879, 811), (9424, 7690, 1803), (11235, 9493, 1146), (12382, 10639, 252), (12658, 10891, 1481), (14219, 12372, 1012), (15237, 13384, 18), (15255, 13408, 66),
++    (15321, 13480, 1), (15322, 13402, 6), (15328, 13481, 259), (15619, 13740, 288), (15939, 14028, 544), (16547, 14572, 141), (16688, 13474, 6), (16694, 14713, 333),
++    (18403, 15046, 17320),
++];
++/// `minecraft:item`: 1537 in 26.2, 1658 pinned.
++#[rustfmt::skip]
++pub const ITEM_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 72), (72, 73, 13), (85, 87, 85), (170, 173, 14), (184, 188, 11), (195, 200, 12), (207, 213, 11), (218, 227, 14),
++    (232, 242, 24), (256, 298, 21), (277, 320, 30), (307, 351, 34), (341, 386, 40), (381, 427, 97), (478, 525, 180), (658, 737, 130),
++    (788, 868, 16), (804, 885, 13), (817, 899, 21), (838, 921, 20), (858, 942, 51), (909, 995, 116), (1025, 1112, 12), (1037, 1125, 45),
++    (1082, 1186, 49), (1131, 1236, 3), (1134, 1255, 403),
++];
++#[rustfmt::skip]
++pub const ITEM_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 72), (73, 72, 13), (87, 85, 85), (173, 170, 14), (188, 184, 11), (200, 195, 12), (213, 207, 11), (227, 218, 14),
++    (242, 232, 24), (298, 256, 21), (320, 277, 30), (351, 307, 34), (386, 341, 40), (427, 381, 97), (525, 478, 180), (737, 658, 130),
++    (868, 788, 16), (885, 804, 13), (899, 817, 21), (921, 838, 20), (942, 858, 51), (995, 909, 116), (1112, 1025, 12), (1125, 1037, 45),
++    (1186, 1082, 49), (1236, 1131, 3), (1255, 1134, 403),
++];
++/// `minecraft:entity_type`: 158 in 26.2, 161 pinned.
++#[rustfmt::skip]
++pub const ENTITY_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (33, 34, 72), (105, 108, 53),
++];
++#[rustfmt::skip]
++pub const ENTITY_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 33), (34, 33, 72), (108, 105, 53),
++];
++/// `minecraft:particle_type`: 125 in 26.2, 128 pinned.
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 43), (43, 46, 82),
++];
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 43), (46, 43, 82),
++];
++/// `minecraft:sound_event`: 1968 in 26.2, 1991 pinned.
++#[rustfmt::skip]
++pub const SOUND_EVENT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 492), (492, 496, 1476),
++];
++#[rustfmt::skip]
++pub const SOUND_EVENT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 492), (496, 492, 1476),
++];
++/// `minecraft:data_component_type`: 111 in 26.2, 122 pinned.
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (41, 42, 1), (42, 45, 3), (46, 48, 36), (82, 88, 29),
++];
++#[rustfmt::skip]
++pub const DATA_COMPONENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 40), (42, 41, 1), (45, 42, 3), (48, 46, 36), (88, 82, 29),
++];
++/// `minecraft:command_argument_type`: 57 in 26.2, 62 pinned.
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (55, 58, 1), (56, 61, 1),
++];
++#[rustfmt::skip]
++pub const COMMAND_ARGUMENT_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 55), (58, 55, 1), (61, 56, 1),
++];
++/// `minecraft:custom_stat`: 77 in 26.2, 78 pinned.
++#[rustfmt::skip]
++pub const CUSTOM_STAT_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (61, 62, 16),
++];
++#[rustfmt::skip]
++pub const CUSTOM_STAT_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 61), (62, 61, 16),
++];
++/// `minecraft:map_decoration_type`: 35 in 26.2, 40 pinned.
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++#[rustfmt::skip]
++pub const MAP_DECORATION_TYPE_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 35),
++];
++/// `minecraft:block`: 1196 in 26.2, 1286 pinned.
++#[rustfmt::skip]
++pub const BLOCK_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (23, 24, 11), (34, 36, 24), (58, 61, 12), (70, 74, 9), (79, 84, 9), (88, 94, 9), (97, 106, 29),
++    (126, 136, 8), (134, 145, 22), (156, 199, 34), (190, 234, 29), (219, 264, 14), (233, 279, 12), (245, 292, 10), (255, 303, 15),
++    (270, 319, 55), (325, 375, 72), (397, 448, 24), (421, 473, 31), (452, 505, 69), (521, 575, 87), (608, 663, 3), (611, 678, 1),
++    (612, 666, 11), (623, 716, 1), (624, 677, 1), (625, 679, 11), (636, 691, 9), (645, 701, 9), (654, 711, 5), (659, 717, 67),
++    (726, 816, 470),
++];
++#[rustfmt::skip]
++pub const BLOCK_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 23), (24, 23, 11), (36, 34, 24), (61, 58, 12), (74, 70, 9), (84, 79, 9), (94, 88, 9), (106, 97, 29),
++    (136, 126, 8), (145, 134, 22), (199, 156, 34), (234, 190, 29), (264, 219, 14), (279, 233, 12), (292, 245, 10), (303, 255, 15),
++    (319, 270, 55), (375, 325, 72), (448, 397, 24), (473, 421, 31), (505, 452, 69), (575, 521, 87), (663, 608, 3), (666, 612, 11),
++    (677, 624, 1), (678, 611, 1), (679, 625, 11), (691, 636, 9), (701, 645, 9), (711, 654, 5), (716, 623, 1), (717, 659, 67),
++    (816, 726, 470),
++];
++/// `minecraft:recipe_serializer`: 21 in 26.2, 22 pinned.
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_UP: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (20, 21, 1),
++];
++#[rustfmt::skip]
++pub const RECIPE_SERIALIZER_DOWN: &[(u16, u16, u16)] = &[
++    (0, 0, 20), (21, 20, 1),
++];
++/// Data components 26.2 has and the pinned version lacks, by their 26.2 id.
++pub const DROPPED_COMPONENTS: &[(u16, &str)] = &[
++    (40, "minecraft:swing_animation"),
++    (45, "minecraft:map_color"),
++];
++/// Stand-ins for pinned block states 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const BLOCK_STATE_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (27, 17, 1), (86, 34, 2), (166, 145, 3), (204, 180, 3), (234, 216, 3), (264, 243, 3), (519, 323, 28), (547, 323, 28),
++    (575, 323, 28), (2286, 2094, 16), (2367, 2365, 1), (2425, 19133, 80), (2505, 19133, 80), (2585, 19133, 80), (2665, 19133, 80), (2745, 19133, 80),
++    (2825, 19133, 80), (2905, 19133, 80), (2985, 19133, 80), (3065, 19133, 80), (3145, 19133, 80), (3225, 19133, 80), (3305, 19133, 80), (3385, 19133, 80),
++    (3465, 19133, 80), (3545, 19133, 80), (3625, 19133, 80), (3705, 15322, 6), (3711, 15322, 6), (3717, 15322, 6), (3723, 15322, 6), (3729, 15322, 6),
++    (3735, 15322, 6), (3741, 15322, 6), (3747, 15322, 6), (3753, 15322, 6), (3759, 15322, 6), (3765, 15322, 6), (3771, 15322, 6), (3777, 15322, 6),
++    (3783, 15322, 6), (3789, 15322, 6), (3795, 15322, 6), (4732, 4220, 64), (7179, 6955, 32), (7487, 7431, 8), (8207, 7631, 64), (8407, 8351, 8),
++    (8547, 8533, 2), (9360, 8912, 64), (11227, 9500, 1), (11228, 9500, 1), (11229, 9500, 1), (11230, 9500, 1), (11231, 9500, 1), (11232, 9500, 1),
++    (11233, 9500, 1), (11234, 9500, 1), (12381, 12375, 1), (12634, 12466, 24), (14139, 11550, 80), (15231, 15189, 6), (15587, 15363, 32), (15907, 15683, 32),
++    (16483, 16035, 64), (17027, 19133, 80), (17107, 19133, 80), (17187, 19133, 80), (17267, 19133, 80), (17347, 19133, 80), (17427, 19133, 80), (17507, 19133, 80),
++    (17587, 19133, 80), (17667, 19133, 80), (17747, 19133, 80), (17827, 19133, 80), (17907, 19133, 80), (17987, 19133, 80), (18067, 19133, 80), (18147, 19133, 80),
++    (18227, 19133, 80), (18307, 15322, 6), (18313, 15322, 6), (18319, 15322, 6), (18325, 15322, 6), (18331, 15322, 6), (18337, 15322, 6), (18343, 15322, 6),
++    (18349, 15322, 6), (18355, 15322, 6), (18361, 15322, 6), (18367, 15322, 6), (18373, 15322, 6), (18379, 15322, 6), (18385, 15322, 6), (18391, 15322, 6),
++    (18397, 15322, 6),
++];
++/// Stand-ins for pinned `minecraft:block` entries 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const BLOCK_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (23, 15, 1), (35, 28, 1), (60, 53, 1), (73, 65, 1), (83, 77, 1), (93, 86, 1), (103, 96, 1), (104, 96, 1),
++    (105, 96, 1), (135, 123, 1), (144, 142, 1), (167, 893, 1), (168, 893, 1), (169, 893, 1), (170, 893, 1), (171, 893, 1),
++    (172, 893, 1), (173, 893, 1), (174, 893, 1), (175, 893, 1), (176, 893, 1), (177, 893, 1), (178, 893, 1), (179, 893, 1),
++    (180, 893, 1), (181, 893, 1), (182, 893, 1), (183, 678, 1), (184, 678, 1), (185, 678, 1), (186, 678, 1), (187, 678, 1),
++    (188, 678, 1), (189, 678, 1), (190, 678, 1), (191, 678, 1), (192, 678, 1), (193, 678, 1), (194, 678, 1), (195, 678, 1),
++    (196, 678, 1), (197, 678, 1), (198, 678, 1), (233, 225, 1), (263, 256, 1), (278, 271, 1), (291, 282, 1), (302, 295, 1),
++    (318, 311, 1), (374, 367, 1), (447, 388, 1), (472, 466, 1), (504, 497, 1), (574, 456, 1), (662, 655, 1), (690, 683, 1),
++    (700, 693, 1), (710, 703, 1), (784, 893, 1), (785, 893, 1), (786, 893, 1), (787, 893, 1), (788, 893, 1), (789, 893, 1),
++    (790, 893, 1), (791, 893, 1), (792, 893, 1), (793, 893, 1), (794, 893, 1), (795, 893, 1), (796, 893, 1), (797, 893, 1),
++    (798, 893, 1), (799, 893, 1), (800, 678, 1), (801, 678, 1), (802, 678, 1), (803, 678, 1), (804, 678, 1), (805, 678, 1),
++    (806, 678, 1), (807, 678, 1), (808, 678, 1), (809, 678, 1), (810, 678, 1), (811, 678, 1), (812, 678, 1), (813, 678, 1),
++    (814, 678, 1), (815, 678, 1),
++];
++/// Stand-ins for pinned `minecraft:item` entries 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const ITEM_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (72, 65, 1), (86, 79, 1), (172, 165, 1), (187, 180, 1), (199, 192, 1), (212, 205, 1), (224, 217, 1), (225, 217, 1),
++    (226, 217, 1), (241, 244, 1), (266, 794, 1), (267, 794, 1), (268, 794, 1), (269, 794, 1), (270, 794, 1), (271, 794, 1),
++    (272, 794, 1), (273, 794, 1), (274, 794, 1), (275, 794, 1), (276, 794, 1), (277, 794, 1), (278, 794, 1), (279, 794, 1),
++    (280, 794, 1), (281, 794, 1), (282, 356, 1), (283, 356, 1), (284, 356, 1), (285, 356, 1), (286, 356, 1), (287, 356, 1),
++    (288, 356, 1), (289, 356, 1), (290, 356, 1), (291, 356, 1), (292, 356, 1), (293, 356, 1), (294, 356, 1), (295, 356, 1),
++    (296, 356, 1), (297, 356, 1), (319, 317, 1), (350, 343, 1), (385, 379, 1), (426, 419, 1), (524, 517, 1), (705, 794, 1),
++    (706, 794, 1), (707, 794, 1), (708, 794, 1), (709, 794, 1), (710, 794, 1), (711, 794, 1), (712, 794, 1), (713, 794, 1),
++    (714, 794, 1), (715, 794, 1), (716, 794, 1), (717, 794, 1), (718, 794, 1), (719, 794, 1), (720, 794, 1), (721, 356, 1),
++    (722, 356, 1), (723, 356, 1), (724, 356, 1), (725, 356, 1), (726, 356, 1), (727, 356, 1), (728, 356, 1), (729, 356, 1),
++    (730, 356, 1), (731, 356, 1), (732, 356, 1), (733, 356, 1), (734, 356, 1), (735, 356, 1), (736, 356, 1), (867, 860, 1),
++    (884, 877, 1), (898, 891, 1), (920, 913, 1), (941, 934, 1), (993, 979, 2), (1111, 1104, 1), (1124, 1117, 1), (1170, 580, 16),
++    (1235, 1223, 1), (1239, 1238, 1), (1240, 1238, 1), (1241, 1238, 1), (1242, 1238, 1), (1243, 1238, 1), (1244, 1238, 1), (1245, 1238, 1),
++    (1246, 1238, 1), (1247, 1238, 1), (1248, 1238, 1), (1249, 1238, 1), (1250, 1238, 1), (1251, 1238, 1), (1252, 1238, 1), (1253, 1238, 1),
++    (1254, 1238, 1),
++];
++/// Stand-ins for pinned `minecraft:entity_type` entries 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const ENTITY_TYPE_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (106, 12, 2),
++];
++/// Stand-ins for pinned `minecraft:particle_type` entries 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const PARTICLE_TYPE_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (43, 41, 1), (44, 41, 1), (45, 41, 1),
++];
++/// Stand-ins for pinned `minecraft:sound_event` entries 26.2 lacks, in the pinned numbering.
++#[rustfmt::skip]
++pub const SOUND_EVENT_SUBSTITUTES: &[(u16, u16, u16)] = &[
++    (492, 1862, 1), (493, 1865, 2), (495, 1866, 1), (1972, 1140, 1), (1973, 1144, 1), (1974, 1142, 1), (1975, 1141, 1), (1977, 327, 1),
++    (1978, 329, 1), (1979, 328, 1), (1980, 330, 2), (1983, 759, 1), (1985, 763, 1), (1986, 762, 1), (1987, 761, 1), (1988, 760, 1),
++    (1989, 759, 1), (1990, 762, 1),
++];
++/// Every table above, as the adapter reads them.
++pub const IDS: super::ids::Ids = super::ids::Ids {
++    dropped_components: DROPPED_COMPONENTS,
++    substitutes: super::ids::Substitutes {
++        block_state: BLOCK_STATE_SUBSTITUTES,
++        block: BLOCK_SUBSTITUTES,
++        item: ITEM_SUBSTITUTES,
++        entity_type: ENTITY_TYPE_SUBSTITUTES,
++        particle_type: PARTICLE_TYPE_SUBSTITUTES,
++        sound_event: SOUND_EVENT_SUBSTITUTES,
++    },
++    quirks: super::ids::Quirks::NONE,
++    states: (OLD_STATES, PINNED_STATES),
++    block_state: super::ids::Remap::Runs {
++        up: BLOCK_STATE_UP,
++        down: BLOCK_STATE_DOWN,
++    },
++    item: super::ids::Remap::Runs {
++        up: ITEM_UP,
++        down: ITEM_DOWN,
++    },
++    entity_type: super::ids::Remap::Runs {
++        up: ENTITY_TYPE_UP,
++        down: ENTITY_TYPE_DOWN,
++    },
++    particle_type: super::ids::Remap::Runs {
++        up: PARTICLE_TYPE_UP,
++        down: PARTICLE_TYPE_DOWN,
++    },
++    sound_event: super::ids::Remap::Runs {
++        up: SOUND_EVENT_UP,
++        down: SOUND_EVENT_DOWN,
++    },
++    data_component_type: super::ids::Remap::Runs {
++        up: DATA_COMPONENT_TYPE_UP,
++        down: DATA_COMPONENT_TYPE_DOWN,
++    },
++    command_argument_type: super::ids::Remap::Runs {
++        up: COMMAND_ARGUMENT_TYPE_UP,
++        down: COMMAND_ARGUMENT_TYPE_DOWN,
++    },
++    custom_stat: super::ids::Remap::Runs {
++        up: CUSTOM_STAT_UP,
++        down: CUSTOM_STAT_DOWN,
++    },
++    map_decoration_type: super::ids::Remap::Runs {
++        up: MAP_DECORATION_TYPE_UP,
++        down: MAP_DECORATION_TYPE_DOWN,
++    },
++    block: super::ids::Remap::Runs {
++        up: BLOCK_UP,
++        down: BLOCK_DOWN,
++    },
++    block_entity_type: super::ids::Remap::Same,
++    menu: super::ids::Remap::Same,
++    mob_effect: super::ids::Remap::Same,
++    attribute: super::ids::Remap::Same,
++    stat_type: super::ids::Remap::Same,
++    fluid: super::ids::Remap::Same,
++    game_event: super::ids::Remap::Same,
++    recipe_serializer: super::ids::Remap::Runs {
++        up: RECIPE_SERIALIZER_UP,
++        down: RECIPE_SERIALIZER_DOWN,
++    },
++    slot_display: super::ids::Remap::Same,
++    recipe_display: super::ids::Remap::Same,
++    recipe_book_category: super::ids::Remap::Same,
++    villager_type: super::ids::Remap::Same,
++    villager_profession: super::ids::Remap::Same,
++    position_source_type: super::ids::Remap::Same,
++    consume_effect_type: super::ids::Remap::Same,
++    enchantment_effect_component_type: super::ids::Remap::Same,
++    // Not a registry: set by hand where a version numbers EntityDataSerializers differently.
++    entity_data_serializer: super::ids::Remap::Same,
++};
+diff --git a/crates/sunrise-protocol/src/lib.rs b/crates/sunrise-protocol/src/lib.rs
+index cb232ab..ccc6c92 100644
+--- a/crates/sunrise-protocol/src/lib.rs
++++ b/crates/sunrise-protocol/src/lib.rs
+@@ -180,3 +180,5 @@ pub type Result<T> = std::result::Result<T, Error>;
+ 
+ /// Engine-owned packet allocation accounting.
+ pub mod retained;
++
++pub mod java_older;
+diff --git a/crates/sunrise-protocol/src/packets/play/commands.rs b/crates/sunrise-protocol/src/packets/play/commands.rs
+index a731f0c..08078cd 100644
+--- a/crates/sunrise-protocol/src/packets/play/commands.rs
++++ b/crates/sunrise-protocol/src/packets/play/commands.rs
+@@ -271,7 +271,7 @@ impl Codec<Commands> for Commands {
+                 name = r.string(32767)?;
+             }
+             if kind == 2 {
+-                let id = r.varint()?;
++                let id = crate::java_older::command(r.varint()?);
+                 let start = r.position();
+                 read_argument_properties(r, id)?;
+                 parser = Some((id, r.since(start).to_vec()));
+diff --git a/crates/sunrise-protocol/src/packets/recipes.rs b/crates/sunrise-protocol/src/packets/recipes.rs
+index 5523b7d..7af6ac7 100644
+--- a/crates/sunrise-protocol/src/packets/recipes.rs
++++ b/crates/sunrise-protocol/src/packets/recipes.rs
+@@ -32,7 +32,7 @@ impl HolderSet {
+             return Err(crate::Error::new("holder set larger than the packet"));
+         }
+         Ok(Self::Items(
+-            (0..n).map(|_| r.varint()).collect::<Result<_>>()?,
++            (0..n).map(|_| r.varint().map(crate::java_older::item)).collect::<Result<_>>()?,
+         ))
+     }
+     pub fn write(&self, w: &mut Writer) {
+@@ -100,7 +100,7 @@ impl SlotDisplay {
+             return Err(crate::Error::new("slot displays nest too deep"));
+         }
+         let inner = |r: &mut Reader| Self::read_at(r, depth + 1).map(Box::new);
+-        Ok(match r.varint()? {
++        Ok(match crate::java_older::slot_display(r.varint()?) {
+             0 => Self::Empty,
+             1 => Self::AnyFuel,
+             2 => Self::WithAnyPotion(inner(r)?),
+@@ -108,8 +108,9 @@ impl SlotDisplay {
+                 let source = inner(r)?;
+                 Self::OnlyWithComponent(source, r.varint()?)
+             }
+-            4 => Self::Item(r.varint()?),
++            4 => Self::Item(crate::java_older::item(r.varint()?)),
+             5 => Self::ItemStack(Template::read(r)?),
++            6 if crate::java_older::reading_older() => Self::Tag(HolderSet::Tag(r.string(32767)?)),
+             6 => Self::Tag(HolderSet::read(r)?),
+             7 => Self::Dyed {
+                 dye: inner(r)?,
+diff --git a/crates/sunrise-protocol/src/packets/recipes/update.rs b/crates/sunrise-protocol/src/packets/recipes/update.rs
+index 9a18591..dea565f 100644
+--- a/crates/sunrise-protocol/src/packets/recipes/update.rs
++++ b/crates/sunrise-protocol/src/packets/recipes/update.rs
+@@ -22,7 +22,9 @@ impl Codec<UpdateRecipes> for UpdateRecipes {
+         for _ in 0..count {
+             let key = r.string(32767)?;
+             let count = r.count(r.remaining())?;
+-            let items = (0..count).map(|_| r.varint()).collect::<Result<_>>()?;
++            let items = (0..count)
++                .map(|_| r.varint().map(crate::java_older::item))
++                .collect::<Result<_>>()?;
+             properties.push((key, items));
+         }
+         let count = r.count(r.remaining())?;
+diff --git a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+index a43039c..0f5802d 100644
+--- a/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
++++ b/crates/sunrise-sim/src/raw_payloads/queued_writer.rs
+@@ -50,6 +50,7 @@ pub struct Inner {
+     done: Arc<(Mutex<bool>, Condvar)>,
+     phase: Mutex<(u64, Phase)>,
+     java_26_4: bool,
++    older: Option<(sunrise_protocol::java_older::Version,bool)>,
+     beta_play: AtomicBool,
+ }
+ impl std::ops::Deref for QueuedWriter {
+@@ -240,9 +241,7 @@ impl QueuedWriter {
+         self.send_with(sender, ack, false)
+             .map_err(SendFailure::into_error)?;
+         *phase = (generation, protocol);
+-        if self.java_26_4 {
+-            self.beta_play.store(true, Ordering::Release);
+-        }
++        self.beta_play.store(protocol==Phase::Play,Ordering::Release);
+         Ok(())
+     }
+     pub fn prepare_packet(
+@@ -268,6 +267,9 @@ impl QueuedWriter {
+         } else {
+             body
+         };
++        let body=if let Some((v,_))=self.older{
++            v.outgoing(sunrise_protocol::State::Play,&body).and_then(|b|b.ok_or_else(||Error::new("unsupported alternate Java packet"))).map_err(|e|PrepareRefusal::Failed(SendPacketError::EncodeFailed{message:e.to_string()}))?
++        }else{body};
+         let payload = self
+             .prepare_contents(body, true)
+             .map_err(|error| match error {
+@@ -297,17 +299,19 @@ impl QueuedWriter {
+         Self::with_framing(writer, framing)
+     }
+     pub fn with_framing(writer: ConnWriter, framing: Framing) -> Result<Self> {
+-        Self::with_wire(writer, framing, false)
++        Self::with_wire(writer, framing, false,None)
+     }
+     #[cfg(feature = "protocol-778-dev")]
+     pub fn new_778(writer: ConnWriter) -> Result<Self> {
+         let framing = writer.framing();
+-        Self::with_wire(writer, framing, true)
++        Self::with_wire(writer, framing, true,None)
+     }
+     pub fn is_778(&self) -> bool {
+         self.java_26_4
+     }
+-    fn with_wire(mut writer: ConnWriter, framing: Framing, java_26_4: bool) -> Result<Self> {
++    pub fn older(&self)->Option<(sunrise_protocol::java_older::Version,bool)>{self.older}
++    pub fn new_older(writer:ConnWriter,v:sunrise_protocol::java_older::Version,auth:bool)->Result<Self>{let f=writer.framing();Self::with_wire(writer,f,false,Some((v,auth)))}
++    fn with_wire(mut writer: ConnWriter, framing: Framing, java_26_4: bool, older:Option<(sunrise_protocol::java_older::Version,bool)>) -> Result<Self> {
+         let closer = Arc::new(writer.closer()?);
+         let alive = Arc::new(AtomicBool::new(true));
+         let (sender, receiver) = byte_channel::channel(CAPACITY).expect("nonzero writer capacity");
+@@ -411,6 +415,7 @@ impl QueuedWriter {
+             alive,
+             phase: Mutex::new((0, Phase::Configuration)),
+             java_26_4,
++            older,
+             beta_play: AtomicBool::new(false),
+         })))
+     }
+@@ -528,6 +533,11 @@ impl QueuedWriter {
+         };
+         #[cfg(not(feature = "protocol-778-dev"))]
+         let owned = body.to_vec();
++        let owned=if let Some((v,_))=self.older {
++          let state=if self.beta_play.load(Ordering::Acquire){sunrise_protocol::State::Play}else{sunrise_protocol::State::Configuration};
++          let Some(b)=v.outgoing(state,&owned).map_err(SendFailure::Failed)? else{return Ok(())};
++          b
++        }else{owned};
+         let capacity = owned.capacity();
+         let result = if bypass_revocable {
+             sender.try_send_excluding_revocable(WriteJob::Packet(owned), capacity)
+@@ -609,7 +619,7 @@ impl QueuedWriter {
+     }
+ 
+     pub fn disconnect(&self, body: Vec<u8>) {
+-        if self.java_26_4 {
++        if self.java_26_4 || self.older.is_some() {
+             self.close_after_pending();
+             return;
+         }
+@@ -630,7 +640,7 @@ impl QueuedWriter {
+         body: Vec<u8>,
+         id: &PayloadId,
+     ) -> std::result::Result<PreparedPayload, PayloadSendError> {
+-        if self.java_26_4 {
++        if self.java_26_4 || self.older.is_some() {
+             return Err(PayloadSendError::EncodeFailed(
+                 "26.4 beta mod payloads are not enabled".into(),
+             ));
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+index c79acdc..fae5201 100644
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -44,7 +44,7 @@ LABEL = "Starling"
+ DEV_SUFFIX = ".dev"
+ VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+ VERSION_NAME = "0.9.2"
+-VERSION_CODE = 37
++VERSION_CODE = 38
+ MIN_SDK = 26  # AAudio (cpal)
+ TARGET_SDK = 35
+ PLATFORM = 36
