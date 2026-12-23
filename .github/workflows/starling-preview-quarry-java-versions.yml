@@ -1,4 +1,4 @@
-name: Starling Preview 38 Quarry Java Versions ARM64
+name: Starling Preview 39 Quarry Java Versions ARM64
 on:
   push:
     branches: [preview-quarry-java-versions]
@@ -94,6 +94,10 @@ jobs:
           git -C "$src" apply --check --whitespace=nowarn "$legacy/11-java-versions.patch"
           git -C "$src" apply --whitespace=nowarn "$legacy/11-java-versions.patch"
           grep -qx 'VERSION_CODE = 38' "$src/packaging/android/build_apk.py"
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/12-visual-registry-compat.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/12-visual-registry-compat.patch"
+          grep -qx 'VERSION_CODE = 39' "$src/packaging/android/build_apk.py"
+          (cd "$src" && cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev visual_registry_compat)
           (cd "$src" && cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev v26_4)
           (cd "$src" && cargo check --locked -p sunrise-client-lib --tests --no-default-features --features protocol-778-dev)
 
@@ -103,18 +107,30 @@ jobs:
           src="$RUNNER_TEMP/preview-source"
           fixtures="$RUNNER_TEMP/starling-loopback"
           mkdir "$fixtures"
-          cp tools/starling-092/preview-java-versions/{fetch,run_local}.py "$fixtures/"
+          cp tools/starling-092/preview-java-versions/{fetch,run_local,prepare_visual_resources}.py "$fixtures/"
           ln -s "$JAVA_HOME" "$fixtures/jdk25"
           (
             cd "$fixtures"
             curl --fail --silent --show-error --location --retry 2 -o version_manifest.json https://piston-meta.mojang.com/mc/game/version_manifest_v2.json
-            python3 fetch.py 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2 26.4
+            python3 fetch.py 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2 26.3 26.4
           )
           (cd "$src" && cargo build --locked -p sunrise-protocol --features protocol-778-dev --example local_older_login --example local_26_4_login)
           for v in 1.21.9 1.21.10 1.21.11 26.1 26.1.1 26.1.2 26.2; do
             python3 "$fixtures/run_local.py" --username walkerOlder "$v" "$src/target/debug/examples/local_older_login" @VERSION@ @PORT@
           done
           python3 "$fixtures/run_local.py" 26.4 "$src/target/debug/examples/local_26_4_login" @PORT@
+
+      - name: Real client visual registry regression, all six profiles
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/preview-source"
+          fixtures="$RUNNER_TEMP/starling-loopback"
+          python3 "$fixtures/prepare_visual_resources.py"
+          (cd "$src" && cargo build --locked -p sunrise-client-lib --no-default-features --features protocol-778-dev --example local_visual_session)
+          for pair in '1.21.9 773' '1.21.11 774' '26.1.2 775' '26.2 776' '26.3 777' '26.4 778'; do
+            read -r version protocol <<< "$pair"
+            python3 "$fixtures/run_local.py" --username walkerNative "$version" "$src/target/debug/examples/local_visual_session" @PORT@ "$fixtures/resources" "$protocol"
+          done
 
       - name: Build aligned unsigned ARM64 Preview
         working-directory: ${{ runner.temp }}/preview-source
@@ -126,7 +142,7 @@ jobs:
           (cd "$RUNNER_TEMP/unsigned-preview" && sha256sum aligned.apk > sha256.txt)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Unsigned-Starling-Preview-38
+          name: Unsigned-Starling-Preview-39
           path: ${{ runner.temp }}/unsigned-preview/*
           compression-level: 0
           if-no-files-found: error
@@ -147,7 +163,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=Unsigned-Starling-Preview-38"             --jq '.artifacts | map(select(.expired == false)) | if length == 1 then .[0].id else error("Expected one unsigned artifact") end')
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=Unsigned-Starling-Preview-39"             --jq '.artifacts | map(select(.expired == false)) | if length == 1 then .[0].id else error("Expected one unsigned artifact") end')
           mkdir "$RUNNER_TEMP/unsigned-preview"
           cd "$RUNNER_TEMP/unsigned-preview"
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > source.zip
@@ -164,11 +180,11 @@ jobs:
           "$sdk/zipalign" -c -P 16 4 aligned.apk
           "$sdk/aapt2" dump xmltree --file AndroidManifest.xml aligned.apk | sed -E 's/ \(line=[0-9]+\)//g' > xml.normalized
           # All compiled manifest fields except versionCode must match the verified Preview 32.
-          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)38$/\132/' xml.normalized > xml.normalized.v32
+          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)39$/\132/' xml.normalized > xml.normalized.v32
           printf '%s  %s\n' a16b73faf9ede787e19970ac20126efab21b2cb1fe0d830d49ba84abee2cde1a xml.normalized.v32 | sha256sum -c
           rm -f xml.normalized.v32
           "$sdk/aapt2" dump badging aligned.apk > badging.txt
-          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='38' versionName='0.9.2-preview'" badging.txt
+          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='39' versionName='0.9.2-preview'" badging.txt
           grep -Fx "native-code: 'arm64-v8a'" badging.txt
           if grep -Fxq application-debuggable badging.txt; then exit 1; fi
       - name: Sign only the verified APK with the existing Preview key
@@ -185,12 +201,12 @@ jobs:
           unset PREVIEW_KEY
           out="$RUNNER_TEMP/signed-preview"
           mkdir "$out"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias starling-preview             --ks-pass env:PREVIEW_PASSWORD --key-pass env:PREVIEW_PASSWORD             --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false             --out "$out/starling-preview-38-arm64.apk" "$RUNNER_TEMP/unsigned-preview/aligned.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias starling-preview             --ks-pass env:PREVIEW_PASSWORD --key-pass env:PREVIEW_PASSWORD             --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false             --out "$out/starling-preview-39-arm64.apk" "$RUNNER_TEMP/unsigned-preview/aligned.apk"
       - name: Verify the Preview 32 certificate and final APK
         working-directory: ${{ runner.temp }}/signed-preview
         run: |
           set -euo pipefail
-          apk=starling-preview-38-arm64.apk
+          apk=starling-preview-39-arm64.apk
           sdk="$ANDROID_HOME/build-tools/35.0.0"
           "$sdk/apksigner" verify --verbose --print-certs "$apk" > certificates.txt
           grep -Fx 'Signer #1 certificate SHA-256 digest: 6355c0a028ce176db4749e36b7bf70186aaefc93106039ce842a823ebafd834a' certificates.txt
@@ -200,18 +216,18 @@ jobs:
           "$sdk/zipalign" -c -P 16 4 "$apk"
           unzip -tq "$apk"
           "$sdk/aapt2" dump badging "$apk" > badging.txt
-          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='38' versionName='0.9.2-preview'" badging.txt
+          grep -F "package: name='io.github.juanluci.starling.preview' versionCode='39' versionName='0.9.2-preview'" badging.txt
           grep -Fx "native-code: 'arm64-v8a'" badging.txt
           if grep -Fxq application-debuggable badging.txt; then exit 1; fi
           "$sdk/aapt2" dump xmltree --file AndroidManifest.xml "$apk" | sed -E 's/ \(line=[0-9]+\)//g' > manifest.txt
           # All compiled manifest fields except versionCode must match the verified Preview 32.
-          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)38$/\132/' manifest.txt > manifest.txt.v32
+          sed -E 's/(versionCode\(0x[0-9a-f]+\)=)39$/\132/' manifest.txt > manifest.txt.v32
           printf '%s  %s\n' a16b73faf9ede787e19970ac20126efab21b2cb1fe0d830d49ba84abee2cde1a manifest.txt.v32 | sha256sum -c
           rm -f manifest.txt.v32
           sha256sum "$apk" > sha256.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: Starling-Preview-38-ARM64
+          name: Starling-Preview-39-ARM64
           path: ${{ runner.temp }}/signed-preview/*
           retention-days: 3
           compression-level: 0

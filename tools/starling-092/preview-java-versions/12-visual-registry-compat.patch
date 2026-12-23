@@ -1,0 +1,347 @@
+diff --git a/crates/sunrise-protocol/src/lib.rs b/crates/sunrise-protocol/src/lib.rs
+--- a/crates/sunrise-protocol/src/lib.rs
++++ b/crates/sunrise-protocol/src/lib.rs
+@@ -32,6 +32,7 @@
+ pub(crate) mod prepared_test_root;
+ pub mod quiet;
+ pub mod registry;
++pub mod visual_registry_compat;
+ mod resolver;
+ pub use resolver::{server_redirect, set_name_servers};
+ pub mod rsa;
+diff --git a/crates/sunrise-protocol/src/visual_registry_compat.rs b/crates/sunrise-protocol/src/visual_registry_compat.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-protocol/src/visual_registry_compat.rs
+@@ -0,0 +1,175 @@
++//! Translate explicitly recognized legacy *visual* registry entries into 26.3
++//! schemas. Proxies may send pre-26.3 registry data even with protocol 777.
++//! The caller uses the returned view only for rendering/variant binding; original
++//! wire registries, packet IDs, ordering, tags and authentication stay untouched.
++use crate::registry::Dynamic;
++use std::borrow::Cow;
++use sunrise_core::{identifier::Identifier, nbt::{Compound, Tag}};
++
++fn identifier(tag: Option<&Tag>) -> Option<String> {
++    let Tag::String(raw) = tag? else { return None };
++    let raw = raw.to_string().ok()?;
++    let id=Identifier::parse(&raw).ok()?;
++    if id.namespace()=="." || id.path().split('/').any(|p|p.is_empty()||p=="."||p=="..") {return None}
++    Some(id.as_str().to_owned())
++}
++fn string(s: &str) -> Tag { Tag::String(s.into()) }
++fn put(compound: &mut Compound, key: &str, value: Tag) {
++    compound.insert(key.into(), value);
++}
++fn sound_holder(value: Option<&Tag>) -> bool {
++    match value {
++        Some(Tag::String(_)) => identifier(value).is_some(),
++        Some(Tag::Compound(_)) => identifier(value.and_then(|v| v.get("sound_id"))).is_some(),
++        _ => false,
++    }
++}
++const WOLF_SOUNDS: [&str; 6] = ["ambient_sound", "death_sound", "growl_sound", "hurt_sound", "pant_sound", "whine_sound"];
++
++// The names changed with the vanilla baby-animal resource overhaul. Translate
++// only exact known old vanilla textures; never rewrite a custom namespace.
++fn animal_assets(registry: &str, asset: &str) -> Option<(String, Option<String>)> {
++    let (adult, baby) = match registry {
++        "minecraft:cat_variant" => {
++            let tail=asset.strip_prefix("minecraft:entity/cat/")?;
++            if !["all_black","black","british_shorthair","calico","jellie","persian","ragdoll","red","siamese","tabby","white"].contains(&tail) {return None}
++            (format!("minecraft:entity/cat/cat_{tail}"),true)
++        }
++        "minecraft:pig_variant"|"minecraft:cow_variant"|"minecraft:chicken_variant"|"minecraft:frog_variant" => {
++            let species=registry.strip_prefix("minecraft:")?.strip_suffix("_variant")?;
++            let dir=format!("minecraft:entity/{species}/");
++            let tail=asset.strip_prefix(&dir)?;
++            let suffix=format!("_{species}");
++            let climate=tail.strip_suffix(&suffix)?;
++            if !["temperate","warm","cold"].contains(&climate){return None}
++            (format!("{dir}{species}_{climate}"),species!="frog")
++        }
++        _=>return None,
++    };
++    let baby= baby.then(||format!("{adult}_baby"));
++    Some((adult,baby))
++}
++
++fn legacy_entry(registry: &str, tag: &Tag) -> Option<Tag> {
++    let Tag::Compound(original)=tag else {return None};
++    let mut m = original.clone();
++    match registry {
++        "minecraft:trim_material" if tag.get("palette_id").is_none() => {
++            let asset = identifier(tag.get("asset_name"))?;
++            // 1.21.x–26.2 use asset_name instead of palette_id.
++            let (namespace,path)=asset.split_once(':')?;
++            let palette=format!("{namespace}:trim/{path}");
++            put(&mut m,"palette_id",string(&palette));
++        }
++        "minecraft:wolf_sound_variant" if tag.get("adult_sounds").is_none() && tag.get("baby_sounds").is_none() => {
++            // The six flat sounds were the complete old WolfSoundVariant.
++            if !WOLF_SOUNDS.iter().all(|&key|sound_holder(tag.get(key))) {return None}
++            let mut sounds=Compound::new();
++            for key in WOLF_SOUNDS { put(&mut sounds,key,tag.get(key)?.clone()); }
++            let step=match tag.get("step_sound") {
++                Some(v) if sound_holder(Some(v))=>v.clone(),
++                Some(_)=>return None,
++                None=>string("minecraft:entity.wolf.step"),
++            };
++            put(&mut sounds,"step_sound",step);
++            put(&mut m,"adult_sounds",Tag::Compound(sounds.clone()));
++            put(&mut m,"baby_sounds",Tag::Compound(sounds));
++        }
++        "minecraft:wolf_variant" if tag.get("baby_assets").is_none() => {
++            let assets=tag.get("assets")?;
++            let mut baby=Compound::new();
++            for name in ["wild","tame","angry"] {
++                let id=identifier(assets.get(name))?;
++                let mapped=if let Some(path)=id.strip_prefix("minecraft:entity/wolf/") {
++                    let root=path.strip_suffix("_tame").or_else(||path.strip_suffix("_angry")).unwrap_or(path);
++                    if ["wolf","wolf_ashen","wolf_black","wolf_chestnut","wolf_rusty","wolf_snowy","wolf_spotted","wolf_striped","wolf_woods"].contains(&root) {format!("{id}_baby")} else {id}
++                } else {id};
++                put(&mut baby,name,string(&mapped));
++            }
++            put(&mut m,"baby_assets",Tag::Compound(baby));
++        }
++        "minecraft:cat_variant"|"minecraft:pig_variant"|"minecraft:cow_variant"|"minecraft:chicken_variant" if tag.get("baby_asset_id").is_none() => {
++            let asset=identifier(tag.get("asset_id"))?;
++            let (adult,baby)=animal_assets(registry,&asset).unwrap_or_else(||(asset.clone(),Some(asset)));
++            put(&mut m,"asset_id",string(&adult));
++            put(&mut m,"baby_asset_id",string(baby.as_deref().unwrap_or(&adult)));
++        }
++        "minecraft:frog_variant" => {
++            let asset=identifier(tag.get("asset_id"))?;
++            let (adult,_)=animal_assets(registry,&asset)?;
++            put(&mut m,"asset_id",string(&adult));
++        }
++        _=>return None
++    }
++    Some(Tag::Compound(m))
++}
++
++/// Return a read-only visual-only registry view when a legacy shape occurs. Partial or malformed
++/// current schemas are left to the original strict consumers, not silently
++/// accepted. IDs/order and original synchronized values never change.
++pub fn visual_registry_compat(registries: &Dynamic) -> Cow<'_, Dynamic> {
++    let mut translated=None;
++    for (registry, entries) in &registries.registries {
++        if !matches!(registry.as_str(),"minecraft:trim_material"|"minecraft:wolf_sound_variant"|"minecraft:wolf_variant"|"minecraft:cat_variant"|"minecraft:pig_variant"|"minecraft:cow_variant"|"minecraft:chicken_variant"|"minecraft:frog_variant"){continue}
++        for (index,(_,data)) in entries.iter().enumerate() {
++            if let Some(new)=data.as_ref().and_then(|tag|legacy_entry(registry,tag)) {
++                let view=translated.get_or_insert_with(||registry_view(registries));
++                view.registries.get_mut(registry).expect("same visual registry")[index].1=Some(new);
++            }
++        }
++    }
++    translated.map_or(Cow::Borrowed(registries),Cow::Owned)
++}
++// An owned compatibility view holds only visual registries, avoiding a clone of
++// the server's potentially large nonvisual registries and tag tables.
++fn registry_view(registries:&Dynamic)->Dynamic {
++    let mut view=Dynamic::default();
++    for (registry,entries) in &registries.registries {
++        if matches!(registry.as_str(),"minecraft:trim_material"|"minecraft:trim_pattern"|"minecraft:wolf_variant"|"minecraft:wolf_sound_variant"|"minecraft:cat_variant"|"minecraft:cat_sound_variant"|"minecraft:pig_variant"|"minecraft:pig_sound_variant"|"minecraft:cow_variant"|"minecraft:cow_sound_variant"|"minecraft:chicken_variant"|"minecraft:chicken_sound_variant"|"minecraft:frog_variant"|"minecraft:zombie_nautilus_variant") {
++            view.registries.insert(registry.clone(),entries.clone());
++        }
++    }
++    view
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    fn nbt(s:&str)->Tag {sunrise_core::nbt::parse_snbt(s).unwrap().0}
++    fn insert(d:&mut Dynamic,r:&str,id:&str,s:&str) {
++        d.registries.entry(r.into()).or_default().push((id.into(),Some(nbt(s))));
++    }
++    fn entry<'a>(d:&'a Dynamic,r:&str,i:usize)->&'a Tag {d.registries[r][i].1.as_ref().unwrap()}
++    #[test]
++    fn legacy_trim_and_wolf_sound_shapes_preserve_order_and_original() {
++        let mut d=Dynamic::default();
++        insert(&mut d,"minecraft:trim_material","minecraft:amethyst",r#"{asset_name:"amethyst",description:{translate:"trim_material.minecraft.amethyst"}}"#);
++        insert(&mut d,"minecraft:trim_material","minecraft:gold",r#"{palette_id:"minecraft:trim/gold",description:"gold"}"#);
++        insert(&mut d,"minecraft:wolf_sound_variant","minecraft:angry",r#"{ambient_sound:"minecraft:entity.wolf_angry.ambient",death_sound:"minecraft:entity.wolf_angry.death",growl_sound:"minecraft:entity.wolf_angry.growl",hurt_sound:"minecraft:entity.wolf_angry.hurt",pant_sound:"minecraft:entity.wolf_angry.pant",whine_sound:"minecraft:entity.wolf_angry.whine"}"#);
++        let view=visual_registry_compat(&d);
++        assert!(entry(&d,"minecraft:trim_material",0).get("palette_id").is_none());
++        assert_eq!(identifier(entry(&view,"minecraft:trim_material",0).get("palette_id")).as_deref(),Some("minecraft:trim/amethyst"));
++        assert_eq!(view.registries["minecraft:trim_material"][1],d.registries["minecraft:trim_material"][1]);
++        let wolf=entry(&view,"minecraft:wolf_sound_variant",0);
++        for age in ["adult_sounds","baby_sounds"] {let sounds=wolf.get(age).unwrap();assert_eq!(identifier(sounds.get("step_sound")).as_deref(),Some("minecraft:entity.wolf.step"));assert!(WOLF_SOUNDS.iter().all(|key|sound_holder(sounds.get(key))));}
++    }
++    #[test]
++    fn legacy_animals_use_current_vanilla_assets_and_keep_custom_ids() {
++        let mut d=Dynamic::default();
++        insert(&mut d,"minecraft:cat_variant","minecraft:tabby",r#"{asset_id:"minecraft:entity/cat/tabby"}"#);
++        insert(&mut d,"minecraft:pig_variant","custom:pig",r#"{asset_id:"custom:entity/pig/custom",model:"normal"}"#);
++        insert(&mut d,"minecraft:wolf_variant","minecraft:pale",r#"{assets:{wild:"minecraft:entity/wolf/wolf",tame:"minecraft:entity/wolf/wolf_tame",angry:"minecraft:entity/wolf/wolf_angry"}}"#);
++        let view=visual_registry_compat(&d);
++        assert_eq!(identifier(entry(&view,"minecraft:cat_variant",0).get("baby_asset_id")).as_deref(),Some("minecraft:entity/cat/cat_tabby_baby"));
++        assert_eq!(identifier(entry(&view,"minecraft:pig_variant",0).get("baby_asset_id")).as_deref(),Some("custom:entity/pig/custom"));
++        assert_eq!(identifier(entry(&view,"minecraft:wolf_variant",0).get("baby_assets").unwrap().get("wild")).as_deref(),Some("minecraft:entity/wolf/wolf_baby"));
++    }
++    #[test]
++    fn invalid_current_or_incomplete_legacy_is_not_rewritten() {
++        let mut d=Dynamic::default();
++        insert(&mut d,"minecraft:trim_material","custom:bad",r#"{asset_name:"gold",palette_id:1,description:"bad"}"#);
++        insert(&mut d,"minecraft:wolf_sound_variant","custom:bad",r#"{ambient_sound:"minecraft:entity.wolf.ambient"}"#);
++        insert(&mut d,"minecraft:cat_variant","custom:bad",r#"{asset_id:"custom:cat",baby_asset_id:1}"#);
++        assert!(matches!(visual_registry_compat(&d),Cow::Borrowed(_)));
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/network/remote/connection_client.rs b/crates/sunrise-client-gameplay/src/game/network/remote/connection_client.rs
+--- a/crates/sunrise-client-gameplay/src/game/network/remote/connection_client.rs
++++ b/crates/sunrise-client-gameplay/src/game/network/remote/connection_client.rs
+@@ -368,12 +368,15 @@
+         } else {
+             None
+         };
++        // Old vanilla schemas may arrive through a proxy even on native 26.3.
++        // Normalize only the visual view, preserving the original network registry.
++        let visuals = sunrise_protocol::visual_registry_compat::visual_registry_compat(&registries);
+         // The trims render from the registries the server sent, in its sync order.
+         self.client
+             .armor_stand_assets
+             .0
+             .trims
+-            .set_synced(&registries)
++            .set_synced(&visuals)
+             .map_err(|error| format!("refused trim registry: {error}"))?;
+         // Bind a per-session biome pair so client biome-color mods never mutate `pack.context`.
+         if let Some(table) = world_biomes {
+@@ -395,11 +398,12 @@
+             .unwrap_or_default();
+         let variants = Arc::new(
+             sunrise_sim::mobs::variants::VariantTables::from_synced(
+-                &registries,
++                &visuals,
+                 self.common.res.variants(),
+             )
+             .map_err(|error| format!("refused variant registries: {error}"))?,
+         );
++        drop(visuals);
+         let biome_keys = registries.registries.get(BIOME_REGISTRY).map(|list| {
+             let keys = list
+                 .iter()
+diff --git a/crates/sunrise-client-lib/Cargo.toml b/crates/sunrise-client-lib/Cargo.toml
+--- a/crates/sunrise-client-lib/Cargo.toml
++++ b/crates/sunrise-client-lib/Cargo.toml
+@@ -309,3 +309,7 @@
+ [[example]]
+ name = "chunk_encoding_bench"
+ path = "../sunrise-client/examples/chunk_encoding_bench.rs"
++
++[[example]]
++name = "local_visual_session"
++path = "../sunrise-client/examples/local_visual_session.rs"
+diff --git a/crates/sunrise-client/examples/local_visual_session.rs b/crates/sunrise-client/examples/local_visual_session.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client/examples/local_visual_session.rs
+@@ -0,0 +1,94 @@
++//! Real Session and visual registry binding regression on an owned loopback Java server.
++use std::{sync::Arc, time::{Duration,Instant}, collections::BTreeMap};
++use sunrise_client_lib::net::{Session,Event,LocalInventory, BundleMember};
++use sunrise_protocol::text::Language;
++use sunrise_protocol::packets::{configuration::ClientInformation, play::{self, Clientbound as P, Serverbound as S},Empty};
++use sunrise_world::{item_defaults::ItemData,native_load_context::{DataLoadOrigin,LoadInputs,LoadContext}};
++struct Logger;
++impl log::Log for Logger {
++    fn enabled(&self,_:&log::Metadata)->bool {true}
++    fn log(&self,record:&log::Record){if record.level()<=log::Level::Warn {eprintln!("{}: {}",record.target(),record.args());}}
++    fn flush(&self){}
++}
++static LOGGER:Logger=Logger;
++fn main() -> Result<(),Box<dyn std::error::Error>> {
++    log::set_logger(&LOGGER).ok();log::set_max_level(log::LevelFilter::Warn);
++    let port:u16=std::env::args().nth(1).ok_or("port required")?.parse()?;
++    let root=std::env::current_dir()?;
++    if root.join("sunrise.txt").exists() || root.join("items.json").exists() {return Err("fixture needs a fresh test directory".into());}
++    let version:i32=std::env::args().nth(3).unwrap_or("777".into()).parse()?;
++    assert!((773..=778).contains(&version));
++    std::fs::write(root.join("sunrise.txt"),format!("serverJavaProtocol:{version}\n"))?;
++    let resources = std::path::PathBuf::from(std::env::args().nth(2).ok_or("resource fixture required")?);
++    let context=LoadContext::new(DataLoadOrigin::ClientPreload,Arc::new(LoadInputs::new(BTreeMap::new(),Default::default())),[]);
++    let data=Arc::new(ItemData::load(&resources,context)?);
++    let mut session=Session::connect(&format!("127.0.0.1:{port}"),"walkerNative",None,ClientInformation::new(3),Arc::new(Language::new()),data,Arc::default(),LocalInventory::default());
++    let start=Instant::now();
++    let mut position=None;
++    let (mut joined,mut chunk,mut world)=(false,false,false);
++    while start.elapsed()<Duration::from_secs(30) {
++        let mut packets=Vec::new();
++        for receipt in session.poll() {
++            let (event,_credit)=receipt.into_parts();
++            match event {
++                Event::Configuration(task)=>{task.handle();},
++                Event::Cookie(task)=>task.handle(),
++                Event::FinishConfiguration(task)=>task.acknowledge(),
++                Event::Joined{registries,..}=>{
++                    let view=sunrise_protocol::visual_registry_compat::visual_registry_compat(&registries);
++                    let mut trims=sunrise_client_render::trims::TrimRegistry::default();
++                    trims.set_synced(&view).map_err(|e|format!("trim bind: {e}"))?;
++                    let fallback=sunrise_sim::mobs::variants::VariantTables::load_prepared(&resources);
++                    let variants=sunrise_sim::mobs::variants::VariantTables::from_synced(&view,&fallback)
++                        .map_err(|e|format!("variant bind: {e}"))?;
++                    assert!(!variants.wolf_sound.is_empty(),"server must provide wolf sounds");
++                    println!("visual registry binding passed (legacy view={})",matches!(view,std::borrow::Cow::Owned(_)));
++                    joined=true;println!("configuration complete");
++                },
++                Event::Disconnected{reason,..}=>return Err(format!("disconnected: {reason}").into()),
++                Event::DecodeError(reason)=>return Err(format!("decode: {reason}").into()),
++                Event::Packet(packet)=>packets.push(*packet),
++                Event::Bundle(bundle)=>for member in bundle.packets {if let BundleMember::Packet(packet)=member {packets.push(packet)}},
++                Event::Status(s)=>println!("status {s}"),
++                _=>{}
++            }
++        }
++        for packet in packets {
++            match packet {
++                P::Login(p)=>{world=true;println!("world {}",p.spawn.dimension);},
++                P::PlayerPosition(p)=>{
++                    eprintln!("teleport {:?}",p);
++                    let [x,y,z]=p.position;
++                    let pitch=if p.pitch.is_finite(){p.pitch}else{0.0};
++                    let yaw=if p.yaw.is_finite(){p.yaw}else{0.0};
++                    session.send(S::AcceptTeleportation(play::AcceptTeleportation{id:p.teleport,x,y,z,yaw,pitch}));
++                    session.send(S::PlayerLoaded(Empty));
++                    session.send(S::ClientTickEnd(Empty));
++                    position=Some((x,y,z));
++                },
++                P::LevelChunkWithLight(p)=>{if !chunk {println!("chunk {},{}",p.x,p.z);}chunk=!p.chunk.buffer.is_empty();},
++                P::Disconnect(p)=>return Err(format!("server disconnect {p:?}").into()),
++                _=>{}
++            }
++        }
++        if joined && world && chunk && let Some((x,y,z))=position {
++            let expected=x+0.4;
++            for step in 1..=4 {
++                std::thread::sleep(Duration::from_millis(55));
++                assert!(session.send(S::MovePlayerPos(play::MovePlayerPos{x:x+f64::from(step)/10.0,y,z,flags:1})));
++                assert!(session.send(S::ClientTickEnd(Empty)));
++            }
++            // Keep the receiver live to expose delayed packet decode errors.
++            let until=Instant::now()+Duration::from_secs(3);
++            while Instant::now()<until {
++                for receipt in session.poll(){if let Event::Disconnected{reason,..}=receipt.into_parts().0{return Err(format!("disconnected after join: {reason}").into());}}
++                std::thread::sleep(Duration::from_millis(20));
++            }
++            println!("movement expected x={expected}");
++            session.disconnect();
++            return Ok(())
++        }
++        std::thread::sleep(Duration::from_millis(10));
++    }
++    Err(format!("timeout joined={joined} world={world} chunk={chunk} position={position:?}").into())
++}
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -44,7 +44,7 @@
+ DEV_SUFFIX = ".dev"
+ VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+ VERSION_NAME = "0.9.2"
+-VERSION_CODE = 38
++VERSION_CODE = 39
+ MIN_SDK = 26  # AAudio (cpal)
+ TARGET_SDK = 35
+ PLATFORM = 36

@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix='starling-loopback-',dir=root) as td:
             while 'Done (' not in log.read_text(errors='replace'):
                 if server.poll() is not None or time.monotonic()>until: raise RuntimeError(f'version {a.version} did not start; see {log}')
                 time.sleep(.2)
-            result=subprocess.run([x.replace('@PORT@',str(port)).replace('@VERSION@',a.version) for x in a.probe],capture_output=True,text=True,timeout=45)
+            result=subprocess.run([x.replace('@PORT@',str(port)).replace('@VERSION@',a.version) for x in a.probe],capture_output=True,text=True,timeout=45,cwd=d)
             print(result.stdout,end='')
             print(result.stderr,end='')
             result.check_returncode()
