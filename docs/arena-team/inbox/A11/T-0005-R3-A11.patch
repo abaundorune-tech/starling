@@ -1,0 +1,14 @@
+diff --git a/crates/horizon-theme/src/md3.rs b/crates/horizon-theme/src/md3.rs
+index 826f03f..0360bbb 100644
+--- a/crates/horizon-theme/src/md3.rs
++++ b/crates/horizon-theme/src/md3.rs
+@@ -697,7 +697,8 @@ mod tests {
+     #[test]
+     fn css_writes_every_role_once() {
+         let s = Scheme::light(ACCENT);
+-        let lines: Vec<&str> = s.css().lines().collect();
++        let css = s.css();
++        let lines: Vec<&str> = css.lines().collect();
+         assert_eq!(lines.len(), Role::ALL.len());
+         for (i, line) in lines.iter().enumerate() {
+             let (name, value) = line.split_once(": #").unwrap_or_else(|| panic!("{line}"));
