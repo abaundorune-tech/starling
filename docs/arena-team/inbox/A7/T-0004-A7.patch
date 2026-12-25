@@ -1,0 +1,80 @@
+diff --git a/crates/horizon-protocol/src/adapter.rs b/crates/horizon-protocol/src/adapter.rs
+index 94100d2..973d9ff 100644
+--- a/crates/horizon-protocol/src/adapter.rs
++++ b/crates/horizon-protocol/src/adapter.rs
+@@ -97,9 +97,18 @@ impl ServerVersion {
+     ];
+ 
+     /// Whether this is `other` or an older release: the translation steps from `other` up apply.
++    ///
++    /// The protocol number decides, not the order of [`Self::ALL`]. Position in that array used to
++    /// be the age, with `unwrap_or(0)` for anything missing from it, which made the comparison
++    /// wrong in two ways a table edit hits: a variant left out of `ALL` compared as the newest
++    /// release (so every step applied to it, and a release *newer* than this client counted as
++    /// `at_most(Current)`), and one mis-sorted into `ALL` inverted the comparisons around it.
++    /// ~100 call sites in `translate`, `client_session` and the join paths branch on this, none of
++    /// them could notice. Same answers as before for every pair in today's table
++    /// (`the_table_is_one_protocol_per_variant`), and now the numbers, which each variant states in
++    /// one place, are what holds.
+     pub fn at_most(self, other: Self) -> bool {
+-        let age = |v: Self| Self::ALL.iter().position(|&a| a == v).unwrap_or(0);
+-        age(self) >= age(other)
++        self.protocol() <= other.protocol()
+     }
+ 
+     /// The protocol number its handshake states.
+@@ -535,6 +544,54 @@ mod tests {
+         assert!(!ServerVersion::V26_2.at_most(ServerVersion::V26_1));
+     }
+ 
++    /// The table's own invariants, which `at_most` used to read out of the array's order and which
++    /// nothing checked: one protocol number per variant, [`ServerVersion::ALL`] newest first, and
++    /// every number the variants state resolving back to the variant that states it.
++    #[test]
++    fn the_table_is_one_protocol_per_variant() {
++        let all = ServerVersion::ALL;
++        for (i, v) in all.iter().enumerate() {
++            for (j, w) in all.iter().enumerate() {
++                if i != j {
++                    assert_ne!(v.protocol(), w.protocol(), "{v:?} and {w:?} state one number");
++                }
++            }
++            if i > 0 {
++                assert!(all[i - 1].protocol() > v.protocol(), "{v:?} is out of order at {i}");
++            }
++            // A variant missing from ALL has no number to resolve by, so the array has to hold all.
++            assert_eq!(ServerVersion::from_protocol(v.protocol()), Some(*v), "{v:?}");
++        }
++    }
++
++    /// `at_most` is "this release or an older one", which is what the protocol numbers say. The
++    /// comparisons the adapter's steps are ordered by, spelled out for the pairs that matter.
++    #[test]
++    fn at_most_follows_the_protocol_number() {
++        for a in ServerVersion::ALL {
++            for b in ServerVersion::ALL {
++                assert_eq!(a.at_most(b), a.protocol() <= b.protocol(), "{a:?}.at_most({b:?})");
++            }
++        }
++        assert!(ServerVersion::Current.at_most(ServerVersion::Current));
++        assert!(ServerVersion::V26_2.at_most(ServerVersion::Current));
++        assert!(!ServerVersion::Current.at_most(ServerVersion::V26_2));
++        assert!(ServerVersion::V1_20_2.at_most(ServerVersion::V1_21_10));
++        assert!(!ServerVersion::V1_21_10.at_most(ServerVersion::V1_20_2));
++        assert!(ServerVersion::V1_21_8.at_most(ServerVersion::V1_21_10));
++        assert!(!ServerVersion::V1_21_10.at_most(ServerVersion::V1_21_8));
++    }
++
++    /// What the table does not know is turned away, not guessed: below 1.20.2, and anything newer
++    /// than this client's release (26.4's number is not in this table; a newer server is refused by
++    /// its own login, and the server list shows it incompatible rather than half-translated).
++    #[test]
++    fn a_protocol_outside_the_table_is_not_adapted() {
++        for p in [763, 778, 800, 0, -1, i32::MAX] {
++            assert_eq!(ServerVersion::from_protocol(p), None, "protocol {p}");
++        }
++    }
++
+     #[test]
+     fn renumbered_clientbound_play_packets_reach_their_26_3_ids() {
+         let v = ServerVersion::V26_2;
