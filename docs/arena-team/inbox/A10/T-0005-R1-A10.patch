@@ -1,0 +1,40 @@
+diff --git a/crates/horizon-client/assets/horizon/lang/en_us.json b/crates/horizon-client/assets/horizon/lang/en_us.json
+--- a/crates/horizon-client/assets/horizon/lang/en_us.json
++++ b/crates/horizon-client/assets/horizon/lang/en_us.json
+@@ -1707,5 +1707,15 @@
+   "starling.multiaccount.camera_failed": "Camera unavailable",
+   "starling.multiaccount.camera_waiting": "Starting camera…",
+   "starling.multiaccount.inventory_readonly": "Inventory (read-only)",
+-  "starling.multiaccount.inventory_small": "Widen the screen to see the inventory."
++  "starling.multiaccount.inventory_small": "Widen the screen to see the inventory.",
++  "connect.authorizing": "Authorizing...",
++  "connect.connecting": "Connecting...",
++  "connect.encrypting": "Encrypting...",
++  "connect.joining": "Joining...",
++  "disconnect.endOfStream": "Connection closed by the server.",
++  "disconnect.genericReason": "Internal Exception: %s",
++  "disconnect.loginFailedInfo": "Failed to verify username! %s",
++  "disconnect.timeout": "Connection timed out: the server did not respond within 30 seconds.",
++  "multiplayer.status.incompatible": "Incompatible version!",
++  "multiplayer.status.old": "Old version"
+ }
+diff --git a/crates/horizon-client/assets/horizon/lang/ru_ru.json b/crates/horizon-client/assets/horizon/lang/ru_ru.json
+--- a/crates/horizon-client/assets/horizon/lang/ru_ru.json
++++ b/crates/horizon-client/assets/horizon/lang/ru_ru.json
+@@ -1423,5 +1423,15 @@
+   "starling.multiaccount.camera_failed": "Камера недоступна",
+   "starling.multiaccount.camera_waiting": "Камера запускается…",
+   "starling.multiaccount.inventory_readonly": "Инвентарь (просмотр)",
+-  "starling.multiaccount.inventory_small": "Увеличьте ширину экрана для просмотра инвентаря."
++  "starling.multiaccount.inventory_small": "Увеличьте ширину экрана для просмотра инвентаря.",
++  "connect.authorizing": "Авторизация…",
++  "connect.connecting": "Подключение…",
++  "connect.encrypting": "Шифрование…",
++  "connect.joining": "Присоединение…",
++  "disconnect.endOfStream": "Соединение закрыто сервером.",
++  "disconnect.genericReason": "Внутреннее исключение: %s",
++  "disconnect.loginFailedInfo": "Не удалось проверить имя пользователя! %s",
++  "disconnect.timeout": "Тайм-аут соединения: сервер не отвечал в течение 30 секунд.",
++  "multiplayer.status.incompatible": "Несовместимая версия!",
++  "multiplayer.status.old": "Старая версия"
+ }
