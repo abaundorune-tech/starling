@@ -197,6 +197,9 @@ API contents/… (ref=arena%2F2e8b9a17-starling):
 `git apply --check` по байтам из удалённой ветки → OK, `git apply` → применён без конфликтов,
 `python3 tools/test_palette_width_parity.py` → 6/6 PASS, код выхода 0.
 
+Позже в этот отчёт внесена сама эта запись — отдельным коммитом поверх `a23c6b7…`; состав
+опубликованных файлов, их blob-идентификаторы и sha256 патча при этом не менялись.
+
 ## [NEXT]
 
 1. **Диспетчеру:** артефакт на месте — `docs/arena-team/inbox/A9/T-0005-R1-A9.patch`
