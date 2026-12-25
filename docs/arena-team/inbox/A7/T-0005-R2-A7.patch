@@ -1,0 +1,2053 @@
+diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
+index 764c9e1..4c08c7c 100644
+--- a/crates/horizon-client/src/multiplayer.rs
++++ b/crates/horizon-client/src/multiplayer.rs
+@@ -122,6 +122,14 @@ pub enum Screen {
+     Direct {
+         address: String,
+     },
++    /// Which protocol to speak to a server, chosen from the server list: the rows of
++    /// `version_select::menu` (Automatic, this build's own release, the older releases this build
++    /// can translate). A press applies at once and the page stays open, so the player watches the
++    /// mark move; leaving rebuilds the list, which pings every server against the new request.
++    /// The choice is stored in `version_select`, never in the environment.
++    Version {
++        scroll: crate::ui::Scroll,
++    },
+     /// ConfirmScreen for Delete: the list it returns to, the server's name
+     /// and how many lines the warning took when last drawn.
+     ConfirmDelete {
+@@ -183,7 +191,7 @@ pub fn button_action(id: u8) -> Option<crate::widgets::Action> {
+     use crate::widgets::Action;
+     match id {
+         46 => Some(Action::Back),
+-        50 => Some(Action::Done),
++        50 | 61 => Some(Action::Done),
+         51 | 53 | 57 | 59 => Some(Action::Cancel),
+         _ => None,
+     }
+@@ -199,6 +207,7 @@ impl Screen {
+             Self::Edit { index: None, .. } => "add_server",
+             Self::Edit { index: Some(_), .. } => "edit_server",
+             Self::Direct { .. } => "direct_connect",
++            Self::Version { .. } => "server_version",
+             Self::ConfirmDelete { .. } => "server_delete",
+             Self::Friend { .. } => "friends_join",
+             Self::Page(form) => form.id(),
+@@ -481,6 +490,136 @@ fn row_at(
+     }
+     rows(servers, lan).nth(index as usize)
+ }
++/// A row of the Server Version page: one line of label and one of note, in GUI pixels.
++const VERSION_ROW_HEIGHT: f32 = 24.0;
++/// The button that leaves the Server Version page, and the one that forgets the choice.
++const VERSION_DONE: u8 = 61;
++const VERSION_RESET: u8 = 62;
++/// The footer button that opens the page from the server list.
++const VERSION_OPEN: u8 = 48;
++
++/// The version page's list area: the server list's, moved below its note line.
++fn version_area(w: f32, h: f32) -> (f32, f32, f32) {
++    (
++        HEADER + 12.0,
++        h - FOOTER,
++        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
++    )
++}
++
++/// `contentHeight` of the version page.
++fn version_content(rows: usize) -> f32 {
++    rows as f32 * VERSION_ROW_HEIGHT + 4.0
++}
++
++/// The row of the version page under `(x, y)`, scrolled by `scroll`. Rows that cannot be pressed
++/// are still returned: the caller asks the row whether it acts.
++fn version_row_at(
++    rows: usize,
++    (x, y): (f32, f32),
++    size: (f32, f32),
++    scroll: f32,
++) -> Option<usize> {
++    let (top, bottom, left) = version_area(size.0, size.1);
++    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
++        return None;
++    }
++    let index = ((y - top - 2.0 + scroll.trunc()) / VERSION_ROW_HEIGHT).floor();
++    if index < 0.0 {
++        return None;
++    }
++    let at = index as usize;
++    (at < rows).then_some(at)
++}
++
++/// The release or rule a row asks for, in the player's words: the table's name for a release, a
++/// translation key for the two rules, and the missing release named for a refusal.
++fn version_label(row: &crate::net::version_select::Entry) -> String {
++    use crate::net::version_select::Entry;
++    let get = crate::lang::get_or;
++    match row {
++        Entry::Auto => get("horizon.multiplayer.version.auto", "Automatic"),
++        Entry::Native => get("horizon.multiplayer.version.native", "This build only"),
++        Entry::Release { version, .. } => version.name().to_owned(),
++        Entry::Refused(crate::net::version_select::Refusal::Unsupported { name, .. }) => {
++            format!("Java {name}")
++        }
++        Entry::Refused(_) => get("horizon.multiplayer.version.unknown", "Unrecognized request"),
++    }
++}
++
++/// What a row means for the join: which protocol, and whether this build has proved it on a
++/// vanilla server. Unproven releases are marked, not hidden, and no row promises a join.
++fn version_note(row: &crate::net::version_select::Entry) -> String {
++    use crate::net::version_select::Entry;
++    let get = crate::lang::get_or;
++    let translation = |key: &str, english: &str, value: String| {
++        format_translation(
++            &get(key, english),
++            &[Text::literal(value)],
++        )
++        .plain()
++    };
++    match row {
++        Entry::Auto => translation(
++            "horizon.multiplayer.version.auto.note",
++            "Joins at the protocol the server reports; %s for older ones",
++            "HORIZON_OLDER_SERVERS".to_owned(),
++        ),
++        Entry::Native => translation(
++            "horizon.multiplayer.version.native.note",
++            "Speaks %s and refuses a server that reports another",
++            horizon_protocol::adapter::ServerVersion::Current
++                .protocol()
++                .to_string(),
++        ),
++        // One arm each, so a key and the English it falls back to stay together in the source
++        // (the reconciliation script reads that pairing to report the strings A10 has to add).
++        Entry::Release { version, proven: true } => translation(
++            "horizon.multiplayer.version.proven.note",
++            "Speaks %s; tested on a vanilla server with this build",
++            format!("{} (protocol {})", version.name(), version.protocol()),
++        ),
++        Entry::Release { version, proven: false } => translation(
++            "horizon.multiplayer.version.unproven.note",
++            "Speaks %s; not tested on a vanilla server, so joining may fail",
++            format!("{} (protocol {})", version.name(), version.protocol()),
++        ),
++        Entry::Refused(crate::net::version_select::Refusal::Unsupported { protocol, .. }) => {
++            translation(
++                "horizon.multiplayer.version.unsupported.note",
++                "%s is not supported by this build; joining is refused",
++                protocol.to_string(),
++            )
++        }
++        Entry::Refused(_) => get(
++            "horizon.multiplayer.version.refused.note",
++            "Names no release this build can speak; joining is refused",
++        ),
++    }
++}
++
++/// The current request, as the server list's button shows it.
++fn version_button_label() -> String {
++    let decision = crate::net::version_select::selection();
++    let word = match &decision {
++        crate::net::version_select::Decision::Auto => {
++            crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto")
++        }
++        crate::net::version_select::Decision::Native => {
++            horizon_protocol::adapter::ServerVersion::Current.name().to_owned()
++        }
++        crate::net::version_select::Decision::Pin(version) => version.name().to_owned(),
++        crate::net::version_select::Decision::Refused(_) => {
++            crate::lang::get_or("horizon.multiplayer.version.refused.short", "Refused")
++        }
++    };
++    format!(
++        "{}: {word}",
++        crate::lang::get_or("horizon.multiplayer.version.button", "Version")
++    )
++}
++
+ /// SelectableEntry's hover areas over the 32-pixel icon, relative to it.
+ fn over_right_half(x: f32, y: f32) -> bool {
+     (16.0..32.0).contains(&x) && (0.0..32.0).contains(&y)
+@@ -657,31 +796,43 @@ impl Screen {
+                 let x = ((w - 308.0) / 2.0).floor();
+                 let saved = selected.is_some_and(|i| i < servers.len());
+                 let label = |key: &str, fallback: &str| crate::lang::get_or(key, fallback);
++                // Horizon's Server Version button takes the fourth place of the first row, which
++                // is why its three vanilla buttons share the second row's 74-pixel grid: the
++                // footer stays one 308-pixel block, centred on whole pixels, and a label that no
++                // longer fits scrolls, as every button label here does.
+                 vec![
+                     b(
+                         x,
+                         h - 52.0,
+-                        100.0,
++                        74.0,
+                         &label("selectServer.select", "Join Server"),
+                         selected.is_some(),
+                         40,
+                     ),
+                     b(
+-                        x + 104.0,
++                        x + 78.0,
+                         h - 52.0,
+-                        100.0,
++                        74.0,
+                         &label("selectServer.direct", "Direct Connection"),
+                         true,
+                         41,
+                     ),
+                     b(
+-                        x + 208.0,
++                        x + 156.0,
+                         h - 52.0,
+-                        100.0,
++                        74.0,
+                         &label("selectServer.add", "Add Server"),
+                         true,
+                         42,
+                     ),
++                    b(
++                        x + 234.0,
++                        h - 52.0,
++                        74.0,
++                        &version_button_label(),
++                        true,
++                        VERSION_OPEN,
++                    ),
+                     b(
+                         x,
+                         h - 28.0,
+@@ -784,6 +935,30 @@ impl Screen {
+                     53,
+                 ),
+             ],
++            // Server Version page: its rows apply themselves, so the footer only leaves it. Reset
++            // is enabled while the page holds a choice of its own to forget.
++            Self::Version { .. } => {
++                let (w, h) = (w.ceil(), h.ceil());
++                let x = ((w - 204.0) / 2.0).floor();
++                vec![
++                    b(
++                        x,
++                        h - 28.0,
++                        100.0,
++                        &crate::lang::get_or("gui.done", "Done"),
++                        true,
++                        VERSION_DONE,
++                    ),
++                    b(
++                        x + 104.0,
++                        h - 28.0,
++                        100.0,
++                        &crate::lang::get_or("horizon.multiplayer.version.reset", "Reset"),
++                        crate::net::version_select::chosen().is_some(),
++                        VERSION_RESET,
++                    ),
++                ]
++            }
+             Self::Page(form) => form.buttons(w, h),
+             Self::Friend { code, .. } => vec![
+                 b(
+@@ -885,6 +1060,10 @@ impl Screen {
+                 "multiplayer/direct",
+                 get("selectServer.direct", "Direct Connection"),
+             ),
++            Self::Version { .. } => ScreenInfo::new(
++                "multiplayer/version",
++                get("horizon.multiplayer.version.title", "Server Version"),
++            ),
+             // ConfirmScreen: its title and its message.
+             Self::ConfirmDelete { name, .. } => {
+                 let warning = format_translation(
+@@ -1273,6 +1452,125 @@ impl Screen {
+                     scroll.amount,
+                 );
+             }
++            Self::Version { scroll } => {
++                let (w, h) = (w.ceil(), h.ceil());
++                let rows = crate::net::version_select::menu();
++                let (top, bottom, left) = version_area(w, h);
++                let content = version_content(rows.len());
++                let mut scroll = *scroll;
++                scroll.clamp(top, bottom, content);
++                let get = crate::lang::get_or;
++                centered(
++                    batch,
++                    &get("horizon.multiplayer.version.title", "Server Version"),
++                    ((HEADER - 9.0) / 2.0).floor(),
++                    u32::MAX,
++                );
++                // What the page does not promise: a row says this build can translate the
++                // protocol, not that a join was proved against a real server.
++                centered(
++                    batch,
++                    &get(
++                        "horizon.multiplayer.version.note",
++                        "Not tested means no proof against a vanilla server yet.",
++                    ),
++                    HEADER + 1.0,
++                    rgba(128, 128, 128, 255),
++                );
++                crate::ui::list_background(batch, atlas, top, bottom, false);
++                let first = batch.vertices.len();
++                // `HudBatch::text` takes 0xRRGGBBAA, so the greys are built as the list's are.
++                let gray = rgba(128, 128, 128, 255);
++                let red = rgba(255, 85, 85, 255);
++                // The row the request in force selects, and the one under the pointer.
++                let marked = crate::net::version_select::selected_row(&rows);
++                let hovered = version_row_at(rows.len(), cursor, (w, h), scroll.amount);
++                crate::widgets::narratable(|| {
++                    use crate::widgets::{ListKind, Narratable, Row as Narrated};
++                    let narrate = |i: usize| {
++                        Narrated::new(
++                            i,
++                            format!(
++                                "{}. {}",
++                                version_label(&rows[i]),
++                                version_note(&rows[i])
++                            ),
++                        )
++                    };
++                    Narratable::list(
++                        ListKind::Object,
++                        rows.len(),
++                        hovered.map(narrate),
++                        marked.map(narrate),
++                        [0.0, top, w, bottom - top],
++                    )
++                    .key(crate::widgets::key_of(&"multiplayer/version"))
++                });
++                for (i, row) in rows.iter().enumerate() {
++                    let y = top + 2.0 - scroll.amount.trunc() + i as f32 * VERSION_ROW_HEIGHT;
++                    if y + VERSION_ROW_HEIGHT < top || y > bottom {
++                        continue;
++                    }
++                    let label = version_label(row);
++                    let rect = [left, y, ROW_WIDTH, VERSION_ROW_HEIGHT];
++                    crate::widgets::record_as(
++                        &label,
++                        rect,
++                        row.selectable(),
++                        crate::widgets::Kind::Row,
++                    );
++                    crate::widgets::target_as(rect, crate::widgets::Kind::Row);
++                    if marked == Some(i) {
++                        // `ServerSelectionList`'s selection: a white outline round black.
++                        batch.fill(atlas, left, y, ROW_WIDTH, VERSION_ROW_HEIGHT, u32::MAX);
++                        batch.fill(
++                            atlas,
++                            left + 1.0,
++                            y + 1.0,
++                            ROW_WIDTH - 2.0,
++                            VERSION_ROW_HEIGHT - 2.0,
++                            rgba(0, 0, 0, 255),
++                        );
++                    } else if hovered == Some(i) && row.selectable() {
++                        batch.fill(
++                            atlas,
++                            left,
++                            y,
++                            ROW_WIDTH,
++                            VERSION_ROW_HEIGHT,
++                            rgba(255, 255, 255, 48),
++                        );
++                    }
++                    let (cx, cy) = (left + 4.0, y + 3.0);
++                    // A refusal is shown as what it is: red, and not something to press.
++                    let colour = if row.selectable() { u32::MAX } else { red };
++                    batch.text(atlas, &label, cx, cy, colour, true);
++                    batch.text(atlas, &version_note(row), cx, cy + 11.0, gray, true);
++                    if marked == Some(i) {
++                        let word = get("horizon.multiplayer.version.current", "Current");
++                        let wide = HudBatch::text_width(atlas, &word);
++                        batch.text(
++                            atlas,
++                            &word,
++                            left + ROW_WIDTH - wide - 4.0,
++                            cy,
++                            rgba(160, 160, 160, 255),
++                            true,
++                        );
++                    }
++                }
++                batch.clip_since(first, 0.0, top, w, bottom);
++                crate::ui::separators(batch, atlas, top, bottom, false);
++                crate::ui::scrollbar(
++                    batch,
++                    atlas,
++                    left + ROW_WIDTH + 8.0,
++                    top,
++                    bottom,
++                    content,
++                    scroll.amount,
++                );
++            }
+             Self::Edit {
+                 index,
+                 name,
+@@ -1424,6 +1722,55 @@ impl Screen {
+             }
+         }
+     }
++    /// Up or Down on the Server Version page: the neighbouring row that can be pressed, applied
++    /// at once as a click applies it, and scrolled into view. Whether there was one.
++    fn version_step(&mut self, up: bool, size: (f32, f32)) -> bool {
++        let Self::Version { scroll } = self else {
++            return false;
++        };
++        let rows = crate::net::version_select::menu();
++        let picks: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].selectable()).collect();
++        let last = picks.len().wrapping_sub(1);
++        if picks.is_empty() {
++            return false;
++        }
++        let marked = crate::net::version_select::selected_row(&rows);
++        // Where to go: the neighbour of the marked row, or an end when nothing is marked (a
++        // refusal the page shows but does not hold a place for).
++        let at = match marked.and_then(|m| picks.iter().position(|i| *i == m)) {
++            Some(k) if picks.len() > 1 => {
++                if up {
++                    k.wrapping_sub(1) % picks.len()
++                } else {
++                    (k + 1) % picks.len()
++                }
++            }
++            Some(_) => return false,
++            None => usize::from(up) * last,
++        };
++        let to = picks[at];
++        let Some(text) = rows[to].request() else {
++            return false;
++        };
++        // Keep the row in view, as `AbstractSelectionList` does for its selection.
++        let (w, h) = (size.0.ceil(), size.1.ceil());
++        let (top, bottom, _) = version_area(w, h);
++        let content = version_content(rows.len());
++        let mut shown = *scroll;
++        shown.clamp(top, bottom, content);
++        let row_top = top + 2.0 + to as f32 * VERSION_ROW_HEIGHT;
++        let height = bottom - top;
++        if row_top < shown.amount + top {
++            shown.amount = (row_top - top).max(0.0);
++        } else if row_top + VERSION_ROW_HEIGHT > shown.amount + top + height {
++            shown.amount = (row_top + VERSION_ROW_HEIGHT - top - height)
++                .max(0.0)
++                .min((content - height).max(0.0));
++        }
++        shown.clamp(top, bottom, content);
++        *scroll = shown;
++        crate::net::version_select::set_chosen(text).is_ok()
++    }
+     /// `DirectJoinServerScreen.keyPressed`: Enter joins the typed address
+     /// while the Join Server button is active. On the server list it is
+     /// `ServerSelectionList.OnlineServerEntry.keyPressed`: Enter joins the
+@@ -1446,6 +1793,16 @@ impl Screen {
+                 Some((address, lan)) => Outcome::Connect { address, lan },
+                 None => Outcome::None,
+             },
++            // `OnlineServerEntry.keyPressed` on this page: Enter presses the row that is marked.
++            Self::Version { .. } => {
++                let rows = crate::net::version_select::menu();
++                if let Some(at) = crate::net::version_select::selected_row(&rows)
++                    && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
++                {
++                    let _ = crate::net::version_select::set_chosen(text);
++                }
++                Outcome::None
++            }
+             _ => Outcome::None,
+         }
+     }
+@@ -1504,6 +1861,16 @@ impl Screen {
+                 }));
+             }
+             (Self::List { .. }, Some(47)) => return Outcome::Open(Box::new(Self::friend(false))),
++            (Self::List { .. }, Some(VERSION_OPEN)) => {
++                return Outcome::Open(Box::new(Self::version()));
++            }
++            (Self::Version { .. }, Some(VERSION_DONE)) => {
++                return Outcome::Open(Box::new(Self::list(saves)));
++            }
++            (Self::Version { .. }, Some(VERSION_RESET)) => {
++                crate::net::version_select::clear_chosen();
++                return Outcome::Open(Box::new(Self::list(saves)));
++            }
+             (Self::List { .. }, Some(42)) => {
+                 return Outcome::Open(Box::new(Self::Edit {
+                     index: None,
+@@ -1640,6 +2007,19 @@ impl Screen {
+                     }
+                 }
+             }
++            // A row of the version page asks for its request and stays open, so the mark moves
++            // under the pointer. A refusal row has no request and does nothing: pressing it cannot
++            // deny every join.
++            (Self::Version { scroll }, None) => {
++                let rows = crate::net::version_select::menu();
++                if let Some(at) = version_row_at(rows.len(), (x, y), size, scroll.amount)
++                    && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
++                    && let Err(refusal) = crate::net::version_select::set_chosen(text)
++                {
++                    // Reachable only if a row outlived the table it came from.
++                    log::warn!("Server Version: {text} is not selectable: {refusal}");
++                }
++            }
+             // CycleButton: Enabled, Disabled, Prompt, and round again.
+             (Self::Edit { packs, .. }, Some(60)) => {
+                 *packs = match *packs {
+@@ -1744,6 +2124,9 @@ impl Screen {
+     /// (`OnlineServerEntry.keyPressed`) and stays selected. False when the screen
+     /// is not the list or has no entries.
+     pub fn arrow(&mut self, up: bool, shift: bool, size: (f32, f32), saves: &Path) -> bool {
++        if matches!(self, Self::Version { .. }) {
++            return self.version_step(up, size);
++        }
+         let Self::List {
+             servers,
+             selected,
+@@ -1805,12 +2188,26 @@ impl Screen {
+                 let content = content_height(servers.len(), lan.games().len());
+                 scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+             }
++        } else if let Self::Version { scroll } = self {
++            let (w, h) = (size.0.ceil(), size.1.ceil());
++            let (top, bottom, _) = version_area(w, h);
++            if cursor.1 >= top && cursor.1 < bottom {
++                let content = version_content(crate::net::version_select::menu().len());
++                scroll.wheel(delta, VERSION_ROW_HEIGHT / 2.0, top, bottom, content);
++            }
+         }
+     }
+     /// The pointer moved: a held scrollbar follows it, and a held server
+     /// moves to the saved server's row under the pointer, the others closing
+     /// up behind it; it stays selected.
+     pub fn drag(&mut self, y: f32, size: (f32, f32)) {
++        if let Self::Version { scroll } = self {
++            let (w, h) = (size.0.ceil(), size.1.ceil());
++            let (top, bottom, _) = version_area(w, h);
++            let content = version_content(crate::net::version_select::menu().len());
++            scroll.drag(y, top, bottom, content);
++            return;
++        }
+         if let Self::List {
+             servers,
+             selected,
+@@ -1842,6 +2239,10 @@ impl Screen {
+     /// The button was released: a server that was dragged somewhere else is
+     /// saved there.
+     pub fn release(&mut self, saves: &Path) {
++        if let Self::Version { scroll } = self {
++            scroll.release();
++            return;
++        }
+         if let Self::List {
+             servers,
+             scroll,
+@@ -1902,6 +2303,12 @@ impl Screen {
+             Self::Edit { .. } | Self::Friend { .. } | Self::Page(_)
+         )
+     }
++    /// The Server Version page, opened from the server list's fourth footer button.
++    pub fn version() -> Self {
++        Self::Version {
++            scroll: crate::ui::Scroll::default(),
++        }
++    }
+     /// Join a friend, with the relay the player set before.
+     pub fn friend(from_title: bool) -> Self {
+         Self::Friend {
+@@ -2856,4 +3263,261 @@ mod tests {
+         assert_eq!(cycle(&screen).unwrap().3, "Server Resource Packs: Prompt");
+         let _ = std::fs::remove_dir_all(&dir);
+     }
+-}
++
++    /// The version page and `version_select`'s own tests share one process-wide choice, so they
++    /// take it in turn and hand it back empty.
++    struct VersionChoice;
++
++    impl VersionChoice {
++        fn take() -> (std::sync::MutexGuard<'static, ()>, Self) {
++            (crate::net::version_select::lock_store(), Self)
++        }
++    }
++
++    impl Drop for VersionChoice {
++        fn drop(&mut self) {
++            crate::net::version_select::clear_chosen();
++        }
++    }
++
++    /// A point left of the version page's column, where no row is.
++    fn left_of_list(size: (f32, f32)) -> f32 {
++        let (_top, _bottom, left) = version_area(size.0, size.1);
++        left - 2.0
++    }
++
++    /// The y of the version page's row `at`, at its middle, and its x at the left of the list.
++    fn version_point(at: usize, size: (f32, f32), scroll: f32) -> (f32, f32) {
++        let (top, _bottom, left) = version_area(size.0, size.1);
++        (
++            left + 20.0,
++            top + 2.0 - scroll + at as f32 * VERSION_ROW_HEIGHT + VERSION_ROW_HEIGHT / 2.0,
++        )
++    }
++
++    /// The page is a screen of its own with a whole-pixel footer: Done always, Reset only while
++    /// the page holds a choice to forget.
++    #[test]
++    fn the_version_page_leaves_and_forgives() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-page/saves");
++        let size = (427.0, 240.0);
++        let page = Screen::version();
++        assert_eq!(page.id(), "server_version");
++        assert!(!page.has_fields(), "the page has no text field");
++        let grid: Vec<(u8, f32, f32, f32, bool)> = page
++            .buttons(size.0, size.1)
++            .iter()
++            .map(|b| (b.5, b.0, b.1, b.2, b.4))
++            .collect();
++        assert_eq!(
++            grid,
++            [
++                (61, 111.0, 212.0, 100.0, true),
++                (62, 215.0, 212.0, 100.0, false),
++            ],
++            "Reset waits for a choice to undo"
++        );
++        assert!(crate::net::version_select::set_chosen("26.2").is_ok());
++        let reset = Screen::version()
++            .buttons(size.0, size.1)
++            .into_iter()
++            .find(|b| b.5 == 62)
++            .map(|b| b.4);
++        assert_eq!(reset, Some(true), "a stored choice enables Reset");
++        // Escape returns to the list, and so does Done; the choice stands through both, because
++        // leaving the page is not a way to undo it.
++        match Screen::version().escape(saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            Outcome::Back => panic!("escape from the version page went to the title"),
++            Outcome::None | Outcome::Connect { .. } => panic!("escape did not open the list"),
++        }
++        let mut screen = Screen::version();
++        match screen.click(Some(61), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            Outcome::Back => panic!("Done went to the title"),
++            Outcome::None | Outcome::Connect { .. } => panic!("Done did not open the list"),
++        }
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "Done is not a reset"
++        );
++        // Reset leaves too, and takes the choice with it: the variable decides again.
++        let mut screen = Screen::version();
++        match screen.click(Some(62), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            _ => panic!("reset did not open the list"),
++        }
++        assert_eq!(crate::net::version_select::chosen(), None, "reset stored nothing");
++        // Enter is not a way out: it presses the marked row, which is already pressed.
++        assert!(crate::net::version_select::set_chosen("1.21.8").is_ok());
++        let page = Screen::version();
++        assert!(matches!(page.confirm(), Outcome::None));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("1.21.8"),
++            "Enter kept the request the page already holds"
++        );
++        drop(choice);
++    }
++
++    /// A row of the page asks for its release and the page stays open, so the player watches the
++    /// mark move; the request is the one the list and the join read.
++    #[test]
++    fn a_press_of_a_version_row_selects_that_protocol() {
++        use crate::net::version_select::{Decision, Entry};
++        use horizon_protocol::adapter::ServerVersion;
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-press/saves");
++        let size = (427.0, 240.0);
++        let rows = crate::net::version_select::menu();
++        let at = rows
++            .iter()
++            .position(|row| {
++                matches!(
++                    row,
++                    Entry::Release {
++                        version: ServerVersion::V26_2,
++                        ..
++                    }
++                )
++            })
++            .expect("26.2 is a row of the page");
++        let mut page = Screen::version();
++        let (x, y) = version_point(at, size, 0.0);
++        assert!(
++            matches!(page.click(None, x, y, size, saves), Outcome::None),
++            "a press of a row left the page"
++        );
++        assert_eq!(page.id(), "server_version", "a press stays on the page");
++        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
++        assert_eq!(
++            crate::net::version_select::selection(),
++            Decision::Pin(ServerVersion::V26_2)
++        );
++        // The marked row moved with the choice.
++        let rows = crate::net::version_select::menu();
++        assert_eq!(crate::net::version_select::selected_row(&rows), Some(at));
++        // Pressing the same row again is not a way to undo it.
++        let (x, y) = version_point(at, size, 0.0);
++        page.click(None, x, y, size, saves);
++        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
++        // A press in the note band, in the footer, or beside the list changes nothing.
++        for (x, y) in [
++            (200.0, HEADER + 4.0),
++            (200.0, size.1 - 10.0),
++            (left_of_list(size), version_point(at, size, 0.0).1),
++        ] {
++            page.click(None, x, y, size, saves);
++            assert_eq!(
++                crate::net::version_select::chosen().as_deref(),
++                Some("26.2"),
++                "({x}, {y}) moved the choice"
++            );
++        }
++        drop(choice);
++    }
++
++    /// Up and Down walk the rows and apply them, as they walk the server list, and keep the row in
++    /// view. A refusal row is skipped: nothing presses it.
++    #[test]
++    fn the_pads_arrows_walk_the_version_rows() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-arrows/saves");
++        let size = (427.0, 240.0);
++        let mut page = Screen::version();
++        assert!(page.arrow(false, false, size, saves));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("native"),
++            "Down from the automatic rule is this build's own protocol"
++        );
++        assert!(page.arrow(false, false, size, saves));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "the next row is the older release"
++        );
++        assert!(page.arrow(true, false, size, saves));
++        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("native"));
++        // The wheel and a drag of the bar move the page, and a release lets go of it.
++        let rows = crate::net::version_select::menu();
++        let content = version_content(rows.len());
++        assert!(content > size.1 - FOOTER - (HEADER + 12.0), "the page needs to scroll: {content}");
++        page.wheel(-4.0, (200.0, 100.0), size);
++        page.drag(120.0, size);
++        page.release(saves);
++        drop(choice);
++    }
++
++    /// The rows line up on whole pixels under the note, and only rows are pressable: this is the
++    /// geometry the drawing and the clicks share.
++    #[test]
++    fn the_version_rows_line_up() {
++        let size = (427.0, 240.0);
++        let (top, bottom, left) = version_area(size.0, size.1);
++        assert_eq!((top, bottom, left), (45.0, 180.0, 61.0), "the page keeps the list's column");
++        assert_eq!(version_content(15), 15.0 * VERSION_ROW_HEIGHT + 4.0);
++        assert_eq!(version_row_at(15, (left - 1.0, top + 3.0), size, 0.0), None);
++        assert_eq!(
++            version_row_at(15, (left + ROW_WIDTH + 9.0, top + 3.0), size, 0.0),
++            None,
++            "the scroll bar is not a row"
++        );
++        assert_eq!(version_row_at(15, (left + 2.0, top - 1.0), size, 0.0), None);
++        assert_eq!(version_row_at(15, (left + 2.0, bottom), size, 0.0), None);
++        assert_eq!(
++            version_row_at(1, (left + 2.0, top + 2.0 + 3.0 * VERSION_ROW_HEIGHT), size, 0.0),
++            None,
++            "past the last row"
++        );
++        let visible = ((bottom - top) / VERSION_ROW_HEIGHT) as usize;
++        for at in 0..visible {
++            let (x, y) = version_point(at, size, 0.0);
++            assert_eq!(version_row_at(15, (x, y), size, 0.0), Some(at), "row {at}");
++        }
++        // Scrolled by a row, the row under the same point is the next one.
++        let (x, y) = version_point(0, size, VERSION_ROW_HEIGHT);
++        assert_eq!(version_row_at(15, (x, y), size, VERSION_ROW_HEIGHT), Some(1));
++    }
++
++    /// The server list's footer holds one more button of its own grid, named for the request in
++    /// force, and it opens the page. Nothing set anywhere reads as the rule this tree already had.
++    #[test]
++    fn the_server_list_opens_the_version_page_on_its_default() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-entry/saves");
++        let size = (427.0, 240.0);
++        let mut list = Screen::list(saves);
++        let footer: Vec<(u8, f32, f32, f32, String)> = list
++            .buttons(size.0, size.1)
++            .iter()
++            .map(|b| (b.5, b.0, b.1, b.2, b.3.clone()))
++            .collect();
++        let first_row: Vec<(u8, f32, f32)> = footer
++            .iter()
++            .filter(|b| b.2 == 212.0)
++            .map(|b| (b.0, b.2, b.1))
++            .collect();
++        assert_eq!(
++            first_row,
++            [(40, 212.0, 59.0), (41, 212.0, 137.0), (42, 212.0, 215.0), (48, 212.0, 293.0)],
++            "the first footer row is four buttons of the second row's grid"
++        );
++        let version = footer.iter().find(|b| b.0 == 48).expect("the version button");
++        assert_eq!(
++            version.4,
++            format!(
++                "Version: {}",
++                crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto")
++            )
++        );
++        // The fourth button is the only new one, and it opens the page.
++        match list.click(Some(48), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "server_version"),
++            _ => panic!("the version button did not open the page"),
++        }
++        drop(choice);
++    }
++}
+\ No newline at end of file
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index 54f66e5..416ba00 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -1037,7 +1037,9 @@ fn reported_protocol(address: &str) -> Option<i32> {
+     i32::try_from(json["version"]["protocol"].as_i64()?).ok()
+ }
+ 
+-/// The older release to speak to a server, or the reason not to connect at all.
++/// The older release to speak to a server, or the reason not to connect at all and where the
++/// request that produced it came from (the multiplayer menu's page or `HORIZON_SERVER_VERSION`,
++/// which is what the reason has to name).
+ ///
+ /// The server list and this join path ask the same function of the same inputs
+ /// ([`version_select::verdict`]), so a server cannot be offered as joinable and then refused, nor
+@@ -1046,8 +1048,12 @@ fn reported_protocol(address: &str) -> Option<i32> {
+ /// server has to be checked rather than trusted, and stands on its own when the ping is silent.
+ fn negotiated_server(
+     address: &str,
+-) -> Result<Option<horizon_protocol::adapter::ServerVersion>, version_select::Denial> {
+-    let decision = version_select::selected();
++) -> Result<
++    Option<horizon_protocol::adapter::ServerVersion>,
++    (version_select::Denial, version_select::Origin),
++> {
++    // One reading of the request, so the reason shown cannot blame a choice the join did not make.
++    let (decision, origin) = version_select::selected_with_origin();
+     let older_allowed = older_servers_enabled();
+     let ask = match decision {
+         // Nothing usable was named: stop before a packet goes out, without asking why.
+@@ -1059,7 +1065,7 @@ fn negotiated_server(
+     match version_select::verdict(&decision, seen, older_allowed).action {
+         version_select::Action::Native => Ok(None),
+         version_select::Action::Translate(version) => Ok(Some(version)),
+-        version_select::Action::Abort(denial) => Err(denial),
++        version_select::Action::Abort(denial) => Err((denial, origin)),
+     }
+ }
+ 
+@@ -1147,9 +1153,10 @@ fn run(
+                 }
+                 Ok(None) => {}
+                 // As with an unparsable address: a refusal that retrying cannot fix, shown rather
+-                // than translated around. `reconnect::allowed` never retries an "incompatible".
+-                Err(denial) => {
+-                    let reason = denial.reason(address);
++                // than translated around, and naming the knob the player has to turn.
++                // `reconnect::allowed` never retries an "incompatible".
++                Err((denial, origin)) => {
++                    let reason = denial.reason_for(address, origin);
+                     log::error!("{reason}");
+                     return Err(Reason::plain(reason));
+                 }
+diff --git a/crates/horizon-client/src/net/version_select.rs b/crates/horizon-client/src/net/version_select.rs
+index 9c91d83..18cf726 100644
+--- a/crates/horizon-client/src/net/version_select.rs
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -8,18 +8,26 @@
+ //! "speak what?". Two callers, one function, so the list can no longer show a server as joinable
+ //! that the join refuses, or the other way round.
+ //!
+-//! Nothing here is user-facing text: the release names come from the protocol table, and the menu
+-//! that will offer them (with its translations) is built on top of [`advertised`].
++//! The release names come from the protocol table, so a row of the menu and a value of the
++//! environment are two spellings of one request: [`menu`] builds the rows, [`classify`] reads both,
++//! and [`verdict`] answers for both. The row labels and notes are the user-facing part, and belong
++//! to the screen that draws them.
+ //!
+ //! # Selecting a release
+ //!
+-//! `HORIZON_SERVER_VERSION` names a release (`26.2`, `1.21.8`) or a protocol number (`776`);
++//! The multiplayer menu's Server Version page selects a row ([`set_chosen`]), and so does
++//! `HORIZON_SERVER_VERSION`, which names a release (`26.2`, `1.21.8`) or a protocol number (`776`);
+ //! `native` speaks this build's own protocol and forbids negotiating for another, `auto` asks for
+ //! the rule that existed before selections. Case and surrounding spaces do not matter, and every
+ //! release that shares a protocol selects the same translation, so `26.1.1` and `26.1.2` are the
+ //! same answer. Selecting a release is consent to translate for it, which is why it works without
+ //! `HORIZON_OLDER_SERVERS`: that switch gates the *automatic* rule only.
+ //!
++//! A menu choice wins over the variable while it stands, and [`clear_chosen`] hands the decision
++//! back to it (the page's Reset). The choice is held in `CHOSEN` behind a lock and is never
++//! written to the environment: the render thread would be changing what every other thread reads,
++//! which is a data race rather than a setting.
++//!
+ //! # No silent anything
+ //!
+ //! A request that cannot be honoured stops the connection with a reason the user can act on
+@@ -38,10 +46,15 @@
+ //! no answer, the assertion stands.
+ 
+ use horizon_protocol::adapter::ServerVersion;
++use std::sync::Mutex;
+ 
+ /// The variable that names the release to speak; see the module documentation.
+ pub const ENV: &str = "HORIZON_SERVER_VERSION";
+ 
++/// What the multiplayer menu's Server Version page is called, in a log line or a refusal, so an
++/// unusable choice says which knob to turn rather than blaming the environment for a click.
++pub const MENU: &str = "Server Version menu";
++
+ /// Words for "speak this build's own protocol, and do not negotiate for another one".
+ const NATIVE_WORDS: [&str; 4] = ["native", "current", "off", "none"];
+ 
+@@ -86,6 +99,82 @@ const RELEASES: [(ServerVersion, &[&str]); 13] = [
+     (ServerVersion::V1_20_2, &["1.20.2"]),
+ ];
+ 
++/// The request the multiplayer menu made, in [`ENV`]'s vocabulary, or `None` while the page has not
++/// chosen anything.
++///
++/// A lock, not the environment: the click happens on the render thread while the server list is
++/// pinging in its own threads and the network thread reads the selection at join time, and
++/// `std::env::set_var` would rewrite what all of them read (unsafe in Rust edition 2024 for exactly
++/// that reason). The environment stays an input, read by `request`.
++static CHOSEN: Mutex<Option<String>> = Mutex::new(None);
++
++/// Where the request in force came from.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Origin {
++    /// The multiplayer menu's Server Version page, through [`set_chosen`].
++    Menu,
++    /// `HORIZON_SERVER_VERSION`, which is also what an unset environment means: the automatic
++    /// rule.
++    Env,
++}
++
++impl Origin {
++    /// What the request is called in a log line or a reason.
++    pub fn label(&self) -> &'static str {
++        match self {
++            Self::Menu => MENU,
++            Self::Env => ENV,
++        }
++    }
++}
++
++/// The menu's choice, as text, or `None` when it has not chosen. Poisoned once by a panic in a
++/// click handler is no reason to lose the player's selection, so the lock's poison is ignored.
++pub fn chosen() -> Option<String> {
++    CHOSEN
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .clone()
++}
++
++/// Remember what a row of the page was pressed for, until [`clear_chosen`] or the process ends.
++///
++/// A request that ends in a refusal is not stored, and comes back as `Err` for the caller to show:
++/// pressing a row must not be able to put the client into a state where every join stops, which is
++/// what storing an unsupported release would do. The page draws such a request as it is (a refusal
++/// row) rather than as something to select.
++pub fn set_chosen(text: &str) -> Result<(), Refusal> {
++    let decision = classify(text);
++    if let Decision::Refused(refusal) = decision {
++        return Err(refusal);
++    }
++    *CHOSEN
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(text.to_owned());
++    log::debug!("{MENU} selects {text}: {decision:?}");
++    Ok(())
++}
++
++/// The page's Reset: the menu stops choosing, and `HORIZON_SERVER_VERSION` decides again.
++pub fn clear_chosen() {
++    let had = chosen().is_some();
++    *CHOSEN
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
++    if had {
++        log::debug!("{MENU} reset to {ENV}");
++    }
++}
++
++/// The request in force, and where it came from. The menu first: it is what the player last asked
++/// for, while the variable is what was set before the game started.
++fn request() -> (Origin, Option<String>) {
++    if let Some(text) = chosen() {
++        return (Origin::Menu, Some(text));
++    }
++    (Origin::Env, std::env::var(ENV).ok())
++}
++
+ /// Why a request was not turned into a translation.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Refusal {
+@@ -125,6 +214,20 @@ impl std::fmt::Display for Refusal {
+     }
+ }
+ 
++/// The lock every test that reads or writes the choice takes, so the screens built on this module
++/// and these tests cannot press different rows at the same moment.
++#[cfg(test)]
++pub(crate) static STORE: Mutex<()> = Mutex::new(());
++
++/// Take [`STORE`] for one test: the choice is process-wide, so a screen's tests and these take
++/// it in turn.
++#[cfg(test)]
++pub(crate) fn lock_store() -> std::sync::MutexGuard<'static, ()> {
++    STORE
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++}
++
+ /// What `HORIZON_SERVER_VERSION` asked for, once checked against the protocol table.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Decision {
+@@ -154,29 +257,41 @@ pub enum Denial {
+ }
+ 
+ impl Denial {
+-    /// The reason shown for not connecting, naming both sides and the setting to change. Its text
+-    /// always contains "incompatible", which `reconnect::allowed` classifies as never worth
+-    /// retrying: a refusal the user has to answer is not a network hiccup.
++    /// The reason shown for a request that came from the environment: [`Denial::reason_for`] with
++    /// [`Origin::Env`], the wording for a setting the player has to clear.
+     pub fn reason(&self, address: &str) -> String {
++        self.reason_for(address, Origin::Env)
++    }
++
++    /// The reason shown for not connecting, naming both sides, which knob asked for it, and what to
++    /// turn. Its text always contains "incompatible", which `reconnect::allowed` classifies as
++    /// never worth retrying: a refusal the user has to answer is not a network hiccup.
++    pub fn reason_for(&self, address: &str, origin: Origin) -> String {
+         let current = ServerVersion::Current;
++        let who = origin.label();
++        // What the player can do about it, in the words of the thing they used: a variable to
++        // clear, or a row of the page to press again.
++        let (is_set, clear) = match origin {
++            Origin::Env => ("is set to", "Clear the setting"),
++            Origin::Menu => ("asks to", "Pick Automatic"),
++        };
+         match self {
+             Self::Refusal(Refusal::Unsupported { name, protocol }) => format!(
+-                "{ENV} asks for Java {name} (protocol {protocol}), which is incompatible with \
+-                 this build: it has no translation for that release. Clear the setting to join \
+-                 {address} as {} (protocol {}).",
++                "{who} asks for Java {name} (protocol {protocol}), which is incompatible with \
++                 this build: it has no translation for that release. {clear} to join {address} \
++                 as {} (protocol {}).",
+                 current.name(),
+                 current.protocol()
+             ),
+             Self::Refusal(refusal) => {
+-                format!("{ENV} is incompatible with joining {address}: {refusal}.")
++                format!("{who} is incompatible with joining {address}: {refusal}.")
+             }
+             Self::Mismatch {
+                 selected: Some(version),
+                 seen,
+             } => format!(
+-                "{ENV} selects {} (protocol {}), which is incompatible with {address}: it \
+-                 reports {}. Clear the setting to join it as it speaks, or name the release it \
+-                 reports.",
++                "{who} selects {} (protocol {}), which is incompatible with {address}: it \
++                 reports {}. {clear} to join it as it speaks, or name the release it reports.",
+                 version.name(),
+                 version.protocol(),
+                 reported(*seen)
+@@ -185,8 +300,8 @@ impl Denial {
+                 selected: None,
+                 seen,
+             } => format!(
+-                "{ENV} is set to speak {} (protocol {}) without negotiating, which is incompatible \
+-                 with {address}: it reports {}. Clear the setting to join it as it speaks.",
++                "{who} {is_set} speak {} (protocol {}) without negotiating, which is \
++                 incompatible with {address}: it reports {}. {clear} to join it as it speaks.",
+                 current.name(),
+                 current.protocol(),
+                 reported(*seen)
+@@ -292,6 +407,108 @@ fn reported(protocol: i32) -> String {
+     }
+ }
+ 
++/// One row of the multiplayer menu's Server Version page.
++///
++/// The rows are the same requests the environment can hold, so a click and a variable are two ways
++/// of asking for one thing, and the single [`verdict`] rule answers both. Nothing here is a label:
++/// the page that draws a row takes its release name from the protocol table and its words from the
++/// translations.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Entry {
++    /// The automatic rule, and the default: negotiate from the status ping, as this tree did before
++    /// selections existed.
++    Auto,
++    /// Speak this build's own protocol, and refuse a server that reports another.
++    Native,
++    /// An older release the protocol table can translate. `proven` says this build has a
++    /// vanilla-server proof for it; an unproven row is labelled as untested rather than hidden,
++    /// because the translation exists and the join may still fail.
++    Release {
++        /// The release to speak.
++        version: ServerVersion,
++        /// Whether the module's `TESTED` list holds its protocol.
++        proven: bool,
++    },
++    /// A request the client is holding that names nothing it can speak, shown so the player can see
++    /// what a refusal is and press off it. No row of the page selects this.
++    Refused(Refusal),
++}
++
++impl Entry {
++    /// The text [`classify`] reads this row as, and what [`set_chosen`] stores for it, in [`ENV`]'s
++    /// vocabulary. `None` for a refusal, which is shown rather than asked for.
++    pub fn request(&self) -> Option<&'static str> {
++        match self {
++            Self::Auto => Some(AUTO_WORD),
++            Self::Native => Some(NATIVE_WORDS[0]),
++            Self::Release { version, .. } => Some(version.name()),
++            Self::Refused(_) => None,
++        }
++    }
++
++    /// The protocol this row asks to speak, for the page to show beside the release name. `None`
++    /// for the automatic rule, which has no one answer.
++    pub fn protocol(&self) -> Option<i32> {
++        match self {
++            Self::Auto => None,
++            Self::Native => Some(ServerVersion::Current.protocol()),
++            Self::Release { version, .. } => Some(version.protocol()),
++            Self::Refused(Refusal::Unsupported { protocol, .. }) => Some(*protocol),
++            Self::Refused(_) => None,
++        }
++    }
++
++    /// Whether pressing the row changes anything: a refusal is a report of the state, not a choice,
++    /// and storing it would deny every join the player has not asked to be denied.
++    pub fn selectable(&self) -> bool {
++        !matches!(self, Self::Refused(_))
++    }
++
++    /// Whether this row is what `decision` asks for, which is how the page knows what to mark.
++    pub fn matches(&self, decision: &Decision) -> bool {
++        match (self, decision) {
++            (Self::Auto, Decision::Auto) => true,
++            (Self::Native, Decision::Native) => true,
++            (Self::Release { version, .. }, Decision::Pin(pinned)) => pinned == version,
++            (Self::Refused(held), Decision::Refused(now)) => held == now,
++            _ => false,
++        }
++    }
++}
++
++/// The rows of the Server Version page, in the order the page draws them: the automatic rule first,
++/// because it is the default and the answer when nothing was set; then this build's own protocol;
++/// then every older release the protocol table can translate, newest first.
++///
++/// A release the table cannot translate gets no row of its own: `26.4` is in `UNSUPPORTED`, so it
++/// is refused rather than offered, and the page would be promising a translation that does not
++/// exist. The refusal row that is added last appears only while such a request is in force (from
++/// `HORIZON_SERVER_VERSION`, say), so the player can see what is being refused and press off it.
++/// Adding a row never moves the others.
++pub fn menu() -> Vec<Entry> {
++    let mut rows = vec![Entry::Auto, Entry::Native];
++    rows.extend(
++        ServerVersion::ALL
++            .into_iter()
++            .filter(|version| *version != ServerVersion::Current)
++            .map(|version| Entry::Release {
++                version,
++                proven: TESTED.contains(&version.protocol()),
++            }),
++    );
++    if let Decision::Refused(refusal) = selection() {
++        rows.push(Entry::Refused(refusal));
++    }
++    rows
++}
++
++/// Which row of `rows` the request in force is, or `None` when the page holds a request no row
++/// spells (a refusal with its row removed, say). The page marks it, and joins on it unchanged.
++pub fn selected_row(rows: &[Entry]) -> Option<usize> {
++    let decision = selection();
++    rows.iter().position(|row| row.matches(&decision))
++}
++
+ /// Every release the protocol table can translate, newest first, as `(protocol, name)` pairs.
+ ///
+ /// Derived from [`ServerVersion::ALL`], never listed here: a variant added to the table shows up
+@@ -371,28 +588,29 @@ fn not_translated(protocol: i32, word: &str) -> Decision {
+     Decision::Refused(Refusal::Unknown(word.to_owned()))
+ }
+ 
+-/// The request in the environment, without logging it: for a caller that asks once per server.
++/// The request in force, without logging it: for a caller that asks once per server. The menu's
++/// choice if it made one ([`set_chosen`]), otherwise `HORIZON_SERVER_VERSION` ([`classify`]),
++/// otherwise the automatic rule.
+ pub fn selection() -> Decision {
+-    std::env::var(ENV)
+-        .map(|text| classify(&text))
+-        .unwrap_or(Decision::Auto)
++    request().1.as_deref().map_or(Decision::Auto, classify)
+ }
+ 
+-/// The request in the environment, logged: for the one caller that acts on it per join.
+-pub fn selected() -> Decision {
+-    let Some(text) = std::env::var_os(ENV) else {
+-        return Decision::Auto;
++/// The request in force, logged, and where it came from: the join path reads both at once, so the
++/// reason it shows cannot name a knob the player did not turn. The list reads [`selection`]
++/// instead, once per ping, and needs no line about it.
++pub fn selected_with_origin() -> (Decision, Origin) {
++    let (origin, Some(text)) = request() else {
++        return (Decision::Auto, origin);
+     };
+-    let text = text.to_string_lossy();
+     let decision = classify(&text);
+-    if let Some(line) = report(&text, &decision) {
++    if let Some(line) = report(origin, &text, &decision) {
+         match &decision {
+             Decision::Auto => log::debug!("{line}"),
+             Decision::Native | Decision::Pin(_) => log::info!("{line}"),
+             Decision::Refused(_) => log::error!("{line}"),
+         }
+     }
+-    decision
++    (decision, origin)
+ }
+ 
+ /// The releases offered to a user, as a log fragment: their names, or the fact that there are none.
+@@ -408,24 +626,27 @@ fn offer_list() -> String {
+         .join(", ")
+ }
+ 
+-/// What to say about a request, or `None` when it needs no comment. Split out from
+-/// [`selected`] so the wording is testable without an environment.
+-fn report(text: &str, decision: &Decision) -> Option<String> {
++/// What to say about a request, or `None` when it needs no comment. `origin` names where it came
++/// from, so a log does not blame the variable for a click. Split out from
++/// [`selected_with_origin`] so the
++/// wording is testable without an environment or a menu choice.
++fn report(origin: Origin, text: &str, decision: &Decision) -> Option<String> {
++    let stated = format!("{}={text}", origin.label());
+     match decision {
+-        Decision::Auto => Some(format!("{ENV}={text}: negotiating from the status ping")),
++        Decision::Auto => Some(format!("{stated}: negotiating from the status ping")),
+         Decision::Native => {
+-            Some(format!("{ENV}={text}: speaking this build's protocol, and nothing else"))
++            Some(format!("{stated}: speaking this build's protocol, and nothing else"))
+         }
+         Decision::Pin(version) if TESTED.contains(&version.protocol()) => None,
+         Decision::Pin(version) => Some(format!(
+-            "{ENV}={text}: {} (protocol {}) is selected but not proven on a vanilla server by \
+-             this build, which advertises {offers}",
++            "{stated}: {} (protocol {}) is selected but not proven on a vanilla server by this \
++             build, which advertises {offers}",
+             version.name(),
+             version.protocol(),
+             offers = offer_list()
+         )),
+         Decision::Refused(refusal) => Some(format!(
+-            "Ignoring {ENV}={text}: {refusal}. A join made anyway will be refused as incompatible."
++            "Ignoring {stated}: {refusal}. A join made anyway will be refused as incompatible."
+         )),
+     }
+ }
+@@ -840,19 +1061,309 @@ mod tests {
+     /// refused: the log is the only place a user learns that 26.4 was not used.
+     #[test]
+     fn a_refusal_is_reported() {
+-        let line = report("26.4", &classify("26.4")).expect("a refusal is worth a line");
++        let env = Origin::Env;
++        let line = report(env, "26.4", &classify("26.4")).expect("a refusal is worth a line");
+         assert!(line.contains("Ignoring HORIZON_SERVER_VERSION=26.4"), "{line}");
+         assert!(line.contains("no Java 26.4 translation"), "{line}");
+         assert!(line.contains("refused as incompatible"), "{line}");
+-        let line = report("26.2", &classify("26.2")).expect("an unproven pin warns");
++        let line = report(env, "26.2", &classify("26.2")).expect("an unproven pin warns");
+         assert!(line.contains("not proven on a vanilla server"), "{line}");
+         assert!(
+-            report("native", &classify("native")).is_some_and(|line| line.contains("nothing else")),
++            report(env, "native", &classify("native"))
++                .is_some_and(|line| line.contains("nothing else")),
+             "native says it will not negotiate"
+         );
+         assert!(
+-            report("auto", &classify("auto")).is_some_and(|line| line.contains("status ping")),
++            report(env, "auto", &classify("auto"))
++                .is_some_and(|line| line.contains("status ping")),
+             "the automatic rule says what it does"
+         );
+     }
++
++    /// Holds the store, empty, for one test: a choice left behind would change what the server
++    /// list offers in a test that runs beside this one.
++    struct Choice;
++
++    impl Choice {
++        fn take() -> (std::sync::MutexGuard<'static, ()>, Self) {
++            (lock_store(), Self)
++        }
++    }
++
++    impl Drop for Choice {
++        fn drop(&mut self) {
++            clear_chosen();
++        }
++    }
++
++    /// What `HORIZON_SERVER_VERSION` asks for in this process, which the tests do not set.
++    fn env_text() -> String {
++        std::env::var(ENV).unwrap_or_else(|_| AUTO_WORD.to_owned())
++    }
++
++    /// The first row of the page is the automatic rule, which is what this tree did with no
++    /// selection at all, so a player who never opens the page changes nothing by its existing.
++    #[test]
++    fn the_page_starts_on_the_rule_this_tree_had() {
++        let (_guard, choice) = Choice::take();
++        assert_eq!(Entry::Auto.request(), Some(AUTO_WORD));
++        let rows = menu();
++        assert_eq!(rows.first(), Some(&Entry::Auto), "the default is the page's first row");
++        assert_eq!(rows.get(1), Some(&Entry::Native), "this build's own protocol is next");
++        assert_eq!(selection(), classify(&env_text()), "nothing stored: the variable decides");
++        if std::env::var_os(ENV).is_none() {
++            assert_eq!(selection(), Decision::Auto, "an unset variable is the automatic rule");
++            assert_eq!(selected_row(&rows), Some(0), "and the page marks its first row");
++            for seen in [None, Some(763), Some(764), Some(776), Some(777), Some(778)] {
++                for older_allowed in [false, true] {
++                    assert_eq!(
++                        verdict(&selection(), seen, older_allowed),
++                        verdict(&Decision::Auto, seen, older_allowed),
++                        "the default verdict is the rule that existed before the page: {seen:?}"
++                    );
++                }
++            }
++        }
++        drop(choice);
++    }
++
++    /// Pressing a row stores the request in the module's own state and leaves the environment
++    /// exactly as it found it: a click is not a rewrite of what every thread reads.
++    #[test]
++    fn a_press_remembers_the_choice_without_the_environment() {
++        let (_guard, choice) = Choice::take();
++        let before = std::env::var_os(ENV);
++        assert!(chosen().is_none(), "the page starts with no choice of its own");
++        assert_eq!(
++            selected_with_origin().1,
++            Origin::Env,
++            "so the request in force is the variable's"
++        );
++        assert!(set_chosen("26.2").is_ok(), "a release the table can speak is stored");
++        assert_eq!(chosen().as_deref(), Some("26.2"));
++        assert_eq!(std::env::var_os(ENV), before, "storing a choice never writes the environment");
++        assert_eq!(
++            selected_with_origin().1,
++            Origin::Menu,
++            "and the request now comes from the page"
++        );
++        assert_eq!(selection(), Decision::Pin(ServerVersion::V26_2));
++        drop(choice);
++        assert_eq!(chosen(), None, "handing the store back clears the choice");
++        assert_eq!(std::env::var_os(ENV), before, "and the environment was never touched");
++    }
++
++    /// The stored choice is the protocol the join speaks: the row marked on the page and the
++    /// single rule agree, and the rule still refuses what the server contradicts.
++    #[test]
++    fn the_stored_choice_is_the_protocol_the_join_speaks() {
++        let (_guard, choice) = Choice::take();
++        for (text, version) in [
++            ("26.2", ServerVersion::V26_2),
++            ("1.21.8", ServerVersion::V1_21_8),
++            ("764", ServerVersion::V1_20_2),
++        ] {
++            assert!(set_chosen(text).is_ok(), "{text}");
++            let rows = menu();
++            let at = selected_row(&rows).expect("the choice marks a row");
++            assert_eq!(
++                rows[at],
++                Entry::Release {
++                    version,
++                    proven: TESTED.contains(&version.protocol())
++                },
++                "{text} marks the wrong row"
++            );
++            let spoken = verdict(&selection(), Some(version.protocol()), false);
++            assert_eq!(spoken.action, Action::Translate(version), "{text}");
++            assert!(spoken.offered, "{text} was not offered");
++            // A server that reports another protocol is still a mismatch, chosen or not.
++            let contradicted = verdict(&selection(), Some(777), true);
++            assert_eq!(
++                contradicted.action,
++                mismatch(Some(version), 777),
++                "{text} fell back instead of refusing"
++            );
++            assert!(!contradicted.offered, "{text} was offered against its server");
++        }
++        drop(choice);
++    }
++
++    /// Reset: the page stops choosing and the variable decides again, which is the only way back
++    /// to the default for a player who set `HORIZON_SERVER_VERSION` before starting the game.
++    #[test]
++    fn reset_hands_the_decision_back_to_the_variable() {
++        let (_guard, choice) = Choice::take();
++        assert!(set_chosen("native").is_ok());
++        assert_eq!(selection(), Decision::Native);
++        clear_chosen();
++        assert_eq!(chosen(), None, "reset leaves nothing stored");
++        assert_eq!(
++            selected_with_origin().1,
++            Origin::Env,
++            "and the request is the variable's again"
++        );
++        assert_eq!(selection(), classify(&env_text()), "reset restores the variable's answer");
++        // A second reset changes nothing: it is not a way to select the automatic rule.
++        clear_chosen();
++        assert_eq!(selection(), classify(&env_text()));
++        drop(choice);
++    }
++
++    /// A press cannot put the client into a state where every join is denied: an unusable request
++    /// is refused to the page rather than stored, and a refusal the variable holds is still shown
++    /// as one and still denies the join.
++    #[test]
++    fn the_page_refuses_to_store_a_refusal() {
++        let (_guard, choice) = Choice::take();
++        for text in ["26.4", "778", "junk", "", "1.7.10"] {
++            let held = chosen();
++            let refusal = set_chosen(text).unwrap_err();
++            assert_eq!(chosen(), held, "storing {text} changed the choice anyway");
++            assert_eq!(
++                classify(text),
++                Decision::Refused(refusal.clone()),
++                "{text} was refused for the wrong reason"
++            );
++            let got = verdict(&classify(text), Some(777), true);
++            assert!(!got.offered, "{text} was offered anyway");
++            assert_eq!(got.action, refused(refusal.clone()), "{text} did not stop the join");
++        }
++        // The refusal is a row of the page when it is already in force, and it cannot be pressed.
++        let unsupported = Entry::Refused(UNSUPPORTED_264.clone());
++        assert!(!unsupported.selectable(), "a refusal is not a choice");
++        assert_eq!(unsupported.request(), None, "nothing is stored for it");
++        assert_eq!(unsupported.protocol(), Some(778), "it still names the protocol");
++        assert!(!unsupported.matches(&Decision::Auto), "a refusal marks another row");
++        assert!(unsupported.matches(&classify("26.4")), "a refusal does not mark itself");
++        for row in menu() {
++            assert!(
++                !matches!(row, Entry::Refused(_)) || !row.selectable(),
++                "a refusal was offered as a choice: {row:?}"
++            );
++        }
++        drop(choice);
++    }
++
++    /// Every row that can be pressed asks, when stored, for exactly what it shows: one vocabulary
++    /// for the page and the variable, so neither can drift from the rule.
++    #[test]
++    fn every_row_asks_for_what_it_shows() {
++        let (_guard, choice) = Choice::take();
++        let rows = menu();
++        for (at, row) in rows.iter().enumerate() {
++            let Some(text) = row.request() else {
++                assert!(!row.selectable(), "{row:?} has no request but can be pressed");
++                continue;
++            };
++            let expected = match row {
++                Entry::Auto => Decision::Auto,
++                Entry::Native => Decision::Native,
++                Entry::Release { version, .. } => Decision::Pin(*version),
++                Entry::Refused(_) => unreachable!("no request above"),
++            };
++            assert_eq!(classify(text), expected, "row {at} ({text}) means something else");
++            assert!(set_chosen(text).is_ok(), "row {at} ({text}) could not be stored");
++            assert_eq!(selection(), expected, "row {at} stored something else");
++            assert_eq!(selected_row(&rows), Some(at), "row {at} is not the one marked");
++            assert!(row.selectable(), "row {at} shows a request but cannot be pressed");
++        }
++        drop(choice);
++    }
++
++    /// The page lists the releases the protocol table can translate, each with a protocol, and no
++    /// release it cannot speak: 26.4 is refused, never offered. A release without a vanilla-server
++    /// proof is marked unproven rather than hidden, and only proven ones are advertised.
++    #[test]
++    fn the_page_lists_only_releases_the_table_translates() {
++        let (_guard, choice) = Choice::take();
++        let rows = menu();
++        let releases: Vec<(i32, bool)> = rows
++            .iter()
++            .filter_map(|row| match row {
++                Entry::Release { version, proven } => Some((version.protocol(), *proven)),
++                _ => None,
++            })
++            .collect();
++        assert_eq!(
++            releases.len(),
++            ServerVersion::ALL.len() - 1,
++            "one row per older release"
++        );
++        for (protocol, proven) in &releases {
++            assert!((764..777).contains(protocol), "protocol {protocol} on the page");
++            assert_eq!(
++                *proven,
++                TESTED.contains(protocol),
++                "protocol {protocol} is not marked as its proof"
++            );
++        }
++        assert!(
++            !releases.iter().any(|(protocol, _)| *protocol == 778),
++            "26.4 was listed as a release to select"
++        );
++        assert!(
++            !rows.iter().any(|row| row.request() == Some("26.4")),
++            "26.4 was given a request to store"
++        );
++        let advertised = advertised();
++        for (protocol, _) in &advertised {
++            assert!(
++                releases
++                    .iter()
++                    .any(|(at, proven)| at == protocol && *proven),
++                "protocol {protocol} is advertised without a row marked proven"
++            );
++        }
++        let current = ServerVersion::Current.protocol();
++        assert_eq!(
++            rows.iter().filter(|row| row.protocol() == Some(current)).count(),
++            1,
++            "this build's protocol is the Native row alone"
++        );
++        drop(choice);
++    }
++
++    /// A denial says which knob asked for it. Both wordings keep the words the reconnect rules and
++    /// the player need: what was asked, what the server says, "incompatible", and what to change.
++    #[test]
++    fn a_denial_says_which_knob_asked_for_it() {
++        let (_guard, choice) = Choice::take();
++        let address = "old.example:25565";
++        // The join path reads the request and its source together, so a choice made on the page is
++        // answered as a choice made on the page.
++        assert!(set_chosen("native").is_ok());
++        let (decision, origin) = selected_with_origin();
++        assert_eq!((decision, origin), (Decision::Native, Origin::Menu));
++        let shown = verdict(&decision, Some(776), false).action;
++        let menu_said = match shown {
++            Action::Abort(denial) => denial.reason_for(address, origin),
++            other => panic!("native against 26.2 should stop: {other:?}"),
++        };
++        assert!(menu_said.contains(MENU), "{menu_said}");
++        assert!(menu_said.contains("incompatible"), "{menu_said}");
++        assert!(!menu_said.contains(ENV), "the page blamed the variable: {menu_said}");
++        let env = Denial::Mismatch {
++            selected: Some(ServerVersion::V26_2),
++            seen: 777,
++        }
++        .reason(address);
++        let menu_wording = Denial::Mismatch {
++            selected: Some(ServerVersion::V26_2),
++            seen: 777,
++        }
++        .reason_for(address, Origin::Menu);
++        for want in [ENV, "26.2", "776", "incompatible", address] {
++            assert!(env.contains(want), "the variable wording lost {want}: {env}");
++        }
++        for want in [MENU, "26.2", "776", "incompatible", address] {
++            assert!(menu_wording.contains(want), "the menu wording lost {want}: {menu_wording}");
++        }
++        assert!(!menu_wording.contains(ENV), "the menu blames the variable: {menu_wording}");
++        assert!(!env.contains(MENU), "the variable blames the page: {env}");
++        let line = report(Origin::Menu, "junk", &classify("junk")).expect("a refusal is a line");
++        assert!(line.contains(MENU), "{line}");
++        assert!(line.contains("incompatible"), "{line}");
++        drop(choice);
++    }
+ }
+diff --git a/crates/horizon-client/src/title/tests.rs b/crates/horizon-client/src/title/tests.rs
+index 1142347..51dde08 100644
+--- a/crates/horizon-client/src/title/tests.rs
++++ b/crates/horizon-client/src/title/tests.rs
+@@ -2822,6 +2822,7 @@ fn the_multiplayer_screens_have_their_own_ids() {
+         .id(),
+         "direct_connect"
+     );
++    assert_eq!(M::version().id(), "server_version");
+     assert_eq!(
+         M::Edit {
+             index: None,
+diff --git a/docs/native-client.md b/docs/native-client.md
+index afc6f87..af5b64a 100644
+--- a/docs/native-client.md
++++ b/docs/native-client.md
+@@ -186,6 +186,27 @@ build's protocol and forbids negotiating, `auto` (or no setting) keeps the rule
+ above. Naming a release is consent to translate for it, so it works without
+ `HORIZON_OLDER_SERVERS`, which only gates the automatic rule.
+ 
++The same request is in the game: the fourth button of the server list's footer,
++**Version**, opens the **Server Version** page. Its rows are **Automatic** (the rule
++above, and the default), **This build only** (26.3 and no negotiating), and every older
++release the protocol table can translate, newest first. A press stores the request in the
++client's own state (`version_select::set_chosen` behind a lock); the environment is never
++written, because a click happens on the render thread while the server list pings in its
++own threads. While the page's choice stands it outranks `HORIZON_SERVER_VERSION`, and
++**Reset** hands the decision back to it, so a value set before starting the game comes
++into force again.
++
++The page promises nothing. A release this build has not proved against an official
++vanilla server is labelled *not tested on a vanilla server, so joining may fail* and
++stays listed rather than hidden; Java 26.4 (protocol 778) is no row at all, and a request
++that ends in a refusal cannot be stored, so no button can put the client into a state
++where every join is denied. A refusal already in force (from
++`HORIZON_SERVER_VERSION=26.4`, say) is shown as its own row, drawn in red and not
++pressable, so what stops a join is visible from where it was chosen. Leaving the
++page rebuilds the list, which pings every entry again, so an offer and the protocol the
++join speaks stay one answer (`verdict`), and a denial names the knob to turn: the page in
++one wording, the variable in another.
++
+ The server list and the join consult one verdict
+ (`crates/horizon-client/src/net/version_select.rs`), so a server is never offered as
+ joinable that the join then refuses. A request that cannot be honoured ends the
+diff --git a/tools/starling-092/preview-java-versions/reconcile_version_select.py b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+index abb466a..5017925 100644
+--- a/tools/starling-092/preview-java-versions/reconcile_version_select.py
++++ b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+@@ -12,6 +12,10 @@ Five claims about the restored selection are checked here, mechanically:
+              the mirror of its ``verdict`` reproduces the ``VERDICTS`` table in those tests.
+   rule       the invariants that make the verdict one rule for the list and the join: no silent
+              fallback, and the automatic rule unchanged.
++  screen     the multiplayer menu's Server Version page: the mirror of its state layer (the store,
++             its precedence over the variable, reset, and the rows it builds), the wording a denial
++             takes from each origin, and the source shapes that keep the page reading the same
++             geometry and the same one rule as the list. The new strings it asks for are printed.
+   harness    what a real proof against a vanilla server would need, and whether this machine has it.
+ 
+ A missing prerequisite is reported as BLOCKED, never as a pass: the mirror is a check of the rules,
+@@ -153,7 +157,9 @@ def section_archive(table):
+ def rust_registers():
+     """The data the restored module keeps, parsed out of its source."""
+     source = read(MODULE)
+-    body = source.split("#[cfg(test)]")[0]
++    # Everything but the test module. Splitting on `#[cfg(test)]` would stop at the module's own
++    # test-only items (the store lock the screens' tests share) and hide the rule from these greps.
++    body = source.split("\nmod tests")[0]
+ 
+     def one(pattern, flags=0):
+         found = re.search(pattern, body, flags)
+@@ -340,7 +346,15 @@ def section_module(table):
+                  "a_shared_protocol_selects_one_translation_whatever_it_is_named",
+                  "the_release_names_cover_the_table", "a_release_with_no_translation_is_refused",
+                  "an_unrecognized_request_names_nothing", "asking_for_this_build_selects_nothing",
+-                 "only_proven_releases_are_advertised", "a_refusal_is_reported"):
++                 "only_proven_releases_are_advertised", "a_refusal_is_reported",
++                 # the state layer the multiplayer menu's page is built on (T-0005-R2)
++                 "the_page_starts_on_the_rule_this_tree_had",
++                 "a_press_remembers_the_choice_without_the_environment",
++                 "the_stored_choice_is_the_protocol_the_join_speaks",
++                 "reset_hands_the_decision_back_to_the_variable",
++                 "the_page_refuses_to_store_a_refusal", "every_row_asks_for_what_it_shows",
++                 "the_page_lists_only_releases_the_table_translates",
++                 "a_denial_says_which_knob_asked_for_it"):
+         check(f"fn {name}()" in data["source"], f"test {name}")
+     marker = data["body"].find("const RELEASES")
+     logic = data["body"][data["body"].index("\n];", marker) + 3:]
+@@ -430,10 +444,14 @@ def section_rule(data, table):
+     listing = read(LIST)
+     check("version_select::verdict(" in join and "version_select::verdict(" in listing,
+           "both callers ask the same function", "net.rs + multiplayer.rs")
+-    check("version_select::Action::Abort(denial) => Err(denial)" in join,
++    check("version_select::Action::Abort(denial) => Err((denial, origin))" in join,
+           "the join turns a denial into a stop", "Ok/Err, not a silent None")
+-    check("denial.reason(" in join and "Reason::plain" in join,
+-          "the join shows the refusal", "Reason::plain(denial.reason(address))")
++    check("version_select::selected_with_origin()" in join and
++          "pub fn selected_with_origin" in body,
++          "the join reads the request and its origin in one step", "no second read to disagree")
++    check("denial.reason_for(address, origin)" in join and "Reason::plain" in join,
++          "the join shows the refusal, naming the knob that asked",
++          "Reason::plain(denial.reason_for(address, origin))")
+     check(".offered" in listing, "the list reads only the offered flag")
+     check("protocol == i64::from(horizon_protocol::PROTOCOL_VERSION)" not in listing,
+           "the list dropped its own copy of the rule", "no OR left beside the verdict")
+@@ -444,6 +462,344 @@ def section_rule(data, table):
+         check(text in read(ROOT / "docs/native-client.md"), f"docs state {text!r}")
+ 
+ 
++
++# ------------------------------------------------------------------------------------- screen
++def fn_body(source, signature):
++    """The text of one function, from its signature to the brace that closes it. String literals
++    are emptied first, so a `{}` inside a format string cannot throw the count off. Returns "" when
++    the signature is not there."""
++    at = source.find(signature)
++    if at < 0:
++        return ""
++    blanked = re.sub(r'"(?:[^"\\]|\\.)*"', '""', source[at:])
++    start = blanked.find("{")
++    if start < 0:
++        return ""
++    depth = 0
++    for pos in range(start, len(blanked)):
++        if blanked[pos] == "{":
++            depth += 1
++        elif blanked[pos] == "}":
++            depth -= 1
++            if depth == 0:
++                return blanked[start + 1:pos]
++    return ""
++
++
++def parse_screen():
++    """The R2 page's own constants, read out of multiplayer.rs rather than assumed."""
++    source = read(LIST)
++    names = {}
++    for name in ("VERSION_ROW_HEIGHT", "VERSION_DONE", "VERSION_RESET", "VERSION_OPEN",
++                 "HEADER", "FOOTER", "ROW_WIDTH"):
++        found = re.search(rf"(?:const|pub const) {name}: [^\n]*? = ([\d.]+)", source)
++        if found:
++            names[name] = float(found.group(1))
++    return dict(source=source, **names)
++
++
++def state_layer(data, table):
++    """Python's copy of the R2 state layer: the store, its precedence, and the page's rows."""
++    older = [variant for variant, _ in data["releases"]]  # RELEASES lists them newest first
++    current = table["Current"][0]
++    run = classify(data, table)
++
++    def decision_of(text):
++        kind, at = run(text)
++        if kind == "auto":
++            return ("Auto",)
++        if kind == "native":
++            return ("Native",)
++        if kind == "pin":
++            return ("Pin", at)
++        if kind == "unsupported":
++            return ("Refused", "Unsupported", at)
++        return ("Refused", kind.capitalize())
++
++    def store(held, text):
++        """`set_chosen`: a request that ends in a refusal is not stored."""
++        if decision_of(text)[0] == "Refused":
++            return held, False
++        return text, True
++
++    def pick(held, env_text):
++        if held is not None:
++            return decision_of(held), ("Menu" if held is not None else "Env")
++        if env_text is not None:
++            return decision_of(env_text), "Env"
++        return ("Auto",), "Env"
++
++    def rows(held, env_text):
++        made = [("Auto",), ("Native",)]
++        made += [("Release", variant, table[variant][0], table[variant][0] in data["tested"])
++                 for variant in older]
++        want, _ = pick(held, env_text)
++        if want[0] == "Refused":
++            made.append(("Refused", want))
++        return made
++
++    def agrees(row, want):
++        if row[0] == "Auto":
++            return want == ("Auto",)
++        if row[0] == "Native":
++            return want == ("Native",)
++        if row[0] == "Release":
++            return want == ("Pin", row[2])
++        return want == row[1]
++
++    def marked(held, env_text):
++        want, _ = pick(held, env_text)
++        for at, row in enumerate(rows(held, env_text)):
++            if agrees(row, want):
++                return at
++        return None
++
++    return dict(older=older, current=current, decision_of=decision_of, store=store, pick=pick,
++                rows=rows, marked=marked, agrees=agrees)
++
++
++def section_screen(data, table):
++    print("\nscreen: the multiplayer menu's Server Version page")
++    if data is None:
++        print("  BLOCKED  no module to build a page on")
++        return
++    page = parse_screen()
++    if not page["source"]:
++        blocked.append("multiplayer.rs is not in this tree")
++        print("  BLOCKED  no server list to check")
++        return
++    state = state_layer(data, table)
++    body, source, join = data["body"], page["source"], read(JOIN)
++
++    # --- the state layer, mirrored
++    check(state["pick"](None, None) == (("Auto",), "Env"),
++          "nothing set anywhere is the automatic rule", "the default is unchanged")
++    check(state["pick"]("auto", "native")[0] == ("Auto",),
++          "the menu can restore the default over the variable", "an explicit auto")
++    check(state["marked"](None, None) == 0,
++          "the page opens marked on its first row", "the rule this tree already had")
++    held, ok = state["store"](None, "26.2")
++    check(ok and held == "26.2", "a press stores its release", str(held))
++    check(state["pick"](held, "native") == (("Pin", 776), "Menu"),
++          "the menu's choice outranks the variable", "26.2 over native")
++    check(state["pick"](None, "native") == (("Native",), "Env"),
++          "reset hands the decision back to the variable", "the stored choice is not sticky")
++    refused_texts = [text for text, kind, _ in CASES if kind in ("unsupported", "blank", "unknown")]
++    leaked = [text for text in refused_texts if state["store"]("auto", text)[1]]
++    check(not leaked, "the page cannot store a request it would refuse", str(leaked[:3]))
++    check(all(state["store"](None, text)[0] is None for text in refused_texts),
++          "a refused press leaves the choice as it was", "no half-written state")
++    rows0 = state["rows"](None, None)
++    misplaced = []
++    for at, row in enumerate(rows0):
++        text = (data["auto"] if row[0] == "Auto" else data["native"][0] if row[0] == "Native"
++                else table[row[1]][1])
++        held, ok = state["store"](None, text)
++        if not ok or state["marked"](held, None) != at:
++            misplaced.append((at, row[0], state["marked"](held, None)))
++    check(not misplaced, "pressing a row marks that row and only that row", str(misplaced[:3]))
++    promises = []
++    for row in rows0:
++        if row[0] != "Release":
++            continue
++        text = table[row[1]][1]
++        for seen in [None] + list(range(760, 782)):
++            for older_allowed in (False, True):
++                offered, action = verdict(data, table)(text, seen, older_allowed)
++                if action[0] == "Translate" and seen not in (None, row[2]):
++                    promises.append((text, seen, "translated for another protocol"))
++                elif action[0] in ("Mismatch", "Refusal") and offered:
++                    promises.append((text, seen, "offered a connection it stops"))
++                elif seen == row[2] and (action[0] != "Translate" or not offered):
++                    promises.append((text, seen, "its own protocol was not offered"))
++    check(not promises, "a marked row speaks its own protocol, or stops honestly",
++          str(promises[:3]))
++    rows = rows0
++    check(len(rows) == 2 + len(state["older"]),
++          "one row per release the table translates, plus the two rules", f"{len(rows)} rows")
++    protocols = [row[2] for row in rows if row[0] == "Release"]
++    check(all(764 <= at <= 776 for at in protocols), "every row speaks a protocol in the table",
++          f"{min(protocols)}..{max(protocols)}")
++    check(778 not in protocols and 777 not in protocols,
++          "no row for an unsupported release or this build's own", str(sorted(protocols)))
++    check(sum(1 for row in rows if row[0] == "Native") == 1,
++          "this build's protocol is one row, not two", "Native covers 777")
++    unproven = [row[2] for row in rows if row[0] == "Release" and not row[3]]
++    check(sorted(unproven) == sorted(at for at in protocols if at not in data["tested"]),
++          "a row without a proof is marked unproven, not hidden", f"{len(unproven)} unproven")
++    bad_round = []
++    for row in rows:
++        if row[0] in ("Auto", "Native"):
++            text = data["auto"] if row[0] == "Auto" else data["native"][0]
++            want = ("Auto",) if row[0] == "Auto" else ("Native",)
++        elif row[0] == "Release":
++            text, want = table[row[1]][1], ("Pin", row[2])
++        else:
++            continue
++        if state["decision_of"](text) != want:
++            bad_round.append((row[0], text, state["decision_of"](text)))
++    check(not bad_round, "each row's request classifies back to the row", str(bad_round[:3]))
++    with_refusal = state["rows"](None, "26.4")
++    check(with_refusal[:len(rows)] == rows, "a refusal is added without moving the other rows",
++          f"{len(with_refusal)} rows")
++    check(with_refusal[-1][0] == "Refused" and state["marked"](None, "26.4") == len(rows),
++          "a refusal is the last row, and it is the one marked", "shown, not selected")
++    check(all(not row[3] for row in with_refusal if row[0] == "Release"),
++          "no release is offered as proven without a proof", f"{len(data['tested'])} proven")
++
++    # --- the wording a denial takes from its origin
++    label = re.search(r"    pub fn label\(&self\) -> &'static str \{(.*?)\n    \}", body, re.S)
++    origins = re.findall(r"Self::(Menu|Env) => ([A-Z]+),", label.group(1)) if label else []
++    check(sorted(origins) == [("Env", "ENV"), ("Menu", "MENU")],
++          "an origin names the variable or the page, never both", str(origins))
++    who = dict(origins).get("Menu")
++    named = re.search(rf"pub const MENU: &str = {QUOTES};", body)
++    check(named is not None and named.group(1) not in ("", data["env"]),
++          "the page has a name of its own to be quoted by", named.group(1) if named else "")
++    reason = re.search(r"pub fn reason_for\(&self, address: &str, origin: Origin\) -> String \{(.*?)"
++                       r"\n    \}\n", body, re.S)
++    check(reason is not None, "the denial builder reads the origin", "reason_for(address, origin)")
++    if reason:
++        text = reason.group(1)
++        arms = re.findall(r'format!\(\s*\n?\s*"{(.*?)}', text)
++        check(text.count("format!(") == 4 and text.count("{who}") >= 4,
++              "every reason names who asked for it", f"{text.count('{who}')} of 4 arms")
++        check(all("incompatible" in line for line in text.split("format!(")[1:]),
++              "every reason stays a reason not to retry", "contains incompatible")
++        check("HORIZON_SERVER_VERSION" not in text,
++              "the wording does not hard-code the variable", "it comes from the origin")
++        check('"Clear the setting"' in text and '"Pick Automatic"' in text,
++              "each origin is told what it can actually do", "clear a setting, pick a row")
++    check("pub fn reason(&self, address: &str) -> String {\n        self.reason_for(address, Origin::Env)"
++          in body, "the environment wording is the one R1 tested", "reason delegates")
++    report = re.search(r"fn report\(origin: Origin, text: &str, decision: &Decision\) -> Option"
++                       r"<String> \{(.*?)\n\}", body, re.S)
++    check(report is not None and "origin.label()" in report.group(1),
++          "a log line says where a request came from", "no env blamed for a click")
++
++    # --- the page reads the one rule and the one geometry
++    variant = re.search(r"    Version \{\n(.*?)\n    \},", source, re.S)
++    fields = [line for line in (variant.group(1).splitlines() if variant else []) if line.strip()]
++    check(variant is not None and len(fields) == 1
++          and "crate::ui::Scroll" in fields[0] and "selected" not in fields[0],
++          "the page stores no second copy of the choice",
++          f"{len(fields)} field: {fields[0].strip() if fields else 'none'}")
++    check('Self::Version { .. } => "server_version"' in source, "the page has its own screen id",
++          "a hook's contract")
++    check('get("horizon.multiplayer.version.title", "Server Version")' in source,
++          "the page narrates itself by name")
++    for name in ("buttons", "draw", "click", "confirm", "wheel", "drag", "release", "arrow"):
++        found = re.search(rf"^    (?:pub )?fn {name}\(", source, re.M)
++        check(found is not None, f"the page handles {name}", "a method of the screen")
++    check(source.count("crate::net::version_select::menu()") >= 4,
++          "the rows come from the module, not from the screen", f"{source.count('crate::net::version_select::menu()')} calls")
++    check(source.count("crate::net::version_select::selected_row(") >= 3,
++          "the marked row is read from the request in force", "not remembered by the screen")
++    drawn = fn_body(source, "pub fn draw(")
++    pressed = fn_body(source, "pub fn click(")
++    check("version_row_at(" in drawn and "version_row_at(" in pressed,
++          "one geometry for drawing and for hits", "the list's lesson, applied to the page")
++    check(drawn.count("version_area(") == 1 and pressed.count("version_area(") <= 1,
++          "the page's rows come from one area function", "no second layout")
++    check("crate::net::version_select::set_chosen(text)" in source
++          and "crate::net::version_select::clear_chosen()" in source,
++          "a press stores, Reset forgets", "through the module only")
++    # The state layer's own shape: the mirror above says what the code must do, these greps are
++    # what notice when the code stops doing it.
++    resolver = fn_body(body, "fn request()")
++    check("if let Some(text) = chosen()" in resolver
++          and resolver.find("chosen()") < resolver.find("std::env::var(ENV)"),
++          "the menu's choice is read before the variable", "precedence, not a merge")
++    setter = fn_body(body, "pub fn set_chosen(text: &str) -> Result<(), Refusal>")
++    check("Decision::Refused(refusal)" in setter and "return Err(refusal)" in setter,
++          "set_chosen turns a refused request down", "no press can store a denial")
++    eraser = fn_body(body, "pub fn clear_chosen()")
++    clears = eraser.find("= None")
++    check(clears >= 0 and "CHOSEN" in eraser[:clears] and "return" not in eraser[:clears],
++          "clear_chosen forgets the stored text", "the write happens before any early way out")
++    listed = fn_body(body, "pub fn menu() -> Vec<Entry>")
++    check(listed.count("rows.push(") == 1
++          and "if let Decision::Refused(refusal) = selection()" in listed,
++          "a refusal row is added only while one is in force", "no release invented for the page")
++    check("ServerVersion::ALL" in listed and "ServerVersion::Current" in listed,
++          "the rows are derived from the table", "not typed out per release")
++    joint = fn_body(body, "pub fn selected_with_origin() -> (Decision, Origin)")
++    check(joint.count("request()") == 1 and "report(origin, &text, &decision)" in joint,
++          "one read answers the join and its reason", "no second look at the store")
++    check("crate::net::version_select::chosen().is_some()" in source,
++          "Reset is offered only when there is a choice to undo")
++    page_code = source[source.index("fn version_area("):source.index("/// SelectableEntry's hover areas")]
++    stray = re.findall(r"\b7\d\d\b", re.sub(r"^\s*///.*$", "", page_code, flags=re.M))
++    check(not stray, "the page names no protocol itself", str(stray[:4]))
++    check("all(vec![" not in page_code, "the page lists no release of its own")
++    # the invariant the whole task is about: the environment is an input, never an output
++    for text, name in ((body, "version_select.rs"), (source, "multiplayer.rs"), (join, "net.rs")):
++        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//"))
++        check("set_var" not in code, f"{name} never writes the environment",
++              "state, not a variable")
++    check("static CHOSEN: Mutex<Option<String>>" in body, "the choice is held behind a lock",
++          "a render-thread write, a network-thread read")
++    # the server list's footer, and the button that opens the page
++    check(page.get("VERSION_OPEN") is not None and page.get("VERSION_DONE") is not None
++          and page.get("VERSION_RESET") is not None,
++          "the page's buttons have their own ids",
++          f"open {page.get('VERSION_OPEN')}, done {page.get('VERSION_DONE')}, reset {page.get('VERSION_RESET')}")
++    listed = source.index("fn buttons(")
++    listed = source.index("Self::List {", listed)
++    arm = source[listed:source.index("Self::Edit {", listed)]
++    check(arm.count("74.0,") == 8 and "100.0," not in arm,
++          "the footer's two rows share one 74-pixel grid",
++          f"{arm.count('74.0,')} buttons of 74 wide")
++    check("VERSION_OPEN," in arm and "&version_button_label()," in arm,
++          "the fourth button of the first row opens the page and names the request")
++    for name in ("the_version_page_leaves_and_forgives", "a_press_of_a_version_row_selects_that_protocol",
++                 "the_pads_arrows_walk_the_version_rows", "the_version_rows_line_up",
++                 "the_server_list_opens_the_version_page_on_its_default"):
++        check(f"fn {name}()" in source, f"test {name}")
++    for text in ("Server Version", "not tested on a vanilla server"):
++        check(text in read(ROOT / "docs/native-client.md"), f"docs state {text!r}")
++
++    # what A10 has to translate: a key and the English it falls back to, however the call is
++    # wrapped (get_or, get, or the page's own translation() helper).
++    every = dict(re.findall(rf'"(horizon[\w.]{{1,60}})",\s*\n?\s*{QUOTES}', source))
++    keys = {key: english for key, english in every.items() if ".version." in key}
++    asked = {
++        "horizon.multiplayer.version.title", "horizon.multiplayer.version.note",
++        "horizon.multiplayer.version.button", "horizon.multiplayer.version.reset",
++        "horizon.multiplayer.version.current", "horizon.multiplayer.version.auto",
++        "horizon.multiplayer.version.auto.short", "horizon.multiplayer.version.auto.note",
++        "horizon.multiplayer.version.native", "horizon.multiplayer.version.native.note",
++        "horizon.multiplayer.version.proven.note", "horizon.multiplayer.version.unproven.note",
++        "horizon.multiplayer.version.unknown", "horizon.multiplayer.version.refused.short",
++        "horizon.multiplayer.version.refused.note",
++        "horizon.multiplayer.version.unsupported.note",
++    }
++    check(set(keys) == asked, "the page asks for its words through the translation layer",
++          f"{len(keys)} new keys, {len(set(keys) ^ asked)} differing")
++    check(not (set(every) - set(keys) - {"horizon.multiplayer.join",
++                                         "horizon.multiplayer.join_friend",
++                                         "horizon.multiplayer.invite_code",
++                                         "horizon.multiplayer.relay",
++                                         "horizon.multiplayer.cancel_reconnecting"}),
++          "no other new key slipped in", str(sorted(set(every) - set(keys))))
++    print("  strings for A10 (key = English):")
++    for key in sorted(keys):
++        print(f"    {key} = {keys[key]}")
++    reused = sorted(set(re.findall(r'"(gui\.done|selectServer[\.\w]*|multiplayer[\.\w]*)"', source))
++                    - set(keys))
++    print(f"  vanilla keys the page reuses (nothing to add): {', '.join(reused[:6])}")
++    for key in keys:
++        check(key not in read(ROOT / "assets/minecraft/lang/en_us.json"),
++              f"{key} is not in a lang file (A10 adds it)", "untouched here")
++    # The reason text is not a lang key: R1 shows it as plain text, and the page's name is what
++    # makes it readable, so both wordings are listed for A10 to see.
++    reason_text = reason.group(1) if reason else ""
++    arms = reason_text.split("format!(")[1:]
++    check(len(arms) == 4 and all("{who}" in arm and "incompatible" in arm for arm in arms),
++          "the four denial wordings name who asked and why it stops", f"{len(arms)} arms")
++
++
++
+ # ------------------------------------------------------------------------------------ harness
+ def section_harness():
+     print("\nharness: what a real join would take on this machine")
+@@ -474,6 +830,7 @@ def main():
+     section_archive(table)
+     data = section_module(table)
+     section_rule(data, table)
++    section_screen(data, table)
+     section_harness()
+     if data is not None:
+         print(f"\nselection: {data['env']} unset -> auto; refused: "
