@@ -1,0 +1,774 @@
+diff --git a/crates/horizon-theme/src/lib.rs b/crates/horizon-theme/src/lib.rs
+index d9fea56..7619c0a 100644
+--- a/crates/horizon-theme/src/lib.rs
++++ b/crates/horizon-theme/src/lib.rs
+@@ -13,6 +13,9 @@ use std::time::Duration;
+ pub const FONT: &str = "Geist";
+ pub const MONO: &str = "Geist Mono";
+ pub mod glass;
++/// Material 3 colour roles, cut from a seed. Nothing in the look that ships reads it yet; see
++/// the module's own note.
++pub mod md3;
+ pub mod night;
+ 
+ /// The launcher's and the website's display face (headings, navigation, buttons, badges only):
+diff --git a/crates/horizon-theme/src/md3.rs b/crates/horizon-theme/src/md3.rs
+new file mode 100644
+index 0000000..826f03f
+--- /dev/null
++++ b/crates/horizon-theme/src/md3.rs
+@@ -0,0 +1,754 @@
++//! Material 3 colour roles, cut with the crate's own maths: one seed colour in, a tonal palette
++//! and both schemes out. The T-0003 pilot (`docs/arena-team/tasks/T-0003.md`).
++//!
++//! Nothing here is wired into the look that ships: [`crate::css`], [`crate::LIGHT`] and
++//! [`crate::DARK`] are untouched and no launcher or menu code reads this module, so a page built
++//! today looks exactly as it did before it existed. Turning a look onto these roles is a later
++//! stage's decision; the test `the_shipped_look_does_not_read_this_module` keeps that promise
++//! honest.
++//!
++//! Colours stay `0xRRGGBB` like everywhere else in the crate, and lightness uses M3's scale: a
++//! *tone* is a `L*` from 0 (black) to 100 (white), so the same tone number means the same step in
++//! either appearance. M3's own palettes are HCT (CAM16); these are the same tones mapped through
++//! the OKLab already in [`crate::glass`] — one colour space, a few lines, and the tone's `L*`
++//! carried through the luminance it is defined from. Tones and chroma are therefore close to,
++//! not byte-identical with, Google's `material-color-utilities`. What the roles do promise is
++//! checked instead of assumed: every label clears its own ground by the ratio in [`ADJUSTMENTS`],
++//! for any seed ([`adjust`] moves a tone until it does).
++
++use std::fmt::Write as _;
++
++use crate::contrast;
++use crate::glass::{from_oklab, luminance, oklab};
++
++/// The seed's own palette, and the roles cut from it.
++pub const PRIMARY: usize = 0;
++/// M3's quieter companion of the seed, at a third of its chroma.
++pub const SECONDARY: usize = 1;
++/// The seed's hue plus 60°, for the accent a design uses sparingly.
++pub const TERTIARY: usize = 2;
++/// Ground, text and the surface containers.
++pub const NEUTRAL: usize = 3;
++/// The variant neutrals: `surface-variant`, `outline`, `outline-variant`.
++pub const NEUTRAL_VARIANT: usize = 4;
++/// M3's fixed red, which no seed gets to change.
++pub const ERROR: usize = 5;
++
++/// The seed colour's error hue, in OKLCH degrees (M3's fixed red is HCT 25°).
++pub const ERROR_HUE: f64 = 29.;
++
++/// A palette's two numbers, read off a seed.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Palette {
++    /// OKLCH hue, degrees.
++    pub hue: f64,
++    /// OKLCH chroma.
++    pub chroma: f64,
++}
++
++impl Palette {
++    pub fn new(hue: f64, chroma: f64) -> Palette {
++        Palette {
++            hue: hue.rem_euclid(360.),
++            chroma,
++        }
++    }
++
++    /// The palette's colour at an M3 tone, `L*` 0 to 100 (clamped).
++    pub fn tone(&self, tone: f64) -> u32 {
++        oklch_to_hex(l_for_tone(tone), self.chroma, self.hue)
++    }
++}
++
++/// A seed colour read as a hue and a chroma. A grey seed has no hue of its own and reads as 0°.
++pub fn seed(hexc: u32) -> Palette {
++    let [_, a, b] = oklab(hexc);
++    let (a, b) = (a as f64, b as f64);
++    Palette::new(b.atan2(a).to_degrees(), (a * a + b * b).sqrt())
++}
++
++/// The six palettes a seed gives: [`PRIMARY`], [`SECONDARY`], [`TERTIARY`], [`NEUTRAL`],
++/// [`NEUTRAL_VARIANT`], [`ERROR`]. The chroma ratios follow M3's tonal palettes, which ask the
++/// neutrals for a trace of the seed and the tertiary for a further step from it; the clamp keeps
++/// a washed-out seed from producing a scheme with no accent in it, and a screaming one from
++/// leaving the sRGB gamut at every tone.
++pub fn palettes(hexc: u32) -> [Palette; 6] {
++    let s = seed(hexc);
++    let c = s.chroma.clamp(0.015, 0.19);
++    [
++        Palette::new(s.hue, c),
++        Palette::new(s.hue, c * 0.35),
++        Palette::new(s.hue + 60., c * 0.6),
++        Palette::new(s.hue, c * 0.05),
++        Palette::new(s.hue, c * 0.15),
++        Palette::new(ERROR_HUE, 0.17),
++    ]
++}
++
++/// M3's tone — a `L*` — as the CIE luminance factor it names, the scale's own definition.
++pub fn luminance_of_tone(tone: f64) -> f64 {
++    let t = tone.clamp(0., 100.);
++    if t <= 8. {
++        t / 903.3
++    } else {
++        ((t + 16.) / 116.).powi(3)
++    }
++}
++
++/// That tone as an OKLab lightness. OKLab's `L` is the cube root of a colour's luminance factor,
++/// which for a neutral is exactly what the tone says — so a tone keeps its lightness here, and a
++/// chromatic colour's contrast is left to [`adjust`] to settle.
++pub fn l_for_tone(tone: f64) -> f64 {
++    luminance_of_tone(tone).cbrt()
++}
++
++/// OKLCH to `0xRRGGBB`, through [`crate::glass`]: out-of-gamut channels clip, as CSS clips them.
++pub fn oklch_to_hex(l: f64, c: f64, hue: f64) -> u32 {
++    let r = hue.to_radians();
++    from_oklab([l as f32, (c * r.cos()) as f32, (c * r.sin()) as f32])
++}
++
++/// Every role M3 names, in the order the tables and [`Role::ALL`] use.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Role {
++    Primary,
++    OnPrimary,
++    PrimaryContainer,
++    OnPrimaryContainer,
++    Secondary,
++    OnSecondary,
++    SecondaryContainer,
++    OnSecondaryContainer,
++    Tertiary,
++    OnTertiary,
++    TertiaryContainer,
++    OnTertiaryContainer,
++    Error,
++    OnError,
++    ErrorContainer,
++    OnErrorContainer,
++    Background,
++    OnBackground,
++    Surface,
++    OnSurface,
++    SurfaceVariant,
++    OnSurfaceVariant,
++    SurfaceContainerLowest,
++    SurfaceContainerLow,
++    SurfaceContainer,
++    SurfaceContainerHigh,
++    SurfaceContainerHighest,
++    Outline,
++    OutlineVariant,
++    InverseSurface,
++    OnInverseSurface,
++    InversePrimary,
++}
++
++/// The role count, and the length of every table in this module.
++pub const ROLE_COUNT: usize = 32;
++
++impl Role {
++    /// Every role, in enum order.
++    pub const ALL: [Role; ROLE_COUNT] = [
++        Role::Primary,
++        Role::OnPrimary,
++        Role::PrimaryContainer,
++        Role::OnPrimaryContainer,
++        Role::Secondary,
++        Role::OnSecondary,
++        Role::SecondaryContainer,
++        Role::OnSecondaryContainer,
++        Role::Tertiary,
++        Role::OnTertiary,
++        Role::TertiaryContainer,
++        Role::OnTertiaryContainer,
++        Role::Error,
++        Role::OnError,
++        Role::ErrorContainer,
++        Role::OnErrorContainer,
++        Role::Background,
++        Role::OnBackground,
++        Role::Surface,
++        Role::OnSurface,
++        Role::SurfaceVariant,
++        Role::OnSurfaceVariant,
++        Role::SurfaceContainerLowest,
++        Role::SurfaceContainerLow,
++        Role::SurfaceContainer,
++        Role::SurfaceContainerHigh,
++        Role::SurfaceContainerHighest,
++        Role::Outline,
++        Role::OutlineVariant,
++        Role::InverseSurface,
++        Role::OnInverseSurface,
++        Role::InversePrimary,
++    ];
++
++    /// The role's place in [`Role::ALL`], which is how the tables index it.
++    pub fn index(self) -> usize {
++        self as usize
++    }
++
++    /// M3's own name for the role, kebab-case: [`Scheme::css`]'s custom properties minus the
++    /// `--md3-` prefix, so a stylesheet and this module say the same thing about a colour.
++    pub fn name(self) -> &'static str {
++        match self {
++            Role::Primary => "primary",
++            Role::OnPrimary => "on-primary",
++            Role::PrimaryContainer => "primary-container",
++            Role::OnPrimaryContainer => "on-primary-container",
++            Role::Secondary => "secondary",
++            Role::OnSecondary => "on-secondary",
++            Role::SecondaryContainer => "secondary-container",
++            Role::OnSecondaryContainer => "on-secondary-container",
++            Role::Tertiary => "tertiary",
++            Role::OnTertiary => "on-tertiary",
++            Role::TertiaryContainer => "tertiary-container",
++            Role::OnTertiaryContainer => "on-tertiary-container",
++            Role::Error => "error",
++            Role::OnError => "on-error",
++            Role::ErrorContainer => "error-container",
++            Role::OnErrorContainer => "on-error-container",
++            Role::Background => "background",
++            Role::OnBackground => "on-background",
++            Role::Surface => "surface",
++            Role::OnSurface => "on-surface",
++            Role::SurfaceVariant => "surface-variant",
++            Role::OnSurfaceVariant => "on-surface-variant",
++            Role::SurfaceContainerLowest => "surface-container-lowest",
++            Role::SurfaceContainerLow => "surface-container-low",
++            Role::SurfaceContainer => "surface-container",
++            Role::SurfaceContainerHigh => "surface-container-high",
++            Role::SurfaceContainerHighest => "surface-container-highest",
++            Role::Outline => "outline",
++            Role::OutlineVariant => "outline-variant",
++            Role::InverseSurface => "inverse-surface",
++            Role::OnInverseSurface => "on-inverse-surface",
++            Role::InversePrimary => "inverse-primary",
++        }
++    }
++
++    /// Which of [`palettes`]' six a role is cut from. The same in either appearance: only the
++    /// tone differs.
++    pub fn palette(self) -> usize {
++        match self {
++            Role::Primary | Role::PrimaryContainer | Role::OnPrimaryContainer => PRIMARY,
++            Role::InversePrimary => PRIMARY,
++            Role::Secondary | Role::SecondaryContainer | Role::OnSecondaryContainer => SECONDARY,
++            Role::Tertiary | Role::TertiaryContainer | Role::OnTertiaryContainer => TERTIARY,
++            Role::Error | Role::ErrorContainer | Role::OnErrorContainer => ERROR,
++            Role::SurfaceVariant | Role::OnSurfaceVariant => NEUTRAL_VARIANT,
++            Role::Outline | Role::OutlineVariant => NEUTRAL_VARIANT,
++            _ => NEUTRAL,
++        }
++    }
++}
++
++/// A role and the M3 tone it sits at, one row per role so the tables cannot fall out of step.
++pub type Tone = (Role, f64);
++
++/// The light scheme's tones: M3's 40 for the accents, 100 for their labels, 90 and 10 for a
++/// container and its label, the ground at 98 and the containers as a descending ladder.
++pub const LIGHT_TONES: [Tone; ROLE_COUNT] = [
++    (Role::Primary, 40.),
++    (Role::OnPrimary, 100.),
++    (Role::PrimaryContainer, 90.),
++    (Role::OnPrimaryContainer, 10.),
++    (Role::Secondary, 40.),
++    (Role::OnSecondary, 100.),
++    (Role::SecondaryContainer, 90.),
++    (Role::OnSecondaryContainer, 10.),
++    (Role::Tertiary, 40.),
++    (Role::OnTertiary, 100.),
++    (Role::TertiaryContainer, 90.),
++    (Role::OnTertiaryContainer, 10.),
++    (Role::Error, 40.),
++    (Role::OnError, 100.),
++    (Role::ErrorContainer, 90.),
++    (Role::OnErrorContainer, 10.),
++    (Role::Background, 98.),
++    (Role::OnBackground, 10.),
++    (Role::Surface, 98.),
++    (Role::OnSurface, 10.),
++    (Role::SurfaceVariant, 90.),
++    (Role::OnSurfaceVariant, 30.),
++    (Role::SurfaceContainerLowest, 100.),
++    (Role::SurfaceContainerLow, 96.),
++    (Role::SurfaceContainer, 94.),
++    (Role::SurfaceContainerHigh, 90.),
++    (Role::SurfaceContainerHighest, 88.),
++    (Role::Outline, 50.),
++    (Role::OutlineVariant, 80.),
++    (Role::InverseSurface, 20.),
++    (Role::OnInverseSurface, 95.),
++    (Role::InversePrimary, 80.),
++];
++
++/// …and the dark scheme's: the accents up to 80, their labels down to 20, containers at 30 with
++/// their labels at 90, and the ground at 6.
++pub const DARK_TONES: [Tone; ROLE_COUNT] = [
++    (Role::Primary, 80.),
++    (Role::OnPrimary, 20.),
++    (Role::PrimaryContainer, 30.),
++    (Role::OnPrimaryContainer, 90.),
++    (Role::Secondary, 80.),
++    (Role::OnSecondary, 20.),
++    (Role::SecondaryContainer, 30.),
++    (Role::OnSecondaryContainer, 90.),
++    (Role::Tertiary, 80.),
++    (Role::OnTertiary, 20.),
++    (Role::TertiaryContainer, 30.),
++    (Role::OnTertiaryContainer, 90.),
++    (Role::Error, 80.),
++    (Role::OnError, 20.),
++    (Role::ErrorContainer, 30.),
++    (Role::OnErrorContainer, 90.),
++    (Role::Background, 6.),
++    (Role::OnBackground, 90.),
++    (Role::Surface, 6.),
++    (Role::OnSurface, 90.),
++    (Role::SurfaceVariant, 30.),
++    (Role::OnSurfaceVariant, 80.),
++    (Role::SurfaceContainerLowest, 4.),
++    (Role::SurfaceContainerLow, 10.),
++    (Role::SurfaceContainer, 12.),
++    (Role::SurfaceContainerHigh, 17.),
++    (Role::SurfaceContainerHighest, 24.),
++    (Role::Outline, 60.),
++    (Role::OutlineVariant, 30.),
++    (Role::InverseSurface, 90.),
++    (Role::OnInverseSurface, 20.),
++    (Role::InversePrimary, 40.),
++];
++
++/// A contrast the scheme has to reach: `role`'s tone moves until it does, against `against`,
++/// which keeps its own tone.
++#[derive(Clone, Copy, Debug)]
++pub struct Contrast {
++    pub role: Role,
++    pub against: Role,
++    /// A WCAG 2.1 ratio: 4.5 for the text M3 puts here, 3.0 for the strokes and icons an outline
++    /// stands behind.
++    pub min: f64,
++}
++
++/// The pairs a scheme must satisfy, in the order [`Scheme`] builds them: the labelled accents
++/// first, then the ground the other roles sit on, then the hairline.
++pub const ADJUSTMENTS: [Contrast; 19] = [
++    Contrast {
++        role: Role::Primary,
++        against: Role::OnPrimary,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Secondary,
++        against: Role::OnSecondary,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Tertiary,
++        against: Role::OnTertiary,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Error,
++        against: Role::OnError,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::PrimaryContainer,
++        against: Role::OnPrimaryContainer,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SecondaryContainer,
++        against: Role::OnSecondaryContainer,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::TertiaryContainer,
++        against: Role::OnTertiaryContainer,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::ErrorContainer,
++        against: Role::OnErrorContainer,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Background,
++        against: Role::OnBackground,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Surface,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceVariant,
++        against: Role::OnSurfaceVariant,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainerLowest,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainerLow,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainer,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainerHigh,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainerHighest,
++        against: Role::OnSurface,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::SurfaceContainer,
++        against: Role::OnSurfaceVariant,
++        min: 4.5,
++    },
++    Contrast {
++        role: Role::Outline,
++        against: Role::Surface,
++        min: 3.0,
++    },
++    Contrast {
++        role: Role::InverseSurface,
++        against: Role::OnInverseSurface,
++        min: 4.5,
++    },
++];
++
++/// One appearance's 32 role colours, and the tones they were cut at.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Scheme {
++    colors: [u32; ROLE_COUNT],
++    tones: [f64; ROLE_COUNT],
++}
++
++impl Scheme {
++    /// The light scheme of a seed: M3's 40/90/100 accents over a 98 ground.
++    pub fn light(hexc: u32) -> Scheme {
++        build(LIGHT_TONES, hexc)
++    }
++
++    /// The dark scheme of the same seed: 80/30/20 over a 6 ground.
++    pub fn dark(hexc: u32) -> Scheme {
++        build(DARK_TONES, hexc)
++    }
++
++    pub fn color(&self, role: Role) -> u32 {
++        self.colors[role.index()]
++    }
++
++    /// The tone [`color`] was cut at, after [`ADJUSTMENTS`] had their say.
++    pub fn tone(&self, role: Role) -> f64 {
++        self.tones[role.index()]
++    }
++
++    /// The scheme as CSS custom properties, in the shape `tokens.css` writes. Not part of
++    /// [`crate::css`]: a later stage can put these behind a class or a second sheet.
++    pub fn css(&self) -> String {
++        let mut s = String::new();
++        for r in Role::ALL {
++            let _ = writeln!(s, "  --md3-{}: #{:06x};", r.name(), self.color(r));
++        }
++        s
++    }
++}
++
++fn build(table: [Tone; ROLE_COUNT], hexc: u32) -> Scheme {
++    let ps = palettes(hexc);
++    let mut tones = [0.; ROLE_COUNT];
++    let mut colors = [0u32; ROLE_COUNT];
++    for (r, t) in table {
++        tones[r.index()] = t;
++        colors[r.index()] = ps[r.palette()].tone(t);
++    }
++    for a in ADJUSTMENTS.iter() {
++        let pal = ps[a.role.palette()];
++        let other = colors[a.against.index()];
++        let t = adjust(pal, tones[a.role.index()], other, a.min);
++        tones[a.role.index()] = t;
++        colors[a.role.index()] = pal.tone(t);
++    }
++    Scheme { colors, tones }
++}
++
++/// The tone to cut `pal` at so it clears `min` against `other`: M3's tone adjuster, one step of 2
++/// at a time, away from the colour it has to stand apart from. It never takes a tone past black
++/// or white, and it leaves a tone alone when the pair already clears `min` — which is what the
++/// tables above do for every seed tried, so a scheme's colours are M3's tones until one fails.
++pub fn adjust(pal: Palette, tone: f64, other: u32, min: f64) -> f64 {
++    let mut t = tone.clamp(0., 100.);
++    let step = if luminance(other) >= luminance(pal.tone(t)) { -1. } else { 1. };
++    for _ in 0..50 {
++        if contrast(pal.tone(t), other) as f64 >= min {
++            break;
++        }
++        t = (t + 2. * step).clamp(0., 100.);
++    }
++    t
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The launcher's own violet (`crate::LIGHT.accent`), the seed the pilot is written against.
++    const ACCENT: u32 = 0x5b3fd6;
++
++    fn close(a: u32, b: u32, tol: i64) -> bool {
++        [16, 8, 0]
++            .iter()
++            .all(|s| (((a >> s) & 255) as i64 - ((b >> s) & 255) as i64).abs() <= tol)
++    }
++
++    /// The tables index by role, so the order is load-bearing: names, indices and M3's own role
++    /// list have to say the same thing, once each.
++    #[test]
++    fn roles_line_up_with_the_m3_list() {
++        const WANT: [&str; ROLE_COUNT] = [
++            "primary",
++            "on-primary",
++            "primary-container",
++            "on-primary-container",
++            "secondary",
++            "on-secondary",
++            "secondary-container",
++            "on-secondary-container",
++            "tertiary",
++            "on-tertiary",
++            "tertiary-container",
++            "on-tertiary-container",
++            "error",
++            "on-error",
++            "error-container",
++            "on-error-container",
++            "background",
++            "on-background",
++            "surface",
++            "on-surface",
++            "surface-variant",
++            "on-surface-variant",
++            "surface-container-lowest",
++            "surface-container-low",
++            "surface-container",
++            "surface-container-high",
++            "surface-container-highest",
++            "outline",
++            "outline-variant",
++            "inverse-surface",
++            "on-inverse-surface",
++            "inverse-primary",
++        ];
++        assert_eq!(Role::ALL.len(), ROLE_COUNT);
++        for (i, r) in Role::ALL.iter().copied().enumerate() {
++            assert_eq!(r.index(), i, "role {i}");
++            assert_eq!(r.name(), WANT[i], "role {i}");
++        }
++        for a in Role::ALL {
++            for b in Role::ALL {
++                if a != b {
++                    assert_ne!(a.name(), b.name(), "{a:?} {b:?}");
++                }
++            }
++        }
++        // …and both tone tables cover every role exactly once.
++        for table in [LIGHT_TONES, DARK_TONES] {
++            for r in Role::ALL {
++                let rows = table.iter().filter(|(t, _)| *t == r).count();
++                assert_eq!(rows, 1, "{} in the tone table", r.name());
++            }
++        }
++    }
++
++    /// The scale's own definition: tone 0 is black, tone 100 white, and `L*` 50 is the luminance
++    /// factor CIE says it is.
++    #[test]
++    fn tones_are_m3_lightness() {
++        let n = Palette::new(0., 0.);
++        assert!(close(n.tone(0.), 0x000000, 1), "{:06x}", n.tone(0.));
++        assert!(close(n.tone(100.), 0xffffff, 1), "{:06x}", n.tone(100.));
++        assert!((luminance_of_tone(50.) - 0.184187).abs() < 1e-4, "{}", luminance_of_tone(50.));
++        assert!((l_for_tone(100.) - 1.).abs() < 1e-6);
++        assert!(l_for_tone(0.) < 1e-9, "{}", l_for_tone(0.));
++        // A tone past the end of the scale is the end of the scale.
++        assert!(close(n.tone(140.), 0xffffff, 1));
++    }
++
++    /// Eleven steps of a near-neutral palette, and no step is darker than the one before it.
++    #[test]
++    fn tones_get_lighter_monotonically() {
++        let p = Palette::new(300., 0.01);
++        let l: [f32; 11] = std::array::from_fn(|i| luminance(p.tone(i as f64 * 10.)));
++        for w in l.windows(2) {
++            assert!(w[1] > w[0], "{l:?}");
++        }
++    }
++
++    /// Every labelled pair clears its ratio, both appearances, at the pilot's seed.
++    #[test]
++    fn the_accent_scheme_clears_wcag_aa() {
++        check(&Scheme::light(ACCENT));
++        check(&Scheme::dark(ACCENT));
++    }
++
++    /// The same for any seed: 60 hues, four chromas, two appearances, plus the greys a settings
++    /// panel can hand in. This is the claim the module makes about itself, so it is measured
++    /// rather than assumed.
++    #[test]
++    fn every_seed_clears_wcag_aa() {
++        let mut built = 0;
++        for h in (0..360).step_by(6) {
++            for c in [0.015f64, 0.06, 0.12, 0.19] {
++                let s = oklch_to_hex(0.7, c, h as f64);
++                check(&Scheme::light(s));
++                check(&Scheme::dark(s));
++                built += 2;
++            }
++        }
++        for s in [0x808080, 0x000000, 0xffffff, 0x14111d, 0xf2c46b, 0x5865f2] {
++            check(&Scheme::light(s));
++            check(&Scheme::dark(s));
++            built += 2;
++        }
++        assert_eq!(built, 492);
++    }
++
++    /// The surfaces have to sit apart from each other without anyone asking them to: containers
++    /// as steps, the variant outline as a hairline, the inverse ground as a plate.
++    #[test]
++    fn surfaces_step_apart() {
++        for s in [Scheme::light(ACCENT), Scheme::dark(ACCENT)] {
++            let pairs = [
++                (Role::Surface, Role::SurfaceContainer, 1.03),
++                (Role::SurfaceContainer, Role::SurfaceContainerHigh, 1.03),
++                (Role::SurfaceContainerLowest, Role::SurfaceContainerLow, 1.03),
++                (Role::Surface, Role::SurfaceVariant, 1.03),
++                (Role::Surface, Role::InverseSurface, 1.03),
++                (Role::Surface, Role::OutlineVariant, 1.5),
++            ];
++            for (a, b, min) in pairs {
++                let r = contrast(s.color(a), s.color(b)) as f64;
++                assert!(r >= min, "{} vs {}: {r:.2} < {min}", a.name(), b.name());
++            }
++        }
++    }
++
++    /// Light is light and dark is dark: one seed, two appearances, and the ground, the accent and
++    /// the inverse plate each land on the side of the scale they are named for.
++    #[test]
++    fn the_appearances_are_the_opposite_ends() {
++        let (l, d) = (Scheme::light(ACCENT), Scheme::dark(ACCENT));
++        assert!(luminance(l.color(Role::Surface)) > 0.8, "{:06x}", l.color(Role::Surface));
++        assert!(luminance(d.color(Role::Surface)) < 0.2, "{:06x}", d.color(Role::Surface));
++        assert!(luminance(l.color(Role::Primary)) < luminance(d.color(Role::Primary)));
++        assert!(luminance(l.color(Role::InverseSurface)) < luminance(l.color(Role::Surface)));
++        assert!(luminance(d.color(Role::InverseSurface)) > luminance(d.color(Role::Surface)));
++        assert!((l.tone(Role::Surface) - 98.).abs() < 1e-9, "{}", l.tone(Role::Surface));
++        assert!((d.tone(Role::Surface) - 6.).abs() < 1e-9, "{}", d.tone(Role::Surface));
++        assert_eq!(l.color(Role::Surface), l.color(Role::Background));
++    }
++
++    /// The adjuster leaves a tone alone when the pair already clears, and moves it as far as it
++    /// has to when it does not — in whichever direction takes it away from the colour behind it.
++    #[test]
++    fn the_tone_adjuster_moves_only_as_far_as_it_must() {
++        let n = Palette::new(0., 0.);
++        assert!((adjust(n, 40., 0xffffff, 4.5) - 40.).abs() < 1e-9, "a passing pair is left alone");
++        let t = adjust(n, 40., 0xffffff, 12.0);
++        assert!(t <= 26. && t < 40., "tone {t}");
++        assert!(contrast(n.tone(t), 0xffffff) as f64 >= 12.0, "{t}");
++        let u = adjust(n, 50., 0x101010, 8.0);
++        assert!(u >= 60. && u > 50., "tone {u}");
++        assert!(contrast(n.tone(u), 0x101010) as f64 >= 8.0, "{u}");
++        // Only the ends of the scale clear black against white at 21:1.
++        assert!(adjust(n, 50., 0xffffff, 21.0) < 1e-9, "tone 0 is all that clears 21:1");
++    }
++
++    /// A grey seed has no chroma to give the accent, so the palette falls back to the clamp: the
++    /// scheme is dull, and still readable. Error keeps its own red whatever the seed is.
++    #[test]
++    fn a_grey_seed_is_dull_but_usable() {
++        let p = palettes(0x808080);
++        assert!((p[PRIMARY].chroma - 0.015).abs() < 1e-9, "{:?}", p[PRIMARY]);
++        assert!((p[ERROR].hue - ERROR_HUE).abs() < 1e-9, "error hue: {p:?}");
++        check(&Scheme::light(0x808080));
++        check(&Scheme::dark(0x808080));
++    }
++
++    /// [`Scheme::css`] writes one custom property per role, in the tables' order, and only hex
++    /// colours.
++    #[test]
++    fn css_writes_every_role_once() {
++        let s = Scheme::light(ACCENT);
++        let lines: Vec<&str> = s.css().lines().collect();
++        assert_eq!(lines.len(), Role::ALL.len());
++        for (i, line) in lines.iter().enumerate() {
++            let (name, value) = line.split_once(": #").unwrap_or_else(|| panic!("{line}"));
++            assert_eq!(name, format!("  --md3-{}", Role::ALL[i].name()), "{line}");
++            let v = value.strip_suffix(';').unwrap_or_else(|| panic!("{line}"));
++            assert!(v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
++        }
++    }
++
++    /// The pilot's boundary, checked rather than claimed in prose: the launcher's own accents are
++    /// the values they had at `65af189`, and the stylesheet the site builds from has no M3 role in
++    /// it. Adding this module cannot have changed what anyone sees.
++    #[test]
++    fn the_shipped_look_does_not_read_this_module() {
++        assert!(!crate::css().contains("--md3-"));
++        assert_eq!(crate::LIGHT.accent, 0x5b3fd6);
++        assert_eq!(crate::DARK.accent, 0x9a86ff);
++        assert_eq!(crate::BLOCKS_LIGHT.accent, 0x5333c9);
++        assert_eq!(crate::BLOCKS_DARK.accent, 0x9a86ff);
++    }
++
++    /// One check for every pair in [`ADJUSTMENTS`], plus the separations [`surfaces_step_apart`]
++    /// looks at, so a scheme from any seed is measured the same way.
++    fn check(s: &Scheme) {
++        for a in ADJUSTMENTS.iter() {
++            let r = contrast(s.color(a.role), s.color(a.against)) as f64;
++            assert!(
++                r + 1e-3 >= a.min,
++                "{} on {}: {r:.2} < {}",
++                a.role.name(),
++                a.against.name(),
++                a.min
++            );
++        }
++        for (a, b) in [
++            (Role::Surface, Role::SurfaceContainer),
++            (Role::SurfaceContainer, Role::SurfaceContainerHigh),
++            (Role::SurfaceContainerLowest, Role::SurfaceContainerLow),
++            (Role::Surface, Role::SurfaceVariant),
++            (Role::Surface, Role::InverseSurface),
++        ] {
++            assert!(
++                contrast(s.color(a), s.color(b)) as f64 >= 1.03,
++                "{} vs {}",
++                a.name(),
++                b.name()
++            );
++        }
++        assert!(
++            contrast(s.color(Role::Surface), s.color(Role::OutlineVariant)) as f64 >= 1.5,
++            "outline-variant vs surface"
++        );
++    }
++}
