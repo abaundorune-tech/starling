@@ -1,0 +1,202 @@
+diff --git a/launcher/src/backend.rs b/launcher/src/backend.rs
+index 28aac12..3727bc4 100644
+--- a/launcher/src/backend.rs
++++ b/launcher/src/backend.rs
+@@ -4279,6 +4279,11 @@ pub struct Settings {
+     /// Horizon's own.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub theme: Option<String>,
++    /// The optional M3 theme for the launcher's own screens (`horizon_theme::md3`): its ground,
++    /// plates, ink and main action, cut from the player's accent. Unset (and `false`) is the
++    /// vanilla look — the theme is opt-in and changes the launcher's own screens only.
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub md3: Option<bool>,
+     /// The cheaper scene for older computers (a lower-resolution sky, a box blur, the scene
+     /// following the mouse less often and resizes baked in the background). Unset is off.
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+diff --git a/launcher/src/glass_settings.rs b/launcher/src/glass_settings.rs
+index 5065d31..87619ca 100644
+--- a/launcher/src/glass_settings.rs
++++ b/launcher/src/glass_settings.rs
+@@ -387,6 +387,7 @@ impl Launcher {
+             .child(self.look_slider_row(themes_page::LookKnob::Glass, cx))
+             .child(self.look_slider_row(themes_page::LookKnob::Blur, cx))
+             .child(self.performance_row(cx))
++            .child(self.md3_row(cx))
+             .child(self.home_background_row(cx))
+             .child(self.language_row(cx))
+             .child(self.while_playing_row(n, cx))
+diff --git a/launcher/src/theme.rs b/launcher/src/theme.rs
+index e798c29..5f5bf28 100644
+--- a/launcher/src/theme.rs
++++ b/launcher/src/theme.rs
+@@ -115,7 +115,11 @@ pub fn from_settings(settings: &Settings, system: WindowAppearance) -> Theme {
+     if let Some(picked) = themes::theme(settings.theme.as_deref()) {
+         theme = theme.with_launcher_theme(picked);
+     }
+-    theme.with_glass(settings.glass_tint(), settings.glass_blur())
++    theme = theme.with_glass(settings.glass_tint(), settings.glass_blur());
++    if settings.md3.unwrap_or(false) {
++        theme = theme.with_md3(settings.accent.rgb());
++    }
++    theme
+ }
+ 
+ impl Theme {
+@@ -150,6 +154,27 @@ impl Theme {
+         self
+     }
+ 
++    /// The launcher's own screens in M3, when the player turns the optional theme on in Settings:
++    /// the ground, plates, ink and the main action come from [`tokens::md3::screens`], cut from the
++    /// player's own accent as the seed. The sky, the Blocks parts, the glass look and the status
++    /// colours that M3 names no role for keep the vanilla look — this overrides the launcher's own
++    /// screen tokens only, and only when the player asks for it.
++    pub fn with_md3(mut self, seed: u32) -> Self {
++        let s = tokens::md3::screens(seed, self.dark);
++        self.page = c(s.page);
++        self.plate_soft = c(s.card);
++        self.plate = c(s.card_hi);
++        self.surface = c(s.card);
++        self.rule = c(s.stroke);
++        self.ink = c(s.ink);
++        self.ink_soft = c(s.ink_soft);
++        self.muted = c(s.muted);
++        self.accent = c(s.accent);
++        self.on_accent = c(s.on_accent);
++        self.danger = c(s.danger);
++        self
++    }
++
+     pub fn for_appearance(choice: Appearance, accent: Accent, system: WindowAppearance) -> Self {
+         let system_dark = !matches!(
+             system,
+@@ -251,7 +276,7 @@ pub const SELECTION: f32 = 0.22;
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{from_settings, tokens, SELECTION};
++    use super::{c, from_settings, tokens, SELECTION};
+     use gpui::WindowAppearance;
+     use horizon_launcher::backend::{Appearance, Settings};
+     use horizon_launcher::themes::Accent;
+@@ -310,4 +335,72 @@ mod tests {
+             assert!(ratio >= 4.5, "{theme} text on a selection: {ratio:.2}");
+         }
+     }
++
++    /// The MD3 theme is opt-in: the setting is unset by default, `false` is the same vanilla look,
++    /// and nothing is written for a player who never asked for it.
++    #[test]
++    fn md3_is_off_by_default() {
++        assert_eq!(Settings::default().md3, None);
++        let system = WindowAppearance::Dark;
++        let vanilla = from_settings(&Settings::default(), system);
++        let off = from_settings(&Settings { md3: Some(false), ..Settings::default() }, system);
++        assert_eq!(vanilla.page, off.page);
++        assert_eq!(vanilla.ink, off.ink);
++        assert_eq!(vanilla.accent, off.accent);
++        assert_eq!(vanilla.danger, off.danger);
++        assert_eq!(vanilla.night, off.night);
++        assert!(serde_json::to_value(Settings::default())
++            .unwrap()
++            .get("md3")
++            .is_none());
++    }
++
++    /// With the toggle on, the launcher's own screen tokens come from M3 — and only they do: the
++    /// sky, the Blocks parts, the glass look and the status colours M3 names no role for keep the
++    /// vanilla look.
++    #[test]
++    fn md3_opt_in_changes_only_the_launchers_own_screen_tokens() {
++        let system = WindowAppearance::Dark;
++        let vanilla = from_settings(&Settings::default(), system);
++        let settings = Settings { md3: Some(true), ..Settings::default() };
++        let theme = from_settings(&settings, system);
++        let expected = tokens::md3::screens(settings.accent.rgb(), theme.dark);
++        assert_eq!(theme.page, c(expected.page));
++        assert_eq!(theme.plate_soft, c(expected.card));
++        assert_eq!(theme.plate, c(expected.card_hi));
++        assert_eq!(theme.surface, c(expected.card));
++        assert_eq!(theme.rule, c(expected.stroke));
++        assert_eq!(theme.ink, c(expected.ink));
++        assert_eq!(theme.ink_soft, c(expected.ink_soft));
++        assert_eq!(theme.muted, c(expected.muted));
++        assert_eq!(theme.accent, c(expected.accent));
++        assert_eq!(theme.on_accent, c(expected.on_accent));
++        assert_eq!(theme.danger, c(expected.danger));
++        // …and what M3 does not name keeps the vanilla look.
++        assert_eq!(theme.night, vanilla.night);
++        assert_eq!(theme.side, vanilla.side);
++        assert_eq!(theme.panel, vanilla.panel);
++        assert_eq!(theme.success, vanilla.success);
++        assert_eq!(theme.warn, vanilla.warn);
++        assert_eq!(theme.look.accent, vanilla.look.accent);
++        assert_eq!(theme.glass, vanilla.glass);
++        assert_eq!(theme.dark, vanilla.dark);
++        assert_eq!(theme.accent_choice, vanilla.accent_choice);
++    }
++
++    /// Settings written before the toggle existed carry no `md3` key: they parse with the theme
++    /// off and draw exactly the vanilla look.
++    #[test]
++    fn old_settings_without_the_key_keep_the_vanilla_look() {
++        let parsed = Settings::parse(r#"{"appearance":"dark"}"#);
++        assert_eq!(parsed.md3, None);
++        let system = WindowAppearance::Dark;
++        let theme = from_settings(&parsed, system);
++        let vanilla = from_settings(&Settings::default(), system);
++        assert_eq!(theme.dark, vanilla.dark);
++        assert_eq!(theme.night, vanilla.night);
++        assert_eq!(theme.page, vanilla.page);
++        assert_eq!(theme.ink, vanilla.ink);
++        assert_eq!(theme.accent, vanilla.accent);
++    }
+ }
+diff --git a/launcher/src/themes_page.rs b/launcher/src/themes_page.rs
+index 77e40bf..3bacc35 100644
+--- a/launcher/src/themes_page.rs
++++ b/launcher/src/themes_page.rs
+@@ -362,6 +362,34 @@ impl Launcher {
+         )
+     }
+ 
++    /// The M3 theme row: the optional Material 3 look for the launcher's own screens, off unless
++    /// the player turns it on. Its ground, plates, text and main action are cut from the player's
++    /// accent; the sky, the blocky parts and the game's own look are unchanged.
++    pub(super) fn md3_row(&mut self, cx: &mut Context<Self>) -> Div {
++        let t = self.theme;
++        let on = self.settings.md3.unwrap_or(false);
++        ui::setting_row(
++            tr("MD3 theme"),
++            Some(
++                div()
++                    .child(tr(
++                        "An optional Material 3 look for the launcher's own screens: its ground, plates, text and main action cut from your accent. Off by default; the sky, the blocky parts and the game's own look are unchanged.",
++                    ))
++                    .into_any_element(),
++            ),
++            Some(
++                crate::switch("md3", on, &t)
++                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
++                        this.settings.md3 = Some(!on);
++                        this.save_settings();
++                        this.restyle = true;
++                        cx.notify();
++                    }))
++                    .into_any_element(),
++            ),
++        )
++    }
++
+     /// The value under the pointer, in whole steps, as the look; saved when the drag ends.
+     fn pick_look(&mut self, knob: LookKnob, at: Point<Pixels>, cx: &mut Context<Self>) {
+         let Some(area) = self.look_sliders.areas[knob as usize].get() else {
+@@ -418,6 +446,7 @@ impl Launcher {
+                     s.appearance = Default::default();
+                     s.accent = Accent::VIOLET;
+                     s.theme = None;
++                    s.md3 = None;
+                     s.glass = None;
+                     s.blur = None;
+                     s.background = None;
