@@ -171,19 +171,31 @@ Rust-тесты по-прежнему **не компилировались и �
   обращений к Minecraft-серверам не выполнялось;
 * Preview41 не проверялся — утверждений по нему нет.
 
-Проверка после публикации (выполнена):
+Проверка после публикации (выполнена, ветка `arena/2e8b9a17-starling`, HEAD
+`a23c6b7c54a8d6d81107f459fc82276a95964b9e`):
 
 ```
 git ls-remote origin refs/heads/arena/2e8b9a17-starling
-  → <новый HEAD> refs/heads/arena/2e8b9a17-starling
+  → a23c6b7c54a8d6d81107f459fc82276a95964b9e refs/heads/arena/2e8b9a17-starling
 git ls-tree -r --name-only origin/arena/2e8b9a17-starling | grep -E 'T-0005-R'
   → T-0005-R1-A9.patch
   → docs/arena-team/inbox/A9/T-0005-R1-A9.patch
   → docs/arena-team/inbox/A9/T-0005-R1-A9-result.md
   → docs/arena-team/inbox/A9/T-0005-R2-A9-result.md
-API: contents/docs/arena-team/inbox/A9/T-0005-R1-A9.patch?ref=arena%2F2e8b9a17-starling → HTTP 200
-API: contents/docs/arena-team/inbox/A9/T-0005-R2-A9-result.md?ref=arena%2F2e8b9a17-starling → HTTP 200
+git cat-file -p origin/…:docs/arena-team/inbox/A9/T-0005-R1-A9.patch | sha256sum
+  → 75e28ec1278f065b4582e3f496602cbe15c1369625d16c902ad745804acde2fc
+API contents/… (ref=arena%2F2e8b9a17-starling):
+  → docs/arena-team/inbox/A9/T-0005-R1-A9.patch    HTTP 200  blob 8efabb593bbd2060899e483cf555d7aaf83593fc  24695 Б
+  → docs/arena-team/inbox/A9/T-0005-R2-A9-result.md HTTP 200  blob 87c8d3bbe865b951dab5a14c53a8aa52b056ae2e  22142 Б
+  → docs/arena-team/inbox/A9/T-0005-R1-A9-result.md HTTP 200  blob c3d75728fa9d31ec7a513a2ab6e3b695c87c7609  28940 Б
+  → T-0005-R1-A9.patch (корень)                    HTTP 200  blob 8efabb593bbd2060899e483cf555d7aaf83593fc  24695 Б
 ```
+
+Тот же blob `8efabb59…` у корневой и inbox-копии — это буквально один и тот же файл в git.
+Отдельно: **опубликованный** inbox-файл ещё раз проверен на точной базе — свежий клон
+`/tmp/t0005r2-verify2` (HEAD `9ef119ab186bf094f4e661768e569f784aabb565`, дерево чистое),
+`git apply --check` по байтам из удалённой ветки → OK, `git apply` → применён без конфликтов,
+`python3 tools/test_palette_width_parity.py` → 6/6 PASS, код выхода 0.
 
 ## [NEXT]
 
@@ -224,7 +236,7 @@ agent: A9
 task: T-0005-R2-A9
 state: done
 summary: Артефакт R1 НЕ утрачен. Проверка опубликованного коммита arena/2e8b9a17-starling (HEAD baacbe78…) показала: патч T-0005-R1-A9.patch лежит в ветке в КОРНЕ репозитория (HTTP 200, blob 8efabb593bbd2060899e483cf555d7aaf83593fc, 24 695 Б, 561 строка, sha256 75e28ec1278f065b4582e3f496602cbe15c1369625d16c902ad745804acde2fc), а проверяемый диспетчером путь docs/arena-team/inbox/A9/T-0005-R1-A9.patch действительно отсутствовал (HTTP 404) — потому что в задании T-0005 каталог зафиксирован только для отчёта, а для patch-файлов сказано лишь «изолированные несекретные patch-файлы» без каталога (подтверждено чтением docs/arena-team/tasks/T-0005.md на ветке arena-team, только на чтение). 404 воспроизведён официальным API contents/... до захода: 200 для корневого патча, 404 для inbox-пути, 200 для отчёта. Ничего не пересобирал: тот же самый файл опубликован по точному пути docs/arena-team/inbox/A9/T-0005-R1-A9.patch (побайтово идентичен корневой копии, cmp без расхождений, тот же blob). Корневую копию из коммита R1 оставил — на неё ссылается опубликованный R1-отчёт. T-0005-R2-A9.patch не создавал: назначение требует его только если R1 утрачен («если восстановлен вместо R1»), а R1 цел; при единообразном имени это тот же байт-в-байт файл (sha256 75e28ec1…, blob 8efabb59…), переименование ничего не меняет.
-tests: Компиляция и Rust-тесты НЕ выполнялись (нет cargo/rustc/rustup/java, command -v; обход не предпринимался) — гейт прежний и открыт. Выполнено фактически: свежий клон /tmp/t0005r2-verify на точной базе 9ef119ab186bf094f4e661768e569f784aabb565 (дерево чистое) → git apply --check опубликованного патча OK → git apply без конфликтов (3 изменённых файла + 1 новый) → python3 tools/test_palette_width_parity.py → 6/6 PASS, код 0. Целостность: sha256 патча в ветке = sha256 локальной копии = 75e28ec1…; cmp корневой и inbox-копий — идентичны; git hash-object — 8efabb59… . После публикации: git ls-remote, git ls-tree -r и официальный API contents/... подтвердили наличие обоих файлов в УДАЛЁННОЙ ветке.
+tests: Компиляция и Rust-тесты НЕ выполнялись (нет cargo/rustc/rustup/java, command -v; обход не предпринимался) — гейт прежний и открыт. Выполнено фактически: свежий клон /tmp/t0005r2-verify на точной базе 9ef119ab186bf094f4e661768e569f784aabb565 (дерево чистое) → git apply --check опубликованного патча OK → git apply без конфликтов (3 изменённых файла + 1 новый) → python3 tools/test_palette_width_parity.py → 6/6 PASS, код 0; затем второй свежий клон /tmp/t0005r2-verify2 — те же байты, что лежат в удалённой ветке, → git apply --check OK → git apply OK → модель 6/6 PASS, код 0. Целостность: sha256 патча в ветке = sha256 локальной копии = 75e28ec1…; cmp корневой и inbox-копий — идентичны; git hash-object — 8efabb59… . После публикации (HEAD a23c6b7c54a8d6d81107f459fc82276a95964b9e): git ls-remote, git ls-tree -r и официальный API contents/... подтвердили наличие обоих файлов в УДАЛЁННОЙ ветке — inbox-патч HTTP 200 blob 8efabb59… 24695 Б, R2-отчёт HTTP 200 blob 87c8d3bb… 22142 Б.
 blocker: нет — доставка завершена, оба файла опубликованы и подтверждены на удалённой ветке; открыт прежний гейт к штатному стенду (компиляция и прогон 4 Rust-тестов + clippy -D warnings, команды в отчёте, раздел NEXT п.2). Прошу диспетчера зафиксировать точный путь к patch-файлам в следующих назначениях.
 next: диспетчеру — забрать docs/arena-team/inbox/A9/T-0005-R1-A9.patch (пересборка не нужна) и зафиксировать путь к patch-файлам; стенду — прогнать 4 Rust-теста и clippy на точной базе 9ef119ab…; A7/владельцу — P1/P2 и R3; A10 — C2/C3; следующему назначению A9 — реестры версий ≤1.20.3 и 1.21.4 на обычных данных
 ```
