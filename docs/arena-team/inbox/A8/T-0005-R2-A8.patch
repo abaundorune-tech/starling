@@ -1,0 +1,637 @@
+diff --git a/crates/horizon-client/src/lan/conn.rs b/crates/horizon-client/src/lan/conn.rs
+index b5abc9b3..5438295d 100644
+--- a/crates/horizon-client/src/lan/conn.rs
++++ b/crates/horizon-client/src/lan/conn.rs
+@@ -2447,6 +2447,7 @@ impl KeepAliveWatch {
+ #[cfg(test)]
+ mod tests {
+     include!("profession_join_tests.rs");
++    include!("negotiation_window_tests.rs");
+ 
+     /// Bodies shared between players reach each of them as the same bytes, in the order
+     /// they were sent among the player's own.
+diff --git a/crates/horizon-client/src/lan/negotiation_window_tests.rs b/crates/horizon-client/src/lan/negotiation_window_tests.rs
+new file mode 100644
+index 00000000..16b24186
+--- /dev/null
++++ b/crates/horizon-client/src/lan/negotiation_window_tests.rs
+@@ -0,0 +1,86 @@
++/// The status ping is the honest part of the negotiation: a client of an older release inside
++/// the window (26.2 down to 1.20.5) is told its own protocol, so its server list shows it
++/// joinable; anything else — a release the adapter does not know, one below the window, the
++/// pinned one — is told 26.3's, so its list shows it incompatible instead of half-joinable.
++/// With `accept_older_clients` off, even 26.2 is told 26.3's.
++///
++/// Every path below is fully qualified: this file is `include!`d into `lan::conn::tests`, and
++/// naming nothing from the surrounding imports keeps it independent of their shape.
++#[test]
++fn the_status_ping_reports_each_release_honestly() {
++    let net = crate::lan::NetConfig {
++        announce: false,
++        listen: false,
++        accept_older_clients: true,
++        ..crate::lan::NetConfig::loopback(0, "Window - World".into(), 8)
++    };
++    let lan = crate::lan::Lan::start_with(
++        std::sync::Arc::new(crate::lan::data::SyncData::empty()),
++        net,
++    )
++    .unwrap();
++    for protocol in [776, 775, 774, 773, 772, 771, 770, 769, 768, 767, 766] {
++        assert_eq!(
++            window_status_protocol(&lan, protocol),
++            i64::from(protocol),
++            "protocol {protocol}"
++        );
++    }
++    for protocol in [765, 764, 763, 0, 999] {
++        assert_eq!(
++            window_status_protocol(&lan, protocol),
++            i64::from(horizon_protocol::PROTOCOL_VERSION),
++            "protocol {protocol} must be turned away, not translated"
++        );
++    }
++
++    let net = crate::lan::NetConfig {
++        announce: false,
++        listen: false,
++        ..crate::lan::NetConfig::loopback(0, "Window - World".into(), 8)
++    };
++    let lan = crate::lan::Lan::start_with(
++        std::sync::Arc::new(crate::lan::data::SyncData::empty()),
++        net,
++    )
++    .unwrap();
++    assert_eq!(
++        window_status_protocol(&lan, 776),
++        i64::from(horizon_protocol::PROTOCOL_VERSION)
++    );
++}
++
++/// One status ping over a local connection: the protocol the answer reports.
++fn window_status_protocol(lan: &crate::lan::Lan, protocol: i32) -> i64 {
++    let mut c = horizon_protocol::connection::Connection::local(lan.connect_local().unwrap());
++    c.reader
++        .set_read_timeout(Some(std::time::Duration::from_secs(10)))
++        .unwrap();
++    c.send(
++        &horizon_protocol::packets::handshake::Serverbound::Intention(
++            horizon_protocol::packets::handshake::Intention {
++                protocol,
++                host: "127.0.0.1".into(),
++                port: 0,
++                intent: horizon_protocol::packets::handshake::STATUS,
++            },
++        )
++        .encode(),
++    )
++    .unwrap();
++    c.send(
++        &horizon_protocol::packets::status::Serverbound::StatusRequest(
++            horizon_protocol::packets::Empty,
++        )
++        .encode(),
++    )
++    .unwrap();
++    let (id, payload) = c.recv().unwrap();
++    let horizon_protocol::packets::status::Clientbound::StatusResponse(p) =
++        horizon_protocol::packets::status::Clientbound::decode(id, &payload).unwrap()
++    else {
++        panic!("expected the status response, got packet {id}");
++    };
++    let json: serde_json::Value = serde_json::from_str(&p.json).unwrap();
++    json["version"]["protocol"].as_i64().unwrap()
++}
+diff --git a/crates/horizon-protocol/src/adapter.rs b/crates/horizon-protocol/src/adapter.rs
+index 94100d22..ca08b380 100644
+--- a/crates/horizon-protocol/src/adapter.rs
++++ b/crates/horizon-protocol/src/adapter.rs
+@@ -464,6 +464,13 @@ impl ServerVersion {
+     }
+ }
+ 
++/// Data for a future 26.4 adapter, ported from the public archive and checked by the tests
++/// beside it: never wired into negotiation (no `ServerVersion` variant, no login path).
++#[cfg(test)]
++mod v26_4_data;
++#[cfg(test)]
++mod v26_4_data_tests;
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -614,3 +621,8 @@ mod tests {
+         );
+     }
+ }
++
++/// Negotiation and per-release adapter-table regression tests (T-0005): the id tables, the
++/// serializer remaps, the server-list names and the handshake intent, for every release.
++#[cfg(test)]
++mod negotiation_tests;
+diff --git a/crates/horizon-protocol/src/adapter/negotiation_tests.rs b/crates/horizon-protocol/src/adapter/negotiation_tests.rs
+new file mode 100644
+index 00000000..4e781277
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/negotiation_tests.rs
+@@ -0,0 +1,226 @@
++//! Regression tests for the negotiation surface and the current per-release adapter tables
++//! (T-0005): what every join depends on before any packet body is translated. The protocol
++//! table's own invariants and the unknown-protocol refusal are the subjects of `adapter.rs`'s
++//! tests; these cover the packet-id tables, the hand-stated serializer remaps, the server-list
++//! names and the honest refusals, for every release the adapter knows, in every state and
++//! direction.
++
++use super::*;
++// There are two `ids` modules: the adapter's own `crate::adapter::ids` (`Remap`, `Ids`), which the
++// glob above brings in as `ids` like the rest of `adapter`, and the protocol's root
++// `crate::ids` (packet-id constants), aliased here as `packet_ids`.
++use crate::ids as packet_ids;
++
++/// Every connection state the id tables cover.
++const STATES: [State; 5] = [
++    State::Handshake,
++    State::Status,
++    State::Login,
++    State::Configuration,
++    State::Play,
++];
++
++/// The join starts here: every release, the pinned one included, numbers the handshake's
++/// intention packet `0` and reads `0` back to it, and the intent's body crosses untouched.
++/// A table edit that lost the handshake row would end every join before the version is known.
++#[test]
++fn the_handshake_intent_reaches_every_release_and_back() {
++    let intent = packet_ids::handshake::serverbound::INTENTION;
++    for v in ServerVersion::ALL {
++        assert_eq!(v.serverbound_id(State::Handshake, intent), Some(0), "{v:?}");
++        assert_eq!(
++            v.serverbound_id_up(State::Handshake, 0),
++            Some(intent),
++            "{v:?}"
++        );
++        let mut body = Vec::new();
++        write_varint(&mut body, intent);
++        body.extend_from_slice(&[9, 26, 3]);
++        assert_eq!(
++            v.serverbound_body(State::Handshake, &body).unwrap(),
++            Some(body),
++            "{v:?}"
++        );
++    }
++}
++
++/// The id tables are bijections between an older release's wire ids and the pinned ones: no
++/// two packets share a mapped id, and every mapping reads back through the inverse lookup in
++/// both directions. The tables are generated, so a regeneration that drifted would otherwise
++/// misnumber a packet silently, and the inverse would answer with the wrong one.
++#[test]
++fn the_id_tables_are_mutual_inverses_in_every_state() {
++    for v in ServerVersion::ALL {
++        if v == ServerVersion::Current {
++            continue; // no tables: ids pass through
++        }
++        for state in STATES {
++            for wire in 0..256i32 {
++                if let Some(pinned) = v.clientbound_id(state, wire) {
++                    assert_eq!(
++                        v.clientbound_id_down(state, pinned),
++                        Some(wire),
++                        "{v:?} {state:?} clientbound {wire}"
++                    );
++                }
++                if let Some(pinned) = v.serverbound_id_up(state, wire) {
++                    assert_eq!(
++                        v.serverbound_id(state, pinned),
++                        Some(wire),
++                        "{v:?} {state:?} serverbound {wire}"
++                    );
++                }
++            }
++            for pinned in 0..256i32 {
++                if let Some(wire) = v.clientbound_id_down(state, pinned) {
++                    assert_eq!(
++                        v.clientbound_id(state, wire),
++                        Some(pinned),
++                        "{v:?} {state:?} clientbound down {pinned}"
++                    );
++                }
++                if let Some(wire) = v.serverbound_id(state, pinned) {
++                    assert_eq!(
++                        v.serverbound_id_up(state, wire),
++                        Some(pinned),
++                        "{v:?} {state:?} serverbound up {pinned}"
++                    );
++                }
++            }
++        }
++    }
++}
++
++/// The entity-data-serializer remaps are stated by hand in `ids()` (the runs, unlike the
++/// generated packet tables), so their shape is checked instead of assumed: runs sorted and
++/// not overlapping, inside `u16`, as many entries covered up as down, and each side reading
++/// back through the other. A wrong run would renumber an entity's fields silently.
++#[test]
++fn the_entity_serializer_remaps_are_well_formed_inverses() {
++    for v in ServerVersion::ALL {
++        let Some(table) = v.ids() else {
++            assert_eq!(v, ServerVersion::Current, "{v:?} has no remap");
++            continue;
++        };
++        let remap = table.entity_data_serializer;
++        match remap {
++            ids::Remap::Same => {
++                for id in 0..64i32 {
++                    assert_eq!(remap.up(id), Some(id), "{v:?} up {id}");
++                    assert_eq!(remap.down(id), Some(id), "{v:?} down {id}");
++                }
++            }
++            ids::Remap::Runs { up, down } => {
++                for (name, runs) in [("up", up), ("down", down)] {
++                    for window in runs.windows(2) {
++                        let (from, _, length) = window[0];
++                        let (next, _, _) = window[1];
++                        assert!(
++                            u32::from(from) + u32::from(length) <= u32::from(next),
++                            "{v:?} {name}: runs overlap at {from}"
++                        );
++                    }
++                    for &(from, to, length) in runs {
++                        assert!(
++                            u32::from(from) + u32::from(length) <= u16::MAX as u32 + 1,
++                            "{v:?} {name}: run {from}..+{length} passes u16"
++                        );
++                        assert!(
++                            u32::from(to) + u32::from(length) <= u16::MAX as u32 + 1,
++                            "{v:?} {name}: run ..{to}+{length} passes u16"
++                        );
++                    }
++                }
++                let up_entries: u32 = up.iter().map(|&(_, _, l)| u32::from(l)).sum();
++                let down_entries: u32 = down.iter().map(|&(_, _, l)| u32::from(l)).sum();
++                assert_eq!(
++                    up_entries, down_entries,
++                    "{v:?}: the serializer runs cover different entry counts up and down"
++                );
++                for id in 0..4096i32 {
++                    if let Some(pinned) = remap.up(id) {
++                        assert_eq!(remap.down(pinned), Some(id), "{v:?} up {id} -> {pinned}");
++                    }
++                    if let Some(older) = remap.down(id) {
++                        assert_eq!(remap.up(older), Some(id), "{v:?} down {id} -> {older}");
++                    }
++                }
++            }
++        }
++    }
++}
++
++/// The release name a server list shows: every version has one, no two share it, and the
++/// pinned version's is this game's. A duplicate or an empty name would show one release as
++/// another instead of saying so.
++#[test]
++fn every_release_has_its_own_server_list_name() {
++    for v in ServerVersion::ALL {
++        assert!(!v.name().is_empty(), "{v:?} has no name");
++    }
++    for (i, a) in ServerVersion::ALL.iter().enumerate() {
++        for b in &ServerVersion::ALL[i + 1..] {
++            assert_ne!(a.name(), b.name(), "{a:?} and {b:?} share a name");
++        }
++    }
++    assert_eq!(ServerVersion::Current.name(), crate::GAME_VERSION);
++}
++
++/// An id no table answers is refused, not guessed: negative and beyond-the-table ids map to
++/// `None` in every state and direction, so a packet the other side does not know is dropped
++/// instead of sent under a wrong number. The pinned version passes ids through unchanged.
++#[test]
++fn an_id_no_table_answers_is_refused() {
++    for v in ServerVersion::ALL {
++        if v == ServerVersion::Current {
++            continue;
++        }
++        for state in STATES {
++            for id in [-1, 256, i32::MAX, i32::MIN] {
++                assert_eq!(v.clientbound_id(state, id), None, "{v:?} {state:?} clientbound {id}");
++                assert_eq!(
++                    v.clientbound_id_down(state, id),
++                    None,
++                    "{v:?} {state:?} clientbound down {id}"
++                );
++                assert_eq!(v.serverbound_id(state, id), None, "{v:?} {state:?} serverbound {id}");
++                assert_eq!(
++                    v.serverbound_id_up(state, id),
++                    None,
++                    "{v:?} {state:?} serverbound up {id}"
++                );
++            }
++        }
++    }
++}
++
++/// The pinned version is no adapter at all: every id passes through in every state and
++/// direction, and there is no registry remap to consult.
++#[test]
++fn the_pinned_version_passes_every_id_through() {
++    assert!(ServerVersion::Current.ids().is_none());
++    for state in STATES {
++        for id in [0, 1, 44, 255, i32::MAX] {
++            assert_eq!(
++                ServerVersion::Current.clientbound_id(state, id),
++                Some(id),
++                "{state:?} clientbound {id}"
++            );
++            assert_eq!(
++                ServerVersion::Current.clientbound_id_down(state, id),
++                Some(id),
++                "{state:?} clientbound down {id}"
++            );
++            assert_eq!(
++                ServerVersion::Current.serverbound_id(state, id),
++                Some(id),
++                "{state:?} serverbound {id}"
++            );
++            assert_eq!(
++                ServerVersion::Current.serverbound_id_up(state, id),
++                Some(id),
++                "{state:?} serverbound up {id}"
++            );
++        }
++    }
++}
+diff --git a/crates/horizon-protocol/src/adapter/v26_4_data.rs b/crates/horizon-protocol/src/adapter/v26_4_data.rs
+new file mode 100644
+index 00000000..7d00b907
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/v26_4_data.rs
+@@ -0,0 +1,67 @@
++//! Data for a future Java 26.4 (protocol 778) adapter, ported verbatim from the public
++//! archive `tools/starling-092/preview-java-264/10-java-26-4.patch` at the T-0005 base
++//! `9ef119ab186bf094f4e661768e569f784aabb565` (patch sha256 `da1399187a3e107d022b75c3d40cdbb9
++//! 00d76797d0348c30ed5f4968b5a70779`, checked against the archive's own `patches.sha256`). The
++//! runs were generated there from Mojang's data-generator reports of the two releases by the
++//! archive's `tools/generate_26_4_block_states.py` and `tools/generate_26_4_registry_ids.py`
++//! ("Generated ... Do not edit" headers kept); only `pub(super)` became `pub(crate)` and the
++//! block tables gained their `BLOCK_` prefix, because one flat module holds them all.
++//!
++//! Nothing here is wired into negotiation: no `ServerVersion` variant, no entry in
++//! [`ServerVersion::ALL`], so `from_protocol(778)` still refuses and the login path is untouched
++//! (`the_26_4_data_is_not_wired_into_negotiation` keeps that honest). The packet-id tables a full
++//! adapter would need are not in the archive (they live in an external crate there), so this
++//! carries only the data the archive does, checked for internal consistency and against
++//! Horizon's own pinned tables by [`super::v26_4_data_tests`]. This is data, not a working
++//! adapter: no claim is made beyond what these tests state.
++
++// --- protocol ---------------------------------------------------------------
++/// The protocol number 26.4's handshake states (the archive's `v26_4_connection.rs`).
++pub const PROTOCOL: i32 = 778;
++// --- block states -----------------------------------------------------------
++pub(crate) const SOURCE_STATES: usize = 37840;
++pub(crate) const TARGET_STATES: usize = 35723;
++pub(crate) const BLOCK_TO_26_3: &[(u16, u16, u16)] = &[
++    (0, 0, 8599),
++    (9010, 8599, 34),
++    (9048, 8635, 6127),
++    (15587, 14762, 2064),
++    (17655, 16826, 9934),
++    (27601, 26760, 3758),
++    (32594, 30518, 621),
++    (33216, 31139, 2427),
++    (35683, 33566, 2157),
++];
++pub(crate) const BLOCK_TO_26_4: &[(u16, u16, u16)] = &[
++    (0, 0, 8599),
++    (8599, 9010, 34),
++    (8635, 9048, 6127),
++    (14762, 15587, 2064),
++    (16826, 17655, 9934),
++    (26760, 27601, 3758),
++    (30518, 32594, 621),
++    (31139, 33216, 2427),
++    (33566, 35683, 2157),
++];
++#[cfg(test)]
++pub(crate) const MOVED: (i32, i32) = (9010, 8599);
++#[cfg(test)]
++pub(crate) const UNMAPPED: i32 = 8599;
++
++// --- registries -------------------------------------------------------------
++pub(crate) const ITEM: &[(u16, u16, u16)] = &[
++    (0, 0, 12),
++    (24, 12, 401),
++    (429, 413, 94),
++    (524, 507, 91),
++    (620, 598, 189),
++    (810, 787, 346),
++    (1157, 1133, 193),
++    (1351, 1326, 142),
++    (1494, 1468, 103),
++    (1599, 1571, 87),
++];
++pub(crate) const BLOCK_ENTITY: &[(u16, u16, u16)] = &[(0, 0, 49)];
++pub(crate) const ENTITY: &[(u16, u16, u16)] = &[(0, 0, 57), (58, 57, 12), (71, 69, 92)];
++pub(crate) const COMPONENT: &[(u16, u16, u16)] = &[(0, 0, 45), (46, 45, 77)];
++pub(crate) const FALLING_BLOCK: i32 = 52;
+diff --git a/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs b/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs
+new file mode 100644
+index 00000000..5817d39f
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs
+@@ -0,0 +1,195 @@
++//! Checks on the ported 26.4 data (T-0005-R2): the archive's generated runs must be well formed
++//! and mutually inverse, agree with Horizon's own pinned tables where the two meet, and stay out
++//! of the negotiation. Data-mapping tests only, against the constants in [`super::v26_4_data`]:
++//! no claim that a 26.4 adapter works, and nothing here is reachable on the wire.
++
++use super::v26_4_data as data;
++use super::*;
++
++/// An independent reimplementation of the runs lookup (a linear scan, unlike the adapter's
++/// partition point), so the inverse checks do not lean on the code they cross-check.
++fn lookup(runs: &[(u16, u16, u16)], id: i32) -> Option<i32> {
++    for &(from, to, length) in runs {
++        if id >= i32::from(from) && id < i32::from(from) + i32::from(length) {
++            return Some(i32::from(to) + (id - i32::from(from)));
++        }
++    }
++    None
++}
++
++/// Runs sorted by `from`, not overlapping, inside `u16`, targets inside `u16` and increasing.
++fn assert_well_formed(runs: &[(u16, u16, u16)]) {
++    for window in runs.windows(2) {
++        let (from, to, length) = window[0];
++        let (next_from, next_to, _) = window[1];
++        assert!(
++            u32::from(from) + u32::from(length) <= u32::from(next_from),
++            "runs overlap: {from}..+{length} then {next_from}"
++        );
++        assert!(
++            u32::from(to) < u32::from(next_to),
++            "targets not increasing: {to} then {next_to}"
++        );
++    }
++    for &(from, to, length) in runs {
++        assert!(
++            u32::from(from) + u32::from(length) <= u16::MAX as u32 + 1,
++            "run {from}..+{length} passes u16"
++        );
++        assert!(
++            u32::from(to) + u32::from(length) <= u16::MAX as u32 + 1,
++            "run ..{to}+{length} passes u16"
++        );
++    }
++}
++
++/// Every id the up runs cover reads back through the down runs, and the other way round.
++fn assert_mutual_inverses(up: &[(u16, u16, u16)], down: &[(u16, u16, u16)]) {
++    for &(from, _, length) in up {
++        for id in i32::from(from)..i32::from(from) + i32::from(length) {
++            let mapped = lookup(up, id).expect("a covered id maps");
++            assert_eq!(
++                lookup(down, mapped),
++                Some(id),
++                "up {id} -> {mapped} does not read back"
++            );
++        }
++    }
++    for &(from, _, length) in down {
++        for id in i32::from(from)..i32::from(from) + i32::from(length) {
++            let mapped = lookup(down, id).expect("a covered id maps");
++            assert_eq!(
++                lookup(up, mapped),
++                Some(id),
++                "down {id} -> {mapped} does not read back"
++            );
++        }
++    }
++}
++
++/// The block-state runs: the archive's strict name-and-properties map between 26.4's
++/// `SOURCE_STATES` states and the pinned 26.3's `TARGET_STATES`, ported exactly, its two
++/// directions exact inverses of each other, and reading correctly through Horizon's own
++/// `Remap` machinery.
++#[test]
++fn the_26_4_block_state_runs_are_well_formed_mutual_inverses() {
++    assert_well_formed(data::BLOCK_TO_26_3);
++    assert_well_formed(data::BLOCK_TO_26_4);
++    assert_mutual_inverses(data::BLOCK_TO_26_3, data::BLOCK_TO_26_4);
++
++    let derived_down: Vec<(u16, u16, u16)> = data::BLOCK_TO_26_3
++        .iter()
++        .map(|&(from, to, length)| (to, from, length))
++        .collect();
++    assert_eq!(
++        derived_down.as_slice(),
++        data::BLOCK_TO_26_4,
++        "the archive's two block tables are not exact inverses"
++    );
++
++    // The runs end exactly at the stated release sizes and cover the same states both ways;
++    // 26.4 has states the pinned release lacks, and the pinned release has states 26.4 lacks.
++    let up_len: u32 = data::BLOCK_TO_26_3.iter().map(|&(_, _, l)| u32::from(l)).sum();
++    let down_len: u32 = data::BLOCK_TO_26_4.iter().map(|&(_, _, l)| u32::from(l)).sum();
++    assert_eq!(up_len, down_len, "the two directions cover different state counts");
++    let last_up = data::BLOCK_TO_26_3.last().unwrap();
++    let last_down = data::BLOCK_TO_26_4.last().unwrap();
++    assert_eq!(
++        u32::from(last_up.0) + u32::from(last_up.2),
++        data::SOURCE_STATES as u32,
++        "the up runs do not end at the 26.4 state count"
++    );
++    assert_eq!(
++        u32::from(last_down.0) + u32::from(last_down.2),
++        data::TARGET_STATES as u32,
++        "the down runs do not end at the pinned state count"
++    );
++    assert!(data::SOURCE_STATES > data::TARGET_STATES);
++    assert!(up_len < data::TARGET_STATES as u32, "26.4 would keep every pinned state");
++    assert!(
++        (0..data::TARGET_STATES as i32).any(|id| lookup(data::BLOCK_TO_26_4, id).is_none()),
++        "the pinned release would have no state 26.4 lacks"
++    );
++
++    // Horizon's own machinery reads the ported runs the same way the independent scan does.
++    let remap = ids::Remap::Runs {
++        up: data::BLOCK_TO_26_3,
++        down: data::BLOCK_TO_26_4,
++    };
++    for id in 0..data::SOURCE_STATES as i32 {
++        assert_eq!(remap.up(id), lookup(data::BLOCK_TO_26_3, id), "up {id}");
++    }
++
++    // The archive's own test markers hold: the first moved state and the first state with
++    // no pinned counterpart are where the runs say they are.
++    let first_moved = data::BLOCK_TO_26_3
++        .iter()
++        .find(|&&(from, to, _)| from != to)
++        .map(|&(from, to, _)| (i32::from(from), i32::from(to)));
++    assert_eq!(first_moved, Some(data::MOVED));
++    let first_unmapped = (0..data::SOURCE_STATES as i32)
++        .find(|id| remap.up(*id).is_none())
++        .expect("26.4 has states the pinned release lacks");
++    assert_eq!(first_unmapped, data::UNMAPPED);
++}
++
++/// The four registries the archive generated from the reports: items, block entities, entity
++/// types and data components. The archive states one direction, so the other is derived here
++/// and must be its exact inverse. The entity map carries the pinned release's falling block
++/// across unchanged.
++#[test]
++fn the_26_4_registry_runs_are_well_formed_mutual_inverses() {
++    for (name, up) in [
++        ("ITEM", data::ITEM),
++        ("BLOCK_ENTITY", data::BLOCK_ENTITY),
++        ("ENTITY", data::ENTITY),
++        ("COMPONENT", data::COMPONENT),
++    ] {
++        assert!(!up.is_empty(), "{name}: no runs");
++        assert_well_formed(up);
++        let down: Vec<(u16, u16, u16)> = up
++            .iter()
++            .map(|&(from, to, length)| (to, from, length))
++            .collect();
++        assert_well_formed(&down);
++        assert_mutual_inverses(up, &down);
++    }
++
++    // The 26.4 falling block is the pinned release's falling block, by the archive's entity
++    // runs and by the pinned table Horizon generates for itself.
++    assert_eq!(lookup(data::ENTITY, data::FALLING_BLOCK), Some(super::pinned_ids::entity_type::FALLING_BLOCK));
++    assert_eq!(
++        lookup(data::ENTITY, super::pinned_ids::entity_type::FALLING_BLOCK),
++        Some(data::FALLING_BLOCK)
++    );
++}
++
++/// Where the archive's numbers meet Horizon's own generated tables they agree: the pinned
++/// block-state count is the same 35723 the 26.2 and 1.21.11 tables state, and the falling
++/// block is the same entry. A disagreement would mean the archive was cut against another
++/// pinned release and must not be ported as is.
++#[test]
++fn the_26_4_data_agrees_with_horizons_pinned_tables() {
++    assert_eq!(
++        data::TARGET_STATES as u32,
++        super::v26_2_ids::PINNED_STATES,
++        "the archive's pinned state count disagrees with the 26.2 table"
++    );
++    assert_eq!(
++        data::TARGET_STATES as u32,
++        super::v1_21_11_ids::PINNED_STATES,
++        "the archive's pinned state count disagrees with the 1.21.11 table"
++    );
++    assert_eq!(data::FALLING_BLOCK, super::pinned_ids::entity_type::FALLING_BLOCK);
++}
++
++/// The data is not wired into negotiation: 778 is refused like any unknown protocol, no
++/// release names itself 26.4, and the pinned version is still 26.3. A future adapter turns
++/// these checks into its own regression tests by changing them, deliberately.
++#[test]
++fn the_26_4_data_is_not_wired_into_negotiation() {
++    assert_eq!(ServerVersion::from_protocol(data::PROTOCOL), None);
++    assert!(!ServerVersion::ALL.iter().any(|v| v.name() == "26.4"));
++    assert_ne!(crate::GAME_VERSION, "26.4");
++    assert!(data::PROTOCOL > crate::PROTOCOL_VERSION);
++}
