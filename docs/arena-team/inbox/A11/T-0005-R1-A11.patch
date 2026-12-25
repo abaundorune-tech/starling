@@ -1,0 +1,835 @@
+diff --git a/tools/loopback-matrix/README.md b/tools/loopback-matrix/README.md
+new file mode 100644
+index 0000000..93906da
+--- /dev/null
++++ b/tools/loopback-matrix/README.md
+@@ -0,0 +1,61 @@
++# Loopback join matrix (horizon-*)
++
++A local-only check that a vanilla Java Edition server you own and have licensed accepts an offline login from
++the repository's protocol probe, on 127.0.0.1, with online-mode off and a whitelist of one test name.
++
++Adapted from the archived `tools/starling-092/preview-java-versions/run_local.py` (Preview38, `sunrise-*` paths).
++The archived script downloaded JARs, wrote `eula=true` itself, used a shell probe string, and needed a patched
++probe for movement. This version does none of those things. It runs only what you point it at.
++
++## Rules it enforces
++
++- No download of server JARs, no contact with any public game server, no non-loopback target.
++- No EULA acceptance by the tool. `eula.txt` is written only with `--owner-accepts-eula`, which only the owner
++  passes after reading the Minecraft EULA. Without it every case is `blocked` before any process starts.
++- Paths are made absolute before anything changes directory. The server runs in its own per-case world
++  directory under `--workdir`. Probes run with `--repo-root` (default: the repository root) as cwd, because the
++  default cargo probe needs `Cargo.toml` there.
++- Commands are argv lists. No shell is involved, so arguments such as `;` or `$(...)` are passed literally.
++- The server binds 127.0.0.1 with `online-mode=false`, `white-list=true`, and one whitelisted name.
++- The probe identity matches the repository probe: name `HorizonProbe`, offline UUID computed as
++  `horizon_protocol::crypto::offline_uuid` does (MD5 of `OfflinePlayer:<name>`, version 3, RFC 4122 variant).
++
++## Inputs
++
++- `--jar-dir DIR`: expects `DIR/<label>/server.jar`, for example `DIR/1.21.8/server.jar`. Labels come from `matrix.json`.
++- `--jar LABEL=PATH`: overrides one JAR path. Repeatable.
++- `--java EXE`: a path, or a bare name looked up on PATH. Resolved to an absolute path at start.
++- `--workdir DIR`, `--repo-root DIR`: resolved to absolute paths at start.
++- `--only LABEL`: run one case. Repeatable.
++- `--probe-arg TOKEN`: one token of the probe argv, repeatable. Placeholders `@PORT@ @PROTOCOL@ @LABEL@`.
++  Default argv: `cargo run -q -p horizon-protocol --example protocol_probe -- 127.0.0.1:@PORT@ 5`.
++  For protocols other than 777 the harness appends `--server-protocol <protocol>`.
++- `--movement-probe-arg TOKEN`: optional, repeatable. Same rules; exit 0 means the movement step passed.
++- Timeouts: `--start-timeout`, `--probe-timeout`, `--stop-timeout` (seconds).
++
++## Commands
++
++```sh
++# Tests: Java, the probe and cargo are stubs. No Rust, JDK or JAR needed.
++python3 -m unittest discover -s tools/loopback-matrix/tests -v
++
++# The matrix, after the owner has read the EULA and placed JARs
++python3 tools/loopback-matrix/run_loopback.py \
++  --jar-dir .local/server-jars --java .local/jdk25/bin/java \
++  --workdir .local/loopback-matrix --owner-accepts-eula
++```
++
++Exit codes: 0 all selected cases pass; 1 at least one fail, or a usage error; 2 nothing failed but a case is blocked.
++Results go to `<workdir>/results.json`: per case the JAR SHA-256, the probe argv and cwd, the probe output tail,
++decode-error and chunk-batch counts, join and stop flags, and error-line counts.
++
++## What a pass means
++
++`pass` means all of the following:
++- the server reached `Done`;
++- every probe exited 0, printed no `decode error`, and reported at least one `N chunk batches` with N ≥ 1;
++- the server log has `HorizonProbe joined the game`;
++- the server stopped on the `stop` command within the timeout.
++
++It says nothing about movement (unless `--movement-probe-arg` is given), inventory, chat, resource packs, or online
++authentication, and nothing about versions whose JAR you did not run.
+diff --git a/tools/loopback-matrix/matrix.json b/tools/loopback-matrix/matrix.json
+new file mode 100644
+index 0000000..5a62cac
+--- /dev/null
++++ b/tools/loopback-matrix/matrix.json
+@@ -0,0 +1,20 @@
++{
++  "_source": "protocol numbers from crates/horizon-protocol/src/adapter/v*.rs PROTOCOL consts at base 9ef119ab; checked by tests/test_run_loopback.py",
++  "_note": "One label per protocol number. Releases sharing a protocol (1.21.7/1.21.8; 1.21.9/1.21.10; 1.21.2/1.21.3; 1.21/1.21.1; 1.20.5/1.20.6; 1.20.3/1.20.4; 26.1-26.1.2) are represented by one JAR. Which JARs exist is the owner's decision.",
++  "cases": [
++    {"label": "26.3", "protocol": 777},
++    {"label": "26.2", "protocol": 776},
++    {"label": "26.1.2", "protocol": 775},
++    {"label": "1.21.11", "protocol": 774},
++    {"label": "1.21.10", "protocol": 773},
++    {"label": "1.21.8", "protocol": 772},
++    {"label": "1.21.6", "protocol": 771},
++    {"label": "1.21.5", "protocol": 770},
++    {"label": "1.21.4", "protocol": 769},
++    {"label": "1.21.3", "protocol": 768},
++    {"label": "1.21.1", "protocol": 767},
++    {"label": "1.20.6", "protocol": 766},
++    {"label": "1.20.4", "protocol": 765},
++    {"label": "1.20.2", "protocol": 764}
++  ]
++}
+diff --git a/tools/loopback-matrix/run_loopback.py b/tools/loopback-matrix/run_loopback.py
+new file mode 100644
+index 0000000..81a4112
+--- /dev/null
++++ b/tools/loopback-matrix/run_loopback.py
+@@ -0,0 +1,347 @@
++#!/usr/bin/env python3
++"""Loopback-only join matrix for Java Edition servers the owner has licensed locally.
++
++Adapted from tools/starling-092/preview-java-versions/run_local.py (Preview38, sunrise-* paths).
++
++- No download. Server JARs come from `--jar-dir DIR` (expects DIR/<label>/server.jar) or `--jar LABEL=PATH`.
++- No EULA acceptance by the tool. `eula.txt` is written only with `--owner-accepts-eula`, which only the owner
++  passes after reading the Minecraft EULA. Without it every case is `blocked` before any process starts.
++- Every path is made absolute at start-up, before the server's working directory is changed. Probes run with
++  the repository root as cwd (the default cargo probe needs Cargo.toml there); the server runs in its own
++  per-case world directory.
++- Commands are argv lists, never shell strings. Probe arguments are given as repeated `--probe-arg` tokens.
++- Only loopback targets are allowed: a `host:port` token must name 127.0.0.1.
++- The probe identity is the one the repository probe uses: name `HorizonProbe`, offline UUID computed the way
++  horizon_protocol::crypto::offline_uuid does (MD5 of "OfflinePlayer:<name>", version 3, RFC 4122 variant).
++
++Exit codes: 0 all selected cases pass, 1 at least one fail or a usage error, 2 nothing failed but a case is blocked.
++"""
++
++import argparse
++import contextlib
++import hashlib
++import json
++import pathlib
++import re
++import shutil
++import socket
++import subprocess
++import sys
++import tempfile
++import time
++import uuid
++
++CURRENT_PROTOCOL = 777  # horizon-core version.rs PROTOCOL_VERSION (26.3)
++PROBE_NAME = "HorizonProbe"  # the name crates/horizon-protocol/examples/probe.rs logs in with
++LOOPBACK = "127.0.0.1"
++LABEL_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
++NAME_RE = re.compile(r"[A-Za-z0-9_]{3,16}")
++HOST_PORT_RE = re.compile(r"([A-Za-z0-9._-]+):(\d+)")
++ERROR_RE = re.compile(r"(Exception|ERROR|decode error|Can't keep up)", re.IGNORECASE)
++TOOL_DIR = pathlib.Path(__file__).resolve().parent
++DEFAULT_MATRIX = TOOL_DIR / "matrix.json"
++DEFAULT_REPO_ROOT = TOOL_DIR.parent.parent
++DEFAULT_PROBE_ARGV = [
++    "cargo", "run", "-q", "-p", "horizon-protocol", "--example", "protocol_probe", "--",
++    f"{LOOPBACK}:@PORT@", "5",
++]
++
++
++class UsageError(Exception):
++    pass
++
++
++def offline_uuid(name):
++    """Same as horizon_protocol::crypto::offline_uuid: MD5 of "OfflinePlayer:<name>" with version/variant bits."""
++    h = bytearray(hashlib.md5(f"OfflinePlayer:{name}".encode("utf-8")).digest())
++    h[6] = (h[6] & 0x0F) | 0x30
++    h[8] = (h[8] & 0x3F) | 0x80
++    return str(uuid.UUID(bytes=bytes(h)))
++
++
++def load_matrix(path):
++    cases = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))["cases"]
++    for case in cases:
++        if not LABEL_RE.fullmatch(case["label"]):
++            raise ValueError(f"bad label {case['label']!r}")
++        if not isinstance(case["protocol"], int):
++            raise ValueError(f"bad protocol for {case['label']}")
++    return cases
++
++
++def free_loopback_port():
++    with contextlib.closing(socket.socket()) as s:
++        s.bind((LOOPBACK, 0))
++        return s.getsockname()[1]
++
++
++def sha256(path):
++    h = hashlib.sha256()
++    with open(path, "rb") as f:
++        for chunk in iter(lambda: f.read(1 << 20), b""):
++            h.update(chunk)
++    return h.hexdigest()
++
++
++def fill_argv(template, values):
++    out = []
++    for token in template:
++        for key, value in values.items():
++            token = token.replace(f"@{key}@", str(value))
++        out.append(token)
++    return out
++
++
++def check_loopback(argv):
++    for token in argv:
++        m = HOST_PORT_RE.fullmatch(token)
++        if m and m.group(1) != LOOPBACK:
++            raise UsageError(f"non-loopback target {token!r}; only {LOOPBACK} is allowed")
++        if "://" in token:
++            raise UsageError(f"URL-like argument {token!r} is not allowed")
++
++
++def resolve_executable(name):
++    """A path with a separator is taken relative to the invocation directory; a bare name is looked up on PATH."""
++    if "/" in name or "\\" in name:
++        p = pathlib.Path(name).expanduser().resolve()
++        if not p.is_file():
++            raise UsageError(f"Java executable not found: {p}")
++        return str(p)
++    found = shutil.which(name)
++    if found is None:
++        raise UsageError(f"Java executable {name!r} not found on PATH")
++    return str(pathlib.Path(found).resolve())
++
++
++def jar_path(case, opts):
++    if case["label"] in opts["jar_overrides"]:
++        return opts["jar_overrides"][case["label"]]
++    if opts["jar_dir"] is None:
++        return None
++    return opts["jar_dir"] / case["label"] / "server.jar"
++
++
++def write_world_files(world, port, offline):
++    (world / "whitelist.json").write_text(
++        json.dumps([{"uuid": offline, "name": PROBE_NAME}]), encoding="utf-8"
++    )
++    (world / "server.properties").write_text(
++        f"server-ip={LOOPBACK}\nserver-port={port}\nonline-mode=false\nwhite-list=true\n"
++        "enforce-whitelist=true\nenforce-secure-profile=false\nlevel-type=minecraft:flat\n"
++        "level-seed=42\nview-distance=3\nsimulation-distance=3\nspawn-protection=0\n"
++        "enable-query=false\nenable-rcon=false\nmax-players=1\nsync-chunk-writes=false\n",
++        encoding="utf-8",
++    )
++
++
++def run_probe(argv, cwd, timeout):
++    try:
++        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, shell=False)
++    except subprocess.TimeoutExpired as e:
++        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
++        return subprocess.CompletedProcess(argv, 124, out + "\n[timeout]", "")
++
++
++def run_case(case, opts):
++    label = case["label"]
++    result = {"label": label, "protocol": case["protocol"], "status": "blocked", "reason": None}
++    jar = jar_path(case, opts)
++    if jar is None or not jar.is_file():
++        result["reason"] = f"server JAR not found: {jar}"
++        return result
++    if not opts["owner_accepts_eula"]:
++        result["reason"] = "EULA not accepted by owner (pass --owner-accepts-eula after reading it)"
++        return result
++    if opts["probe_argv"][0] == "cargo" and not (opts["repo_root"] / "Cargo.toml").is_file():
++        result["reason"] = f"probe needs Cargo.toml in the repository root {opts['repo_root']}"
++        return result
++    result["jar_sha256"] = sha256(jar)
++    result["jar_bytes"] = jar.stat().st_size
++
++    port = free_loopback_port()
++    offline = offline_uuid(PROBE_NAME)
++    case_dir = opts["workdir"] / label
++    case_dir.mkdir(parents=True, exist_ok=True)
++    world = pathlib.Path(tempfile.mkdtemp(prefix=f"{label}-", dir=case_dir))
++    (world / "eula.txt").write_text("eula=true\n", encoding="utf-8")
++    write_world_files(world, port, offline)
++    log = case_dir / f"{label}-server.log"
++    values = {"PORT": port, "PROTOCOL": case["protocol"], "LABEL": label, "USERNAME": PROBE_NAME}
++
++    checks = {"offline_uuid": offline, "port": port}
++    with log.open("wb") as out:
++        server = subprocess.Popen(
++            [opts["java"], "-Xms256m", "-Xmx1200m", "-jar", str(jar), "nogui"],
++            cwd=world, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT, text=True, shell=False,
++        )
++        try:
++            until = time.monotonic() + opts["start_timeout"]
++            started = False
++            while time.monotonic() < until:
++                if "Done (" in log.read_text(errors="replace"):
++                    started = True
++                    break
++                if server.poll() is not None:
++                    break
++                time.sleep(0.2)
++            checks["started"] = started
++            if not started:
++                result["status"] = "fail"
++                result["reason"] = f"server did not reach 'Done' (see {log})"
++                return result
++
++            probes = []
++            for template in [opts["probe_argv"]]:
++                argv = fill_argv(template, values)
++                if case["protocol"] != CURRENT_PROTOCOL:
++                    argv += ["--server-protocol", str(case["protocol"])]
++                check_loopback(argv)
++                run = run_probe(argv, opts["repo_root"], opts["probe_timeout"])
++                decode_errors = len(re.findall(r"decode error", run.stdout))
++                batches = [int(m) for m in re.findall(r"^(\d+) chunk batches$", run.stdout, re.MULTILINE)]
++                probes.append({"argv": argv, "cwd": str(opts["repo_root"]), "rc": run.returncode,
++                               "decode_errors": decode_errors, "chunk_batches": batches[-1] if batches else None,
++                               "tail": run.stdout[-1500:]})
++            checks["probes"] = probes
++            checks["probes_ok"] = all(p["rc"] == 0 for p in probes)
++            checks["probe_decode_errors"] = sum(p["decode_errors"] for p in probes)
++            checks["chunks_ok"] = all(p["chunk_batches"] is not None and p["chunk_batches"] >= 1 for p in probes)
++
++            checks["joined"] = f"{PROBE_NAME} joined the game" in log.read_text(errors="replace")
++
++            if opts["movement_probe_argv"]:
++                argv = fill_argv(opts["movement_probe_argv"], values)
++                check_loopback(argv)
++                movement = run_probe(argv, opts["repo_root"], opts["probe_timeout"])
++                checks["movement_probe_rc"] = movement.returncode
++                checks["movement_probe_tail"] = movement.stdout[-1500:]
++                if movement.returncode == 0:
++                    server.stdin.write("save-all flush\n")
++                    server.stdin.flush()
++                    time.sleep(2)
++        finally:
++            if server.poll() is None:
++                try:
++                    server.stdin.write("stop\n")
++                    server.stdin.flush()
++                    server.wait(timeout=opts["stop_timeout"])
++                    clean = True
++                except (subprocess.TimeoutExpired, BrokenPipeError, OSError):
++                    clean = False
++                    server.kill()
++                    server.wait()
++            else:
++                clean = server.returncode == 0
++            with contextlib.suppress(OSError):
++                server.stdin.close()
++            checks["stopped_cleanly"] = clean
++
++    errors = [line for line in log.read_text(errors="replace").splitlines() if ERROR_RE.search(line)]
++    checks["error_lines"] = len(errors)
++    checks["error_sample"] = errors[:5]
++    result["checks"] = checks
++    result["log"] = str(log)
++
++    failed = []
++    if not checks.get("probes_ok"):
++        failed.append("probe")
++    if checks.get("probe_decode_errors"):
++        failed.append("decode")
++    if not checks.get("chunks_ok"):
++        failed.append("chunks")
++    if not checks.get("joined"):
++        failed.append("join")
++    if not checks.get("stopped_cleanly"):
++        failed.append("stop")
++    if opts["movement_probe_argv"] and checks.get("movement_probe_rc") != 0:
++        failed.append("movement")
++    result["status"] = "fail" if failed else "pass"
++    result["reason"] = ", ".join(failed) if failed else None
++    return result
++
++
++def build_parser():
++    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
++    p.add_argument("--matrix", default=str(DEFAULT_MATRIX))
++    p.add_argument("--only", action="append", default=[], help="run only this label (repeatable)")
++    p.add_argument("--jar-dir", help="directory holding <label>/server.jar")
++    p.add_argument("--jar", action="append", default=[], metavar="LABEL=PATH", help="override one JAR path")
++    p.add_argument("--java", default="java", help="Java 25 executable: a path, or a name looked up on PATH")
++    p.add_argument("--workdir", required=True, help="output directory, e.g. .local/loopback-matrix")
++    p.add_argument("--repo-root", default=str(DEFAULT_REPO_ROOT), help="cwd for probe commands")
++    p.add_argument("--owner-accepts-eula", action="store_true",
++                   help="set only by the owner, after reading the Minecraft EULA")
++    p.add_argument("--probe-arg", action="append", default=None,
++                   help="one token of the probe argv (repeatable). Placeholders: @PORT@ @PROTOCOL@ @LABEL@. "
++                        "Default: cargo run … protocol_probe 127.0.0.1:@PORT@ 5")
++    p.add_argument("--movement-probe-arg", action="append", default=[],
++                   help="optional probe argv for a movement check, same placeholders (repeatable)")
++    p.add_argument("--start-timeout", type=int, default=180)
++    p.add_argument("--probe-timeout", type=int, default=120)
++    p.add_argument("--stop-timeout", type=int, default=30)
++    return p
++
++
++def main(argv=None):
++    args = build_parser().parse_args(argv)
++    try:
++        if args.start_timeout < 1 or args.probe_timeout < 1 or args.stop_timeout < 1:
++            raise UsageError("timeouts must be positive")
++        opts = {
++            "owner_accepts_eula": args.owner_accepts_eula,
++            "start_timeout": args.start_timeout,
++            "probe_timeout": args.probe_timeout,
++            "stop_timeout": args.stop_timeout,
++            "repo_root": pathlib.Path(args.repo_root).expanduser().resolve(),
++            "workdir": pathlib.Path(args.workdir).expanduser().resolve(),
++            "jar_dir": pathlib.Path(args.jar_dir).expanduser().resolve() if args.jar_dir else None,
++            "java": resolve_executable(args.java),
++            "jar_overrides": {},
++            "probe_argv": list(args.probe_arg) if args.probe_arg else list(DEFAULT_PROBE_ARGV),
++            "movement_probe_argv": list(args.movement_probe_arg),
++        }
++        if not opts["repo_root"].is_dir():
++            raise UsageError(f"repo root is not a directory: {opts['repo_root']}")
++        for item in args.jar:
++            label, sep, path = item.partition("=")
++            if not sep or not label or not path:
++                raise UsageError(f"bad --jar {item!r}; expected LABEL=PATH")
++            opts["jar_overrides"][label] = pathlib.Path(path).expanduser().resolve()
++        if not NAME_RE.fullmatch(PROBE_NAME):
++            raise UsageError("internal: probe name")
++        check_loopback(fill_argv(opts["probe_argv"], {"PORT": 1, "PROTOCOL": 1, "LABEL": "x"}))
++        check_loopback(fill_argv(opts["movement_probe_argv"], {"PORT": 1, "PROTOCOL": 1, "LABEL": "x"}))
++        cases = load_matrix(args.matrix)
++    except (UsageError, ValueError, OSError, json.JSONDecodeError) as e:
++        print(f"error: {e}", file=sys.stderr)
++        return 1
++    if args.only:
++        cases = [c for c in cases if c["label"] in args.only]
++        if not cases:
++            print("error: no matching cases", file=sys.stderr)
++            return 1
++
++    results = []
++    for case in cases:
++        try:
++            results.append(run_case(case, opts))
++        except UsageError as e:
++            results.append({"label": case["label"], "protocol": case["protocol"], "status": "fail",
++                            "reason": f"usage: {e}"})
++    opts["workdir"].mkdir(parents=True, exist_ok=True)
++    out = opts["workdir"] / "results.json"
++    out.write_text(json.dumps({"results": results}, indent=2), encoding="utf-8")
++
++    for r in results:
++        print(f"{r['label']:>10}  protocol {r['protocol']:<4}  {r['status']:<8} {r.get('reason') or ''}")
++    print(f"results: {out}")
++    if any(r["status"] == "fail" for r in results):
++        return 1
++    if any(r["status"] == "blocked" for r in results):
++        return 2
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/loopback-matrix/tests/test_run_loopback.py b/tools/loopback-matrix/tests/test_run_loopback.py
+new file mode 100644
+index 0000000..4721835
+--- /dev/null
++++ b/tools/loopback-matrix/tests/test_run_loopback.py
+@@ -0,0 +1,383 @@
++"""Tests for run_loopback.py. Run from the repository root:
++
++    python3 -m unittest discover -s tools/loopback-matrix/tests -v
++
++Java, the probe and cargo are replaced by stub scripts, so these tests check the harness plumbing: working
++directories, absolute paths, the EULA gate, argv handling, the offline identity and the exit codes. They do not
++show that any vanilla server works.
++"""
++
++import contextlib
++import hashlib
++import json
++import os
++import pathlib
++import re
++import shutil
++import stat
++import sys
++import tempfile
++import unittest
++import uuid
++
++HERE = pathlib.Path(__file__).resolve().parent
++TOOL = HERE.parent
++sys.path.insert(0, str(TOOL))
++
++import run_loopback as rl  # noqa: E402
++
++REPO = TOOL.parent.parent
++
++JAVA_STUB = r'''#!__PY__
++import json, os, sys, time
++mode = os.environ.get("STUB_MODE", "ok")
++out = os.environ.get("STUB_OUT")
++if out:
++    whitelist = open("whitelist.json").read() if os.path.exists("whitelist.json") else None
++    with open(out, "w") as f:
++        json.dump({"cwd": os.getcwd(), "argv": sys.argv, "whitelist": whitelist,
++                   "eula": os.path.exists("eula.txt")}, f)
++if mode != "nodone":
++    print('Done (0.1s)! For help, type "help"', flush=True)
++if mode != "nojoin":
++    print("HorizonProbe joined the game", flush=True)
++for line in sys.stdin:
++    if line.strip() == "stop":
++        if mode == "ignorestop":
++            time.sleep(60)
++        print("Stopping server", flush=True)
++        sys.exit(0)
++'''
++
++PROBE_STUB = r'''#!__PY__
++import json, os, sys
++out = os.environ.get("PROBE_OUT")
++if out:
++    with open(out, "w") as f:
++        json.dump({"cwd": os.getcwd(), "argv": sys.argv}, f)
++print("login: Success")
++print(os.environ.get("PROBE_EXTRA", ""))
++print(os.environ.get("PROBE_BATCHES", "3") + " chunk batches")
++sys.exit(int(os.environ.get("PROBE_RC", "0")))
++'''
++
++CARGO_STUB = r'''#!__PY__
++import json, os, sys
++with open(os.environ["CARGO_OUT"], "w") as f:
++    json.dump({"cwd": os.getcwd(), "argv": sys.argv[1:]}, f)
++print("login: Success")
++print("3 chunk batches")
++sys.exit(0)
++'''
++
++
++def write_exec(path, body):
++    path.write_text(body.replace("__PY__", sys.executable))
++    path.chmod(path.stat().st_mode | stat.S_IEXEC)
++    return path
++
++
++class Base(unittest.TestCase):
++    def setUp(self):
++        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="loopback-test-")).resolve()
++        self.addCleanup(shutil.rmtree, self.tmp, True)
++        self.java = write_exec(self.tmp / "java-stub", JAVA_STUB)
++        self.probe = write_exec(self.tmp / "probe-stub", PROBE_STUB)
++        self.repo = self.tmp / "repo"
++        self.repo.mkdir()
++        (self.repo / "Cargo.toml").write_text("[workspace]\n")
++        self.jar_dir = self.tmp / "jars"
++        self.workdir = self.tmp / "out"
++        self.matrix = self.tmp / "matrix.json"
++        self.matrix.write_text(json.dumps({"cases": [{"label": "stub-1", "protocol": 777}]}))
++        self.java_out = self.tmp / "java.json"
++        self.probe_out = self.tmp / "probe.json"
++        self.env = {"STUB_OUT": str(self.java_out), "PROBE_OUT": str(self.probe_out)}
++
++    def make_jar(self, label="stub-1", base=None):
++        d = (base or self.jar_dir) / label
++        d.mkdir(parents=True, exist_ok=True)
++        (d / "server.jar").write_bytes(b"stub jar, not a server")
++        return d / "server.jar"
++
++    def cli(self, *extra, env=None, cwd=None):
++        """Run main() with the stubs, returning its exit code. Restores env and cwd afterwards."""
++        argv = [
++            "--matrix", str(self.matrix),
++            "--jar-dir", str(self.jar_dir),
++            "--java", str(self.java),
++            "--workdir", str(self.workdir),
++            "--repo-root", str(self.repo),
++            "--probe-arg", str(self.probe),
++            "--probe-arg", "@PORT@",
++            "--start-timeout", "10",
++            "--probe-timeout", "20",
++            "--stop-timeout", "3",
++            *extra,
++        ]
++        saved_env = dict(os.environ)
++        saved_cwd = os.getcwd()
++        os.environ.update(self.env)
++        os.environ.update(env or {})
++        try:
++            if cwd is not None:
++                os.chdir(cwd)
++            return rl.main(argv)
++        finally:
++            os.chdir(saved_cwd)
++            os.environ.clear()
++            os.environ.update(saved_env)
++
++    def results(self):
++        return json.loads((self.workdir / "results.json").read_text())["results"]
++
++    def java_seen(self):
++        return json.loads(self.java_out.read_text())
++
++    def probe_seen(self):
++        return json.loads(self.probe_out.read_text())
++
++
++class ProtocolTable(unittest.TestCase):
++    def test_every_matrix_protocol_is_in_the_adapter_table(self):
++        adapter_dir = REPO / "crates" / "horizon-protocol" / "src" / "adapter"
++        if not adapter_dir.is_dir():
++            self.skipTest("repository adapter sources not present")
++        found = set()
++        for path in adapter_dir.glob("v*.rs"):
++            for m in re.finditer(r"pub const PROTOCOL: i32 = (\d+);", path.read_text()):
++                found.add(int(m.group(1)))
++        version_rs = (REPO / "crates" / "horizon-core" / "src" / "version.rs").read_text()
++        found.add(int(re.search(r"PROTOCOL_VERSION: i32 = (\d+);", version_rs).group(1)))
++        cases = rl.load_matrix(TOOL / "matrix.json")
++        for case in cases:
++            self.assertIn(case["protocol"], found, case)
++        self.assertEqual(len({c["protocol"] for c in cases}), len(cases), "one label per protocol")
++        self.assertIn(rl.CURRENT_PROTOCOL, {c["protocol"] for c in cases})
++
++    def test_probe_name_matches_the_repository_probe(self):
++        src = REPO / "crates" / "horizon-protocol" / "examples" / "probe.rs"
++        if not src.is_file():
++            self.skipTest("repository probe not present")
++        self.assertIn(f'let name = "{rl.PROBE_NAME}";', src.read_text())
++
++
++class Identity(unittest.TestCase):
++    def test_offline_uuid_is_md5_version3_like_the_repository_crypto(self):
++        name = rl.PROBE_NAME
++        digest = bytearray(hashlib.md5(f"OfflinePlayer:{name}".encode()).digest())
++        # The same bit operations as crypto::offline_uuid (h[6] |= 0x30 on the high nibble, h[8] RFC variant).
++        digest[6] = (digest[6] & 0x0F) | 0x30
++        digest[8] = (digest[8] & 0x3F) | 0x80
++        self.assertEqual(rl.offline_uuid(name), str(uuid.UUID(bytes=bytes(digest))))
++        self.assertEqual(rl.offline_uuid(name)[14], "3")
++        self.assertIn(rl.offline_uuid(name)[19], "89ab")
++
++    def test_offline_uuid_is_not_the_namespace_uuid3_form(self):
++        # Regression guard for the earlier harness, which used uuid3(NAMESPACE_OID, ...) and got a different UUID.
++        wrong = str(uuid.uuid3(uuid.NAMESPACE_OID, "OfflinePlayer:" + rl.PROBE_NAME))
++        self.assertNotEqual(rl.offline_uuid(rl.PROBE_NAME), wrong)
++
++
++class Gates(Base):
++    def test_no_eula_is_blocked_and_no_server_starts(self):
++        self.make_jar()
++        self.assertEqual(self.cli(), 2)
++        r = self.results()[0]
++        self.assertEqual(r["status"], "blocked")
++        self.assertIn("EULA", r["reason"])
++        self.assertFalse(self.java_out.exists(), "java must not start without owner consent")
++        self.assertFalse(list(self.workdir.rglob("eula.txt")), "tool must not write eula.txt itself")
++
++    def test_eula_gate_is_checked_before_a_relative_jar_is_used(self):
++        base = self.tmp / "invoke"
++        base.mkdir()
++        self.make_jar(base=base / "jars")
++        self.assertEqual(self.cli("--jar-dir", "jars", cwd=base), 2)
++        self.assertFalse(self.java_out.exists())
++
++    def test_eula_accepted_by_owner_writes_it_only_in_the_world_dir(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        self.assertTrue(self.java_seen()["eula"])
++        self.assertFalse((self.repo / "eula.txt").exists())
++
++    def test_missing_jar_is_blocked(self):
++        self.assertEqual(self.cli("--owner-accepts-eula"), 2)
++        self.assertIn("not found", self.results()[0]["reason"])
++
++
++class Paths(Base):
++    def test_server_runs_in_its_world_and_the_probe_runs_in_the_repository_root(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        java = self.java_seen()
++        probe = self.probe_seen()
++        self.assertEqual(pathlib.Path(probe["cwd"]).resolve(), self.repo.resolve())
++        self.assertNotEqual(pathlib.Path(java["cwd"]).resolve(), self.repo.resolve())
++        self.assertTrue(pathlib.Path(java["cwd"]).resolve().is_relative_to(self.workdir.resolve()))
++        self.assertTrue((pathlib.Path(probe["cwd"]) / "Cargo.toml").is_file())
++
++    def test_default_cargo_probe_runs_in_the_repository_root_with_absolute_argv(self):
++        self.make_jar()
++        bindir = self.tmp / "bin"
++        bindir.mkdir()
++        write_exec(bindir / "cargo", CARGO_STUB)
++        cargo_out = self.tmp / "cargo.json"
++        env = {"PATH": str(bindir) + os.pathsep + os.environ.get("PATH", ""),
++               "CARGO_OUT": str(cargo_out)}
++        # No --probe-arg here: the default argv is used.
++        argv = ["--matrix", str(self.matrix), "--jar-dir", str(self.jar_dir), "--java", str(self.java),
++                "--workdir", str(self.workdir), "--repo-root", str(self.repo), "--owner-accepts-eula",
++                "--start-timeout", "10", "--stop-timeout", "3"]
++        saved_env = dict(os.environ)
++        os.environ.update(self.env)
++        os.environ.update(env)
++        try:
++            self.assertEqual(rl.main(argv), 0)
++        finally:
++            os.environ.clear()
++            os.environ.update(saved_env)
++        cargo = json.loads(cargo_out.read_text())
++        self.assertEqual(pathlib.Path(cargo["cwd"]).resolve(), self.repo.resolve())
++        self.assertIn("protocol_probe", cargo["argv"])
++        port = self.results()[0]["checks"]["port"]
++        self.assertIn(f"127.0.0.1:{port}", cargo["argv"])
++
++    def test_default_probe_is_refused_without_cargo_toml_in_the_repository_root(self):
++        self.make_jar()
++        (self.repo / "Cargo.toml").unlink()
++        argv = ["--matrix", str(self.matrix), "--jar-dir", str(self.jar_dir), "--java", str(self.java),
++                "--workdir", str(self.workdir), "--repo-root", str(self.repo), "--owner-accepts-eula"]
++        saved = dict(os.environ)
++        os.environ.update(self.env)
++        try:
++            self.assertEqual(rl.main(argv), 2)
++        finally:
++            os.environ.clear()
++            os.environ.update(saved)
++        self.assertIn("Cargo.toml", self.results()[0]["reason"])
++        self.assertFalse(self.java_out.exists())
++
++    def test_relative_jar_java_and_workdir_resolve_from_the_invocation_directory(self):
++        invoke = self.tmp / "invoke"
++        (invoke / "bin").mkdir(parents=True)
++        shutil.copy(self.java, invoke / "bin" / "java-stub")
++        self.make_jar(base=invoke / "jars")
++        code = self.cli("--owner-accepts-eula", "--jar-dir", "jars", "--java", "bin/java-stub",
++                        "--workdir", "out-rel", cwd=invoke)
++        self.assertEqual(code, 0)
++        self.assertTrue((invoke / "out-rel" / "results.json").is_file())
++        java = self.java_seen()
++        self.assertTrue(os.path.isabs(java["argv"][0]), java["argv"][0])
++        self.assertEqual(pathlib.Path(java["argv"][0]).resolve(), (invoke / "bin" / "java-stub").resolve())
++        rel = json.loads((invoke / "out-rel" / "results.json").read_text())["results"]
++        self.assertEqual(rel[0]["status"], "pass", rel)
++
++    def test_bare_java_name_is_resolved_on_path_to_an_absolute_path(self):
++        self.make_jar()
++        bindir = self.tmp / "bin2"
++        bindir.mkdir()
++        shutil.copy(self.java, bindir / "java")
++        self.assertEqual(self.cli("--owner-accepts-eula", "--java", "java",
++                                  env={"PATH": str(bindir)}), 0)
++        self.assertTrue(os.path.isabs(self.java_seen()["argv"][0]))
++
++    def test_missing_java_executable_is_a_usage_error(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--java", str(self.tmp / "nope")), 1)
++
++
++class Argv(Base):
++    def test_shell_metacharacters_are_passed_literally_and_never_interpreted(self):
++        self.make_jar()
++        literal = "a;b$(echo hi)|c"
++        self.assertEqual(self.cli("--owner-accepts-eula", "--probe-arg", literal), 0)
++        self.assertIn(literal, self.probe_seen()["argv"])
++
++    def test_non_loopback_target_is_refused_before_any_probe_runs(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--probe-arg", "10.0.0.5:25565"), 1)
++        self.assertFalse(self.probe_out.exists())
++
++    def test_url_argument_is_refused(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--probe-arg", "http://example.invalid/"), 1)
++
++    def test_loopback_host_name_other_than_127_0_0_1_is_refused(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--probe-arg", "localhost:25565"), 1)
++
++    def test_protocol_flag_is_appended_only_for_older_servers(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        self.assertNotIn("--server-protocol", self.probe_seen()["argv"])
++        self.matrix.write_text(json.dumps({"cases": [{"label": "stub-1", "protocol": 766}]}))
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        self.assertEqual(self.probe_seen()["argv"][-2:], ["--server-protocol", "766"])
++
++    def test_bad_username_and_bad_jar_override_are_rejected(self):
++        self.assertEqual(self.cli("--owner-accepts-eula", "--jar", "no-equals-sign"), 1)
++        self.assertEqual(self.cli("--owner-accepts-eula", "--start-timeout", "0"), 1)
++
++    def test_bad_label_in_matrix_raises(self):
++        self.matrix.write_text(json.dumps({"cases": [{"label": "../evil", "protocol": 1}]}))
++        with self.assertRaises(ValueError):
++            rl.load_matrix(self.matrix)
++
++
++class Plumbing(Base):
++    def test_ok_stub_passes_and_records_hashes_and_whitelist(self):
++        jar = self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        r = self.results()[0]
++        self.assertEqual(r["status"], "pass", r)
++        self.assertEqual(r["jar_sha256"], rl.sha256(jar))
++        for key in ("started", "joined", "stopped_cleanly", "probes_ok"):
++            self.assertTrue(r["checks"][key], key)
++        whitelist = json.loads(self.java_seen()["whitelist"])
++        self.assertEqual(whitelist, [{"uuid": rl.offline_uuid(rl.PROBE_NAME), "name": rl.PROBE_NAME}])
++
++    def test_missing_join_marker_fails(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"STUB_MODE": "nojoin"}), 1)
++        self.assertIn("join", self.results()[0]["reason"])
++
++    def test_stop_timeout_is_reported_as_unclean_stop(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"STUB_MODE": "ignorestop"}), 1)
++        self.assertFalse(self.results()[0]["checks"]["stopped_cleanly"])
++
++    def test_no_done_marker_fails(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"STUB_MODE": "nodone"}), 1)
++        self.assertIn("Done", self.results()[0]["reason"])
++
++    def test_probe_decode_error_fails_even_with_exit_zero(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula",
++                                  env={"PROBE_EXTRA": "configuration decode error in x: bad"}), 1)
++        r = self.results()[0]
++        self.assertIn("decode", r["reason"])
++        self.assertEqual(r["checks"]["probe_decode_errors"], 1)
++
++    def test_zero_chunk_batches_fails(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"PROBE_BATCHES": "0"}), 1)
++        self.assertIn("chunks", self.results()[0]["reason"])
++
++    def test_failing_probe_fails(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"PROBE_RC": "3"}), 1)
++        self.assertIn("probe", self.results()[0]["reason"])
++
++    def test_only_filter_selects_labels(self):
++        self.make_jar()
++        self.matrix.write_text(json.dumps({"cases": [
++            {"label": "stub-1", "protocol": 777}, {"label": "other", "protocol": 776}]}))
++        self.assertEqual(self.cli("--owner-accepts-eula", "--only", "stub-1"), 0)
++        self.assertEqual([r["label"] for r in self.results()], ["stub-1"])
++
++
++if __name__ == "__main__":
++    unittest.main()

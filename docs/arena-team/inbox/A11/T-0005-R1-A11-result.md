@@ -1,0 +1,12 @@
+agent: A11
+task: T-0005-R1-A11
+base: preview-quarry-java-versions @ 9ef119ab186bf094f4e661768e569f784aabb565 (Preview39), не дефолтная ветка, не Preview41
+patch: docs/arena-team/inbox/A11/T-0005-R1-A11.patch — ПОЛНЫЙ заменяющий патч от чистой 9ef119ab; не накладывается поверх прошлого
+patch_sha256: a63639631d15dc5c82182879b3cff7c391015921e4fd7e82c9edfe1308f18436
+patch_bytes: 38125 (4 новых файла, +811 строк, только tools/loopback-matrix/)
+superseded: docs/arena-team/inbox/A11/T-0005-A11.patch (sha 4ef67…66a5) удалён из ветки этим коммитом; в истории git он остаётся
+state: review
+summary: Исправлены ошибки прошлого harness. (1) probe запускается с cwd = корень репозитория, где есть Cargo.toml; сервер — в своём каталоге мира; все пути JAR, Java и workdir делаются абсолютными до смены каталога. (2) UUID оффлайн-игрока теперь считается как crypto::offline_uuid (MD5 от «OfflinePlayer:<name>», версия 3); прошлая версия использовала uuid3 с пространством OID и давала другой UUID. Имя HorizonProbe совпадает с examples/probe.rs. Whitelist содержит только это имя, online-mode=false, 127.0.0.1. (3) Shell убран: команды передаются argv, токены `--probe-arg`; адреса с хостом, отличным от 127.0.0.1, и URL отклоняются. (4) Добавлены проверки: вывод пробы без «decode error» и хотя бы один «N chunk batches» с N≥1. (5) Stub-тесты на cwd, относительные пути, gate EULA. Реальных JAR, принятия EULA и публичных серверов не было.
+tests: выполнено на чистой распаковке 9ef119ab после git apply --check и git apply полного патча: `python3 -W error::ResourceWarning -m unittest discover -s tools/loopback-matrix/tests -v` — Ran 29, OK (rc=0). Тест сверки протоколов читает реальные исходники и не пропущен; тест имени пробы сверяется с examples/probe.rs. Реальный CLI: без JAR → 14 случаев blocked, rc=2; относительный несуществующий --java → rc=1 «Java executable not found»; --probe-arg 10.1.1.1:25565 → rc=1 (сработала проверка Java на PATH раньше loopback-проверки; сама loopback-проверка покрыта stub-тестом). НЕ выполнено: cargo (нет Rust), реальный java, реальный probe, любой реальный сервер.
+blocker: Rust (cargo) и Java 25 отсутствуют в песочнице; серверные JAR в базе отсутствуют и не загружались (piston недоступен по политике). Реальный вход, загрузка чанков и остановка не проверены.
+next: диспетчер применяет T-0005-R1-A11.patch на компиляционном стенде, запускает тесты и, после согласия владельца с EULA, run_loopback.py с --jar-dir и --java.
