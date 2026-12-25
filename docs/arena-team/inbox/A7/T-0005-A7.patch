@@ -1,0 +1,906 @@
+diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
+index ffa885f..0fa13c9 100644
+--- a/crates/horizon-client/src/multiplayer.rs
++++ b/crates/horizon-client/src/multiplayer.rs
+@@ -315,7 +315,10 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path)
+                                 save_icon(&file, &address, icon);
+                             }
+                         }
+-                        // OnlineServerEntry: SUCCESSFUL only for this game's protocol.
++                        // OnlineServerEntry: SUCCESSFUL only for this game's protocol, or for the
++                        // release the user selected: `version_select::Decision::covers` is the same
++                        // rule the join path uses, so a pinned server is never offered in one and
++                        // refused in the other.
+                         let joinable = protocol == i64::from(horizon_protocol::PROTOCOL_VERSION)
+                             || (crate::net::older_servers_enabled()
+                                 && i32::try_from(protocol)
+@@ -323,7 +326,10 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path)
+                                     .and_then(
+                                         horizon_protocol::adapter::ServerVersion::from_protocol,
+                                     )
+-                                    .is_some());
++                                    .is_some())
++                            || i32::try_from(protocol).is_ok_and(|number| {
++                                crate::net::version_select::selection().covers(number)
++                            });
+                         if joinable {
+                             Ping::Ok {
+                                 motd,
+diff --git a/crates/horizon-client/src/net.rs b/crates/horizon-client/src/net.rs
+index 06359b0..d3adc02 100644
+--- a/crates/horizon-client/src/net.rs
++++ b/crates/horizon-client/src/net.rs
+@@ -17,6 +17,7 @@ pub mod verification_packet;
+ pub mod verification_policy;
+ pub mod verification_queue;
+ pub mod verification_trace;
++pub(crate) mod version_select;
+ use known_packs::{fill_known_entries, select_known_packs};
+ #[cfg(test)]
+ #[path = "net/mod_packet_tests.rs"]
+@@ -1030,10 +1031,19 @@ pub fn older_servers_enabled() -> bool {
+     std::env::var_os("HORIZON_OLDER_SERVERS").is_some_and(|v| v == "1")
+ }
+ 
+-/// The older release a server speaks, by its status ping, when Horizon can translate it; `None` for the
+-/// pinned version, an unknown one, a failed ping, or with the feature off.
++/// The older release to speak to a server: the one `HORIZON_SERVER_VERSION` selected
++/// ([`version_select`]), or the one its status ping reports when [`older_servers_enabled`] is on.
++/// `None` for this build's protocol, a refused selection, an unknown protocol, a failed ping, or
++/// with the automatic rule off.
+ fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersion> {
+     use horizon_protocol::adapter::ServerVersion;
++    match version_select::selected() {
++        // Naming a release is consent to translate for it, so it needs no second connection to
++        // ask the server what it speaks; a refusal keeps the automatic rule below.
++        version_select::Decision::Pin(version) => return Some(version),
++        version_select::Decision::Native => return None,
++        version_select::Decision::Auto | version_select::Decision::Refused(_) => {}
++    }
+     if !older_servers_enabled() {
+         return None;
+     }
+diff --git a/crates/horizon-client/src/net/version_select.rs b/crates/horizon-client/src/net/version_select.rs
+new file mode 100644
+index 0000000..6aeeffa
+--- /dev/null
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -0,0 +1,482 @@
++//! Which Java release the client asks to speak, and which releases it refuses.
++//!
++//! The join path otherwise takes the release from a second status connection, which cannot tell a
++//! server that hides its version from a proxy that reports a stale one, and names nothing when the
++//! automatic rule is off. This
++//! module is the portable part of the archived Preview 38 selection patch set
++//! (`tools/starling-092/preview-java-versions/`): the request is read here, checked against
++//! the one protocol table [`ServerVersion`] holds, and turned into a [`Decision`] that the
++//! network thread and the server list read the same way.
++//!
++//! Nothing here is user-facing text: the release names come from the protocol table, and the
++//! menu that will offer them (with its translations) is built on top of [`advertised`].
++//!
++//! # Selecting a release
++//!
++//! `HORIZON_SERVER_VERSION` names a release (`26.2`, `1.21.8`) or a protocol number (`776`);
++//! `native` speaks this build's own protocol and refuses to negotiate, `auto` asks for the
++//! automatic rule. Case and surrounding spaces do not matter, and every release that shares a
++//! protocol selects the same translation, so `26.1.1` and `26.1.2` are the same answer.
++//! Selecting a release is consent to translate for it, which is why it works without
++//! `HORIZON_OLDER_SERVERS`: that switch keeps its meaning for the automatic rule only.
++//!
++//! # What is not promised
++//!
++//! A request is only refused, never guessed at, when nothing backs it: a release outside the
++//! protocol table cannot be selected, and `UNSUPPORTED` records the releases users ask for
++//! that this build has no translation for at all. A selection is likewise not a claim that the
++//! release works: [`advertised`] lists only releases proven against an official vanilla server
++//! **in this build**, which is what a menu should offer.
++
++use horizon_protocol::adapter::ServerVersion;
++
++/// The variable that names the release to speak; see the module documentation.
++pub const ENV: &str = "HORIZON_SERVER_VERSION";
++
++/// Words for "speak this build's own protocol, and do not negotiate for another one".
++const NATIVE_WORDS: [&str; 4] = ["native", "current", "off", "none"];
++
++/// The one value that means "as if nothing were set".
++const AUTO_WORD: &str = "auto";
++
++/// Releases users ask for that this build has no translation for: `(name, protocol)`.
++///
++/// Kept so a request for one is answered with what is missing rather than "not recognized", and
++/// never so that it becomes selectable: `a_release_with_no_translation_is_refused` checks this
++/// list stays disjoint from the protocol table, so a release cannot be left here after its
++/// adapter lands.
++const UNSUPPORTED: [(&str, i32); 1] = [("26.4", 778)];
++
++/// Releases proven on a loopback vanilla server by *this* build, by protocol number.
++///
++/// The archived Preview 38 build proved 773 to 777 with
++/// `tools/starling-092/preview-java-versions/run_local.py`; that proof belongs to the old tree
++/// and has not been re-run here, so the list is empty until it is. Adding a protocol means
++/// running the harness for it, not editing this line.
++const TESTED: [i32; 0] = [];
++
++/// The releases that share one protocol number, as `docs/native-client.md` writes them
++/// ("1.21.9/1.21.10"), beside the table variant that translates them.
++///
++/// Written out because [`ServerVersion::name`] reports one release per protocol, and naming a
++/// sibling of it must not fail. `the_release_names_cover_the_table` ties this list to the
++/// protocol table, so it cannot drift silently.
++const RELEASES: [(ServerVersion, &[&str]); 13] = [
++    (ServerVersion::V26_2, &["26.2"]),
++    (ServerVersion::V26_1, &["26.1", "26.1.1", "26.1.2"]),
++    (ServerVersion::V1_21_11, &["1.21.11"]),
++    (ServerVersion::V1_21_10, &["1.21.9", "1.21.10"]),
++    (ServerVersion::V1_21_8, &["1.21.7", "1.21.8"]),
++    (ServerVersion::V1_21_6, &["1.21.6"]),
++    (ServerVersion::V1_21_5, &["1.21.5"]),
++    (ServerVersion::V1_21_4, &["1.21.4"]),
++    (ServerVersion::V1_21_3, &["1.21.2", "1.21.3"]),
++    (ServerVersion::V1_21_1, &["1.21", "1.21.1"]),
++    (ServerVersion::V1_20_6, &["1.20.5", "1.20.6"]),
++    (ServerVersion::V1_20_3, &["1.20.3", "1.20.4"]),
++    (ServerVersion::V1_20_2, &["1.20.2"]),
++];
++
++/// Why a request was not turned into a translation.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Refusal {
++    /// `HORIZON_SERVER_VERSION` is set to nothing usable: an empty or blank value.
++    Blank,
++    /// A release this build has no translation for, with the protocol it would need.
++    Unsupported {
++        /// The release name, as recorded in `UNSUPPORTED`.
++        name: &'static str,
++        /// The protocol number servers of that release report.
++        protocol: i32,
++    },
++    /// Nothing in the protocol table answers to the name or number, so nothing is known about
++    /// what it speaks.
++    Unknown(String),
++}
++
++impl std::fmt::Display for Refusal {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        match self {
++            Self::Blank => write!(f, "it names no release"),
++            Self::Unsupported { name, protocol } => write!(
++                f,
++                "this build has no Java {name} translation (protocol {protocol}), so it cannot \
++                 be selected"
++            ),
++            Self::Unknown(text) => write!(
++                f,
++                "{text} is not a release this build can translate (known: {})",
++                known()
++                    .iter()
++                    .map(|(protocol, name)| format!("{name}={protocol}"))
++                    .collect::<Vec<_>>()
++                    .join(", ")
++            ),
++        }
++    }
++}
++
++/// What `HORIZON_SERVER_VERSION` asked for, once checked against the protocol table.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Decision {
++    /// Nothing usable was set: negotiate from the status ping, as before this module.
++    Auto,
++    /// Speak this build's protocol, and do not negotiate for an older one.
++    Native,
++    /// Speak `version`, because it was named and the table can translate it.
++    Pin(ServerVersion),
++    /// The request named something this build cannot translate; keep the automatic rule.
++    Refused(Refusal),
++}
++
++impl Decision {
++    /// The release to translate for, if one was chosen. A refusal never names one.
++    pub fn pinned(&self) -> Option<ServerVersion> {
++        match self {
++            Self::Pin(version) => Some(*version),
++            Self::Auto | Self::Native | Self::Refused(_) => None,
++        }
++    }
++
++    /// Whether a server reporting `protocol` may be joined because of this choice: true only
++    /// when the chosen release is exactly that protocol. The server list and the join path ask
++    /// this instead of each reading the environment their own way, so a pinned server is never
++    /// offered in one and refused in the other.
++    pub fn covers(&self, protocol: i32) -> bool {
++        self.pinned().is_some_and(|version| version.protocol() == protocol)
++    }
++}
++
++/// Every release the protocol table can translate, newest first, as `(protocol, name)` pairs.
++///
++/// Derived from [`ServerVersion::ALL`], never listed here: a variant added to the table shows up
++/// in this list, and in anything built on it, without an edit.
++pub fn known() -> Vec<(i32, &'static str)> {
++    ServerVersion::ALL
++        .into_iter()
++        .map(|version| (version.protocol(), version.name()))
++        .collect()
++}
++
++/// The releases to offer a user: the older ones this build has a proof for, newest first.
++///
++/// Narrower than [`known`] on purpose. Recognizing a protocol number says the client knows how to
++/// renumber packets; it does not say a vanilla server of that release accepts the login, keeps
++/// the chunks, or confirms movement, which is what `TESTED` records.
++pub fn advertised() -> Vec<(i32, &'static str)> {
++    ServerVersion::ALL
++        .into_iter()
++        .filter(|version| *version != ServerVersion::Current)
++        .filter(|version| TESTED.contains(&version.protocol()))
++        .map(|version| (version.protocol(), version.name()))
++        .collect()
++}
++
++/// What `text` asks for, checked against the protocol table. Pure, so it is testable without an
++/// environment or a server.
++pub fn classify(text: &str) -> Decision {
++    let word = text.trim();
++    if word.is_empty() {
++        return Decision::Refused(Refusal::Blank);
++    }
++    let lower = word.to_lowercase();
++    if lower == AUTO_WORD {
++        return Decision::Auto;
++    }
++    if NATIVE_WORDS.contains(&lower.as_str()) {
++        return Decision::Native;
++    }
++    // A request may carry a note ("26.4 (beta)"), so the first token is what names the release.
++    let head = lower
++        .split([' ', '(', '[', '=', ','])
++        .next()
++        .unwrap_or(lower.as_str());
++    if head == ServerVersion::Current.name().to_lowercase() {
++        return Decision::Native;
++    }
++    for (version, names) in RELEASES {
++        if names.iter().any(|name| *name == head) {
++            return Decision::Pin(version);
++        }
++    }
++    for (name, protocol) in UNSUPPORTED {
++        if name == head || lower == format!("java {name}") {
++            return Decision::Refused(Refusal::Unsupported { name, protocol });
++        }
++    }
++    // A protocol number is the unambiguous form; this build's own is a refusal to negotiate.
++    if let Ok(protocol) = head.parse::<i32>() {
++        return match ServerVersion::from_protocol(protocol) {
++            Some(ServerVersion::Current) => Decision::Native,
++            Some(version) => Decision::Pin(version),
++            None => not_translated(protocol, word),
++        };
++    }
++    Decision::Refused(Refusal::Unknown(word.to_owned()))
++}
++
++/// A protocol number the table has no variant for: named as an unsupported release when this
++/// build knows which one it belongs to, and unknown otherwise.
++fn not_translated(protocol: i32, word: &str) -> Decision {
++    for (name, at) in UNSUPPORTED {
++        if at == protocol {
++            return Decision::Refused(Refusal::Unsupported { name, protocol });
++        }
++    }
++    Decision::Refused(Refusal::Unknown(word.to_owned()))
++}
++
++/// The request in the environment, without logging it: for a caller that asks once per server.
++pub fn selection() -> Decision {
++    std::env::var(ENV)
++        .map(|text| classify(&text))
++        .unwrap_or(Decision::Auto)
++}
++
++/// The request in the environment, logged: for the one caller that acts on it per join.
++pub fn selected() -> Decision {
++    let Some(text) = std::env::var_os(ENV) else {
++        return Decision::Auto;
++    };
++    let text = text.to_string_lossy();
++    let decision = classify(&text);
++    if let Some(line) = report(&text, &decision) {
++        match &decision {
++            Decision::Auto => log::debug!("{line}"),
++            Decision::Native | Decision::Pin(_) => log::info!("{line}"),
++            Decision::Refused(_) => log::error!("{line}"),
++        }
++    }
++    decision
++}
++
++/// The releases offered to a user, as a log fragment: their names, or the fact that there are none.
++fn offer_list() -> String {
++    let offered = advertised();
++    if offered.is_empty() {
++        return "nothing, as no older release has a vanilla-server proof in this build".to_owned();
++    }
++    offered
++        .iter()
++        .map(|(_, name)| (*name).to_owned())
++        .collect::<Vec<_>>()
++        .join(", ")
++}
++
++/// What to say about a request, or `None` when it needs no comment. Split out from
++/// [`selected`] so the wording of a refusal is testable without an environment.
++fn report(text: &str, decision: &Decision) -> Option<String> {
++    match decision {
++        Decision::Auto => Some(format!("{ENV}={text}: negotiating from the status ping")),
++        Decision::Native => Some(format!("{ENV}={text}: speaking this build's protocol")),
++        Decision::Pin(version) if TESTED.contains(&version.protocol()) => None,
++        Decision::Pin(version) => Some(format!(
++            "{ENV}={text}: {} (protocol {}) is selected but not proven on a vanilla server by \
++             this build, which advertises {offers}",
++            version.name(),
++            version.protocol(),
++            offers = offer_list()
++        )),
++        Decision::Refused(refusal) => Some(format!("Ignoring {ENV}={text}: {refusal}")),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// `classify` follows the protocol table for every variant, by name and by number, and this
++    /// build's own protocol is a refusal to negotiate rather than a pin.
++    #[test]
++    fn every_table_release_is_selected_by_name_and_number() {
++        for version in ServerVersion::ALL {
++            let number = version.protocol().to_string();
++            let expected = if version == ServerVersion::Current {
++                Decision::Native
++            } else {
++                Decision::Pin(version)
++            };
++            assert_eq!(classify(&number), expected, "protocol {number}");
++            assert_eq!(classify(version.name()), expected, "name {}", version.name());
++        }
++    }
++
++    /// The releases that share a protocol all select the same translation, which is what the
++    /// adapter documents ("26.1, 26.1.1 and 26.1.2: one protocol") and what a server list shows.
++    /// [`ServerVersion::name`] reports only one release per protocol, so without this a request
++    /// for `26.1` would be refused while `26.1.2` was accepted.
++    #[test]
++    fn a_shared_protocol_selects_one_translation_whatever_it_is_named() {
++        for siblings in [
++            &["26.1", "26.1.1", "26.1.2"][..],
++            &["1.21.9", "1.21.10"][..],
++            &["1.21.7", "1.21.8"][..],
++            &["1.21.2", "1.21.3"][..],
++            &["1.21", "1.21.1"][..],
++            &["1.20.5", "1.20.6"][..],
++            &["1.20.3", "1.20.4"][..],
++        ] {
++            let choices: Vec<Decision> = siblings.iter().map(|name| classify(name)).collect();
++            for (name, choice) in siblings.iter().zip(&choices) {
++                assert_eq!(choice, &choices[0], "{name} disagrees with {}", siblings[0]);
++            }
++            let version = choices[0]
++                .pinned()
++                .expect("a release of a translated protocol");
++            assert_eq!(
++                ServerVersion::from_protocol(version.protocol()),
++                Some(version),
++                "{siblings:?}"
++            );
++        }
++    }
++
++    /// Every name in the sibling list belongs to a release of that variant's protocol, and the
++    /// list covers the whole table except this build's own protocol. Adding a variant to
++    /// `ServerVersion::ALL` fails here until its releases are written down, which is the point:
++    /// a selection cannot be offered for a protocol nobody matched up.
++    #[test]
++    fn the_release_names_cover_the_table() {
++        let mut listed: Vec<i32> = Vec::new();
++        for (version, names) in RELEASES {
++            assert_ne!(version, ServerVersion::Current, "nothing to translate");
++            assert!(
++                names.iter().any(|name| *name == version.name()),
++                "{version:?} is named {}, which its list lacks",
++                version.name()
++            );
++            for name in names {
++                assert_eq!(classify(name), Decision::Pin(version), "{name}");
++            }
++            listed.push(version.protocol());
++        }
++        let table: Vec<i32> = ServerVersion::ALL
++            .into_iter()
++            .filter(|version| *version != ServerVersion::Current)
++            .map(|version| version.protocol())
++            .collect();
++        assert_eq!(listed, table, "the sibling list is not the protocol table");
++    }
++
++    /// A release this build cannot translate is refused, and the refusal says what is missing:
++    /// 26.4 is not selected, not offered, and not accepted in any of the shapes it is asked for.
++    #[test]
++    fn a_release_with_no_translation_is_refused() {
++        for request in ["26.4", " 26.4 ", "26.4 (beta)", "java 26.4", "778", " 778 "] {
++            let decision = classify(request);
++            let Decision::Refused(refusal) = &decision else {
++                panic!("{request} gave {decision:?}, not a refusal");
++            };
++            assert_eq!(
++                *refusal,
++                Refusal::Unsupported {
++                    name: "26.4",
++                    protocol: 778
++                },
++                "{request}"
++            );
++            assert_eq!(decision.pinned(), None, "{request}");
++            assert!(refusal.to_string().contains("no Java 26.4"), "{refusal}");
++        }
++        for (name, protocol) in UNSUPPORTED {
++            assert_eq!(
++                ServerVersion::from_protocol(protocol),
++                None,
++                "{name} is in the table after all"
++            );
++            assert!(
++                !advertised().iter().any(|(at, _)| *at == protocol),
++                "{name} is advertised without a translation"
++            );
++        }
++    }
++
++    /// Anything else that is not a release is refused without being guessed at, including a
++    /// protocol just outside the table and a release this project has never translated.
++    #[test]
++    fn an_unrecognized_request_names_nothing() {
++        for request in [
++            "1.7.10", "763", "779", "26.30", "26.2.0", "1.21.99", "latest", "?", "26", "26.2x",
++        ] {
++            let decision = classify(request);
++            let Decision::Refused(Refusal::Unknown(_)) = &decision else {
++                panic!("{request} gave {decision:?}, not an unknown refusal");
++            };
++            assert_eq!(decision.pinned(), None, "{request}");
++        }
++        for request in ["", "   ", "\t"] {
++            assert_eq!(classify(request), Decision::Refused(Refusal::Blank));
++        }
++    }
++
++    /// `native` and `auto` are the two ways to ask for no translation, and neither is a pin: a
++    /// server must never look joinable "by selection" when nothing was selected.
++    #[test]
++    fn asking_for_this_build_selects_nothing() {
++        for request in ["auto", "AUTO", " native", "current", "Off", "none", "26.3", "777"] {
++            assert_eq!(classify(request).pinned(), None, "{request} pinned a release");
++        }
++        assert_eq!(classify("auto"), Decision::Auto);
++        assert_eq!(classify("native"), Decision::Native);
++        assert_eq!(classify("26.3"), Decision::Native);
++        assert_eq!(classify("777"), Decision::Native);
++    }
++
++    /// The server list's rule and the join's rule are the same function: only the selected
++    /// protocol is covered, so a pin cannot make a different release look joinable.
++    #[test]
++    fn only_the_selected_protocol_is_covered() {
++        let pin = classify("26.2");
++        assert!(pin.covers(776));
++        for protocol in [775, 777, 778, 772] {
++            assert!(!pin.covers(protocol), "a 26.2 pin covers {protocol}");
++        }
++        for request in ["auto", "native", "26.4", "junk", ""] {
++            let decision = classify(request);
++            for protocol in 760..790 {
++                assert!(!decision.covers(protocol), "{request} covers {protocol}");
++            }
++        }
++    }
++
++    /// What a menu may offer is a subset of what the table knows, and today nothing: no older
++    /// release has been proven on a vanilla server by this build.
++    #[test]
++    fn only_proven_releases_are_advertised() {
++        let offered: Vec<i32> = advertised().iter().map(|(protocol, _)| *protocol).collect();
++        for protocol in &offered {
++            assert!(
++                ServerVersion::from_protocol(*protocol).is_some(),
++                "advertised {protocol} is not in the table"
++            );
++            assert!(
++                !UNSUPPORTED.iter().any(|(_, at)| at == protocol),
++                "advertised {protocol} has no translation"
++            );
++        }
++        assert_eq!(offered, TESTED.to_vec(), "the offer is not the proof list");
++        assert!(!offered.contains(&778), "26.4 must not be offered");
++        assert_eq!(
++            known().first().map(|(protocol, _)| *protocol),
++            Some(ServerVersion::Current.protocol()),
++            "the table is not newest first"
++        );
++    }
++
++    /// A refusal is reported as an error worth reading, and an unproven selection warns: the
++    /// log is the only place a user learns that 26.4 was not used.
++    #[test]
++    fn a_refusal_is_reported() {
++        let refused = classify("26.4");
++        let line = report("26.4", &refused).expect("a refusal is worth a line");
++        assert!(line.contains("Ignoring HORIZON_SERVER_VERSION=26.4"), "{line}");
++        assert!(line.contains("no Java 26.4 translation"), "{line}");
++        let pinned = classify("26.2");
++        let line = report("26.2", &pinned).expect("an unproven pin warns");
++        assert!(line.contains("not proven on a vanilla server"), "{line}");
++        assert!(
++            report("auto", &classify("auto")).is_some_and(|line| line.contains("status ping")),
++            "the automatic rule says what it does"
++        );
++    }
++}
+diff --git a/docs/native-client.md b/docs/native-client.md
+index a8f4706..234aedf 100644
+--- a/docs/native-client.md
++++ b/docs/native-client.md
+@@ -180,6 +180,21 @@ HORIZON_OLDER_SERVERS=1 cargo run --profile fast -p horizon-game -- --server 127
+ In PowerShell, set `$env:HORIZON_OLDER_SERVERS = '1'`, then run the same Cargo
+ command without the environment assignment at its start.
+ 
++To name the release instead of trusting a status ping, set `HORIZON_SERVER_VERSION`
++to a release (`26.2`, `1.21.8`) or a protocol number (`776`); `native` refuses
++negotiation and `auto` asks for the ping again. Naming a release is consent to
++translate for it, so it works without `HORIZON_OLDER_SERVERS`, which only gates the
++automatic rule. A release this build has no translation for is refused, reported in
++the log, and left to the automatic rule: that list is Java 26.4 (protocol 778),
++which **this build does not support**, and nothing else the protocol table does not
++know. The releases the client may advertise to a user are those proven against an
++official vanilla server by this build (`crates/horizon-client/src/net/version_select.rs`);
++recognizing a protocol is not such a proof.
++
++```sh
++HORIZON_SERVER_VERSION=26.2 cargo run --profile fast -p horizon-game -- --server 127.0.0.1:25565
++```
++
+ This does not load Fabric JARs or emulate every older version's movement and
+ combat. Older item components still have gaps; a recognized protocol is not a
+ promise of complete compatibility. The 1.21.6 and 1.21.7/1.21.8 adapters use vanilla
+diff --git a/tools/starling-092/preview-java-versions/reconcile_version_select.py b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+new file mode 100644
+index 0000000..938852c
+--- /dev/null
++++ b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+@@ -0,0 +1,324 @@
++"""Reconcile the archived Java version selection with this tree, and prove it without cargo.
++
++    python3 tools/starling-092/preview-java-versions/reconcile_version_select.py
++
++Four claims about the restored selection are checked here, mechanically:
++
++  table      the protocol table this tree states, read out of the adapter sources.
++  archive    the archived patch set: its checksums, its picker list, and how that list compares
++             with the table (what it advertises that cannot be translated, what it omits).
++  module     the restored ``version_select`` module: its data registers agree with the table, and a
++             Python mirror of its ``classify`` reproduces every expectation its Rust tests state.
++  harness    what a real proof against a vanilla server would need, and whether this machine has it.
++
++A missing prerequisite is reported as BLOCKED, never as a pass: the mirror is a check of the rules,
++not a substitute for joining a server. Exits non-zero when a claim does not hold.
++"""
++
++import hashlib
++import pathlib
++import re
++import shutil
++import sys
++
++HERE = pathlib.Path(__file__).resolve().parent
++ROOT = HERE.parents[2]
++ADAPTER = ROOT / "crates/horizon-protocol/src/adapter.rs"
++MODULES = ADAPTER.with_name("adapter")  # the per-release modules the table points at
++CORE = ROOT / "crates/horizon-core/src/version.rs"
++MODULE = ROOT / "crates/horizon-client/src/net/version_select.rs"
++ARCHIVE = [HERE / "11-java-versions.patch", HERE / "12-visual-registry-compat.patch"]
++QUOTES = '"([^"]*)"'
++
++failures = []
++blocked = []
++
++
++def check(ok, label, detail=""):
++    print(f"  {'ok  ' if ok else 'FAIL'}  {label}{': ' + detail if detail else ''}")
++    if not ok:
++        failures.append(label)
++    return ok
++
++
++def read(path):
++    return path.read_text(encoding="utf-8") if path.is_file() else ""
++
++
++def const_array(source, name):
++    """The declared length and the body of ``const NAME: [T; N] = [...];``."""
++    declared = re.search(rf"^const {name}: .+; (\d+)\] = \[", source, re.M)
++    body = re.search(rf"^const {name}: [^\n]*? = \[(.*?)\];", source, re.M | re.S)
++    assert declared and body, f"no const array named {name}"
++    return declared.group(1), body.group(1)
++
++
++# -------------------------------------------------------------------------------------- table
++def protocol_table():
++    """``{variant: (protocol, name)}`` as this tree states it, newest first."""
++    source = read(ADAPTER)
++    block = re.search(r"pub const ALL: \[Self; (\d+)\] = \[(.*?)\];", source, re.S)
++    variants = re.findall(r"Self::(\w+),", block.group(2))
++    assert len(variants) == int(block.group(1)), "ALL's length disagrees with its entries"
++    pinned = re.search(r"pub const PROTOCOL_VERSION: i32 = (\d+);", read(CORE))
++    native = re.search(r"pub const VANILLA_VERSION: &str = " + QUOTES + ";", read(CORE))
++    borrowed = {
++        "crate::PROTOCOL_VERSION": (pinned.group(1), "number"),
++        "crate::GAME_VERSION": (native.group(1), "string"),
++    }
++
++    def resolve(rhs, kind, where):
++        """One table entry: a literal, a borrowed constant, or a release module's own."""
++        if rhs in borrowed:
++            return borrowed[rhs]
++        module = re.search(r"(\w+)::(PROTOCOL|NAME)", rhs)
++        if not module:
++            return (rhs.strip('"'), kind)
++        found = re.search(
++            r"pub const " + module.group(2) + r"\w*: [^=]+ = (\d+|" + QUOTES + r");",
++            read(MODULES / (module.group(1) + ".rs")),
++        )
++        assert found, f"{where}: no {module.group(2)} in {module.group(1)}.rs"
++        return (found.group(1).strip('"'), kind)
++
++    out = {variant: [None, None] for variant in variants}
++    for index, (name, kind) in enumerate((("protocol", "number"), ("name", "string"))):
++        body = re.search(rf"pub fn {name}\(self\)[^{{]*\{{(.*?)\n    \}}", source, re.S).group(1)
++        for variant, rhs in re.findall(r'Self::(\w+) => ("[^"]*"|[\w:]+),', body):
++            value, which = resolve(rhs, kind, f"{name}()")
++            assert which == kind, f"{name}() of {variant} is not a {kind}"
++            out[variant][index] = int(value) if kind == "number" else value
++    for variant in variants:
++        assert all(part is not None for part in out[variant]), f"{variant} is unresolved"
++    return variants, {variant: tuple(row) for variant, row in out.items()}
++
++
++def section_table():
++    print("table: the protocols this build can translate")
++    variants, table = protocol_table()
++    check(len(variants) == 14, "14 variants", ", ".join(variants[:3]) + ", ...")
++    check(table["Current"] == (777, "26.3"), "pinned version", str(table["Current"]))
++    protocols = sorted({at for at, _ in table.values()})
++    check(protocols == list(range(764, 778)), "one protocol per variant, 764..777",
++          f"{len(protocols)} of {len(variants)}")
++    check(all(table[a][0] > table[b][0] for a, b in zip(variants, variants[1:])),
++          "ALL is newest first")
++    check(778 not in protocols, "protocol 778 (Java 26.4) has no variant",
++          "so nothing here can translate it")
++    return table
++
++
++# ------------------------------------------------------------------------------------ archive
++def archived_picker():
++    """The ``(protocol, label)`` list the archived build offered, from its patch."""
++    for line in read(HERE / "11-java-versions.patch").splitlines():
++        found = re.findall(r"\((\d+),\"([^\"]+)\"\)", line)
++        if len(found) >= 3:
++            return [(int(at), label) for at, label in found]
++    return []
++
++
++def section_archive(table):
++    print("\narchive: the Preview 38/39 patch set as published")
++    for directory in (HERE, HERE.parent / "preview-java-264"):
++        for line in read(directory / "patches.sha256").splitlines():
++            want, _, name = line.partition("  ")
++            path = directory / name.strip()
++            have = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "missing"
++            check(have == want, f"{path.name} checksum", want[:12])
++    offered = archived_picker()
++    check(bool(offered), "the archived picker list was found", f"{len(offered)} releases")
++    known = {at for at, _ in table.values()}
++    stale = [(at, label) for at, label in offered if at not in known]
++    numbers = {at for at, _ in offered}
++    omitted = sorted({row for row in table.values() if row[0] not in numbers and row[0] != 777},
++                     reverse=True)
++    check(stale == [(778, "26.4")], "only 26.4 was offered without a translation", str(stale))
++    check(bool(omitted), "the archived list is narrower than this table",
++          "omits " + ", ".join(str(at) for at, _ in omitted))
++    check("Java 26.4 (beta)" in read(HERE / "README.md"),
++          "the archived README advertises 26.4", "which this build must not repeat")
++    return offered, stale, omitted
++
++
++# ------------------------------------------------------------------------------------- module
++def rust_registers():
++    """The data the restored module keeps, parsed out of its source."""
++    source = read(MODULE)
++    body = source.split("#[cfg(test)]")[0]
++
++    def one(pattern, flags=0):
++        found = re.search(pattern, body, flags)
++        assert found, f"version_select.rs has no {pattern}"
++        return found
++
++    env = one(r"pub const ENV: &str = " + QUOTES + ";").group(1)
++    auto = one(r"const AUTO_WORD: &str = " + QUOTES + ";").group(1)
++    words = const_array(body, "NATIVE_WORDS")
++    native = re.findall(QUOTES, words[1])
++    proven = const_array(body, "TESTED")
++    tested = [int(value) for value in re.findall(r"-?\d+", proven[1])]
++    refused = const_array(body, "UNSUPPORTED")
++    unsupported = [(name, int(at)) for name, at in
++                   re.findall(r'"([\d.]+)", (\d+)', refused[1])]
++    listed = const_array(body, "RELEASES")
++    releases = [(variant, re.findall(QUOTES, names)) for variant, names in
++                re.findall(r"\(ServerVersion::(\w+), &\[(.*?)\]\)", listed[1], re.S)]
++    check(str(len(native)) == words[0], "NATIVE_WORDS holds what it declares",
++          f"{len(native)} words")
++    check(str(len(unsupported)) == refused[0], "UNSUPPORTED holds what it declares",
++          str(unsupported))
++    check(str(len(releases)) == listed[0], "RELEASES holds what it declares",
++          f"{len(releases)} variants")
++    check(str(len(tested)) == proven[0], "TESTED holds what it declares",
++          f"{len(tested)} proven")
++    return dict(source=source, body=body, env=env, auto=auto, native=native, tested=tested,
++                unsupported=unsupported, releases=releases)
++
++
++CASES = [
++    # (request, kind, protocol) -- the expectations the module's Rust tests state.
++    ("26.2", "pin", 776), ("776", "pin", 776), (" 26.2 ", "pin", 776), ("26.2 (beta)", "pin", 776),
++    ("26.1", "pin", 775), ("26.1.1", "pin", 775), ("26.1.2", "pin", 775), ("775", "pin", 775),
++    ("1.21.11", "pin", 774), ("1.21.9", "pin", 773), ("1.21.10", "pin", 773), ("773", "pin", 773),
++    ("1.21.7", "pin", 772), ("1.21.8", "pin", 772), ("772", "pin", 772), ("1.21.6", "pin", 771),
++    ("771", "pin", 771), ("1.21.5", "pin", 770), ("1.21.4", "pin", 769), ("1.21.2", "pin", 768),
++    ("1.21.3", "pin", 768), ("1.21", "pin", 767), ("1.21.1", "pin", 767), ("767", "pin", 767),
++    ("1.20.5", "pin", 766), ("1.20.6", "pin", 766), ("1.20.3", "pin", 765), ("1.20.4", "pin", 765),
++    ("1.20.2", "pin", 764), ("764", "pin", 764), ("1.21.11", "pin", 774),
++    ("26.3", "native", None), ("777", "native", None), ("native", "native", None),
++    ("current", "native", None), ("Off", "native", None), ("NONE", "native", None),
++    ("auto", "auto", None), ("AUTO", "auto", None),
++    ("26.4", "unsupported", 778), ("26.4 (beta)", "unsupported", 778),
++    ("java 26.4", "unsupported", 778), ("778", "unsupported", 778), (" 778 ", "unsupported", 778),
++    ("", "blank", None), ("   ", "blank", None), ("\t", "blank", None),
++    ("763", "unknown", None), ("779", "unknown", None), ("1.7.10", "unknown", None),
++    ("26.30", "unknown", None), ("26.2.0", "unknown", None), ("1.21.99", "unknown", None),
++    ("latest", "unknown", None), ("?", "unknown", None), ("26", "unknown", None),
++    ("26.2x", "unknown", None),
++]
++
++
++def mirror(data, table):
++    """Python's copy of ``classify``: the same registers, the same order of checks."""
++    current = table["Current"][0]
++    by_number = {at: variant for variant, (at, _) in table.items()}
++
++    def classify(text):
++        word = text.strip()
++        if not word:
++            return ("blank", None)
++        lower = word.lower()
++        if lower == data["auto"]:
++            return ("auto", None)
++        if lower in data["native"]:
++            return ("native", None)
++        head = re.split(r"[ \(\[=,]", lower, maxsplit=1)[0]
++        if head == table["Current"][1].lower():
++            return ("native", None)
++        for variant, names in data["releases"]:
++            if head in names:
++                return ("pin", table[variant][0])
++        for name, at in data["unsupported"]:
++            if name == head or lower == f"java {name}":
++                return ("unsupported", at)
++        if re.fullmatch(r"[+-]?\d+", head):
++            protocol = int(head)
++            if protocol == current:
++                return ("native", None)
++            if protocol in by_number:
++                return ("pin", protocol)
++            for _, at in data["unsupported"]:
++                if at == protocol:
++                    return ("unsupported", protocol)
++        return ("unknown", None)
++
++    return classify
++
++
++def section_module(table):
++    print("\nmodule: the restored selection (crates/horizon-client/src/net/version_select.rs)")
++    if not MODULE.is_file():
++        blocked.append("version_select.rs is not in this tree: apply the patch to check it")
++        print("  BLOCKED  not applied")
++        return None
++    data = rust_registers()
++    check(data["env"] == "HORIZON_SERVER_VERSION", "reads HORIZON_SERVER_VERSION", data["env"])
++    older = sorted(at for at, _ in table.values() if at != table["Current"][0])
++    grouped = sorted(table[variant][0] for variant, _ in data["releases"])
++    check(grouped == older, "the release list covers the older table exactly",
++          f"{len(grouped)} protocol groups")
++    for variant, names in data["releases"]:
++        check(table[variant][1] in names, f"{variant} names its own release",
++              f"{table[variant][1]} in {names}")
++    check(all(at not in {row[0] for row in table.values()} for _, at in data["unsupported"]),
++          "unsupported releases are disjoint from the table", str(data["unsupported"]))
++    check(all(at in older for at in data["tested"]), "nothing is claimed proven by mistake",
++          f"{len(data['tested'])} proven")
++    for name in ("every_table_release_is_selected_by_name_and_number",
++                 "a_shared_protocol_selects_one_translation_whatever_it_is_named",
++                 "the_release_names_cover_the_table", "a_release_with_no_translation_is_refused",
++                 "an_unrecognized_request_names_nothing", "asking_for_this_build_selects_nothing",
++                 "only_the_selected_protocol_is_covered", "only_proven_releases_are_advertised",
++                 "a_refusal_is_reported"):
++        check(f"fn {name}()" in data["source"], f"test {name}")
++    _, logic = data["body"].split("impl Decision {", 1)
++    stray = re.findall(r"\b7\d\d\b", logic)
++    check(not stray, "no protocol number in the decision logic", str(stray[:4]))
++    classify = mirror(data, table)
++    bad = [(text, classify(text), (kind, at)) for text, kind, at in CASES
++           if classify(text) != (kind, at)]
++    for text, got, want in bad:
++        print(f"        {text!r}: mirrored {got}, expected {want}")
++    check(not bad, f"the mirror agrees with all {len(CASES)} expectations",
++          f"{len(bad)} differ")
++    check(all(classify(text)[0] != "pin" for text, kind, _ in CASES if kind != "pin"),
++          "nothing unchosen is pinned")
++    check(classify("26.4")[0] == "unsupported" and classify("778")[0] == "unsupported",
++          "26.4 is refused by name and by number")
++    return data
++
++
++# ------------------------------------------------------------------------------------ harness
++def section_harness():
++    print("\nharness: what a real join would take on this machine")
++    java = HERE / "jdk25/bin/java"
++    jars = sorted(p.parent.name for p in HERE.glob("*/server.jar"))
++    for ok, label in ((java.is_file(), f"{java.relative_to(ROOT)} is present"),
++                      ((HERE / "version_manifest.json").is_file(),
++                       "version_manifest.json is present"),
++                      (bool(jars), "a vanilla server.jar has been fetched")):
++        if not ok:
++            blocked.append(label)
++        print(f"  {'ok  ' if ok else 'absent'}  {label}"
++              + (f" ({', '.join(jars)})" if jars and label.endswith("server.jar") else ""))
++    print(f"  {'ok  ' if shutil.which('cargo') else 'absent'}  cargo is on PATH")
++    if not shutil.which("cargo"):
++        blocked.append("cargo: the Rust module cannot be compiled or tested here")
++    if blocked:
++        print("\nBLOCKED " + "; ".join(dict.fromkeys(blocked)))
++    print("\nto reproduce a join once those are in place, from the repo root:")
++    print("  python3 tools/starling-092/preview-java-versions/fetch.py 1.20.2 1.21.8 26.1.2 26.2")
++    print("  python3 tools/starling-092/preview-java-versions/run_local.py 26.2 "
++          "cargo run -p horizon-protocol --example protocol_probe -- 127.0.0.1:@PORT@ 6")
++    print("  HORIZON_SERVER_VERSION=26.2 cargo test -p horizon-client version_select")
++
++
++def main():
++    table = section_table()
++    section_archive(table)
++    data = section_module(table)
++    section_harness()
++    if data is not None:
++        print(f"\nselection: {data['env']} unset -> auto; refused: "
++              + ", ".join(f"{name} ({at})" for name, at in data["unsupported"])
++              + f"; advertised to users: {len(data['tested'])}")
++    print(f"\n{len(failures)} failures")
++    for label in failures:
++        print(f"  - {label}")
++    print("RESULT: " + ("FAIL" if failures else "ok"))
++    return 1 if failures else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
