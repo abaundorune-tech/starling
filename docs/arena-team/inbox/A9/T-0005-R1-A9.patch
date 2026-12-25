@@ -1,0 +1,561 @@
+diff --git a/crates/horizon-client/src/game/network/remote_chunks.rs b/crates/horizon-client/src/game/network/remote_chunks.rs
+index ebe401d4f2..70c76e0247 100644
+--- a/crates/horizon-client/src/game/network/remote_chunks.rs
++++ b/crates/horizon-client/src/game/network/remote_chunks.rs
+@@ -68,9 +68,15 @@ impl ChunkFormat {
+ 
+     /// LevelChunkSection data into the client's column.
+     pub(super) fn column(&self, p: &play::LevelChunkWithLight) -> Result<Chunk, String> {
++        // The block states' width is the server's own: 16 bits from a vanilla 26.3 server, 15
++        // from a server of an older release (its registry is narrower), wider from a host with
++        // the same content mods. The width the wire carries says which it is, so it is the
++        // width to read: at 15 and at 16 bits a long holds four values, so a narrower palette
++        // read at our own width takes the same number of longs and decodes into other blocks
++        // without an error. The biomes keep the width of the server's biome registry.
+         let sections = p
+             .chunk
+-            .sections(self.sections, 16, self.biome_bits)
++            .sections(self.sections, 0, self.biome_bits)
+             .map_err(|e| e.to_string())?;
+         let mut chunk = Chunk::with_layout(p.x, p.z, self.column);
+         let offset = (self.min_y - self.column.min_y()).div_euclid(16);
+@@ -80,9 +86,8 @@ impl ChunkFormat {
+             if !(0..column).contains(&target) {
+                 continue;
+             }
+-            // A global section is as wide as the server's registry: 16 bits
+-            // from a vanilla server, wider from a Horizon host with the same
+-            // content mods. Read it at that width, then widen it to ours.
++            // A global section is as wide as the server's registry, which the width the wire
++            // carries says: read at that width, then widen it to ours.
+             let ours = block_strategy();
+             let strategy = if ours.wire_has_palette(s.states.bits) {
+                 ours
+@@ -648,6 +653,47 @@ mod tests {
+         assert!(matches!(decoder.next(), Next::Decoding));
+     }
+ 
++    /// A column of a server whose block registry is narrower than ours (every release before
++    /// 26.3 packs a global palette at 15 bits, this one at 16) is decoded at the width the
++    /// wire carries: at 15 and at 16 bits a long holds four values, so a wrong width takes the
++    /// same number of longs and decodes into other blocks without an error.
++    #[test]
++    fn a_column_of_an_older_release_decodes_at_the_width_the_wire_carries() {
++        let overworld = DimensionType::vanilla("minecraft:overworld");
++        let format = ChunkFormat::new(&overworld, vec![0, 7, 9], 2);
++        // 4096 different block states, as an older release's registry packs them.
++        let states: Vec<i32> = (0..4096).map(|i| 13_000 + i).collect();
++        let section = Wire {
++            non_empty: 4096,
++            fluids: 0,
++            states: Paletted::from_values(&states, Wiring::Blocks, 15),
++            biomes: Paletted::from_values(&[1; 64], Wiring::Biomes, 2),
++        };
++        let none = LightData {
++            sky_mask: Vec::new(),
++            block_mask: Vec::new(),
++            empty_sky_mask: Vec::new(),
++            empty_block_mask: Vec::new(),
++            sky: Vec::new(),
++            block: Vec::new(),
++        };
++        let p = play::LevelChunkWithLight {
++            x: 2,
++            z: -3,
++            chunk: ChunkData {
++                heightmaps: Vec::new(),
++                buffer: ChunkData::from_sections(&vec![section; 24]),
++                block_entities: Vec::new(),
++            },
++            light: none,
++        };
++        let column = format.column(&p).unwrap();
++        // The lowest section (y -64): the entry index is (y * 16 + z) * 16 + x.
++        assert_eq!(column.get(0, -64, 0), 13_000);
++        assert_eq!(column.get(1, -64, 0), 13_001);
++        assert_eq!(column.get(15, -49, 15), 13_000 + 4095);
++    }
++
+     /// Large bursts of chunk packets (e.g. 128 columns arriving together)
+     /// decode concurrently and retire in strict sequential FIFO order.
+     #[test]
+diff --git a/crates/horizon-protocol/src/adapter.rs b/crates/horizon-protocol/src/adapter.rs
+index 94100d22c7..ae971ec3ba 100644
+--- a/crates/horizon-protocol/src/adapter.rs
++++ b/crates/horizon-protocol/src/adapter.rs
+@@ -593,6 +593,21 @@ mod tests {
+         );
+     }
+ 
++    /// The width of a release's global block palette: `ceillog2` of its block state count.
++    /// Every release before 26.3 has 15 bits (24 276 ... 32 366 states), 26.3 has 16 (35 723).
++    /// The width a server's section carries is that width, and a reader of it has to use it.
++    #[test]
++    fn the_state_widths_of_the_supported_versions_are_what_the_tables_name() {
++        let width = |v: ServerVersion| v.ids().expect("an older version's ids").state_bits();
++        assert_eq!(width(ServerVersion::V1_20_2), (15, 16)); // 24 276 states
++        assert_eq!(width(ServerVersion::V1_20_6), (15, 16)); // 26 684
++        assert_eq!(width(ServerVersion::V1_21_8), (15, 16)); // 27 946
++        assert_eq!(width(ServerVersion::V1_21_11), (15, 16)); // 29 671
++        assert_eq!(width(ServerVersion::V26_2), (15, 16)); // 32 366
++        // The pinned version has no table of its own: its width is its own registry's.
++        assert!(ServerVersion::Current.ids().is_none());
++    }
++
+     #[test]
+     fn serverbound_bodies_keep_their_payload_under_the_new_id() {
+         let v = ServerVersion::V26_2;
+diff --git a/crates/horizon-protocol/src/chunk.rs b/crates/horizon-protocol/src/chunk.rs
+index 37b744d580..fa7fbfae01 100644
+--- a/crates/horizon-protocol/src/chunk.rs
++++ b/crates/horizon-protocol/src/chunk.rs
+@@ -28,13 +28,23 @@ impl Strategy {
+         }
+     }
+     /// getConfigurationForBitCount: (uses a palette, bits in storage).
+-    fn configuration(self, bits: u8, global_bits: u8) -> (bool, u8) {
++    ///
++    /// `registry_bits` is the width of the registry the container's ids are numbered in: the
++    /// writer's own registry when a container is written, the server's when one is read. A
++    /// global palette is as wide as that registry, so that every id fits in it. A reader that
++    /// does not know the server's registry passes 0, and the width the wire carries (the byte
++    /// that leads the container) is then the width to read: the server packed its ids at its
++    /// own registry's width, and a reader of another release's server has to read them at that
++    /// width and not at the width of its own registry. At 15 and at 16 bits a long holds four
++    /// values, so a narrower palette read at the wider width takes the same number of longs
++    /// and decodes into other ids without an error.
++    fn configuration(self, bits: u8, registry_bits: u8) -> (bool, u8) {
+         match (self, bits) {
+             (_, 0) => (true, 0),
+             (Self::Blocks, 1..=4) => (true, 4),
+             (Self::Blocks, 5..=8) => (true, bits),
+             (Self::Biomes, 1..=3) => (true, bits),
+-            _ => (false, global_bits.max(bits)),
++            _ => (false, registry_bits.max(bits)),
+         }
+     }
+ }
+@@ -83,25 +93,29 @@ pub struct Paletted {
+     pub data: Vec<i64>,
+ }
+ impl Paletted {
+-    pub fn read(r: &mut Reader, strategy: Strategy, global_bits: u8) -> Result<Self> {
+-        Self::read_layout(r, strategy, global_bits, false)
++    /// A container as the wire carries it. `server_bits` is the width of the server's own
++    /// registry, or 0 when the reader does not know it: the width the wire carries is then the
++    /// width to read (a global palette is as wide as the server's registry, and the byte that
++    /// leads the container says how wide that is).
++    pub fn read(r: &mut Reader, strategy: Strategy, server_bits: u8) -> Result<Self> {
++        Self::read_layout(r, strategy, server_bits, false)
+     }
+     /// PalettedContainer.Data.write before 1.21.5 wrote a VarInt long count before the storage.
+     pub(crate) fn read_prefixed(
+         r: &mut Reader,
+         strategy: Strategy,
+-        global_bits: u8,
++        server_bits: u8,
+     ) -> Result<Self> {
+-        Self::read_layout(r, strategy, global_bits, true)
++        Self::read_layout(r, strategy, server_bits, true)
+     }
+     fn read_layout(
+         r: &mut Reader,
+         strategy: Strategy,
+-        global_bits: u8,
++        server_bits: u8,
+         prefixed: bool,
+     ) -> Result<Self> {
+         let wire = r.u8()?;
+-        let (has_palette, bits) = strategy.configuration(wire, global_bits);
++        let (has_palette, bits) = strategy.configuration(wire, server_bits);
+         // SimpleBitStorage holds 1 to 32 bits; wider wire values would
+         // divide by zero or overflow a shift.
+         if bits > 32 {
+@@ -274,6 +288,9 @@ pub struct Section {
+     pub biomes: Paletted,
+ }
+ impl Section {
++    /// A section as the wire carries it. `block_bits` and `biome_bits` are the widths of the
++    /// server's own block state and biome registries, or 0 when the reader does not know them:
++    /// the width the wire carries is then the width to read.
+     pub fn read(r: &mut Reader, block_bits: u8, biome_bits: u8) -> Result<Self> {
+         Ok(Self {
+             non_empty: r.i16()?,
+@@ -323,7 +340,9 @@ packet!(
+     }
+ );
+ impl ChunkData {
+-    /// Decode `count` sections from the buffer.
++    /// Decode `count` sections from the buffer. `block_bits` and `biome_bits` are the widths
++    /// of the server's own block state and biome registries, or 0 when the reader does not
++    /// know them (the width the wire carries is then the width to read).
+     pub fn sections(&self, count: usize, block_bits: u8, biome_bits: u8) -> Result<Vec<Section>> {
+         let mut r = Reader::new(&self.buffer);
+         (0..count)
+@@ -560,6 +579,50 @@ mod tests {
+         }
+     }
+ 
++    /// A global palette is as wide as the registry its ids are numbered in: every release
++    /// before 26.3 has 15 bits (24 276 ... 32 366 states), 26.3 has 16 (35 723). The width
++    /// the wire carries says how wide the server's is, and that is the width to read.
++    #[test]
++    fn a_global_palette_is_read_at_the_width_the_wire_carries() {
++        // An older release's section: 4096 different block states at its registry's width.
++        let values: Vec<i32> = (0..BLOCKS as i32).map(|i| 13_000 + i).collect();
++        let older = Paletted::from_values(&values, Strategy::Blocks, 15);
++        assert!(older.palette.is_empty() && older.bits == 15);
++        let mut w = Writer::new();
++        older.write(&mut w);
++        // Read the way the adapter reads (the server's width is what the wire says): the
++        // values come back as they went out.
++        let read = Paletted::read(&mut Reader::new(&w.data), Strategy::Blocks, 0).unwrap();
++        assert_eq!(read.bits, 15);
++        assert_eq!(read.get(0), values[0]);
++        assert_eq!(read.get(4095), values[4095]);
++        // Read at the reader's own width (16 bits, the pinned registry): the same number of
++        // longs is taken (at 15 and at 16 bits a long holds four values), so nothing fails and
++        // the section decodes into other block states.
++        let wrong = Paletted::read(&mut Reader::new(&w.data), Strategy::Blocks, 16).unwrap();
++        assert_eq!(wrong.bits, 16);
++        assert_ne!(wrong.get(0), values[0]);
++        assert_ne!(wrong.get(4095), values[4095]);
++    }
++
++    /// The pinned release's own section (16 bits) is read as it always was, whichever width
++    /// the reader knows the server's registry to have.
++    #[test]
++    fn the_pinned_width_round_trips() {
++        let values: Vec<i32> = (0..BLOCKS as i32).map(|i| 13_000 + i).collect();
++        let pinned = Paletted::from_values(&values, Strategy::Blocks, 16);
++        assert!(pinned.palette.is_empty() && pinned.bits == 16);
++        let mut w = Writer::new();
++        pinned.write(&mut w);
++        for server_bits in [0, 16] {
++            let read =
++                Paletted::read(&mut Reader::new(&w.data), Strategy::Blocks, server_bits).unwrap();
++            assert_eq!(read.bits, 16);
++            assert_eq!(read.get(0), values[0]);
++            assert_eq!(read.get(4095), values[4095]);
++        }
++    }
++
+     #[test]
+     fn chunk_data_round_trips() {
+         let mut states = vec![0; BLOCKS];
+diff --git a/tools/test_palette_width_parity.py b/tools/test_palette_width_parity.py
+new file mode 100644
+index 0000000000..7e06ea1bbc
+--- /dev/null
++++ b/tools/test_palette_width_parity.py
+@@ -0,0 +1,310 @@
++#!/usr/bin/env python3
++"""The width of a chunk section's global palette, read and written.
++
++A transliteration of `crates/horizon-protocol/src/chunk.rs` (the palette
++strategies, the bit storage and the container) and of the two rules that
++choose the width: the one the base has, `max(the reader's registry width, the
++width on the wire)`, and the one the patch installs, the width on the wire.
++
++It runs the ordinary data a vanilla server of an older release sends — a
++global palette as wide as that release's block registry, 15 bits for every
++release before 26.3 (`crates/horizon-protocol/src/adapter/v*_ids.rs`) —
++through both rules and reports what each decodes.
++
++The point of the comparison: a global palette carries the width of the
++server's own registry, so the width is on the wire, in the leading byte, and
++that is the width to read. Reading it as the *larger* of the reader's width
++and the wire's reads a narrower palette at the wrong width, and the length
++check does not notice: at 15 and at 16 bits a long holds four values, so the
++same number of longs is read and the section decodes into different block
++states without an error.
++
++Usage: python3 tools/test_palette_width_parity.py [--verbose]
++Exit status: 0 when every case behaves as the report says, 1 otherwise.
++"""
++import argparse
++import sys
++
++BLOCKS = 4096
++BIOMES = 64
++
++# The pinned release's block registry: 35 723 states, 16 bits.
++PINNED_STATES = 35723
++PINNED_BITS = 16
++# Every release before the pin: 24 276 ... 32 366 states, 15 bits.
++OLDER_BITS = 15
++
++
++def ceil_log2(n):
++    """`Mth.ceillog2`."""
++    if n <= 1:
++        return 0
++    return (n - 1).bit_length()
++
++
++def configuration(kind, bits, registry_bits):
++    """`Strategy::getConfigurationForBitCount`: (uses a palette, bits in storage).
++
++    The base's rule: a global palette is as wide as the larger of the reader's
++    registry and the width on the wire."""
++    if bits == 0:
++        return True, 0
++    if kind == "blocks" and 1 <= bits <= 4:
++        return True, 4
++    if kind == "blocks" and 5 <= bits <= 8:
++        return True, bits
++    if kind == "biomes" and 1 <= bits <= 3:
++        return True, bits
++    return False, max(registry_bits, bits)
++
++
++def configuration_patched(kind, bits, registry_bits):
++    """The patched rule: a global palette is as wide as the width on the wire.
++
++    A reader that does not know the server's registry passes 0, and the width
++    the wire carries is then the width to read."""
++    if bits == 0:
++        return True, 0
++    if kind == "blocks" and 1 <= bits <= 4:
++        return True, 4
++    if kind == "blocks" and 5 <= bits <= 8:
++        return True, bits
++    if kind == "biomes" and 1 <= bits <= 3:
++        return True, bits
++    return False, bits
++
++
++def storage_len(bits, entries):
++    """`SimpleBitStorage`'s longs for `entries` values at `bits` each."""
++    if bits == 0 or bits > 32:
++        return 0
++    return -(-entries // (64 // bits))
++
++
++def pack(values, bits):
++    """`pack`: the values at `bits` each, a long at a time."""
++    per = 64 // bits
++    words = []
++    for start in range(0, len(values), per):
++        word = 0
++        for slot, value in enumerate(values[start:start + per]):
++            word |= (value & 0xFFFFFFFFFFFFFFFF) << (slot * bits)
++        words.append(word & 0xFFFFFFFFFFFFFFFF)
++    return words
++
++
++def storage_get(words, bits, index):
++    """`storage_get`: the value at `index`."""
++    if bits == 0 or bits > 32:
++        return 0
++    per = 64 // bits
++    cell = index // per
++    offset = (index % per) * bits
++    if cell >= len(words):
++        return 0
++    return (words[cell] >> offset) & ((1 << bits) - 1)
++
++
++def from_values(values, kind, registry_bits):
++    """`Paletted::from_values`: the smallest configuration for the distinct
++    values, the palette in first-occurrence order."""
++    palette = []
++    seen = {}
++    for value in values:
++        if value not in seen:
++            seen[value] = len(palette)
++            palette.append(value)
++    needed = ceil_log2(len(palette))
++    has_palette, bits = configuration(kind, needed, registry_bits)
++    if bits == 0:
++        return {"bits": 0, "palette": [palette[0]] if palette else [0], "data": []}
++    if has_palette:
++        ids = [seen[value] for value in values]
++        data = pack(ids, bits)
++    else:
++        data = pack(values, bits)
++    return {"bits": bits, "palette": palette if has_palette else [], "data": data}
++
++
++def to_wire(container):
++    """`Paletted::write`: the leading byte, the palette and the longs."""
++    out = bytearray([container["bits"] & 0xFF])
++    if container["palette"]:
++        out += varint(len(container["palette"]))
++        for value in container["palette"]:
++            out += varint(value)
++    for word in container["data"]:
++        out += word.to_bytes(8, "big")
++    return bytes(out)
++
++
++def varint(value):
++    """A VarInt, as `Writer::varint` writes it."""
++    out = bytearray()
++    value &= 0xFFFFFFFF
++    while True:
++        byte = value & 0x7F
++        value >>= 7
++        if value:
++            out.append(byte | 0x80)
++        else:
++            out.append(byte)
++            return bytes(out)
++
++
++def read_varint(buf, offset):
++    """A VarInt at `offset`, as (value, next offset)."""
++    value = 0
++    for shift in range(0, 35, 7):
++        byte = buf[offset]
++        offset += 1
++        value |= (byte & 0x7F) << shift
++        if not byte & 0x80:
++            return value, offset
++    raise ValueError("varint too long")
++
++
++def read_layout(buf, offset, kind, registry_bits, rule):
++    """`Paletted::read_layout`: the container as the wire carries it.
++
++    Returns (container, bytes_read) or raises ValueError."""
++    wire = buf[offset]
++    offset += 1
++    has_palette, bits = rule(kind, wire, registry_bits)
++    if bits > 32:
++        raise ValueError(f"{bits} bits per entry, more than 32")
++    palette = []
++    if has_palette:
++        if bits == 0:
++            value, offset = read_varint(buf, offset)
++            palette = [value]
++        else:
++            count, offset = read_varint(buf, offset)
++            for _ in range(count):
++                value, offset = read_varint(buf, offset)
++                palette.append(value)
++    count = storage_len(bits, BLOCKS if kind == "blocks" else BIOMES)
++    if offset + count * 8 > len(buf):
++        raise ValueError("fixed long array past the end")
++    data = []
++    for _ in range(count):
++        data.append(int.from_bytes(buf[offset:offset + 8], "big"))
++        offset += 8
++    return {"bits": bits, "palette": palette, "data": data}, offset
++
++
++def container_values(container, kind):
++    """`Paletted::get` for every entry."""
++    entries = BLOCKS if kind == "blocks" else BIOMES
++    if container["bits"] == 0:
++        return [container["palette"][0]] * entries
++    out = []
++    for i in range(entries):
++        value = storage_get(container["data"], container["bits"], i)
++        if container["palette"]:
++            value = container["palette"][value] if value < len(container["palette"]) else 0
++        out.append(value)
++    return out
++
++
++def report(name, ok, detail):
++    print(f"{'PASS' if ok else 'FAIL'}  {name}: {detail}")
++    return ok
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
++    parser.add_argument("--verbose", action="store_true")
++    args = parser.parse_args()
++    ok = True
++
++    # --- The ordinary data an older release's server sends -------------------
++    # A section of 4096 distinct block states, at the registry's own width.
++    values = [13000 + i for i in range(BLOCKS)]
++    older = from_values(values, "blocks", OLDER_BITS)
++    print(f"an older release's section: {OLDER_BITS} bits on the wire, "
++          f"{len(older['data'])} longs, palette {len(older['palette'])} entries")
++    assert older["bits"] == OLDER_BITS, "the width the older release sends"
++
++    wire = to_wire(older)
++
++    # --- What the base's rule decodes ---------------------------------------
++    base, _ = read_layout(wire, 0, "blocks", PINNED_BITS, configuration)
++    base_values = container_values(base, "blocks")
++    same_length = len(base["data"]) == len(older["data"])
++    ok &= report(
++        "the base's rule (max of the reader's width and the wire's)",
++        not same_length or base_values != values,
++        f"reads {base['bits']} bits, {len(base['data'])} longs "
++        f"(the wire has {len(older['data'])}), values differ: {base_values != values}",
++    )
++
++    # --- What the patched rule decodes ---------------------------------------
++    fixed, _ = read_layout(wire, 0, "blocks", 0, configuration_patched)
++    fixed_values = container_values(fixed, "blocks")
++    ok &= report(
++        "the patched rule (the width on the wire)",
++        fixed_values == values and fixed["bits"] == OLDER_BITS,
++        f"reads {fixed['bits']} bits, {len(fixed['data'])} longs, "
++        f"values equal: {fixed_values == values}",
++    )
++
++    # --- The adapter's own path is unaffected -------------------------------
++    # The adapter rewrites the section at the pinned width before the client
++    # sees it, so both rules read it the same way.
++    rewritten = from_values([17000 + i for i in range(BLOCKS)], "blocks", PINNED_BITS)
++    rewritten_wire = to_wire(rewritten)
++    base_r, _ = read_layout(rewritten_wire, 0, "blocks", PINNED_BITS, configuration)
++    fixed_r, _ = read_layout(rewritten_wire, 0, "blocks", 0, configuration_patched)
++    ok &= report(
++        "the adapter's rewritten section",
++        base_r["bits"] == fixed_r["bits"] == PINNED_BITS
++        and container_values(base_r, "blocks") == container_values(fixed_r, "blocks"),
++        f"both rules read {base_r['bits']} bits and the same values",
++    )
++
++    # --- The pinned release's own data is unaffected -------------------------
++    pinned = from_values(values, "blocks", PINNED_BITS)
++    pinned_wire = to_wire(pinned)
++    base_p, _ = read_layout(pinned_wire, 0, "blocks", PINNED_BITS, configuration)
++    fixed_p, _ = read_layout(pinned_wire, 0, "blocks", 0, configuration_patched)
++    ok &= report(
++        "the pinned release's own section",
++        container_values(base_p, "blocks") == container_values(fixed_p, "blocks") == values,
++        f"both rules read {base_p['bits']} bits and the same values",
++    )
++
++    # --- A wider registry (a host with content mods) is unaffected ----------
++    wide = from_values([100000 + i for i in range(BLOCKS)], "blocks", 17)
++    wide_wire = to_wire(wide)
++    base_w, _ = read_layout(wide_wire, 0, "blocks", PINNED_BITS, configuration)
++    fixed_w, _ = read_layout(wide_wire, 0, "blocks", 0, configuration_patched)
++    ok &= report(
++        "a host with content mods (17 bits)",
++        base_w["bits"] == fixed_w["bits"] == 17
++        and container_values(base_w, "blocks") == container_values(fixed_w, "blocks"),
++        f"both rules read {base_w['bits']} bits and the same values",
++    )
++
++    # --- The biome container is unaffected ----------------------------------
++    biome_values = [i % 60 for i in range(BIOMES)]
++    biomes = from_values(biome_values, "biomes", 7)
++    biome_wire = to_wire(biomes)
++    base_b, _ = read_layout(biome_wire, 0, "biomes", 7, configuration)
++    fixed_b, _ = read_layout(biome_wire, 0, "biomes", 7, configuration_patched)
++    ok &= report(
++        "the biome container",
++        base_b["bits"] == fixed_b["bits"] == biomes["bits"]
++        and container_values(base_b, "biomes") == container_values(fixed_b, "biomes"),
++        f"both rules read {base_b['bits']} bits and the same values",
++    )
++
++    if args.verbose:
++        print("the first four values the base's rule decodes:", base_values[:4])
++        print("the first four values the patched rule decodes:", fixed_values[:4])
++        print("the first four values the section carries:", values[:4])
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
