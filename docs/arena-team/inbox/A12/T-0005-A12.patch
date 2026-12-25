@@ -1,0 +1,167 @@
+diff --git a/crates/horizon-theme/src/md3.rs b/crates/horizon-theme/src/md3.rs
+index 0360bbb..c3a59b8 100644
+--- a/crates/horizon-theme/src/md3.rs
++++ b/crates/horizon-theme/src/md3.rs
+@@ -505,6 +505,93 @@ pub fn adjust(pal: Palette, tone: f64, other: u32, min: f64) -> f64 {
+     t
+ }
+ 
++/// The launcher's own screens in M3: the ground, the plates, the ink and the main action, cut from
++/// one seed and named as the launcher's own screens name them (the fields of [`crate::night::Night`])
++/// so a screen can wear this without a mapping of its own. Optional: nothing reads it by default,
++/// [`crate::css`] and the shipped palettes are untouched, and every screen keeps the vanilla look
++/// until a player asks for this theme.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct Screens {
++    /// Behind everything before the screen is drawn, and the sidebar.
++    pub page: u32,
++    pub side: u32,
++    /// Plates over the ground (rows, cards, dialogs) and a raised or selected one.
++    pub card: u32,
++    pub card_hi: u32,
++    /// The plates' hairline and the three text steps.
++    pub stroke: u32,
++    pub ink: u32,
++    pub ink_soft: u32,
++    pub muted: u32,
++    /// The one main action's fill, its label, and the accent as text on a plate.
++    pub accent: u32,
++    pub on_accent: u32,
++    pub accent_hi: u32,
++    /// M3's fixed red, for the states that ask for it.
++    pub danger: u32,
++    pub dark: bool,
++}
++
++impl Screens {
++    /// The screens' own CSS custom properties, in the shape `tokens.css` writes. Not part of
++    /// [`crate::css`]: a page that opts into the theme puts these behind the theme's own class, and
++    /// the vanilla sheet never sees them.
++    pub fn css(&self) -> String {
++        let mut s = String::new();
++        for (name, c) in self.pairs() {
++            let _ = writeln!(s, "  --md3-screen-{name}: #{c:06x};");
++        }
++        s
++    }
++
++    /// Every screen colour as `(name, colour)`, the order [`css`] writes them in.
++    fn pairs(&self) -> [(&'static str, u32); 12] {
++        [
++            ("page", self.page),
++            ("side", self.side),
++            ("card", self.card),
++            ("card-hi", self.card_hi),
++            ("stroke", self.stroke),
++            ("ink", self.ink),
++            ("ink-soft", self.ink_soft),
++            ("muted", self.muted),
++            ("accent", self.accent),
++            ("on-accent", self.on_accent),
++            ("accent-hi", self.accent_hi),
++            ("danger", self.danger),
++        ]
++    }
++}
++
++/// The launcher's own screens of a seed, in the appearance asked for. The ground, plates and ink are
++/// the scheme's own roles; the main action is the seed's primary with its label, and `muted`,
++/// `accent_hi` and `danger` are moved until they read on the plate — the same adjuster the scheme
++/// itself is built with. M3 names no semantic roles, so the status colours that are not M3's keep
++/// the vanilla look's and are not claimed here.
++pub fn screens(seed: u32, dark: bool) -> Screens {
++    let s = if dark { Scheme::dark(seed) } else { Scheme::light(seed) };
++    let card = s.color(Role::SurfaceContainer);
++    let ps = palettes(seed);
++    let primary = ps[PRIMARY];
++    let error = ps[ERROR];
++    let outline = ps[NEUTRAL_VARIANT];
++    Screens {
++        page: s.color(Role::Background),
++        side: s.color(Role::Surface),
++        card,
++        card_hi: s.color(Role::SurfaceContainerHigh),
++        stroke: s.color(Role::OutlineVariant),
++        ink: s.color(Role::OnSurface),
++        ink_soft: s.color(Role::OnSurfaceVariant),
++        muted: outline.tone(adjust(outline, s.tone(Role::Outline), card, 4.5)),
++        accent: s.color(Role::Primary),
++        on_accent: s.color(Role::OnPrimary),
++        accent_hi: primary.tone(adjust(primary, s.tone(Role::Primary), card, 4.5)),
++        danger: error.tone(adjust(error, s.tone(Role::Error), card, 4.5)),
++        dark,
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -752,4 +839,68 @@ mod tests {
+             "outline-variant vs surface"
+         );
+     }
++
++    /// The optional theme's own boundary: the vanilla look is untouched, exactly as at `65af189` —
++    /// the sheet has no M3 token in it and the shipped accents are the values they were.
++    #[test]
++    fn the_optional_theme_leaves_the_vanilla_look_alone() {
++        assert!(!crate::css().contains("--md3-"));
++        assert_eq!(crate::LIGHT.accent, 0x5b3fd6);
++        assert_eq!(crate::DARK.accent, 0x9a86ff);
++        assert_eq!(crate::BLOCKS_LIGHT.accent, 0x5333c9);
++        assert_eq!(crate::BLOCKS_DARK.accent, 0x9a86ff);
++    }
++
++    /// One seed, two appearances: the screens are the opposite ends of the scale, as the scheme's
++    /// own ground and accent are.
++    #[test]
++    fn screens_are_two_appearances_of_one_seed() {
++        let (l, d) = (screens(ACCENT, false), screens(ACCENT, true));
++        assert!(!l.dark);
++        assert!(d.dark);
++        assert!(crate::glass::luminance(l.page) > crate::glass::luminance(d.page));
++        assert!(crate::glass::luminance(l.accent) < crate::glass::luminance(d.accent));
++    }
++
++    /// The ground and the plates keep their distance from each other, in either appearance — the
++    /// pairs the scheme's own tables promise, carried through to the screens' names.
++    #[test]
++    fn the_screens_keep_their_ground_and_plates_apart() {
++        for s in [screens(ACCENT, false), screens(ACCENT, true)] {
++            assert!(contrast(s.card, s.card_hi) as f64 >= 1.03, "card vs card-hi");
++            assert!(contrast(s.side, s.card) as f64 >= 1.03, "side vs card");
++            assert!(contrast(s.page, s.card) as f64 >= 1.03, "page vs card");
++        }
++    }
++
++    /// Every text step and the accent-as-text read on the plate, and the main action's label reads
++    /// on the action itself: WCAG 2 AA where a screen puts text.
++    #[test]
++    fn the_screens_text_reads_on_the_plate() {
++        for s in [screens(ACCENT, false), screens(ACCENT, true)] {
++            assert!(contrast(s.ink, s.card) as f64 >= 4.5, "ink vs card");
++            assert!(contrast(s.ink_soft, s.card) as f64 >= 4.5, "ink-soft vs card");
++            assert!(contrast(s.muted, s.card) as f64 >= 4.5, "muted vs card");
++            assert!(contrast(s.accent_hi, s.card) as f64 >= 4.5, "accent-hi vs card");
++            assert!(contrast(s.accent, s.on_accent) as f64 >= 4.5, "accent vs on-accent");
++        }
++    }
++
++    /// The optional sheet writes one custom property per screen colour, hex only, in the pairs' own
++    /// order. The E0716 fix's shape: the string is bound before it is walked.
++    #[test]
++    fn screens_css_writes_every_screen_once() {
++        let s = screens(ACCENT, true);
++        let css = s.css();
++        let lines: Vec<&str> = css.lines().collect();
++        assert_eq!(lines.len(), s.pairs().len());
++        for line in lines {
++            let (name, value) = line.split_once(": #").unwrap_or_else(|| panic!("{line}"));
++            assert!(name.starts_with("  --md3-screen-"), "{line}");
++            let v = value.strip_suffix(';').unwrap_or_else(|| panic!("{line}"));
++            assert!(v.len() == 6 && v.chars().all(|c| c.is_ascii_hexdigit()), "{line}");
++        }
++        // …and the vanilla sheet still has none of them.
++        assert!(!crate::css().contains("--md3-screen-"));
++    }
+ }
