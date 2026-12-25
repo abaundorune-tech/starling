@@ -1,0 +1,43 @@
+diff --git a/crates/horizon-theme/src/md3.rs b/crates/horizon-theme/src/md3.rs
+index c3a59b86..46f7c8a1 100644
+--- a/crates/horizon-theme/src/md3.rs
++++ b/crates/horizon-theme/src/md3.rs
+@@ -886,6 +886,38 @@ mod tests {
+         }
+     }
+ 
++    /// …and the same for any accent a player can pick: red, green, blue, amber, a near-neutral,
++    /// black and white seeds, in either appearance — every text step, the accent-as-text and the
++    /// danger state read on the plate, and the main action's label reads on the action itself.
++    #[test]
++    fn the_screens_text_reads_on_the_plate_for_any_accent() {
++        let seeds = [0xd9261c, 0x15803d, 0x1d4ed8, 0xb45309, 0x808080, 0x000000, 0xffffff];
++        for seed in seeds {
++            for dark in [false, true] {
++                let s = screens(seed, dark);
++                let on = if dark { "dark" } else { "light" };
++                assert!(contrast(s.ink, s.card) as f64 >= 4.5, "ink on card, {seed:06x} {on}");
++                assert!(
++                    contrast(s.ink_soft, s.card) as f64 >= 4.5,
++                    "ink-soft on card, {seed:06x} {on}"
++                );
++                assert!(contrast(s.muted, s.card) as f64 >= 4.5, "muted on card, {seed:06x} {on}");
++                assert!(
++                    contrast(s.accent_hi, s.card) as f64 >= 4.5,
++                    "accent-hi on card, {seed:06x} {on}"
++                );
++                assert!(
++                    contrast(s.danger, s.card) as f64 >= 4.5,
++                    "danger on card, {seed:06x} {on}"
++                );
++                assert!(
++                    contrast(s.accent, s.on_accent) as f64 >= 4.5,
++                    "on-accent on accent, {seed:06x} {on}"
++                );
++            }
++        }
++    }
++
+     /// The optional sheet writes one custom property per screen colour, hex only, in the pairs' own
+     /// order. The E0716 fix's shape: the string is bound before it is walked.
+     #[test]
