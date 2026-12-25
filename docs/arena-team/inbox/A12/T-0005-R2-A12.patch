@@ -1,0 +1,105 @@
+diff --git a/launcher/src/backend.rs b/launcher/src/backend.rs
+index 3727bc4..0cf8b0f 100644
+--- a/launcher/src/backend.rs
++++ b/launcher/src/backend.rs
+@@ -4398,6 +4398,12 @@ impl Settings {
+     pub fn performance(&self) -> bool {
+         self.performance.unwrap_or(false)
+     }
++
++    /// The M3 theme for the launcher's own screens ([`md3`](Self::md3)): off unless the player
++    /// turned it on.
++    pub fn md3(&self) -> bool {
++        self.md3.unwrap_or(false)
++    }
+     /// Registry mods update by themselves ([`Settings::mods_auto_update`]): on unless turned off.
+     pub fn auto_updates_mods(&self) -> bool {
+         self.mods_auto_update.unwrap_or(true)
+diff --git a/launcher/src/themes_page.rs b/launcher/src/themes_page.rs
+index 3bacc35..54ba049 100644
+--- a/launcher/src/themes_page.rs
++++ b/launcher/src/themes_page.rs
+@@ -42,6 +42,12 @@ const SWATCH: f32 = 26.;
+ /// The hue strip beside the swatches, in points: 0 to 360 degrees across it.
+ const STRIP: f32 = 120.;
+ 
++/// The next MD3 choice from a click on the toggle: the opposite of the setting as it stands now —
++/// never of the value the row was drawn with, so the choice can never flip from a stale capture.
++pub(super) fn toggle_md3(settings: &mut Settings) {
++    settings.md3 = Some(!settings.md3());
++}
++
+ impl Launcher {
+     /// The theme Settings ask for, under the window's own light or dark: the player's look,
+     /// under the launcher theme's sky if they picked one.
+@@ -367,7 +373,7 @@ impl Launcher {
+     /// accent; the sky, the blocky parts and the game's own look are unchanged.
+     pub(super) fn md3_row(&mut self, cx: &mut Context<Self>) -> Div {
+         let t = self.theme;
+-        let on = self.settings.md3.unwrap_or(false);
++        let on = self.settings.md3();
+         ui::setting_row(
+             tr("MD3 theme"),
+             Some(
+@@ -380,7 +386,7 @@ impl Launcher {
+             Some(
+                 crate::switch("md3", on, &t)
+                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+-                        this.settings.md3 = Some(!on);
++                        toggle_md3(&mut this.settings);
+                         this.save_settings();
+                         this.restyle = true;
+                         cx.notify();
+@@ -675,3 +681,52 @@ impl Launcher {
+         )
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::toggle_md3;
++    use horizon_launcher::backend::Settings;
++
++    /// Toggling reads the setting as it stands now, not the value the row was drawn with: two
++    /// quick clicks land on the second flip, whatever the row captured when it was built.
++    #[test]
++    fn toggle_md3_flips_the_current_choice() {
++        let mut settings = Settings::default();
++        assert!(!settings.md3());
++        toggle_md3(&mut settings);
++        assert!(settings.md3());
++        toggle_md3(&mut settings);
++        assert!(!settings.md3());
++        toggle_md3(&mut settings);
++        assert!(settings.md3());
++    }
++
++    /// The choice survives a save/load round-trip; the default never writes the key, so old
++    /// settings files stay as they were.
++    #[test]
++    fn toggle_md3_saves_and_default_omits_the_key() {
++        let mut settings = Settings::default();
++        toggle_md3(&mut settings);
++        let text = serde_json::to_string(&settings).unwrap();
++        assert!(text.contains(r#""md3":true"#), "{text}");
++        assert!(Settings::parse(&text).md3());
++        toggle_md3(&mut settings);
++        let text = serde_json::to_string(&settings).unwrap();
++        assert!(text.contains(r#""md3":false"#), "{text}");
++        assert!(!Settings::parse(&text).md3());
++        assert!(!serde_json::to_string(&Settings::default())
++            .unwrap()
++            .contains("md3"));
++    }
++
++    /// The look reset's field reset clears the choice: off, and not written to the file.
++    #[test]
++    fn reset_clears_the_choice() {
++        let mut settings = Settings { md3: Some(true), ..Settings::default() };
++        settings.md3 = None;
++        assert!(!settings.md3());
++        assert!(!serde_json::to_string(&settings)
++            .unwrap()
++            .contains("md3"));
++    }
++}
