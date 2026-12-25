@@ -1,0 +1,117 @@
+diff --git a/crates/horizon-protocol/src/adapter/translate.rs b/crates/horizon-protocol/src/adapter/translate.rs
+index 369e338c6d..9466096e41 100644
+--- a/crates/horizon-protocol/src/adapter/translate.rs
++++ b/crates/horizon-protocol/src/adapter/translate.rs
+@@ -2886,6 +2886,112 @@ mod tests {
+         assert_eq!(action(3), Some(2)); // stop destroying: 3 in 26.3, 2 in 26.2
+         assert_eq!(action(8), None); // stab, new in 26.3
+     }
++
++    /// The section of a column as a server sends it: the blocks in the server's own numbering,
++    /// in a global palette of the server's width.
++    fn a_section_bytes(values: &[i32], bits: u8) -> Vec<u8> {
++        let section = Section {
++            non_empty: values.len() as i16 - 1,
++            fluids: 0,
++            states: Paletted::from_values(values, Strategy::Blocks, bits),
++            biomes: Paletted::from_values(&[1; crate::chunk::BIOMES], Strategy::Biomes, 0),
++        };
++        let mut w = Writer::new();
++        section.write(&mut w);
++        w.data
++    }
++
++    /// A level chunk with light, as the adapter reads one: the column's sections, no block
++    /// entities and no light.
++    fn a_chunk_bytes(sections: &[u8]) -> Vec<u8> {
++        let mut w = Writer::new();
++        w.i32(3);
++        w.i32(-4);
++        w.varint(0); // heightmaps
++        w.byte_array(sections); // the column's sections
++        w.varint(0); // block entities
++        w.varint(0); // the sky mask
++        w.varint(0); // the block mask
++        w.varint(0); // the empty sky mask
++        w.varint(0); // the empty block mask
++        w.varint(0); // the sky layers
++        w.varint(0); // the block layers
++        w.data
++    }
++
++    #[test]
++    fn an_old_releases_section_is_renumbered_and_repacked_for_the_pinned_client() {
++        // 1.20.2, the oldest release the adapter takes: its states are numbered apart from the
++        // pinned one's, and its global palette is 15 bits wide (24276 states).
++        let version = ServerVersion::V1_20_2;
++        let session = Session::new(version);
++        let ids = version.ids().unwrap();
++        let (old_bits, new_bits) = ids.state_bits();
++        assert_eq!((old_bits, new_bits), (15, 16));
++
++        // An ordinary column: every block a different state, so the section's container is the
++        // global palette, as a server with many different blocks in one section sends. Air and
++        // oak_slab's first state are among them.
++        let mut values: Vec<i32> = (0..crate::chunk::BLOCKS).map(|i| 11_162 + i as i32).collect();
++        values[0] = 0; // air
++        values[1] = 11_162; // oak_slab's first state in 1.20.2
++
++        // The container the server sends: the global palette of the server's width.
++        let section = a_section_bytes(&values, old_bits);
++        let mut r = Reader::new(&section);
++        let sent = Section::read(&mut r, old_bits, 0).unwrap();
++        assert_eq!(sent.states.bits, old_bits);
++        assert!(sent.states.palette.is_empty());
++        assert_eq!(sent.states.get(0), 0);
++        assert_eq!(sent.states.get(1), 11_162);
++
++        // The adapter's own path: the column as the server sent it, translated for the client.
++        let translated = chunk(&session, ids, &a_chunk_bytes(&section)).unwrap();
++        let packet = play::LevelChunkWithLight::read(&mut Reader::new(&translated)).unwrap();
++        assert_eq!((packet.x, packet.z), (3, -4));
++        // The client reads the column at the pinned width, as remote_chunks does.
++        let sections = packet.chunk.sections(1, new_bits, 0).unwrap();
++        assert_eq!(sections.len(), 1);
++        let states = &sections[0].states;
++        // Repacked for the pinned client: the global palette of the pinned width.
++        assert!(states.palette.is_empty());
++        assert_eq!(states.bits, new_bits);
++        // Air stays air, and oak_slab's first state is the pinned oak_slab (15177).
++        assert_eq!(states.get(0), 0);
++        assert_eq!(states.get(1), 15177);
++        // Every block the server sent comes out as the pinned state of the same block.
++        for i in 0..crate::chunk::BLOCKS {
++            assert_eq!(
++                states.get(i),
++                ids.block_state.up(values[i]).unwrap(),
++                "block {i}"
++            );
++        }
++    }
++
++    #[test]
++    fn a_pinned_section_the_client_reads_at_the_current_width_is_left_as_it_is() {
++        // The pinned server's own column: its states are the pinned ones, in a global palette of
++        // the pinned width (35723 states). The client reads such a column as it is.
++        let values: Vec<i32> = (0..crate::chunk::BLOCKS).map(|i| 15_000 + i as i32).collect();
++        let section = a_section_bytes(&values, 16);
++        let data = crate::chunk::ChunkData {
++            heightmaps: Vec::new(),
++            buffer: section,
++            block_entities: Vec::new(),
++        };
++        // The client's own read: the column at the pinned width.
++        let sections = data.sections(1, 16, 0).unwrap();
++        assert_eq!(sections.len(), 1);
++        let states = &sections[0].states;
++        assert!(states.palette.is_empty());
++        assert_eq!(states.bits, 16);
++        // oak_slab's first state is 15177 in the pinned numbering.
++        assert_eq!(states.get(177), 15177);
++        for i in 0..crate::chunk::BLOCKS {
++            assert_eq!(states.get(i), values[i], "block {i}");
++        }
++    }
+ }
+ 
+ #[cfg(test)]
