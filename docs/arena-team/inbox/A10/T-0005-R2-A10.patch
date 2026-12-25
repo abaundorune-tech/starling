@@ -1,0 +1,12 @@
+diff --git a/launcher/lang/ru.json b/launcher/lang/ru.json
+--- a/launcher/lang/ru.json
++++ b/launcher/lang/ru.json
+@@ -1352,5 +1352,7 @@
+   "This prebuilt game has no API route. Update Horizon and rebuild the mods against this game.": "This prebuilt game has no API route. Update Horizon and rebuild the mods against this game.",
+   "The prebuilt game's API file list names {file}, which is not a plain path.": "The prebuilt game's API file list names {file}, which is not a plain path.",
+   "The prebuilt game is missing its API files: {files}.": "The prebuilt game is missing its API files: {files}.",
+-  "Native mods route: {route}.": "Native mods route: {route}."
++  "Native mods route: {route}.": "Native mods route: {route}.",
++  "MD3 theme": "Тема MD3",
++  "An optional Material 3 look for the launcher's own screens: its ground, plates, text and main action cut from your accent. Off by default; the sky, the blocky parts and the game's own look is unchanged.": "Необязательный вид Material 3 для собственных экранов лаунчера: его фон, панели, текст и основное действие созданы из вашего акцента. По умолчанию выключено; небо, блочные части и вид самой игры не меняются."
+ }
