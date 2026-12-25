@@ -1,0 +1,115 @@
+diff --git a/crates/horizon-client/src/net/version_select.rs b/crates/horizon-client/src/net/version_select.rs
+index a5cbc09..19bda92 100644
+--- a/crates/horizon-client/src/net/version_select.rs
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -713,7 +713,10 @@ pub fn selection() -> Decision {
+ /// reason it shows cannot name a knob the player did not turn. The list reads [`selection`]
+ /// instead, once per ping, and needs no line about it.
+ pub fn selected_with_origin() -> (Decision, Origin) {
+-    let (origin, Some(text)) = request() else {
++    // Two steps, not one let-else: the else block of a `let` cannot name what its own pattern
++    // binds, so the origin is taken out of the pair first and only then is the text unwrapped.
++    let (origin, text) = request();
++    let Some(text) = text else {
+         return (Decision::Auto, origin);
+     };
+     let decision = classify(&text);
+@@ -1449,7 +1452,9 @@ mod tests {
+         // answered as a choice made on the page.
+         assert!(set_chosen("native").is_ok());
+         let (decision, origin) = selected_with_origin();
+-        assert_eq!((decision, origin), (Decision::Native, Origin::Menu));
++        // Compared by reference: `decision` is still needed for `verdict` below, and a tuple
++        // literal would move it out of the test.
++        assert_eq!((&decision, origin), (&Decision::Native, Origin::Menu));
+         let shown = verdict(&decision, Some(776), false).action;
+         let menu_said = match shown {
+             Action::Abort(denial) => denial.reason_for(address, origin),
+diff --git a/tools/starling-092/preview-java-versions/reconcile_version_select.py b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+index 3cdeb84..c419428 100644
+--- a/tools/starling-092/preview-java-versions/reconcile_version_select.py
++++ b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+@@ -848,6 +848,75 @@ def section_harness():
+     print("  HORIZON_SERVER_VERSION=26.2 cargo test -p horizon-client version_select")
+ 
+ 
++# ---------------------------------------------------------------------------- compile blockers
++NON_COPY = ("decision", "verdict", "denial", "refusal", "shown", "rows", "entry", "made",
++            "action", "text", "line", "after", "held", "saved", "said", "menu_said", "env",
++            "want", "got")
++
++
++def blank_strings(text):
++    """String literals emptied, so a word inside a message cannot answer for the code."""
++    return re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', text)
++
++
++def section_compile(data):
++    """Two errors a real build found on the isolated module (E0425, E0382), grepped for everywhere.
++
++    Neither is a style point: the first does not compile, the second moves a value the test still
++    needs. Both are shapes rather than types, so both are checkable statically, and both are checked
++    over the whole module and over the page rather than only over the two lines that were fixed.
++    """
++    print("\ncompile: shapes a real rustc would reject")
++    texts = {"version_select.rs": read(MODULE)}
++    if LIST.is_file():
++        texts["multiplayer.rs"] = read(LIST)
++    for name, source in texts.items():
++        code = blank_strings(source)
++
++        # E0425: the else block of a let-else cannot name what its own pattern binds.
++        bad = []
++        # Only a real let-else: an init without braces (`if a { b } else { c }` is an expression)
++        # and an else block that diverges, which is what the statement form requires.
++        for found in re.finditer(r"let\s+([^\n=]+?)\s*=\s*([^{}\n;]+?)\s+else\s*\{", code):
++            bound = set(re.findall(r"\b([a-z_][a-z0-9_]*)\b", found.group(1)))
++            bound -= {"let", "mut", "self"}
++            depth, at, out = 0, found.end() - 1, []
++            while at < len(code):
++                out.append(code[at])
++                depth += code[at] == "{"
++                depth -= code[at] == "}"
++                if depth == 0:
++                    break
++                at += 1
++            block = "".join(out)
++            if not re.search(r"\b(return|continue|break|panic!)\b", block):
++                continue
++            hit = sorted(v for v in bound if re.search(rf"\b{re.escape(v)}\b", block))
++            if hit:
++                bad.append((name, code[:found.start()].count("\n") + 1, hit))
++        check(not bad, f"{name}: no let-else reads a binding of its own pattern", str(bad[:2]))
++        check("let (origin, Some(" not in code,
++              f"{name}: the join reads the pair, then unwraps the text", "two steps")
++
++        # E0382: a tuple assert consumes a local the test uses again below it.
++        moved = []
++        for found in re.finditer(r"assert_eq!\(\(\s*([^)]*?)\s*\)\s*,", code):
++            for var in (v.strip() for v in found.group(1).split(",")):
++                if var not in NON_COPY:
++                    continue
++                rest = code[found.end():]
++                stops = [x for x in (rest.find("\n    }"), rest.find("\n}")) if x >= 0]
++                tail = rest[:min(stops)] if stops else rest
++                if re.search(rf"\b{re.escape(var)}\b", tail):
++                    moved.append((name, code[:found.start()].count("\n") + 1, var))
++        check(not moved, f"{name}: no assert moves a value the test still needs", str(moved[:2]))
++    module = read(MODULE)
++    check("let (origin, text) = request();" in module and "let Some(text) = text else" in module,
++          "the fixed reader is the shape the build accepted", "origin first, text second")
++    check("assert_eq!((&decision, origin), (&Decision::Native, Origin::Menu));" in module,
++          "the fixed assert compares by reference", "decision stays the test's own")
++
++
+ # ----------------------------------------------------------------------------------- settings
+ def parse_store():
+     """The R3 store's constants and method bodies, read out of the module rather than assumed."""
+@@ -1064,6 +1133,7 @@ def main():
+     data = section_module(table)
+     section_rule(data, table)
+     section_screen(data, table)
++    section_compile(data)
+     section_settings(data, table)
+     section_harness()
+     if data is not None:
