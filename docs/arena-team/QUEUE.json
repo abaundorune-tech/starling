@@ -415,7 +415,7 @@
       "task": "T-0010-L03",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L03",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -426,7 +426,8 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L03-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L03.patch",
-      "verification": "Prerequisites verified fixture/design-only; assigned to A7, current standalone model 13/13 Rust. Candidate only, no activation."
+      "verification": "Prerequisites verified fixture/design-only; assigned to A7, current standalone model 13/13 Rust. Candidate only, no activation.",
+      "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
       "agent": "A15",
@@ -701,27 +702,29 @@
       "task": "T-0010-L05-RUST",
       "section": "T-0010-L05-RUST",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L05"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST.patch",
-      "verification": "Partial L05 Python fixture reference independently verified; Rust port is a separate bounded follow-up."
+      "verification": "Partial L05 Python fixture reference independently verified; Rust port is a separate bounded follow-up.",
+      "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
       "agent": "A14",
       "task": "T-0010-L02-P5",
       "section": "T-0010-L02-P5",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L02-P4",
         "T-0010-L02-P3"
       ],
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P5-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-P5.patch",
-      "verification": "P3 fixtures and P4 source anchors verified."
+      "verification": "P3 fixtures and P4 source anchors verified.",
+      "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     }
   ]
 }
