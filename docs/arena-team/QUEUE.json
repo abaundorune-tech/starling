@@ -388,12 +388,13 @@
       "task": "T-0010-L01",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L01",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0007-A13"
       ],
       "result": "docs/arena-team/inbox/A13/T-0010-L01-result.md",
-      "patch": "docs/arena-team/inbox/A13/T-0010-L01.patch"
+      "patch": "docs/arena-team/inbox/A13/T-0010-L01.patch",
+      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed."
     },
     {
       "agent": "A14",
@@ -541,12 +542,13 @@
       "task": "T-0007-R1-A16",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-R1-A16",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0007-A13"
       ],
       "result": "docs/arena-team/inbox/A16/T-0007-R1-A16-result.md",
-      "patch": "docs/arena-team/inbox/A16/T-0007-R1-A16.patch"
+      "patch": "docs/arena-team/inbox/A16/T-0007-R1-A16.patch",
+      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed."
     }
   ]
 }
