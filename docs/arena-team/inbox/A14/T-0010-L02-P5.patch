@@ -1,0 +1,425 @@
+diff --git a/tools/registry-map-1-20/rust/check_p5.py b/tools/registry-map-1-20/rust/check_p5.py
+new file mode 100644
+index 0000000..55097f8
+--- /dev/null
++++ b/tools/registry-map-1-20/rust/check_p5.py
+@@ -0,0 +1,49 @@
++"""T-0010-L02-P5 static checks (no compiler): source rules and data equal to the P3 fixture.
++
++Run: python3 check_p5.py   (from this directory). Exit 0 = all checks pass.
++This does NOT compile or run the Rust tests; use rustc --test for that.
++"""
++import json
++import os
++import re
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++RS = os.path.join(HERE, "dynamic_registry_p5.rs")
++FIX = os.path.join(HERE, "..", "fixtures", "registry_dynamic_p3.json")
++failures = []
++
++
++def check(cond, msg):
++    print(("OK    " if cond else "FAIL  ") + msg)
++    if not cond:
++        failures.append(msg)
++
++
++src = open(RS, encoding="utf-8").read()
++code = "\n".join(l for l in src.splitlines() if not l.lstrip().startswith("//"))
++
++check("#![forbid(unsafe_code)]" in src, "S1 forbid(unsafe_code) present")
++check(re.search(r"\bunsafe\b", code) is None, "S2 no 'unsafe' token in code")
++uses = re.findall(r"^\s*use\s+([^;]+);", code, re.M)
++check(all(u.startswith("std::") or u.startswith("super::") for u in uses), f"S3 only std or own-module imports: {uses}")
++check("extern crate" not in code, "S4 no extern crate")
++check(re.search(r"\bconst\s+\w+\s*:", code) is None, "S5 no const items (no fixed numeric table)")
++check("minecraft:" not in code, "S6 no real game identifiers in the source")
++tests = len(re.findall(r"#\[test\]", code))
++check(tests == 16, f"S7 test count = {tests} (expected 16)")
++
++# D: the synthetic data in fn synthetic() equals the P3 fixture, by id and name
++body = code[code.index("fn synthetic()"):]
++body = body[:body.index("}\n")]
++rust_entries = re.findall(r'RawEntry::new\("([^"]+)",\s*(\d+)\)', body)
++rust_pairs = sorted((int(i), n) for n, i in rust_entries)
++fx = json.load(open(FIX, encoding="utf-8"))
++p3_pairs = sorted((e["id"], e["name"]) for e in fx["synthetic_registry"]["entries"])
++check(rust_pairs == p3_pairs and len(rust_pairs) == 8, f"D1 synthetic() equals P3 fixture (8 entries)")
++check([i for i, _ in rust_pairs] == list(range(8)), "D2 ids in synthetic() are 0..7")
++check(any(i != n for i, n in enumerate(sorted(n for _, n in rust_pairs))), "D3 permuted: ids differ from sorted-name index")
++
++print()
++print("RESULT:", "PASS" if not failures else f"FAIL ({len(failures)})")
++sys.exit(1 if failures else 0)
+diff --git a/tools/registry-map-1-20/rust/dynamic_registry_p5.rs b/tools/registry-map-1-20/rust/dynamic_registry_p5.rs
+new file mode 100644
+index 0000000..dd491e8
+--- /dev/null
++++ b/tools/registry-map-1-20/rust/dynamic_registry_p5.rs
+@@ -0,0 +1,364 @@
++// T-0010-L02-P5: test-only model of a per-session dynamic registry map.
++//
++// Scope: synthetic data only. Not wired into any runtime, auth or UI path.
++// No numeric biome ID is assumed: every ID comes from the received registry.
++// Build and run (no dependencies):
++//   rustc --edition 2021 --test dynamic_registry_p5.rs -o /tmp/dynamic_registry_p5_tests && /tmp/dynamic_registry_p5_tests
++#![forbid(unsafe_code)]
++
++use std::collections::BTreeMap;
++use std::sync::{Arc, Mutex};
++
++/// One entry as received: a missing name or id is kept as `None` so it can be rejected explicitly.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct RawEntry {
++    pub name: Option<String>,
++    pub id: Option<i32>,
++}
++
++impl RawEntry {
++    pub fn new(name: &str, id: i32) -> Self {
++        RawEntry {
++            name: Some(name.to_string()),
++            id: Some(id),
++        }
++    }
++
++    pub fn without_name(id: i32) -> Self {
++        RawEntry {
++            name: None,
++            id: Some(id),
++        }
++    }
++
++    pub fn without_id(name: &str) -> Self {
++        RawEntry {
++            name: Some(name.to_string()),
++            id: None,
++        }
++    }
++}
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum RegistryError {
++    /// Entry at this index has no name.
++    NameAbsent(usize),
++    /// Entry at this index has no id field.
++    IdFieldAbsent(usize),
++    /// Ids must be exactly 0..N-1; this value in that range is missing.
++    IdNotContiguous(i32),
++    DuplicateName(String),
++    DuplicateId(i32),
++    NegativeId(i32),
++    TooLarge,
++    UnknownName(String),
++    UnknownId(i32),
++    /// The session has no registry yet (never set, or reset).
++    NoRegistry,
++}
++
++/// An immutable, validated registry: index in `names_by_id` equals the id.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct RegistryMap {
++    names_by_id: Vec<String>,
++    ids_by_name: BTreeMap<String, i32>,
++}
++
++impl RegistryMap {
++    /// Validate everything first; any problem rejects the whole registry (no partial map).
++    pub fn build(raw: &[RawEntry]) -> Result<RegistryMap, RegistryError> {
++        let mut by_id: BTreeMap<i32, String> = BTreeMap::new();
++        let mut ids_by_name: BTreeMap<String, i32> = BTreeMap::new();
++        for (index, entry) in raw.iter().enumerate() {
++            let name = entry.name.clone().ok_or(RegistryError::NameAbsent(index))?;
++            let id = entry.id.ok_or(RegistryError::IdFieldAbsent(index))?;
++            if id < 0 {
++                return Err(RegistryError::NegativeId(id));
++            }
++            if by_id.contains_key(&id) {
++                return Err(RegistryError::DuplicateId(id));
++            }
++            if ids_by_name.contains_key(&name) {
++                return Err(RegistryError::DuplicateName(name));
++            }
++            by_id.insert(id, name.clone());
++            ids_by_name.insert(name, id);
++        }
++        let n = i32::try_from(raw.len()).map_err(|_| RegistryError::TooLarge)?;
++        for expected in 0..n {
++            if !by_id.contains_key(&expected) {
++                return Err(RegistryError::IdNotContiguous(expected));
++            }
++        }
++        // All ids are unique, non-negative and cover 0..n-1, so BTreeMap order equals id order.
++        let names_by_id: Vec<String> = by_id.into_values().collect();
++        Ok(RegistryMap {
++            names_by_id,
++            ids_by_name,
++        })
++    }
++
++    pub fn len(&self) -> usize {
++        self.names_by_id.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.names_by_id.is_empty()
++    }
++
++    /// Explicit error for an unknown name: no fallback id.
++    pub fn id_of(&self, name: &str) -> Result<i32, RegistryError> {
++        self.ids_by_name
++            .get(name)
++            .copied()
++            .ok_or_else(|| RegistryError::UnknownName(name.to_string()))
++    }
++
++    /// Explicit error for an unknown or negative id: no fallback name.
++    pub fn name_of(&self, id: i32) -> Result<&str, RegistryError> {
++        let index = usize::try_from(id).map_err(|_| RegistryError::UnknownId(id))?;
++        self.names_by_id
++            .get(index)
++            .map(|s| s.as_str())
++            .ok_or(RegistryError::UnknownId(id))
++    }
++}
++
++/// Per-session holder. The whole map is swapped under one lock, so a reader sees either the
++/// old map or the new one, never a mix. A failed replace leaves the old map in place.
++#[derive(Debug, Default)]
++pub struct RegistrySession {
++    current: Mutex<Option<Arc<RegistryMap>>>,
++}
++
++impl RegistrySession {
++    pub fn new() -> Self {
++        RegistrySession {
++            current: Mutex::new(None),
++        }
++    }
++
++    /// Build the new map fully before touching the session.
++    pub fn replace(&self, raw: &[RawEntry]) -> Result<(), RegistryError> {
++        let map = Arc::new(RegistryMap::build(raw)?);
++        let mut slot = self.current.lock().expect("registry lock");
++        *slot = Some(map);
++        Ok(())
++    }
++
++    /// A snapshot that stays valid after later replacements or a reset.
++    pub fn snapshot(&self) -> Result<Arc<RegistryMap>, RegistryError> {
++        let slot = self.current.lock().expect("registry lock");
++        match &*slot {
++            Some(map) => Ok(Arc::clone(map)),
++            None => Err(RegistryError::NoRegistry),
++        }
++    }
++
++    /// Drop the registry of this session only.
++    pub fn reset(&self) {
++        let mut slot = self.current.lock().expect("registry lock");
++        *slot = None;
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // Synthetic entries from fixtures/registry_dynamic_p3.json (T-0010-L02-P3), listed by id.
++    // The ids are permuted on purpose; they are not index order and are not real game ids.
++    fn synthetic() -> Vec<RawEntry> {
++        vec![
++            RawEntry::new("synthetic:biome_b", 0),
++            RawEntry::new("synthetic:biome_d", 1),
++            RawEntry::new("synthetic:biome_f", 2),
++            RawEntry::new("synthetic:biome_a", 3),
++            RawEntry::new("synthetic:biome_h", 4),
++            RawEntry::new("synthetic:biome_e", 5),
++            RawEntry::new("synthetic:biome_g", 6),
++            RawEntry::new("synthetic:biome_c", 7),
++        ]
++    }
++
++    #[test]
++    fn name_to_id_to_name_round_trip_for_all_entries() {
++        let map = RegistryMap::build(&synthetic()).unwrap();
++        assert_eq!(map.len(), 8);
++        for entry in synthetic() {
++            let name = entry.name.clone().unwrap();
++            let id = entry.id.unwrap();
++            assert_eq!(map.id_of(&name), Ok(id));
++            assert_eq!(map.name_of(id), Ok(name.as_str()));
++        }
++    }
++
++    #[test]
++    fn id_to_name_to_id_round_trip_over_the_whole_range() {
++        let map = RegistryMap::build(&synthetic()).unwrap();
++        for id in 0..8 {
++            let name = map.name_of(id).unwrap();
++            assert_eq!(map.id_of(name), Ok(id));
++        }
++    }
++
++    #[test]
++    fn received_ids_are_used_not_index_order() {
++        let map = RegistryMap::build(&synthetic()).unwrap();
++        let mut sorted: Vec<String> = synthetic().iter().map(|e| e.name.clone().unwrap()).collect();
++        sorted.sort();
++        let mut differs = 0;
++        for (index, name) in sorted.iter().enumerate() {
++            let id = map.id_of(name).unwrap();
++            if id != index as i32 {
++                differs += 1;
++            }
++        }
++        // A fixed "id = index in sorted names" table would be wrong for this registry.
++        assert!(differs > 0);
++        assert_eq!(map.id_of("synthetic:biome_b"), Ok(0));
++        assert_eq!(map.id_of("synthetic:biome_a"), Ok(3));
++    }
++
++    #[test]
++    fn rejects_entry_without_name() {
++        let r = RegistryMap::build(&[RawEntry::without_name(0)]);
++        assert_eq!(r.unwrap_err(), RegistryError::NameAbsent(0));
++    }
++
++    #[test]
++    fn rejects_entry_without_id_field() {
++        let r = RegistryMap::build(&[RawEntry::without_id("x")]);
++        assert_eq!(r.unwrap_err(), RegistryError::IdFieldAbsent(0));
++    }
++
++    #[test]
++    fn rejects_duplicate_name() {
++        let r = RegistryMap::build(&[RawEntry::new("x", 0), RawEntry::new("x", 1)]);
++        assert_eq!(r.unwrap_err(), RegistryError::DuplicateName("x".to_string()));
++    }
++
++    #[test]
++    fn rejects_duplicate_id() {
++        let r = RegistryMap::build(&[RawEntry::new("x", 0), RawEntry::new("y", 0)]);
++        assert_eq!(r.unwrap_err(), RegistryError::DuplicateId(0));
++    }
++
++    #[test]
++    fn rejects_negative_id() {
++        let r = RegistryMap::build(&[RawEntry::new("x", -1)]);
++        assert_eq!(r.unwrap_err(), RegistryError::NegativeId(-1));
++    }
++
++    #[test]
++    fn rejects_missing_id_in_the_range() {
++        // ids 0 and 2 present, 1 missing
++        let r = RegistryMap::build(&[RawEntry::new("x", 0), RawEntry::new("y", 2)]);
++        assert_eq!(r.unwrap_err(), RegistryError::IdNotContiguous(1));
++    }
++
++    #[test]
++    fn empty_registry_is_valid_and_answers_explicitly() {
++        let map = RegistryMap::build(&[]).unwrap();
++        assert!(map.is_empty());
++        assert_eq!(map.id_of("x"), Err(RegistryError::UnknownName("x".to_string())));
++        assert_eq!(map.name_of(0), Err(RegistryError::UnknownId(0)));
++    }
++
++    #[test]
++    fn unknown_name_and_id_are_explicit_not_a_fallback() {
++        let map = RegistryMap::build(&synthetic()).unwrap();
++        assert_eq!(
++            map.id_of("synthetic:biome_z"),
++            Err(RegistryError::UnknownName("synthetic:biome_z".to_string()))
++        );
++        assert_eq!(map.name_of(8), Err(RegistryError::UnknownId(8)));
++        assert_eq!(map.name_of(-1), Err(RegistryError::UnknownId(-1)));
++    }
++
++    #[test]
++    fn failed_replace_keeps_the_previous_map_atomically() {
++        let session = RegistrySession::new();
++        session.replace(&synthetic()).unwrap();
++        let before = session.snapshot().unwrap();
++        let err = session.replace(&[RawEntry::new("x", 0), RawEntry::new("x", 1)]);
++        assert_eq!(err, Err(RegistryError::DuplicateName("x".to_string())));
++        let after = session.snapshot().unwrap();
++        assert!(Arc::ptr_eq(&before, &after));
++    }
++
++    #[test]
++    fn reset_clears_the_session_and_a_new_replace_works() {
++        let session = RegistrySession::new();
++        session.replace(&synthetic()).unwrap();
++        session.reset();
++        assert_eq!(session.snapshot().unwrap_err(), RegistryError::NoRegistry);
++        session.replace(&[RawEntry::new("a", 0)]).unwrap();
++        assert_eq!(session.snapshot().unwrap().id_of("a"), Ok(0));
++    }
++
++    #[test]
++    fn sessions_are_independent() {
++        let s1 = RegistrySession::new();
++        let s2 = RegistrySession::new();
++        s1.replace(&synthetic()).unwrap();
++        s2.replace(&[RawEntry::new("q", 0)]).unwrap();
++        s1.reset();
++        assert_eq!(s1.snapshot().unwrap_err(), RegistryError::NoRegistry);
++        assert_eq!(s2.snapshot().unwrap().id_of("q"), Ok(0));
++    }
++
++    #[test]
++    fn snapshot_keeps_the_old_mapping_after_replacement() {
++        let session = RegistrySession::new();
++        session.replace(&synthetic()).unwrap();
++        let old = session.snapshot().unwrap();
++        session.replace(&[RawEntry::new("z", 0)]).unwrap();
++        assert_eq!(old.id_of("synthetic:biome_b"), Ok(0));
++        let new = session.snapshot().unwrap();
++        assert_eq!(new.id_of("z"), Ok(0));
++        assert_eq!(
++            new.id_of("synthetic:biome_b"),
++            Err(RegistryError::UnknownName("synthetic:biome_b".to_string()))
++        );
++    }
++
++    #[test]
++    fn concurrent_readers_never_see_a_mixed_map() {
++        let session = Arc::new(RegistrySession::new());
++        let a = synthetic();
++        let b = vec![RawEntry::new("p", 0), RawEntry::new("q", 1)];
++        session.replace(&a).unwrap();
++        let writer = {
++            let s = Arc::clone(&session);
++            std::thread::spawn(move || {
++                for i in 0..200 {
++                    if i % 2 == 0 {
++                        s.replace(&b).unwrap();
++                    } else {
++                        s.replace(&a).unwrap();
++                    }
++                }
++            })
++        };
++        let mut readers = Vec::new();
++        for _ in 0..4 {
++            let s = Arc::clone(&session);
++            readers.push(std::thread::spawn(move || {
++                for _ in 0..500 {
++                    let snap = s.snapshot().unwrap();
++                    let len = snap.len();
++                    assert!(len == 8 || len == 2, "mixed map of length {}", len);
++                    for id in 0..len {
++                        let name = snap.name_of(id as i32).unwrap();
++                        assert_eq!(snap.id_of(name), Ok(id as i32));
++                    }
++                }
++            }));
++        }
++        writer.join().unwrap();
++        for r in readers {
++            r.join().unwrap();
++        }
++    }
++}
