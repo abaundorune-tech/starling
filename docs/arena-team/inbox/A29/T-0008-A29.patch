@@ -1,0 +1,964 @@
+diff --git a/tests/test_world_1_18_2_fixtures.py b/tests/test_world_1_18_2_fixtures.py
+new file mode 100644
+index 0000000..dffc272
+--- /dev/null
++++ b/tests/test_world_1_18_2_fixtures.py
+@@ -0,0 +1,337 @@
++"""Checks for the test-only 1.18.2 world fixtures (tools/fixtures/world_1_18_2).
++
++The chunk packet body is decoded here with a small independent reader written from the
++1.18.2 packet_map_chunk layout and the DataLayer nibble rule (`horizon-client-render`'s
++`light.rs` documents `DataLayer.get` as low nibble first). Nothing here starts a server or
++touches the network.
++"""
++import hashlib
++import json
++import struct
++import unittest
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parents[1]
++FIX = ROOT / 'tools' / 'fixtures' / 'world_1_18_2'
++
++MAX_BLOCK_STATE_ID = 20341   # pc/1.18 blocks.json: maximum maxStateId
++BIOME_COUNT = 61             # pc/1.18 biomes.json and 1.18.2 login codec worldgen/biome
++
++
++def read_varint(buf, off):
++    num, shift = 0, 0
++    while True:
++        b = buf[off]
++        off += 1
++        num |= (b & 0x7F) << shift
++        shift += 7
++        if not b & 0x80:
++            return num & 0xFFFFFFFF, off
++
++
++def read_u64_list(buf, off, count):
++    vals = []
++    for _ in range(count):
++        vals.append(struct.unpack_from('>Q', buf, off)[0])
++        off += 8
++    return vals, off
++
++
++def decode_nbt_heightmaps(buf, off):
++    assert buf[off] == 0x0A, 'root must be a compound'
++    off += 1
++    (name_len,) = struct.unpack_from('>H', buf, off)
++    assert name_len == 0, 'root name is empty in 1.18.2 network NBT'
++    off += 2 + name_len
++    maps = {}
++    while True:
++        tag = buf[off]
++        off += 1
++        if tag == 0x00:
++            break
++        assert tag == 0x0C, 'only long arrays are expected in heightmaps'
++        (nl,) = struct.unpack_from('>H', buf, off)
++        name = buf[off + 2:off + 2 + nl].decode('utf-8')
++        off += 2 + nl
++        (n,) = struct.unpack_from('>i', buf, off)
++        off += 4
++        vals, off = read_u64_list(buf, off, n)
++        maps[name] = vals
++    return maps, off
++
++
++def unpack_no_span(longs, bits, count):
++    """Paletted values packed without spanning longs (1.16+): floor(64/bits) per long."""
++    epl = 64 // bits
++    mask = (1 << bits) - 1
++    return [(longs[i // epl] >> ((i % epl) * bits)) & mask for i in range(count)]
++
++
++def decode_container(buf, off, entries):
++    bpe = buf[off]
++    off += 1
++    if bpe == 0:
++        value, off = read_varint(buf, off)
++        _, off = read_varint(buf, off)          # data array length, must be 0
++        return [value] * entries, off, bpe
++    palette_len, off = read_varint(buf, off)
++    palette = []
++    for _ in range(palette_len):
++        v, off = read_varint(buf, off)
++        palette.append(v)
++    n_longs, off = read_varint(buf, off)
++    longs, off = read_u64_list(buf, off, n_longs)
++    idx = unpack_no_span(longs, bpe, entries)
++    return [palette[i] for i in idx], off, bpe
++
++
++def decode_sections(buf, off, sections):
++    out = []
++    for _ in range(sections):
++        (block_count,) = struct.unpack_from('>h', buf, off)
++        off += 2
++        blocks, off, bpe_b = decode_container(buf, off, 4096)
++        biomes, off, bpe_m = decode_container(buf, off, 64)
++        out.append({'block_count': block_count, 'blocks': blocks, 'biomes': biomes,
++                    'bpe_blocks': bpe_b, 'bpe_biomes': bpe_m})
++    return out, off
++
++
++def datalayer_nibble(arr, i):
++    """DataLayer.get: nibble i lives in byte i >> 1, low nibble first."""
++    return (arr[i >> 1] >> ((i & 1) * 4)) & 0xF
++
++
++def parse_body(body):
++    off = 0
++    x, z = struct.unpack_from('>ii', body, off)
++    off += 8
++    heightmaps, off = decode_nbt_heightmaps(body, off)
++    data_len, off = read_varint(body, off)
++    chunk_data = body[off:off + data_len]
++    off += data_len
++    be_count, off = read_varint(body, off)
++    assert be_count == 0, 'no block entities in this fixture'
++    trust = body[off]
++    off += 1
++
++    def mask(off):
++        n, off = read_varint(body, off)
++        vals, off = read_u64_list(body, off, n)
++        return vals, off
++    sky_mask, off = mask(off)
++    block_mask, off = mask(off)
++    empty_sky, off = mask(off)
++    empty_block, off = mask(off)
++
++    def arrays(off):
++        n, off = read_varint(body, off)
++        arrs = []
++        for _ in range(n):
++            ln, off = read_varint(body, off)
++            arrs.append(body[off:off + ln])
++            off += ln
++        return arrs, off
++    sky_arrays, off = arrays(off)
++    block_arrays, off = arrays(off)
++    assert off == len(body), 'packet body has trailing bytes'
++    return {
++        'x': x, 'z': z, 'heightmaps': heightmaps, 'chunk_data': chunk_data, 'trust_edges': trust,
++        'sky_mask': sky_mask[0], 'block_mask': block_mask[0], 'empty_sky': empty_sky[0],
++        'empty_block': empty_block[0], 'sky_arrays': sky_arrays, 'block_arrays': block_arrays,
++    }
++
++
++LIGHT_SECTIONS = 26   # L0 = y -80..-65, L1..L24 = world sections 0..23, L25 = y 320..335
++
++
++def light_arrays(parsed):
++    """Map light index L (bit position in the sky mask) to its 2048-byte nibble array."""
++    arrays = {}
++    k = 0
++    for L in range(LIGHT_SECTIONS):
++        if parsed['sky_mask'] >> L & 1:
++            arrays[L] = parsed['sky_arrays'][k]
++            k += 1
++    assert k == len(parsed['sky_arrays']), 'one sky array per set mask bit'
++    return arrays
++
++
++def sky_at(parsed, x, y, z, min_y=-64):
++    L = (y - min_y) // 16 + 1          # floor division: y -65 -> L0, y 320 -> L25
++    if not 0 <= L < LIGHT_SECTIONS:
++        return 0
++    arr = light_arrays(parsed).get(L)
++    if arr is None:                    # empty section: no light data sent, value 0
++        return 0
++    local_y = (y - min_y) % 16
++    return datalayer_nibble(arr, local_y * 256 + z * 16 + x)
++
++
++def block_at(sections, x, y, z, min_y=-64):
++    sec = (y - min_y) // 16
++    local_y = (y - min_y) % 16
++    return sections[sec]['blocks'][local_y * 256 + z * 16 + x]
++
++
++def biome_at(sections, x, y, z, min_y=-64):
++    sec = (y - min_y) // 16
++    cy = ((y - min_y) % 16) // 4
++    return sections[sec]['biomes'][cy * 16 + (z // 4) * 4 + (x // 4)]
++
++
++class Fixtures:
++    @staticmethod
++    def load():
++        body = (FIX / 'overworld_chunk_packet.bin').read_bytes()
++        expected = json.loads((FIX / 'overworld_chunk_expected.json').read_text())
++        dims = json.loads((FIX / 'dimension_types.json').read_text())
++        biomes = json.loads((FIX / 'biomes.json').read_text())
++        return body, expected, dims, biomes
++
++
++class WorldFixtureTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.body, cls.expected, cls.dims, cls.biomes = Fixtures.load()
++        cls.parsed = parse_body(cls.body)
++        cls.sections, end = decode_sections(cls.parsed['chunk_data'], 0, cls.expected['sections'])
++        assert end == len(cls.parsed['chunk_data'])
++
++    def test_packet_body_hash_and_size(self):
++        self.assertEqual(hashlib.sha256(self.body).hexdigest(), self.expected['packet_body_sha256'])
++        self.assertEqual(len(self.body), self.expected['packet_body_bytes'])
++
++    def test_packet_masks_and_counts(self):
++        p = self.parsed
++        self.assertEqual(p['sky_mask'], self.expected['sky_light_mask'])
++        self.assertEqual(p['empty_sky'], self.expected['empty_sky_light_mask'])
++        self.assertEqual(p['block_mask'], self.expected['block_light_mask'])
++        self.assertEqual(p['empty_block'], self.expected['empty_block_light_mask'])
++        self.assertEqual(len(p['sky_arrays']), self.expected['sky_light_arrays'])
++        self.assertEqual(bin(p['sky_mask']).count('1'), len(p['sky_arrays']))
++        self.assertEqual(p['block_arrays'], [])
++        self.assertEqual((p['x'], p['z']), (0, 0))
++        self.assertEqual(p['trust_edges'], 1)
++        for arr in p['sky_arrays']:
++            self.assertEqual(len(arr), 2048)
++
++    def test_heightmap_format_only(self):
++        # Format: 9 bits per entry (384 needs 9), 256 entries, 7 per long -> 37 longs.
++        self.assertEqual(set(self.parsed['heightmaps']), {'MOTION_BLOCKING', 'WORLD_SURFACE'})
++        for name, longs in self.parsed['heightmaps'].items():
++            self.assertEqual(len(longs), 37, name)
++            vals = unpack_no_span(longs, 9, 256)
++            self.assertEqual(len(set(vals)), 1, name)          # uniform column in this fixture
++            self.assertLessEqual(vals[0], 384, name)
++
++    def test_section_structure(self):
++        self.assertEqual(len(self.sections), 24)
++        for s in self.sections:
++            self.assertIn(s['bpe_blocks'], (0, 4, 5, 6, 7, 8))
++            self.assertIn(s['bpe_biomes'], (0, 1, 2, 3))
++            non_air = sum(1 for v in s['blocks'] if v != 0)
++            self.assertEqual(s['block_count'], non_air)
++            self.assertTrue(all(0 <= v <= MAX_BLOCK_STATE_ID for v in s['blocks']))
++            self.assertTrue(all(0 <= v < BIOME_COUNT for v in s['biomes']))
++
++    def test_block_samples_against_design(self):
++        s = self.sections
++        for x, z in [(0, 0), (5, 7), (15, 15), (3, 8)]:
++            self.assertEqual(block_at(s, x, -64, z), 33)      # bedrock layer
++            self.assertEqual(block_at(s, x, -63, z), 1)       # stone
++            self.assertEqual(block_at(s, x, -49, z), 10 if (x + z) % 2 == 0 else 1)  # checkerboard
++            self.assertEqual(block_at(s, x, -25, z), 1)
++            self.assertEqual(block_at(s, x, -24, z), 10)      # dirt
++            self.assertEqual(block_at(s, x, -9, z), 10)       # top solid block
++            self.assertEqual(block_at(s, x, -8, z), 0)        # air
++            self.assertEqual(block_at(s, x, 319, z), 0)
++
++    def test_biome_samples_against_design(self):
++        s = self.sections
++        for x, z in [(0, 0), (5, 7), (15, 15), (3, 8)]:
++            self.assertEqual(biome_at(s, x, -16, z), 5)       # desert, section 3 cell row 0
++            self.assertEqual(biome_at(s, x, -13, z), 5)
++            self.assertEqual(biome_at(s, x, -12, z), 1)       # plains
++            self.assertEqual(biome_at(s, x, 200, z), 1)
++
++    def test_light_samples_against_design(self):
++        p = self.parsed
++        for x, z in [(0, 0), (5, 7), (15, 15), (3, 8)]:
++            self.assertEqual(sky_at(p, x, -65, z), 0)         # below the world: L0 empty
++            self.assertEqual(sky_at(p, x, -40, z), 0)         # underground
++            self.assertEqual(sky_at(p, x, -12, z), 0)         # section 3, dark half
++            self.assertEqual(sky_at(p, x, 0, z), 15)
++            self.assertEqual(sky_at(p, x, 319, z), 15)
++            self.assertEqual(sky_at(p, x, 320, z), 15)        # above the world: L25 full sky
++        # section 3 open-air half uses sky = x (DataLayer nibble order probe)
++        for x in range(16):
++            self.assertEqual(sky_at(p, x, -8, 0), x)
++            self.assertEqual(sky_at(p, x, -1, 9), x)
++        self.assertTrue(all(sky_at(p, 0, y, 0) == 0 for y in range(-64, -16, 8)))
++
++    def test_block_light_is_all_empty(self):
++        p = self.parsed
++        self.assertEqual(p['block_mask'], 0)
++        self.assertEqual(p['empty_block'], (1 << 26) - 1)
++
++    def test_nibble_rule_is_low_first(self):
++        arr = bytearray(2048)
++        arr[0] = 0x21          # nibble 0 = 1, nibble 1 = 2
++        arr[1023] = 0xF0       # nibble 2047 = 15 (high nibble of byte 1023 is index 2047)
++        self.assertEqual(datalayer_nibble(arr, 0), 1)
++        self.assertEqual(datalayer_nibble(arr, 1), 2)
++        self.assertEqual(datalayer_nibble(arr, 2047), 15)
++
++    def test_checker_detects_a_flipped_light_byte(self):
++        # Flip the first byte of the last sky-light array (L25, y 320..335): nibbles 0 and 1 change.
++        body = bytearray(self.body)
++        start = len(body) - 1 - 2048         # the array is followed by one zero byte (no block arrays)
++        self.assertEqual(bytes(body[start:start + 4]), b'\xff' * 4)
++        body[start] = 0x00
++        mutant = parse_body(bytes(body))
++        self.assertEqual(sky_at(mutant, 0, 320, 0), 0)     # the check would fail on this value
++        self.assertEqual(sky_at(self.parsed, 0, 320, 0), 15)
++
++    def test_dimension_types(self):
++        types = {t['name']: t for t in self.dims['types']}
++        self.assertEqual([t['id'] for t in self.dims['types']], [0, 1, 2, 3])
++        self.assertEqual(set(types), {'minecraft:overworld', 'minecraft:overworld_caves',
++                                      'minecraft:the_nether', 'minecraft:the_end'})
++        expect = {
++            'minecraft:overworld': (-64, 384, 384),
++            'minecraft:overworld_caves': (-64, 384, 384),
++            'minecraft:the_nether': (0, 256, 128),
++            'minecraft:the_end': (0, 256, 256),
++        }
++        for name, (min_y, height, logical) in expect.items():
++            el = types[name]['element']
++            self.assertEqual((el['min_y'], el['height'], el['logical_height']), (min_y, height, logical), name)
++            # Rules from docs/world-height.md: multiples of 16, height >= 16, min_y + height <= 2032.
++            self.assertEqual(min_y % 16, 0)
++            self.assertEqual(height % 16, 0)
++            self.assertGreaterEqual(height, 16)
++            self.assertLessEqual(min_y + height, 2032)
++            self.assertGreaterEqual(min_y, -2032)
++        self.assertEqual(types['minecraft:overworld']['element']['has_skylight'], 1)
++        self.assertEqual(types['minecraft:the_nether']['element']['has_skylight'], 0)
++
++    def test_biomes(self):
++        b = self.biomes['biomes']
++        self.assertEqual(len(b), BIOME_COUNT)
++        self.assertEqual([x['id'] for x in b], list(range(BIOME_COUNT)))
++        names = [x['name'] for x in b]
++        self.assertEqual(len(set(names)), BIOME_COUNT)
++        by_name = {x['name']: x['id'] for x in b}
++        self.assertEqual(by_name['plains'], 1)
++        self.assertEqual(by_name['desert'], 5)
++        self.assertEqual(by_name['the_end'], 56)
++
++    def test_provenance_hashes_agree(self):
++        a = self.dims['source']['npm_tarball_sha256']
++        self.assertEqual(a, self.biomes['source']['npm_tarball_sha256'])
++        self.assertEqual(len(a), 64)
++
++
++if __name__ == '__main__':
++    unittest.main()
+diff --git a/tools/fixtures/world_1_18_2/README.md b/tools/fixtures/world_1_18_2/README.md
+new file mode 100644
+index 0000000..ec2c162
+--- /dev/null
++++ b/tools/fixtures/world_1_18_2/README.md
+@@ -0,0 +1,75 @@
++# 1.18.2 world fixtures (test-only)
++
++Test-only data for T-0008-A29: world height, biomes, and one valid overworld chunk packet with light
++for protocol 758 (Minecraft 1.18.2). Nothing here activates a version, changes `ServerVersion`, the UI,
++or any runtime code path. No server is started and no network is used by the tests.
++
++Run: `python -m unittest discover -s tests -p 'test_world_1_18_2_fixtures.py'`
++
++## Files
++
++| File | What it is | Origin |
++| --- | --- | --- |
++| `dimension_types.json` | The four `minecraft:dimension_type` entries of the 1.18.2 registry codec (`min_y`, `height`, `logical_height`, skylight, and the other raw fields). | Extracted from minecraft-data 3.120.0, `data/pc/1.18.2/loginPacket.json`, field `dimensionCodec["minecraft:dimension_type"]`. |
++| `biomes.json` | The 61 `minecraft:worldgen/biome` entries of the 1.18.2 codec (ids 0..60). | Same file, field `dimensionCodec["minecraft:worldgen/biome"]`. Cross-checked: ids and names identical to `data/pc/1.18/biomes.json`. |
++| `overworld_chunk_packet.bin` | Body of one `packet_map_chunk` for 1.18.2 (no packet id), chunk (0,0), overworld, 24 sections, 26 light sections. | Synthetic. Built by a generator in a temporary copy (not committed) from the packet layout in `data/pc/1.18.2/protocol.json` (`packet_map_chunk`). Terrain is a fixed design, described below. |
++| `overworld_chunk_expected.json` | Mask values, counts, and `sha256` of the body. | Generator output. |
++| `verify_prismarine_chunk.js` | Optional independent decode with `prismarine-chunk` 1.41.0 (MIT). Not run by unittest. | See below. |
++
++Provenance: the npm tarball `minecraft-data-3.120.0.tgz` has sha256
++`d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c` (MIT, PrismarineJS).
++The tarball `prismarine-chunk-1.41.0.tgz` has sha256
++`48f11f2361009e7c16870485f14539ae32fa35c343ddf13b68ad6533a285213b` (MIT, PrismarineJS).
++
++## Values (from the source registry)
++
++| Dimension | id | min_y | height | logical_height | has_skylight |
++| --- | --- | --- | --- | --- | --- |
++| `minecraft:overworld` | 0 | -64 | 384 | 384 | 1 |
++| `minecraft:overworld_caves` | 1 | -64 | 384 | 384 | 1 |
++| `minecraft:the_nether` | 2 | 0 | 256 | 128 | 0 |
++| `minecraft:the_end` | 3 | 0 | 256 | 256 | 0 |
++
++These agree with `docs/world-height.md`: the vanilla Overworld is -64..320 (24 sections). Each value
++satisfies the rules that document lists: multiples of 16, height >= 16, `min_y + height <= 2032`.
++
++## Chunk design (what the test checks)
++
++- 24 sections, each with a 4096-entry block palette and a 64-entry biome palette, no-span packing.
++- Section 0: bedrock at y -64, stone elsewhere, a dirt/stone checkerboard at y -49.
++- Sections 1 and 2: stone; section 2 has dirt at y -24..-17.
++- Section 3: dirt at y -16..-9, air above. Top solid block is y -9 in every column.
++- Sections 4..23: air (single-value containers).
++- Biomes: plains (1) everywhere, except desert (5) in section 3 cell row 0 (y -16..-13).
++- Light: sky light 0 for L0..L3 (empty, below the world and sections 0..2). Section 3 sky light is 0 for
++  y -16..-9 and equals x for y -8..-1. Sections 4..23 and the layer above the world are 15. Block light is
++  empty everywhere.
++- Heightmaps `MOTION_BLOCKING` and `WORLD_SURFACE`: format only (9 bits, 256 entries, 37 longs). Their stored
++  value convention is NOT verified here. The test checks the format and that each column is uniform.
++
++## What is verified, and how
++
++1. `tests/test_world_1_18_2_fixtures.py` (13 tests, stdlib only) decodes the body with its own reader:
++   packet fields, masks, array counts, section palettes and block counts, block and biome samples, light
++   samples, the DataLayer nibble rule (low nibble first, as `horizon-client-render/src/light.rs` documents),
++   and the dimension and biome rules. Mutation checks: corrupting one chunk byte fails 2 tests;
++   renaming one biome makes `test_biomes` error; a flipped light byte changes the sampled value (`test_checker_detects_a_flipped_light_byte`).
++2. `verify_prismarine_chunk.js` decodes the same body with prismarine-chunk 1.41.0 (`pc/1.18`). Result when run:
++   96 of 96 block, biome, and light sample checks pass, 24 sections load, 22 sky arrays parse.
++
++## Known discrepancy (not hidden)
++
++prismarine-chunk 1.41.0 reads light nibbles in a different order inside each 4-byte group. Probe: a single
++nibble set at index 0 is read back at x=14, index 1 at x=15, index 2047 at (x=1, y=7, z=15). Constant
++(0x00/0xFF) and half-and-half arrays are unaffected, so the checks it passes do not test nibble order. The
++fixture follows the DataLayer rule, which the repository documents and which the Python test checks directly.
++The prismarine script reports the nibble-order points separately and does not count them.
++
++## Not covered
++
++- Nether and End chunks. Only their dimension-type values are checked.
++- The semantic value of the heightmaps (needs a vanilla oracle; no Java server jar is reachable from this
++  environment, and the repository's heightmap code targets Java 26.3).
++- Global palettes (block bits above 8) and biome bits above 3. The fixture uses palettes only.
++- Real captured 1.18.2 chunk traffic. None was found in the allowed public sources, so the chunk is synthetic.
++- No runtime load of this data in the game client or server. It is data and test only.
+diff --git a/tools/fixtures/world_1_18_2/biomes.json b/tools/fixtures/world_1_18_2/biomes.json
+new file mode 100644
+index 0000000..e650771
+--- /dev/null
++++ b/tools/fixtures/world_1_18_2/biomes.json
+@@ -0,0 +1,262 @@
++{
++  "source": {
++    "package": "minecraft-data",
++    "version": "3.120.0",
++    "license": "MIT (PrismarineJS)",
++    "npm_tarball": "https://registry.npmjs.org/minecraft-data/-/minecraft-data-3.120.0.tgz",
++    "npm_tarball_sha256": "d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c",
++    "minecraft_version": "1.18.2",
++    "protocol_version": 758,
++    "file": "data/pc/1.18.2/loginPacket.json",
++    "field": "dimensionCodec[\"minecraft:worldgen/biome\"]",
++    "cross_check": "data/pc/1.18/biomes.json: 61 ids and names identical"
++  },
++  "note": "Test-only biome registry. Names without the minecraft: namespace.",
++  "count": 61,
++  "biomes": [
++    {
++      "id": 0,
++      "name": "the_void"
++    },
++    {
++      "id": 1,
++      "name": "plains"
++    },
++    {
++      "id": 2,
++      "name": "sunflower_plains"
++    },
++    {
++      "id": 3,
++      "name": "snowy_plains"
++    },
++    {
++      "id": 4,
++      "name": "ice_spikes"
++    },
++    {
++      "id": 5,
++      "name": "desert"
++    },
++    {
++      "id": 6,
++      "name": "swamp"
++    },
++    {
++      "id": 7,
++      "name": "forest"
++    },
++    {
++      "id": 8,
++      "name": "flower_forest"
++    },
++    {
++      "id": 9,
++      "name": "birch_forest"
++    },
++    {
++      "id": 10,
++      "name": "dark_forest"
++    },
++    {
++      "id": 11,
++      "name": "old_growth_birch_forest"
++    },
++    {
++      "id": 12,
++      "name": "old_growth_pine_taiga"
++    },
++    {
++      "id": 13,
++      "name": "old_growth_spruce_taiga"
++    },
++    {
++      "id": 14,
++      "name": "taiga"
++    },
++    {
++      "id": 15,
++      "name": "snowy_taiga"
++    },
++    {
++      "id": 16,
++      "name": "savanna"
++    },
++    {
++      "id": 17,
++      "name": "savanna_plateau"
++    },
++    {
++      "id": 18,
++      "name": "windswept_hills"
++    },
++    {
++      "id": 19,
++      "name": "windswept_gravelly_hills"
++    },
++    {
++      "id": 20,
++      "name": "windswept_forest"
++    },
++    {
++      "id": 21,
++      "name": "windswept_savanna"
++    },
++    {
++      "id": 22,
++      "name": "jungle"
++    },
++    {
++      "id": 23,
++      "name": "sparse_jungle"
++    },
++    {
++      "id": 24,
++      "name": "bamboo_jungle"
++    },
++    {
++      "id": 25,
++      "name": "badlands"
++    },
++    {
++      "id": 26,
++      "name": "eroded_badlands"
++    },
++    {
++      "id": 27,
++      "name": "wooded_badlands"
++    },
++    {
++      "id": 28,
++      "name": "meadow"
++    },
++    {
++      "id": 29,
++      "name": "grove"
++    },
++    {
++      "id": 30,
++      "name": "snowy_slopes"
++    },
++    {
++      "id": 31,
++      "name": "frozen_peaks"
++    },
++    {
++      "id": 32,
++      "name": "jagged_peaks"
++    },
++    {
++      "id": 33,
++      "name": "stony_peaks"
++    },
++    {
++      "id": 34,
++      "name": "river"
++    },
++    {
++      "id": 35,
++      "name": "frozen_river"
++    },
++    {
++      "id": 36,
++      "name": "beach"
++    },
++    {
++      "id": 37,
++      "name": "snowy_beach"
++    },
++    {
++      "id": 38,
++      "name": "stony_shore"
++    },
++    {
++      "id": 39,
++      "name": "warm_ocean"
++    },
++    {
++      "id": 40,
++      "name": "lukewarm_ocean"
++    },
++    {
++      "id": 41,
++      "name": "deep_lukewarm_ocean"
++    },
++    {
++      "id": 42,
++      "name": "ocean"
++    },
++    {
++      "id": 43,
++      "name": "deep_ocean"
++    },
++    {
++      "id": 44,
++      "name": "cold_ocean"
++    },
++    {
++      "id": 45,
++      "name": "deep_cold_ocean"
++    },
++    {
++      "id": 46,
++      "name": "frozen_ocean"
++    },
++    {
++      "id": 47,
++      "name": "deep_frozen_ocean"
++    },
++    {
++      "id": 48,
++      "name": "mushroom_fields"
++    },
++    {
++      "id": 49,
++      "name": "dripstone_caves"
++    },
++    {
++      "id": 50,
++      "name": "lush_caves"
++    },
++    {
++      "id": 51,
++      "name": "nether_wastes"
++    },
++    {
++      "id": 52,
++      "name": "warped_forest"
++    },
++    {
++      "id": 53,
++      "name": "crimson_forest"
++    },
++    {
++      "id": 54,
++      "name": "soul_sand_valley"
++    },
++    {
++      "id": 55,
++      "name": "basalt_deltas"
++    },
++    {
++      "id": 56,
++      "name": "the_end"
++    },
++    {
++      "id": 57,
++      "name": "end_highlands"
++    },
++    {
++      "id": 58,
++      "name": "end_midlands"
++    },
++    {
++      "id": 59,
++      "name": "small_end_islands"
++    },
++    {
++      "id": 60,
++      "name": "end_barrens"
++    }
++  ]
++}
+diff --git a/tools/fixtures/world_1_18_2/dimension_types.json b/tools/fixtures/world_1_18_2/dimension_types.json
+new file mode 100644
+index 0000000..1dd1867
+--- /dev/null
++++ b/tools/fixtures/world_1_18_2/dimension_types.json
+@@ -0,0 +1,108 @@
++{
++  "source": {
++    "package": "minecraft-data",
++    "version": "3.120.0",
++    "license": "MIT (PrismarineJS)",
++    "npm_tarball": "https://registry.npmjs.org/minecraft-data/-/minecraft-data-3.120.0.tgz",
++    "npm_tarball_sha256": "d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c",
++    "minecraft_version": "1.18.2",
++    "protocol_version": 758,
++    "file": "data/pc/1.18.2/loginPacket.json",
++    "field": "dimensionCodec[\"minecraft:dimension_type\"]"
++  },
++  "note": "Raw registry values as the 1.18.2 login packet carries them. Test-only data.",
++  "types": [
++    {
++      "id": 0,
++      "name": "minecraft:overworld",
++      "element": {
++        "piglin_safe": 0,
++        "natural": 1,
++        "ambient_light": 0.0,
++        "infiniburn": "#minecraft:infiniburn_overworld",
++        "respawn_anchor_works": 0,
++        "has_skylight": 1,
++        "bed_works": 1,
++        "effects": "minecraft:overworld",
++        "has_raids": 1,
++        "logical_height": 384,
++        "coordinate_scale": 1.0,
++        "min_y": -64,
++        "has_ceiling": 0,
++        "ultrawarm": 0,
++        "height": 384
++      }
++    },
++    {
++      "id": 1,
++      "name": "minecraft:overworld_caves",
++      "element": {
++        "piglin_safe": 0,
++        "natural": 1,
++        "ambient_light": 0.0,
++        "infiniburn": "#minecraft:infiniburn_overworld",
++        "respawn_anchor_works": 0,
++        "has_skylight": 1,
++        "bed_works": 1,
++        "effects": "minecraft:overworld",
++        "has_raids": 1,
++        "logical_height": 384,
++        "coordinate_scale": 1.0,
++        "min_y": -64,
++        "has_ceiling": 1,
++        "ultrawarm": 0,
++        "height": 384
++      }
++    },
++    {
++      "id": 2,
++      "name": "minecraft:the_nether",
++      "element": {
++        "piglin_safe": 1,
++        "natural": 0,
++        "ambient_light": 0.10000000149011612,
++        "infiniburn": "#minecraft:infiniburn_nether",
++        "respawn_anchor_works": 1,
++        "has_skylight": 0,
++        "bed_works": 0,
++        "effects": "minecraft:the_nether",
++        "fixed_time": [
++          0,
++          18000
++        ],
++        "has_raids": 0,
++        "logical_height": 128,
++        "coordinate_scale": 8.0,
++        "min_y": 0,
++        "has_ceiling": 1,
++        "ultrawarm": 1,
++        "height": 256
++      }
++    },
++    {
++      "id": 3,
++      "name": "minecraft:the_end",
++      "element": {
++        "piglin_safe": 0,
++        "natural": 0,
++        "ambient_light": 0.0,
++        "infiniburn": "#minecraft:infiniburn_end",
++        "respawn_anchor_works": 0,
++        "has_skylight": 0,
++        "bed_works": 0,
++        "effects": "minecraft:the_end",
++        "fixed_time": [
++          0,
++          6000
++        ],
++        "has_raids": 1,
++        "logical_height": 256,
++        "coordinate_scale": 1.0,
++        "min_y": 0,
++        "has_ceiling": 0,
++        "ultrawarm": 0,
++        "height": 256
++      }
++    }
++  ]
++}
+diff --git a/tools/fixtures/world_1_18_2/overworld_chunk_expected.json b/tools/fixtures/world_1_18_2/overworld_chunk_expected.json
+new file mode 100644
+index 0000000..cf864af
+--- /dev/null
++++ b/tools/fixtures/world_1_18_2/overworld_chunk_expected.json
+@@ -0,0 +1,17 @@
++{
++  "dimension": "minecraft:overworld",
++  "min_y": -64,
++  "height": 384,
++  "sections": 24,
++  "chunk_x": 0,
++  "chunk_z": 0,
++  "top_solid_y": -9,
++  "sky_light_mask": 67108848,
++  "empty_sky_light_mask": 15,
++  "block_light_mask": 0,
++  "empty_block_light_mask": 67108863,
++  "sky_light_arrays": 22,
++  "block_light_arrays": 0,
++  "packet_body_bytes": 52144,
++  "packet_body_sha256": "4561d9b68679e6b0d9a994fe2bdaadcd82a3a6609e12170b9d5fa0663b19ced7"
++}
+diff --git a/tools/fixtures/world_1_18_2/overworld_chunk_packet.bin b/tools/fixtures/world_1_18_2/overworld_chunk_packet.bin
+new file mode 100644
+index 0000000000000000000000000000000000000000..6ff919643bc92f87539902bbfabe4aa49193a906
+GIT binary patch
+literal 52144
+zcmeI$Jx&5)5C-6HL8Br5poKk!2hhsa{}>e#)L422D{H)kXR-1SmKGkt6Nn$kbS8FU
+zGS7rCfi2j1X4$;iQogHG%1T+k99*9b`gaExgTwQ){%Jk5y|&bTe0jg$(|>lTM$N=$
+zrL5i#h8IV7S2x3x{ljB+zh5(9S6+9zWue_`I-^$oZmzYV2oNAZfIvcl%~|zk_1B+E
+zQ@S-$O<pw<wEjaRm}?&K;{=imB)kh7nE-*AK#c;+H41df{GSdazY`muz+45~6A2K=
+zE6}tSn`S(%xDVAw1=IS6y_ud<dp!P#lbbx)nAUn68gGs2^A1ITKvse7?)Agd^V_G+
+z!F7=De=zEPM;h-02oNAZfIubz2_Vz9%}Rg(0RjX<KmrH}od5v>1PEjjkN`4m+pGi#
+z5FkJx1SEiv&<PMAK!89d0SO?}w#`a_009C7LO=ot37r4|0t5(T5|98gZQHB_2oNAZ
+zAOs|UkkAPbAV7dXCIJZ`)3(h@fB*pk1VTUp2nn440RjXFWD<}7GHu(e1PBlyKp+Gp
+zfRNA$5FkK+KqdhRAk((ZN`L?X0t7-p0tgA6009C72xJnF05WactON)UAV44lB!H06
+z2@oJafIubz2_Vz9%}Rg(0RjX<KmrH}od5v>1PEjjkN`4m+pGi#5FkJx1SEiv&<PMA
+KK!89df${~YRDwhR
+
+literal 0
+HcmV?d00001
+
+diff --git a/tools/fixtures/world_1_18_2/verify_prismarine_chunk.js b/tools/fixtures/world_1_18_2/verify_prismarine_chunk.js
+new file mode 100644
+index 0000000..5750a53
+--- /dev/null
++++ b/tools/fixtures/world_1_18_2/verify_prismarine_chunk.js
+@@ -0,0 +1,109 @@
++// Optional independent check (not run by unittest). Decodes overworld_chunk_packet.bin with
++// prismarine-chunk 1.41.0 (MIT) pc/1.18 decoder. Install first: npm install prismarine-chunk@1.41.0
++// Usage: node verify_prismarine_chunk.js overworld_chunk_packet.bin
++// Light nibble order in that decoder differs from DataLayer (see README); those points are reported, not counted.
++'use strict'
++const fs = require('fs')
++const path = process.argv[2]
++const Chunk = require('prismarine-chunk')('1.18.2')
++
++const buf = fs.readFileSync(path)
++let off = 0
++function varint () {
++  let num = 0; let shift = 0; let b
++  do { b = buf[off++]; num |= (b & 0x7f) << shift; shift += 7 } while (b & 0x80)
++  return num >>> 0
++}
++function i32 () { const v = buf.readInt32BE(off); off += 4; return v }
++function i64 () { const v = buf.readBigInt64BE(off); off += 8; return v }
++function skipNbt () {
++  if (buf[off++] !== 0x0a) throw new Error('root not compound')
++  const nl = buf.readUInt16BE(off); off += 2 + nl
++  for (;;) {
++    const t = buf[off++]
++    if (t === 0) break
++    if (t !== 0x0c) throw new Error('unexpected nbt tag ' + t)
++    const tl = buf.readUInt16BE(off); off += 2 + tl
++    const n = buf.readInt32BE(off); off += 4
++    off += 8 * n
++  }
++}
++function longsArr () {
++  const n = varint()
++  const out = []
++  for (let i = 0; i < n; i++) out.push(i64())
++  return out
++}
++function byteArrs () {
++  const n = varint()
++  const out = []
++  for (let i = 0; i < n; i++) { const l = varint(); out.push(buf.subarray(off, off + l)); off += l }
++  return out
++}
++
++const x = i32(); const z = i32()
++const hmStart = off; skipNbt(); const hmBytes = off - hmStart
++const dataLen = varint(); const chunkData = buf.subarray(off, off + dataLen); off += dataLen
++const beCount = varint(); if (beCount !== 0) throw new Error('block entities not expected')
++const trust = buf[off++]
++const skyMask = longsArr(); const blockMask = longsArr()
++const emptySky = longsArr(); const emptyBlock = longsArr()
++const skyArr = byteArrs(); const blockArr = byteArrs()
++if (off !== buf.length) throw new Error('trailing bytes: ' + (buf.length - off))
++
++const report = { x, z, heightmap_nbt_bytes: hmBytes, chunk_data_bytes: dataLen, trustEdges: trust,
++  sky_mask: skyMask.map(String), empty_sky: emptySky.map(String), block_mask: blockMask.map(String),
++  empty_block: emptyBlock.map(String), sky_arrays: skyArr.length, block_arrays: blockArr.length }
++
++const c = new Chunk({ minY: -64, worldHeight: 384 })
++c.load(chunkData)
++// BitArrayNoSpan.fromLongArray expects [hi, lo] uint32 pairs per 64-bit long (same order as readBuffer).
++const pairs = arr => arr.map(v => [Number((v >> 32n) & 0xffffffffn) >>> 0, Number(v & 0xffffffffn) >>> 0])
++c.loadParsedLight(skyArr, blockArr, pairs(skyMask), pairs(blockMask), pairs(emptySky), pairs(emptyBlock))
++
++// Expected values from the README design: sections 0..23, world y -64..319.
++const cases = []
++const add = (name, pos, want, got) => cases.push({ name, pos, want, got, ok: want === got })
++function blk (pos) { return c.getBlockStateId(pos) }
++for (const [px, pz] of [[0, 0], [5, 7], [15, 15], [3, 8]]) {
++  add('bedrock y-64', { x: px, y: -64, z: pz }, 33, blk({ x: px, y: -64, z: pz }))
++  add('stone y-63', { x: px, y: -63, z: pz }, 1, blk({ x: px, y: -63, z: pz }))
++  const even = (px + pz) % 2 === 0
++  add('checker y-49', { x: px, y: -49, z: pz }, even ? 10 : 1, blk({ x: px, y: -49, z: pz }))
++  add('stone y-48', { x: px, y: -48, z: pz }, 1, blk({ x: px, y: -48, z: pz }))
++  add('stone y-32', { x: px, y: -32, z: pz }, 1, blk({ x: px, y: -32, z: pz }))
++  add('stone y-25', { x: px, y: -25, z: pz }, 1, blk({ x: px, y: -25, z: pz }))
++  add('dirt y-24', { x: px, y: -24, z: pz }, 10, blk({ x: px, y: -24, z: pz }))
++  add('dirt y-17', { x: px, y: -17, z: pz }, 10, blk({ x: px, y: -17, z: pz }))
++  add('dirt y-16', { x: px, y: -16, z: pz }, 10, blk({ x: px, y: -16, z: pz }))
++  add('dirt y-9 top solid', { x: px, y: -9, z: pz }, 10, blk({ x: px, y: -9, z: pz }))
++  add('air y-8', { x: px, y: -8, z: pz }, 0, blk({ x: px, y: -8, z: pz }))
++  add('air y0', { x: px, y: 0, z: pz }, 0, blk({ x: px, y: 0, z: pz }))
++  add('air y319', { x: px, y: 319, z: pz }, 0, blk({ x: px, y: 319, z: pz }))
++  // biomes: plains=1, desert=5 (cells 4x4x4; desert only in section 3 cell row 0 = y -16..-13)
++  add('biome desert y-16', { x: px, y: -16, z: pz }, 5, c.getBiomeId({ x: px, y: -16, z: pz }))
++  add('biome desert y-13', { x: px, y: -13, z: pz }, 5, c.getBiomeId({ x: px, y: -13, z: pz }))
++  add('biome plains y-12', { x: px, y: -12, z: pz }, 1, c.getBiomeId({ x: px, y: -12, z: pz }))
++  add('biome plains y200', { x: px, y: 200, z: pz }, 1, c.getBiomeId({ x: px, y: 200, z: pz }))
++  // sky light: 0 underground (sections 0..2 and y<-64 region), mixed in section 3, 15 in open air
++  add('sky y-65 (below world)', { x: px, y: -65, z: pz }, 0, c.getSkyLight({ x: px, y: -65, z: pz }))
++  add('sky y-40', { x: px, y: -40, z: pz }, 0, c.getSkyLight({ x: px, y: -40, z: pz }))
++  add('sky y-12 dark half', { x: px, y: -12, z: pz }, 0, c.getSkyLight({ x: px, y: -12, z: pz }))
++  add('sky y0', { x: px, y: 0, z: pz }, 15, c.getSkyLight({ x: px, y: 0, z: pz }))
++  add('sky y319', { x: px, y: 319, z: pz }, 15, c.getSkyLight({ x: px, y: 319, z: pz }))
++  add('sky y320 (above world)', { x: px, y: 320, z: pz }, 15, c.getSkyLight({ x: px, y: 320, z: pz }))
++  add('block light all 0', { x: px, y: -30, z: pz }, 0, c.getBlockLight({ x: px, y: -30, z: pz }))
++}
++// Nibble-order-sensitive points: expected per DataLayer (low nibble first) = x. Reported, not pass/fail.
++const nibbleInfo = []
++for (const [px, pz] of [[0, 0], [5, 7], [15, 15], [3, 8]]) {
++  nibbleInfo.push({ pos: { x: px, y: -8, z: pz }, datalayer_expected: px, prismarine_read: c.getSkyLight({ x: px, y: -8, z: pz }) })
++}
++const bad = cases.filter(c2 => !c2.ok)
++report.checked = cases.length
++report.failed = bad.length
++report.failures = bad.slice(0, 20).map(b => ({ name: b.name, pos: b.pos, want: b.want, got: b.got }))
++report.sections_loaded = c.sections.length
++report.nibble_order_informational = nibbleInfo
++console.log(JSON.stringify(report, null, 2))
++if (bad.length) { process.exitCode = 1 }
