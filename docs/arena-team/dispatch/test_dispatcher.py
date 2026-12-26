@@ -13,7 +13,7 @@ E = {"agent":"A7","task":TASK,"title":"fixture","assignment":"compare",
      "acceptance":"tests","depends_on":[],"state":"assigned",
      "result":f"docs/arena-team/inbox/A7/{TASK}-result.md",
      "patch":f"docs/arena-team/inbox/A7/{TASK}.patch",
-     "ref":"arena/test-starling"}
+     "ref":"arena/0123abcd-starling"}
 REPORT = f"# {TASK} — result\nDone.".encode()
 
 class MockResponse:
@@ -122,9 +122,23 @@ class DispatcherTests(unittest.TestCase):
         self.assertIn("exact arena/",err)
 
     def test_reject_other_agent_ref(self):
-        code,_,err=self.cli(["--agent-ref","A7=arena/other-starling","status"])
+        code,_,err=self.cli(["--agent-ref","A7=arena/abcd1234-starling","status"])
         self.assertEqual(code,1)
         self.assertIn("differs from roster",err)
+
+    def test_numbered_branch(self):
+        self.assertEqual(d.validate_ref("arena/9ef119ab-a39","A39"),"arena/9ef119ab-a39")
+        with self.assertRaises(d.DispatchError):
+            d.validate_ref("arena/9ef119ab-a39","A7")
+        with self.assertRaises(d.DispatchError):
+            d.validate_ref("arena/9ef119ab-a43")
+
+    def test_ref_reject_traversal_and_unrelated_branches(self):
+        for ref in ("arena/../main","arena/9ef119ab-a39/../main","arena/9ef119ab-a00",
+                    "arena/9ef119ab-a99","arena/9ef119ab-other", "arena/test-starling",
+                    "arena-team","main","other/9ef119ab-starling"):
+            with self.subTest(ref=ref),self.assertRaises(d.DispatchError):
+                d.validate_ref(ref)
 
     def test_conflicting_report_no_partial_patch(self):
         self.mem.files[(E["ref"],E["result"])]=b"old"
