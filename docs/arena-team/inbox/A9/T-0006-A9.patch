@@ -1,0 +1,1026 @@
+diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
+index 4c08c7cfcd..8cccc59879 100644
+--- a/crates/horizon-client/src/multiplayer.rs
++++ b/crates/horizon-client/src/multiplayer.rs
+@@ -124,11 +124,18 @@ pub enum Screen {
+     },
+     /// Which protocol to speak to a server, chosen from the server list: the rows of
+     /// `version_select::menu` (Automatic, this build's own release, the older releases this build
+-    /// can translate). A press applies at once and the page stays open, so the player watches the
+-    /// mark move; leaving rebuilds the list, which pings every server against the new request.
+-    /// The choice is stored in `version_select`, never in the environment.
++    /// can translate). A press holds a row and the page stays open: `Apply` (or Enter) stores the
++    /// held request, `Reset` drops it and, pressed again, forgets a stored choice, and leaving
++    /// without applying changes nothing, so a stray tap cannot rewrite what the joins speak. The
++    /// choice is stored in `version_select`, never in the environment.
+     Version {
+         scroll: crate::ui::Scroll,
++        /// The request a row asked for, held for `Apply` and not yet stored. It dies with the
++        /// page: Escape and Cancel leave the request in force standing.
++        pending: Option<String>,
++        /// The Reset button pressed once with nothing held and a stored choice to forget: the
++        /// next press forgets it, and any other press drops the arm.
++        armed: bool,
+     },
+     /// ConfirmScreen for Delete: the list it returns to, the server's name
+     /// and how many lines the warning took when last drawn.
+@@ -492,9 +499,11 @@ fn row_at(
+ }
+ /// A row of the Server Version page: one line of label and one of note, in GUI pixels.
+ const VERSION_ROW_HEIGHT: f32 = 24.0;
+-/// The button that leaves the Server Version page, and the one that forgets the choice.
++/// The buttons of the Server Version page: the one that leaves it, the one that undoes, and
++/// the one that stores the row the page holds.
+ const VERSION_DONE: u8 = 61;
+ const VERSION_RESET: u8 = 62;
++const VERSION_APPLY: u8 = 63;
+ /// The footer button that opens the page from the server list.
+ const VERSION_OPEN: u8 = 48;
+ 
+@@ -599,27 +608,65 @@ fn version_note(row: &crate::net::version_select::Entry) -> String {
+     }
+ }
+ 
+-/// The current request, as the server list's button shows it.
+-fn version_button_label() -> String {
+-    let decision = crate::net::version_select::selection();
+-    let word = match &decision {
+-        crate::net::version_select::Decision::Auto => {
+-            crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto")
+-        }
+-        crate::net::version_select::Decision::Native => {
++/// The request in force as one word, for the status line and the list's button.
++fn version_word(decision: &crate::net::version_select::Decision) -> String {
++    use crate::net::version_select::Decision;
++    match decision {
++        Decision::Auto => crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto"),
++        Decision::Native => {
+             horizon_protocol::adapter::ServerVersion::Current.name().to_owned()
+         }
+-        crate::net::version_select::Decision::Pin(version) => version.name().to_owned(),
+-        crate::net::version_select::Decision::Refused(_) => {
++        Decision::Pin(version) => version.name().to_owned(),
++        Decision::Refused(_) => {
+             crate::lang::get_or("horizon.multiplayer.version.refused.short", "Refused")
+         }
+-    };
++    }
++}
++
++/// The current request, as the server list's button shows it.
++fn version_button_label() -> String {
+     format!(
+-        "{}: {word}",
+-        crate::lang::get_or("horizon.multiplayer.version.button", "Version")
++        "{}: {}",
++        crate::lang::get_or("horizon.multiplayer.version.button", "Version"),
++        version_word(&crate::net::version_select::selection())
+     )
+ }
+ 
++/// The row the page holds as pressed but not applied, if it is still a change: the row whose
++/// request is `pending`, unless that is the row the request in force already selects, which is
++/// no change at all. A refused row asks for nothing, so a held request never lands on one.
++fn version_pending_row(
++    pending: Option<&str>,
++    rows: &[crate::net::version_select::Entry],
++) -> Option<usize> {
++    let text = pending?;
++    let at = rows.iter().position(|row| row.request() == Some(text))?;
++    let in_force = crate::net::version_select::selected_row(rows)
++        .and_then(|marked| rows[marked].request());
++    (in_force != Some(text)).then_some(at)
++}
++
++/// The state of the Server Version page in one line: the held row while one is held, else the
++/// request in force. The page draws it under the title and the narrator reads it as the
++/// screen's message, so a screen reader follows what the page shows.
++fn version_status(pending: Option<&str>, rows: &[crate::net::version_select::Entry]) -> String {
++    let get = crate::lang::get_or;
++    let held = version_pending_row(pending, rows);
++    let (key, english, word) = match held {
++        Some(at) => (
++            "horizon.multiplayer.version.status.pending",
++            "Selected: %s; Apply to use it",
++            version_label(&rows[at]),
++        ),
++        None => (
++            "horizon.multiplayer.version.status.inforce",
++            "In force: %s",
++            version_word(&crate::net::version_select::selection()),
++        ),
++    };
++    format_translation(&get(key, english), &[Text::literal(word)]).plain()
++}
++
+ /// SelectableEntry's hover areas over the 32-pixel icon, relative to it.
+ fn over_right_half(x: f32, y: f32) -> bool {
+     (16.0..32.0).contains(&x) && (0.0..32.0).contains(&y)
+@@ -935,17 +982,21 @@ impl Screen {
+                     53,
+                 ),
+             ],
+-            // Server Version page: its rows apply themselves, so the footer only leaves it. Reset
+-            // is enabled while the page holds a choice of its own to forget.
+-            Self::Version { .. } => {
++            // Server Version page: a press holds a row, the footer applies or drops it. Apply
++            // works while the page holds a change; Reset drops the hold, then, pressed again,
++            // forgets a stored choice and says so on the button before it does.
++            Self::Version { pending, armed, .. } => {
+                 let (w, h) = (w.ceil(), h.ceil());
+-                let x = ((w - 204.0) / 2.0).floor();
++                let x = ((w - 308.0) / 2.0).floor();
++                let held =
++                    version_pending_row(pending.as_deref(), &crate::net::version_select::menu())
++                        .is_some();
+                 vec![
+                     b(
+                         x,
+                         h - 28.0,
+                         100.0,
+-                        &crate::lang::get_or("gui.done", "Done"),
++                        &crate::lang::get_or("gui.cancel", "Cancel"),
+                         true,
+                         VERSION_DONE,
+                     ),
+@@ -953,10 +1004,25 @@ impl Screen {
+                         x + 104.0,
+                         h - 28.0,
+                         100.0,
+-                        &crate::lang::get_or("horizon.multiplayer.version.reset", "Reset"),
+-                        crate::net::version_select::chosen().is_some(),
++                        &if *armed {
++                            crate::lang::get_or(
++                                "horizon.multiplayer.version.reset.confirm",
++                                "Confirm reset?",
++                            )
++                        } else {
++                            crate::lang::get_or("horizon.multiplayer.version.reset", "Reset")
++                        },
++                        held || crate::net::version_select::chosen().is_some(),
+                         VERSION_RESET,
+                     ),
++                    b(
++                        x + 208.0,
++                        h - 28.0,
++                        100.0,
++                        &crate::lang::get_or("horizon.multiplayer.version.apply", "Apply"),
++                        held,
++                        VERSION_APPLY,
++                    ),
+                 ]
+             }
+             Self::Page(form) => form.buttons(w, h),
+@@ -1060,9 +1126,13 @@ impl Screen {
+                 "multiplayer/direct",
+                 get("selectServer.direct", "Direct Connection"),
+             ),
+-            Self::Version { .. } => ScreenInfo::new(
++            Self::Version { pending, .. } => ScreenInfo::new(
+                 "multiplayer/version",
+-                get("horizon.multiplayer.version.title", "Server Version"),
++                format!(
++                    "{}. {}",
++                    get("horizon.multiplayer.version.title", "Server Version"),
++                    version_status(pending.as_deref(), &crate::net::version_select::menu())
++                ),
+             ),
+             // ConfirmScreen: its title and its message.
+             Self::ConfirmDelete { name, .. } => {
+@@ -1452,7 +1522,7 @@ impl Screen {
+                     scroll.amount,
+                 );
+             }
+-            Self::Version { scroll } => {
++            Self::Version { scroll, pending, .. } => {
+                 let (w, h) = (w.ceil(), h.ceil());
+                 let rows = crate::net::version_select::menu();
+                 let (top, bottom, left) = version_area(w, h);
+@@ -1466,6 +1536,21 @@ impl Screen {
+                     ((HEADER - 9.0) / 2.0).floor(),
+                     u32::MAX,
+                 );
++                // The state of the page, one line between the title and the promise the page
++                // does not make: the held row while one is held, else the request in force. The
++                // narrator reads the same line as the screen's message.
++                let marked = crate::net::version_select::selected_row(&rows);
++                let held = version_pending_row(pending.as_deref(), &rows);
++                centered(
++                    batch,
++                    &version_status(pending.as_deref(), &rows),
++                    ((HEADER - 9.0) / 2.0).floor() + 11.0,
++                    if held.is_some() {
++                        u32::MAX
++                    } else {
++                        rgba(160, 160, 160, 255)
++                    },
++                );
+                 // What the page does not promise: a row says this build can translate the
+                 // protocol, not that a join was proved against a real server.
+                 centered(
+@@ -1482,8 +1567,7 @@ impl Screen {
+                 // `HudBatch::text` takes 0xRRGGBBAA, so the greys are built as the list's are.
+                 let gray = rgba(128, 128, 128, 255);
+                 let red = rgba(255, 85, 85, 255);
+-                // The row the request in force selects, and the one under the pointer.
+-                let marked = crate::net::version_select::selected_row(&rows);
++                // The row under the pointer.
+                 let hovered = version_row_at(rows.len(), cursor, (w, h), scroll.amount);
+                 crate::widgets::narratable(|| {
+                     use crate::widgets::{ListKind, Narratable, Row as Narrated};
+@@ -1501,7 +1585,7 @@ impl Screen {
+                         ListKind::Object,
+                         rows.len(),
+                         hovered.map(narrate),
+-                        marked.map(narrate),
++                        held.or(marked).map(narrate),
+                         [0.0, top, w, bottom - top],
+                     )
+                     .key(crate::widgets::key_of(&"multiplayer/version"))
+@@ -1541,6 +1625,21 @@ impl Screen {
+                             rgba(255, 255, 255, 48),
+                         );
+                     }
++                    if held == Some(i) {
++                        // The held row: the outline the row in force has, drawn hollow, so the
++                        // two are one glance apart. Apply stores it, leaving drops it.
++                        batch.fill(atlas, left, y, ROW_WIDTH, 1.0, u32::MAX);
++                        batch.fill(
++                            atlas,
++                            left,
++                            y + VERSION_ROW_HEIGHT - 1.0,
++                            ROW_WIDTH,
++                            1.0,
++                            u32::MAX,
++                        );
++                        batch.fill(atlas, left, y, 1.0, VERSION_ROW_HEIGHT, u32::MAX);
++                        batch.fill(atlas, left + ROW_WIDTH - 1.0, y, 1.0, VERSION_ROW_HEIGHT, u32::MAX);
++                    }
+                     let (cx, cy) = (left + 4.0, y + 3.0);
+                     // A refusal is shown as what it is: red, and not something to press.
+                     let colour = if row.selectable() { u32::MAX } else { red };
+@@ -1558,6 +1657,18 @@ impl Screen {
+                             true,
+                         );
+                     }
++                    if held == Some(i) {
++                        let word = get("horizon.multiplayer.version.pending", "Selected");
++                        let wide = HudBatch::text_width(atlas, &word);
++                        batch.text(
++                            atlas,
++                            &word,
++                            left + ROW_WIDTH - wide - 4.0,
++                            cy,
++                            rgba(160, 160, 160, 255),
++                            true,
++                        );
++                    }
+                 }
+                 batch.clip_since(first, 0.0, top, w, bottom);
+                 crate::ui::separators(batch, atlas, top, bottom, false);
+@@ -1722,10 +1833,15 @@ impl Screen {
+             }
+         }
+     }
+-    /// Up or Down on the Server Version page: the neighbouring row that can be pressed, applied
+-    /// at once as a click applies it, and scrolled into view. Whether there was one.
++    /// Up or Down on the Server Version page: the neighbouring row that can be pressed, held for
++    /// Apply as a press holds it, and scrolled into view. Whether there was one.
+     fn version_step(&mut self, up: bool, size: (f32, f32)) -> bool {
+-        let Self::Version { scroll } = self else {
++        let Self::Version {
++            scroll,
++            pending,
++            armed,
++        } = self
++        else {
+             return false;
+         };
+         let rows = crate::net::version_select::menu();
+@@ -1734,10 +1850,12 @@ impl Screen {
+         if picks.is_empty() {
+             return false;
+         }
+-        let marked = crate::net::version_select::selected_row(&rows);
+-        // Where to go: the neighbour of the marked row, or an end when nothing is marked (a
+-        // refusal the page shows but does not hold a place for).
+-        let at = match marked.and_then(|m| picks.iter().position(|i| *i == m)) {
++        // Where to go: the neighbour of the row the page holds (a press or a step), else of the
++        // row the request in force selects, or an end when nothing is marked (a refusal the page
++        // shows but does not hold a place for).
++        let start = version_pending_row(pending.as_deref(), &rows)
++            .or_else(|| crate::net::version_select::selected_row(&rows));
++        let at = match start.and_then(|m| picks.iter().position(|&i| i == m)) {
+             Some(k) if picks.len() > 1 => {
+                 if up {
+                     k.wrapping_sub(1) % picks.len()
+@@ -1769,7 +1887,13 @@ impl Screen {
+         }
+         shown.clamp(top, bottom, content);
+         *scroll = shown;
+-        crate::net::version_select::set_chosen(text).is_ok()
++        // The step is held, not stored: the neighbour becomes the row Apply would write, and
++        // stepping onto the row in force is keeping it, which drops the hold.
++        *armed = false;
++        let in_force = crate::net::version_select::selected_row(&rows)
++            .and_then(|marked| rows[marked].request());
++        *pending = (in_force != Some(text)).then(|| text.to_owned());
++        true
+     }
+     /// `DirectJoinServerScreen.keyPressed`: Enter joins the typed address
+     /// while the Join Server button is active. On the server list it is
+@@ -1793,13 +1917,19 @@ impl Screen {
+                 Some((address, lan)) => Outcome::Connect { address, lan },
+                 None => Outcome::None,
+             },
+-            // `OnlineServerEntry.keyPressed` on this page: Enter presses the row that is marked.
+-            Self::Version { .. } => {
++            // `OnlineServerEntry.keyPressed` on this page: Enter is the keyboard's Apply. The
++            // request the page holds is stored and the page stays open, the mark and the status
++            // line showing what is in force now. The hold stays as it is: with its row in force
++            // the page reads it as no change, so Enter is not a way out and pressing it again
++            // stores the same request once more. With nothing held, Enter does nothing.
++            Self::Version { pending, .. } => {
+                 let rows = crate::net::version_select::menu();
+-                if let Some(at) = crate::net::version_select::selected_row(&rows)
+-                    && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
++                if version_pending_row(pending.as_deref(), &rows).is_some()
++                    && let Some(text) = pending.clone()
++                    && let Err(refusal) = crate::net::version_select::set_chosen(&text)
+                 {
+-                    let _ = crate::net::version_select::set_chosen(text);
++                    // Reachable only if a row outlived the table it came from.
++                    log::warn!("Server Version: {text} is not selectable: {refusal}");
+                 }
+                 Outcome::None
+             }
+@@ -1865,11 +1995,43 @@ impl Screen {
+                 return Outcome::Open(Box::new(Self::version()));
+             }
+             (Self::Version { .. }, Some(VERSION_DONE)) => {
++                // Leaving stores nothing: the held row dies with the page, and the request in
++                // force decides the joins as it did.
+                 return Outcome::Open(Box::new(Self::list(saves)));
+             }
+-            (Self::Version { .. }, Some(VERSION_RESET)) => {
+-                crate::net::version_select::clear_chosen();
+-                return Outcome::Open(Box::new(Self::list(saves)));
++            (Self::Version { pending, armed, .. }, Some(VERSION_RESET)) => {
++                let rows = crate::net::version_select::menu();
++                if version_pending_row(pending.as_deref(), &rows).is_some() {
++                    // The hold goes first: the request in force stands again, and the page
++                    // shows it, so undoing the taps is one press that changes nothing stored.
++                    *pending = None;
++                    *armed = false;
++                } else if crate::net::version_select::chosen().is_some() {
++                    // Nothing held and a stored choice: the first press names the forgetting on
++                    // the button, the second forgets and leaves, so wiping what the joins speak
++                    // is never one stray tap.
++                    if *armed {
++                        crate::net::version_select::clear_chosen();
++                        return Outcome::Open(Box::new(Self::list(saves)));
++                    }
++                    *armed = true;
++                }
++            }
++            (Self::Version { pending, armed, .. }, Some(VERSION_APPLY)) => {
++                let rows = crate::net::version_select::menu();
++                if let Some(at) = version_pending_row(pending.as_deref(), &rows)
++                    && let Some(text) = rows[at].request()
++                {
++                    *armed = false;
++                    match crate::net::version_select::set_chosen(text) {
++                        Ok(()) => *pending = None,
++                        // Reachable only if a row outlived the table it came from: the hold
++                        // stays, and the status line still names it as held.
++                        Err(refusal) => {
++                            log::warn!("Server Version: {text} is not selectable: {refusal}");
++                        }
++                    }
++                }
+             }
+             (Self::List { .. }, Some(42)) => {
+                 return Outcome::Open(Box::new(Self::Edit {
+@@ -2007,17 +2169,20 @@ impl Screen {
+                     }
+                 }
+             }
+-            // A row of the version page asks for its request and stays open, so the mark moves
+-            // under the pointer. A refusal row has no request and does nothing: pressing it cannot
+-            // deny every join.
+-            (Self::Version { scroll }, None) => {
++            // A row of the version page is held, not stored: the page stays open, the row shows
++            // its hold beside the row in force, and Apply (or Enter) writes it. A refusal row
++            // has no request and does nothing: pressing it cannot deny every join. Pressing the
++            // row in force is keeping it, which drops the hold.
++            (Self::Version { scroll, pending, armed }, None) => {
+                 let rows = crate::net::version_select::menu();
+                 if let Some(at) = version_row_at(rows.len(), (x, y), size, scroll.amount)
+                     && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
+-                    && let Err(refusal) = crate::net::version_select::set_chosen(text)
+                 {
+-                    // Reachable only if a row outlived the table it came from.
+-                    log::warn!("Server Version: {text} is not selectable: {refusal}");
++                    *armed = false;
++                    let keeping = crate::net::version_select::selected_row(&rows)
++                        .and_then(|marked| rows[marked].request())
++                        == Some(text);
++                    *pending = if keeping { None } else { Some(text.to_owned()) };
+                 }
+             }
+             // CycleButton: Enabled, Disabled, Prompt, and round again.
+@@ -2188,7 +2353,7 @@ impl Screen {
+                 let content = content_height(servers.len(), lan.games().len());
+                 scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
+             }
+-        } else if let Self::Version { scroll } = self {
++        } else if let Self::Version { scroll, .. } = self {
+             let (w, h) = (size.0.ceil(), size.1.ceil());
+             let (top, bottom, _) = version_area(w, h);
+             if cursor.1 >= top && cursor.1 < bottom {
+@@ -2201,7 +2366,7 @@ impl Screen {
+     /// moves to the saved server's row under the pointer, the others closing
+     /// up behind it; it stays selected.
+     pub fn drag(&mut self, y: f32, size: (f32, f32)) {
+-        if let Self::Version { scroll } = self {
++        if let Self::Version { scroll, .. } = self {
+             let (w, h) = (size.0.ceil(), size.1.ceil());
+             let (top, bottom, _) = version_area(w, h);
+             let content = version_content(crate::net::version_select::menu().len());
+@@ -2239,7 +2404,7 @@ impl Screen {
+     /// The button was released: a server that was dragged somewhere else is
+     /// saved there.
+     pub fn release(&mut self, saves: &Path) {
+-        if let Self::Version { scroll } = self {
++        if let Self::Version { scroll, .. } = self {
+             scroll.release();
+             return;
+         }
+@@ -2307,6 +2472,8 @@ impl Screen {
+     pub fn version() -> Self {
+         Self::Version {
+             scroll: crate::ui::Scroll::default(),
++            pending: None,
++            armed: false,
+         }
+     }
+     /// Join a friend, with the relay the player set before.
+@@ -2398,6 +2565,25 @@ impl Screen {
+         if let Self::Page(form) = self {
+             return form.tab_dir(reverse, buttons, button);
+         }
++        if let Self::Version { .. } = self {
++            // The version page has no text fields: Tab walks its footer buttons alone, and past
++            // them the focus leaves the buttons (the arrows keep the rows).
++            let stops = buttons.len();
++            if stops == 0 {
++                return;
++            }
++            let at = match *button {
++                Some(id) => buttons.iter().position(|&b| b == id).unwrap_or(stops),
++                None => stops,
++            };
++            let next = if reverse {
++                (at + stops) % (stops + 1)
++            } else {
++                (at + 1) % (stops + 1)
++            };
++            *button = (next < stops).then(|| buttons[next]);
++            return;
++        }
+         let (Self::Edit { focus, .. } | Self::Friend { focus, .. }) = self else {
+             return;
+         };
+@@ -3295,8 +3481,9 @@ mod tests {
+         )
+     }
+ 
+-    /// The page is a screen of its own with a whole-pixel footer: Done always, Reset only while
+-    /// the page holds a choice to forget.
++    /// The page is a screen of its own with a whole-pixel footer: Cancel always, Apply while the
++    /// page holds a change, Reset while there is something to undo. Leaving by any way stores
++    /// nothing, because leaving the page is not a way to change it.
+     #[test]
+     fn the_version_page_leaves_and_forgives() {
+         let (_guard, choice) = VersionChoice::take();
+@@ -3313,20 +3500,32 @@ mod tests {
+         assert_eq!(
+             grid,
+             [
+-                (61, 111.0, 212.0, 100.0, true),
+-                (62, 215.0, 212.0, 100.0, false),
++                (61, 59.0, 212.0, 100.0, true),
++                (62, 163.0, 212.0, 100.0, false),
++                (63, 267.0, 212.0, 100.0, false),
+             ],
+-            "Reset waits for a choice to undo"
++            "Reset waits for something to undo, Apply for a held change"
++        );
++        assert_eq!(
++            page.buttons(size.0, size.1)
++                .into_iter()
++                .find(|b| b.5 == 61)
++                .map(|b| b.3),
++            Some(crate::lang::get_or("gui.cancel", "Cancel")),
++            "the way out says Cancel: leaving drops a held row"
+         );
++        // A stored choice enables Reset; Apply still waits for a held change.
+         assert!(crate::net::version_select::set_chosen("26.2").is_ok());
+-        let reset = Screen::version()
+-            .buttons(size.0, size.1)
+-            .into_iter()
+-            .find(|b| b.5 == 62)
+-            .map(|b| b.4);
+-        assert_eq!(reset, Some(true), "a stored choice enables Reset");
+-        // Escape returns to the list, and so does Done; the choice stands through both, because
+-        // leaving the page is not a way to undo it.
++        let page = Screen::version();
++        let enabled = |id: u8| {
++            page.buttons(size.0, size.1)
++                .into_iter()
++                .find(|b| b.5 == id)
++                .map(|b| b.4)
++        };
++        assert_eq!(enabled(62), Some(true), "a stored choice enables Reset");
++        assert_eq!(enabled(63), Some(false), "no held change, no Apply");
++        // Escape returns to the list, and so does Cancel; the choice stands through both.
+         match Screen::version().escape(saves) {
+             Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+             Outcome::Back => panic!("escape from the version page went to the title"),
+@@ -3335,37 +3534,115 @@ mod tests {
+         let mut screen = Screen::version();
+         match screen.click(Some(61), 0.0, 0.0, size, saves) {
+             Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+-            Outcome::Back => panic!("Done went to the title"),
+-            Outcome::None | Outcome::Connect { .. } => panic!("Done did not open the list"),
++            Outcome::Back => panic!("Cancel went to the title"),
++            Outcome::None | Outcome::Connect { .. } => panic!("Cancel did not open the list"),
+         }
+         assert_eq!(
+             crate::net::version_select::chosen().as_deref(),
+             Some("26.2"),
+-            "Done is not a reset"
++            "Cancel is not a reset"
+         );
+-        // Reset leaves too, and takes the choice with it: the variable decides again.
+-        let mut screen = Screen::version();
+-        match screen.click(Some(62), 0.0, 0.0, size, saves) {
+-            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+-            _ => panic!("reset did not open the list"),
+-        }
+-        assert_eq!(crate::net::version_select::chosen(), None, "reset stored nothing");
+-        // Enter is not a way out: it presses the marked row, which is already pressed.
+-        assert!(crate::net::version_select::set_chosen("1.21.8").is_ok());
++        // Enter with nothing held is not a way out and changes nothing: the marked row already
++        // speaks.
+         let page = Screen::version();
+         assert!(matches!(page.confirm(), Outcome::None));
+         assert_eq!(
+             crate::net::version_select::chosen().as_deref(),
+-            Some("1.21.8"),
++            Some("26.2"),
+             "Enter kept the request the page already holds"
+         );
++        assert_eq!(page.id(), "server_version", "Enter did not leave the page");
+         drop(choice);
+     }
+ 
+-    /// A row of the page asks for its release and the page stays open, so the player watches the
+-    /// mark move; the request is the one the list and the join read.
++    /// Reset has two jobs and does them in the open: a held row is dropped at once, with the
++    /// request in force standing again; a stored choice is named on the button before the second
++    /// press forgets it, so wiping what the joins speak is never one stray tap. Any other press
++    /// drops the arm.
+     #[test]
+-    fn a_press_of_a_version_row_selects_that_protocol() {
++    fn reset_asks_before_it_forgets() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-reset/saves");
++        let size = (427.0, 240.0);
++        let label = |page: &Screen| {
++            page.buttons(size.0, size.1)
++                .into_iter()
++                .find(|b| b.5 == 62)
++                .map(|b| b.3)
++        };
++        // With nothing stored and nothing held, Reset is inert and says Reset.
++        let mut page = Screen::version();
++        assert_eq!(label(&page).as_deref(), Some("Reset"));
++        assert!(matches!(page.click(Some(62), 0.0, 0.0, size, saves), Outcome::None));
++        assert_eq!(crate::net::version_select::chosen(), None);
++        // A held row: Reset drops the hold and stays, and nothing was stored to lose.
++        let rows = crate::net::version_select::menu();
++        let native = rows
++            .iter()
++            .position(|row| matches!(row, crate::net::version_select::Entry::Native))
++            .expect("native is a row of the page");
++        let (x, y) = version_point(native, size, 0.0);
++        page.click(None, x, y, size, saves);
++        match &page {
++            Screen::Version { pending, .. } => {
++                assert_eq!(pending.as_deref(), Some("native"), "the press held the row")
++            }
++            _ => unreachable!(),
++        }
++        assert!(matches!(page.click(Some(62), 0.0, 0.0, size, saves), Outcome::None));
++        match &page {
++            Screen::Version { pending, .. } => {
++                assert_eq!(pending.as_deref(), None, "Reset dropped the hold")
++            }
++            _ => unreachable!(),
++        }
++        assert_eq!(page.id(), "server_version", "dropping a hold stays on the page");
++        assert_eq!(label(&page).as_deref(), Some("Reset"), "nothing left to undo");
++        // A stored choice: the first press names the forgetting, the second does it and leaves.
++        assert!(crate::net::version_select::set_chosen("1.21.8").is_ok());
++        let mut page = Screen::version();
++        assert!(matches!(page.click(Some(62), 0.0, 0.0, size, saves), Outcome::None));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("1.21.8"),
++            "the first press keeps the choice"
++        );
++        assert_eq!(
++            label(&page).as_deref(),
++            Some(crate::lang::get_or(
++                "horizon.multiplayer.version.reset.confirm",
++                "Confirm reset?"
++            ))
++        );
++        match page.click(Some(62), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            _ => panic!("the confirmed reset did not open the list"),
++        }
++        assert_eq!(crate::net::version_select::chosen(), None, "reset stored nothing");
++        // A held row drops the arm again: the press that undoes the taps is not the press that
++        // forgets the choice, and Cancel leaves the choice standing.
++        assert!(crate::net::version_select::set_chosen("26.2").is_ok());
++        let mut page = Screen::version();
++        assert!(matches!(page.click(Some(62), 0.0, 0.0, size, saves), Outcome::None), "armed");
++        let (x, y) = version_point(0, size, 0.0);
++        page.click(None, x, y, size, saves);
++        assert_eq!(label(&page).as_deref(), Some("Reset"), "the held row dropped the arm");
++        match page.click(Some(61), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            _ => panic!("Cancel did not open the list"),
++        }
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "the armed reset forgot nothing"
++        );
++        drop(choice);
++    }
++
++    /// A row of the page is held, not stored: the page stays open, nothing joins differently,
++    /// and Apply (or Enter) writes the hold, with the mark following the store.
++    #[test]
++    fn a_press_of_a_version_row_holds_it_for_apply() {
+         use crate::net::version_select::{Decision, Entry};
+         use horizon_protocol::adapter::ServerVersion;
+         let (_guard, choice) = VersionChoice::take();
+@@ -3391,56 +3668,222 @@ mod tests {
+             "a press of a row left the page"
+         );
+         assert_eq!(page.id(), "server_version", "a press stays on the page");
+-        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
++        assert_eq!(
++            crate::net::version_select::chosen(),
++            None,
++            "a press stores nothing"
++        );
++        match &page {
++            Screen::Version { pending, .. } => assert_eq!(pending.as_deref(), Some("26.2")),
++            _ => unreachable!(),
++        }
++        // Apply writes the hold; the page stays open and the mark follows the store.
++        assert!(matches!(page.click(Some(63), 0.0, 0.0, size, saves), Outcome::None));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "Apply stored the held request"
++        );
++        assert_eq!(page.id(), "server_version", "Apply stays on the page");
+         assert_eq!(
+             crate::net::version_select::selection(),
+             Decision::Pin(ServerVersion::V26_2)
+         );
+-        // The marked row moved with the choice.
+         let rows = crate::net::version_select::menu();
+         assert_eq!(crate::net::version_select::selected_row(&rows), Some(at));
+-        // Pressing the same row again is not a way to undo it.
++        match &page {
++            Screen::Version { pending, .. } => {
++                assert_eq!(pending.as_deref(), None, "the hold is spent")
++            }
++            _ => unreachable!(),
++        }
++        let apply = page
++            .buttons(size.0, size.1)
++            .into_iter()
++            .find(|b| b.5 == 63)
++            .map(|b| b.4);
++        assert_eq!(apply, Some(false), "nothing held, nothing to apply");
++        // Pressing the row in force again is not a way to undo it: the press only drops a hold
++        // that is already spent.
+         let (x, y) = version_point(at, size, 0.0);
+         page.click(None, x, y, size, saves);
+         assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
+-        // A press in the note band, in the footer, or beside the list changes nothing.
++        match &page {
++            Screen::Version { pending, .. } => assert_eq!(pending.as_deref(), None),
++            _ => unreachable!(),
++        }
++        // A press in the note band, in the footer, or beside the list holds nothing.
+         for (x, y) in [
+             (200.0, HEADER + 4.0),
+             (200.0, size.1 - 10.0),
+             (left_of_list(size), version_point(at, size, 0.0).1),
+         ] {
+             page.click(None, x, y, size, saves);
+-            assert_eq!(
+-                crate::net::version_select::chosen().as_deref(),
+-                Some("26.2"),
+-                "({x}, {y}) moved the choice"
+-            );
++            match &page {
++                Screen::Version { pending, .. } => assert_eq!(
++                    pending.as_deref(),
++                    None,
++                    "({x}, {y}) held a row"
++                ),
++                _ => unreachable!(),
++            }
+         }
++        // Enter with nothing held changes nothing and does not leave the page.
++        assert!(matches!(page.confirm(), Outcome::None));
++        assert_eq!(page.id(), "server_version");
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "Enter kept the request the page already holds"
++        );
+         drop(choice);
+     }
+ 
+-    /// Up and Down walk the rows and apply them, as they walk the server list, and keep the row in
+-    /// view. A refusal row is skipped: nothing presses it.
++    /// The row in force pressed again is keeping it: the hold is dropped and Apply waits again,
++    /// so getting back to what already speaks is a press on the marked row, not a hunt for
++    /// Reset.
++    #[test]
++    fn a_press_on_the_row_in_force_drops_the_hold() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-keep/saves");
++        let size = (427.0, 240.0);
++        assert!(crate::net::version_select::set_chosen("26.2").is_ok());
++        let rows = crate::net::version_select::menu();
++        let marked = crate::net::version_select::selected_row(&rows)
++            .expect("a stored release marks a row");
++        let native = rows
++            .iter()
++            .position(|row| matches!(row, crate::net::version_select::Entry::Native))
++            .expect("native is a row of the page");
++        let mut page = Screen::version();
++        let (x, y) = version_point(native, size, 0.0);
++        page.click(None, x, y, size, saves);
++        let apply = |page: &Screen| {
++            page.buttons(size.0, size.1)
++                .into_iter()
++                .find(|b| b.5 == 63)
++                .map(|b| b.4)
++        };
++        assert_eq!(apply(&page), Some(true), "a held change enables Apply");
++        let (x, y) = version_point(marked, size, 0.0);
++        page.click(None, x, y, size, saves);
++        match &page {
++            Screen::Version { pending, .. } => {
++                assert_eq!(pending.as_deref(), None, "the row in force drops the hold")
++            }
++            _ => unreachable!(),
++        }
++        assert_eq!(apply(&page), Some(false), "no hold, no Apply");
++        // A press on Apply with nothing held is nothing at all.
++        assert!(matches!(page.click(Some(63), 0.0, 0.0, size, saves), Outcome::None));
++        assert_eq!(page.id(), "server_version");
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "a spent Apply wrote nothing"
++        );
++        drop(choice);
++    }
++
++    /// Leaving the page without Apply stores nothing, whichever way out it takes: the held row
++    /// dies with the page, and the request in force decides the joins as it did.
++    #[test]
++    fn leaving_without_applying_changes_nothing() {
++        let (_guard, choice) = VersionChoice::take();
++        let saves = Path::new("/tmp/horizon-version-leave/saves");
++        let size = (427.0, 240.0);
++        let rows = crate::net::version_select::menu();
++        let native = rows
++            .iter()
++            .position(|row| matches!(row, crate::net::version_select::Entry::Native))
++            .expect("native is a row of the page");
++        let (x, y) = version_point(native, size, 0.0);
++        // Escape.
++        let mut page = Screen::version();
++        page.click(None, x, y, size, saves);
++        match &page {
++            Screen::Version { pending, .. } => {
++                assert_eq!(pending.as_deref(), Some("native"), "the press held the row")
++            }
++            _ => unreachable!(),
++        }
++        match page.escape(saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            Outcome::Back => panic!("escape from the version page went to the title"),
++            Outcome::None | Outcome::Connect { .. } => panic!("escape did not open the list"),
++        }
++        assert_eq!(crate::net::version_select::chosen(), None, "escape stored nothing");
++        // Cancel.
++        let mut page = Screen::version();
++        page.click(None, x, y, size, saves);
++        match page.click(Some(61), 0.0, 0.0, size, saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            _ => panic!("Cancel did not open the list"),
++        }
++        assert_eq!(crate::net::version_select::chosen(), None, "Cancel stored nothing");
++        // An armed reset taken out by Escape forgets nothing either.
++        assert!(crate::net::version_select::set_chosen("26.2").is_ok());
++        let mut page = Screen::version();
++        assert!(matches!(page.click(Some(62), 0.0, 0.0, size, saves), Outcome::None), "armed");
++        match page.escape(saves) {
++            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++            _ => panic!("escape did not open the list"),
++        }
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("26.2"),
++            "escape kept the stored choice"
++        );
++        drop(choice);
++    }
++
++    /// Up and Down walk the rows and hold them for Apply, as they walk the server list, and keep
++    /// the row in view. A refusal row is skipped: nothing presses it. Nothing is stored until
++    /// Enter (or Apply) confirms the hold, and stepping onto the row in force drops it.
+     #[test]
+     fn the_pads_arrows_walk_the_version_rows() {
+         let (_guard, choice) = VersionChoice::take();
+         let saves = Path::new("/tmp/horizon-version-arrows/saves");
+         let size = (427.0, 240.0);
++        let held = |page: &Screen| match page {
++            Screen::Version { pending, .. } => pending.as_deref().map(str::to_owned),
++            _ => unreachable!(),
++        };
+         let mut page = Screen::version();
+         assert!(page.arrow(false, false, size, saves));
+         assert_eq!(
+-            crate::net::version_select::chosen().as_deref(),
++            crate::net::version_select::chosen(),
++            None,
++            "an arrow stores nothing"
++        );
++        assert_eq!(
++            held(&page).as_deref(),
+             Some("native"),
+-            "Down from the automatic rule is this build's own protocol"
++            "Down from the automatic rule holds this build's own protocol"
+         );
+         assert!(page.arrow(false, false, size, saves));
+         assert_eq!(
+-            crate::net::version_select::chosen().as_deref(),
++            held(&page).as_deref(),
+             Some("26.2"),
+             "the next row is the older release"
+         );
+         assert!(page.arrow(true, false, size, saves));
+-        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("native"));
++        assert_eq!(held(&page).as_deref(), Some("native"));
++        // Enter is the keyboard's Apply: the held row is stored and the page stays open, and the
++        // next arrow walks on from the row in force.
++        assert!(matches!(page.confirm(), Outcome::None));
++        assert_eq!(
++            crate::net::version_select::chosen().as_deref(),
++            Some("native"),
++            "Enter stored the held row"
++        );
++        assert_eq!(page.id(), "server_version", "Enter stays on the page");
++        assert!(page.arrow(false, false, size, saves));
++        assert_eq!(
++            held(&page).as_deref(),
++            Some("26.2"),
++            "the walk starts at the row in force"
++        );
+         // The wheel and a drag of the bar move the page, and a release lets go of it.
+         let rows = crate::net::version_select::menu();
+         let content = version_content(rows.len());
+@@ -3451,6 +3894,33 @@ mod tests {
+         drop(choice);
+     }
+ 
++    /// Tab walks the version page's footer alone, the page having no text fields: Cancel, Reset,
++    /// Apply, then past them, and Shift+Tab walks back.
++    #[test]
++    fn tab_walks_the_version_footer() {
++        let size = (427.0, 240.0);
++        let page = Screen::version();
++        let ids: Vec<u8> = page.buttons(size.0, size.1).iter().map(|b| b.5).collect();
++        assert_eq!(ids, [61, 62, 63], "Cancel, Reset, Apply");
++        let mut page = Screen::version();
++        let mut button = None;
++        for id in [61, 62, 63] {
++            page.tab_dir(false, &ids, &mut button);
++            assert_eq!(button, Some(id));
++        }
++        page.tab_dir(false, &ids, &mut button);
++        assert_eq!(button, None, "past Apply the focus leaves the buttons");
++        page.tab_dir(true, &ids, &mut button);
++        assert_eq!(button, Some(63), "Shift+Tab walks back to the last button");
++        page.tab_dir(true, &ids, &mut button);
++        assert_eq!(button, Some(62));
++        // From nowhere, Shift+Tab lands on the last button.
++        let mut page = Screen::version();
++        let mut button = None;
++        page.tab_dir(true, &ids, &mut button);
++        assert_eq!(button, Some(63));
++    }
++
+     /// The rows line up on whole pixels under the note, and only rows are pressable: this is the
+     /// geometry the drawing and the clicks share.
+     #[test]
+diff --git a/crates/horizon-client/src/title/tests.rs b/crates/horizon-client/src/title/tests.rs
+index 51dde086e2..1dc3c0880a 100644
+--- a/crates/horizon-client/src/title/tests.rs
++++ b/crates/horizon-client/src/title/tests.rs
+@@ -2866,6 +2866,68 @@ fn the_multiplayer_screens_have_their_own_ids() {
+     );
+ }
+ 
++/// The title's own keys drive the Server Version page: an arrow holds a row, Enter stores it,
++/// Escape leaves with the hold dropped and the stored request standing.
++#[test]
++fn the_title_confirms_the_version_page_held_row() {
++    use crate::multiplayer::Screen;
++    let _guard = crate::net::version_select::lock_store();
++    let mut f = Fixture::new();
++    f.click("Multiplayer");
++    f.click("Proceed");
++    // The footer's fourth button names the request in force; found by its prefix, so the
++    // variable behind the word does not matter here.
++    let button = f
++        .title
++        .buttons(480.0, 262.0)
++        .into_iter()
++        .find(|b| {
++            b.label.starts_with(&format!(
++                "{}:",
++                crate::lang::get_or("horizon.multiplayer.version.button", "Version")
++            ))
++        })
++        .expect("the version button");
++    f.title.click(button.x + button.w / 2.0, button.y + 10.0, (480.0, 262.0));
++    assert!(matches!(
++        f.title.mode,
++        Mode::Multiplayer(Screen::Version { .. })
++    ));
++    f.title
++        .arrow_key(winit::keyboard::KeyCode::ArrowDown, (480.0, 262.0), false);
++    match &f.title.mode {
++        Mode::Multiplayer(Screen::Version { pending, .. }) => {
++            assert_eq!(
++                pending.as_deref(),
++                Some("native"),
++                "Down holds this build's own protocol"
++            );
++        }
++        _ => panic!("the version button did not open the version page"),
++    }
++    assert_eq!(
++        crate::net::version_select::chosen(),
++        None,
++        "an arrow stores nothing"
++    );
++    f.title.confirm_key();
++    assert_eq!(
++        crate::net::version_select::chosen().as_deref(),
++        Some("native"),
++        "Enter stored the held row"
++    );
++    assert!(
++        matches!(f.title.mode, Mode::Multiplayer(Screen::Version { .. })),
++        "Enter stays on the page"
++    );
++    f.title.escape();
++    assert!(matches!(
++        f.title.mode,
++        Mode::Multiplayer(Screen::List { .. })
++    ));
++    crate::net::version_select::clear_chosen();
++}
++
+ #[test]
+ fn world_options_survive_the_restart_as_json() {
+     let mut options = WorldOptions {
