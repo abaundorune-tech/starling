@@ -1,0 +1,377 @@
+diff --git a/tests/fixtures/protocol_1_19_4_inventory.json b/tests/fixtures/protocol_1_19_4_inventory.json
+new file mode 100644
+index 0000000..8593ec6
+--- /dev/null
++++ b/tests/fixtures/protocol_1_19_4_inventory.json
+@@ -0,0 +1,231 @@
++{
++  "meta": {
++    "task": "T-0008-A23",
++    "scope": "1.19.4 inventory, container opening, standard item/NBT layout",
++    "minecraft_version": "1.19.4",
++    "protocol_version": 762,
++    "data_version": 3337,
++    "kind": "data-only fixture, test-only; no active version, no UI change",
++    "sources": [
++      {
++        "name": "ViaVersion (GPL-3.0)",
++        "ref": "ViaVersion/ViaVersion master",
++        "files": [
++          "api/src/main/java/com/viaversion/viaversion/api/protocol/version/ProtocolVersion.java (v1_19_4 = 762)",
++          "common/src/main/java/com/viaversion/viaversion/protocols/v1_19_3to1_19_4/packet/ClientboundPackets1_19_4.java",
++          "common/src/main/java/com/viaversion/viaversion/protocols/v1_19_3to1_19_4/packet/ServerboundPackets1_19_4.java",
++          "api/src/main/java/com/viaversion/viaversion/api/type/types/item/ItemType1_13_2.java (bool + VarInt id + Byte count + CompoundTag)"
++        ]
++      },
++      {
++        "name": "MCProtocolLib (MIT)",
++        "ref": "GeyserMC/MCProtocolLib tag 1.19.4-1",
++        "files": [
++          "src/main/java/com/github/steveice10/mc/protocol/codec/MinecraftCodec.java (PLAY packet ID registry)",
++          "src/main/java/com/github/steveice10/mc/protocol/codec/MinecraftCodecHelper.java (readItemStack)",
++          "src/main/java/com/github/steveice10/mc/protocol/packet/ingame/clientbound/inventory/*.java",
++          "src/main/java/com/github/steveice10/mc/protocol/packet/ingame/serverbound/inventory/*.java",
++          "src/main/java/com/github/steveice10/mc/protocol/data/game/inventory/ContainerType.java",
++          "src/main/java/com/github/steveice10/mc/protocol/data/game/inventory/ContainerActionType.java",
++          "src/main/java/com/github/steveice10/mc/protocol/data/game/entity/player/InteractAction.java"
++        ]
++      },
++      {
++        "name": "minecraft-data (MIT)",
++        "ref": "PrismarineJS/minecraft-data master, data/pc/1.19.4",
++        "files": [
++          "version.json (protocol 762)",
++          "proto.yml (slot type: present bool + itemId varint + itemCount i8 + nbtData optionalNbt; window_click layout)",
++          "protocol.json (slot type definition)"
++        ]
++      },
++      {
++        "name": "Minecraft Wiki (CC-BY-SA)",
++        "ref": "minecraft.fandom.com Data version / Protocol version",
++        "fact": "Java Edition 1.19.4: protocol 762, data version 3337"
++      }
++    ]
++  },
++  "item_stack": {
++    "wire_layout": ["present", "item_id", "item_count", "nbt_data"],
++    "fields": [
++      { "name": "present", "type": "bool", "note": "false = empty slot" },
++      { "name": "item_id", "type": "varint", "note": "registry item id, present only if present == true" },
++      { "name": "item_count", "type": "i8", "note": "stack count, present only if present == true" },
++      { "name": "nbt_data", "type": "optional_nbt", "note": "network NBT compound (item tag), present only if present == true" }
++    ],
++    "note": "Pre-1.20.5 classic NBT-based item stack (ItemStack.OPTIONAL_STREAM_CODEC). No data components on the wire in 1.19.4."
++  },
++  "container_types": [
++    "GENERIC_9X1", "GENERIC_9X2", "GENERIC_9X3", "GENERIC_9X4", "GENERIC_9X5", "GENERIC_9X6",
++    "GENERIC_3X3", "ANVIL", "BEACON", "BLAST_FURNACE", "BREWING_STAND", "CRAFTING",
++    "ENCHANTMENT", "FURNACE", "GRINDSTONE", "HOPPER", "LECTERN", "LOOM", "MERCHANT",
++    "SHULKER_BOX", "LEGACY_SMITHING", "SMITHING", "SMOKER", "CARTOGRAPHY", "STONECUTTER"
++  ],
++  "container_action_types": [
++    "CLICK_ITEM", "SHIFT_CLICK_ITEM", "MOVE_TO_HOTBAR_SLOT", "CREATIVE_GRAB_MAX_STACK",
++    "DROP_ITEM", "SPREAD_ITEM", "FILL_STACK"
++  ],
++  "interact_actions": ["INTERACT", "ATTACK", "INTERACT_AT"],
++  "packets": {
++    "clientbound": [
++      {
++        "id": 17, "name": "container_close",
++        "layout": [ { "name": "container_id", "type": "u8" } ]
++      },
++      {
++        "id": 18, "name": "container_set_content",
++        "layout": [
++          { "name": "container_id", "type": "u8" },
++          { "name": "state_id", "type": "varint" },
++          { "name": "size", "type": "varint" },
++          { "name": "items", "type": "array<slot>", "count": "size" },
++          { "name": "carried_item", "type": "slot" }
++        ]
++      },
++      {
++        "id": 19, "name": "container_set_data",
++        "layout": [
++          { "name": "container_id", "type": "u8" },
++          { "name": "property", "type": "i16" },
++          { "name": "value", "type": "i16" }
++        ]
++      },
++      {
++        "id": 20, "name": "container_set_slot",
++        "layout": [
++          { "name": "container_id", "type": "u8" },
++          { "name": "state_id", "type": "varint" },
++          { "name": "slot", "type": "i16" },
++          { "name": "item", "type": "slot" }
++        ]
++      },
++      {
++        "id": 32, "name": "horse_screen_open",
++        "layout": [
++          { "name": "container_id", "type": "u8" },
++          { "name": "number_of_slots", "type": "varint" },
++          { "name": "entity_id", "type": "i32" }
++        ]
++      },
++      {
++        "id": 42, "name": "merchant_offers",
++        "layout": [
++          { "name": "container_id", "type": "varint" },
++          { "name": "trades", "type": "array<villager_trade>", "count": "varint" }
++        ]
++      },
++      {
++        "id": 47, "name": "open_book",
++        "layout": [ { "name": "hand", "type": "varint" } ]
++      },
++      {
++        "id": 48, "name": "open_screen",
++        "layout": [
++          { "name": "container_id", "type": "varint" },
++          { "name": "container_type", "type": "varint", "enum": "container_types" },
++          { "name": "title", "type": "component" }
++        ]
++      },
++      {
++        "id": 49, "name": "open_sign_editor",
++        "layout": [ { "name": "position", "type": "position" } ]
++      }
++    ],
++    "serverbound": [
++      {
++        "id": 10, "name": "container_button_click",
++        "layout": [
++          { "name": "container_id", "type": "i8" },
++          { "name": "button_id", "type": "i8" }
++        ]
++      },
++      {
++        "id": 11, "name": "container_click",
++        "layout": [
++          { "name": "container_id", "type": "i8" },
++          { "name": "state_id", "type": "varint" },
++          { "name": "slot", "type": "i16" },
++          { "name": "button", "type": "i8" },
++          { "name": "mode", "type": "varint", "enum": "container_action_types" },
++          { "name": "changed_slots", "type": "array<pair>", "count": "varint", "pair": [ { "name": "slot", "type": "i16" }, { "name": "item", "type": "slot" } ] },
++          { "name": "carried_item", "type": "slot" }
++        ]
++      },
++      {
++        "id": 12, "name": "container_close",
++        "layout": [ { "name": "container_id", "type": "i8" } ]
++      },
++      {
++        "id": 16, "name": "interact",
++        "layout": [
++          { "name": "entity_id", "type": "varint" },
++          { "name": "action", "type": "varint", "enum": "interact_actions" },
++          { "name": "target_x", "type": "f32", "condition": "action == INTERACT_AT" },
++          { "name": "target_y", "type": "f32", "condition": "action == INTERACT_AT" },
++          { "name": "target_z", "type": "f32", "condition": "action == INTERACT_AT" },
++          { "name": "hand", "type": "varint", "condition": "action in (INTERACT, INTERACT_AT)" },
++          { "name": "is_sneaking", "type": "bool" }
++        ]
++      },
++      {
++        "id": 26, "name": "pick_item",
++        "layout": [ { "name": "slot", "type": "varint" } ]
++      },
++      {
++        "id": 27, "name": "place_recipe",
++        "layout": [
++          { "name": "container_id", "type": "i8" },
++          { "name": "recipe_id", "type": "string" },
++          { "name": "make_all", "type": "bool" }
++        ]
++      },
++      {
++        "id": 35, "name": "rename_item",
++        "layout": [ { "name": "name", "type": "string" } ]
++      },
++      {
++        "id": 38, "name": "select_trade",
++        "layout": [ { "name": "slot", "type": "varint" } ]
++      },
++      {
++        "id": 39, "name": "set_beacon",
++        "layout": [
++          { "name": "primary_effect", "type": "optional<varint>" },
++          { "name": "secondary_effect", "type": "optional<varint>" }
++        ]
++      },
++      {
++        "id": 40, "name": "set_carried_item",
++        "layout": [ { "name": "slot", "type": "varint" } ]
++      },
++      {
++        "id": 43, "name": "set_creative_mode_slot",
++        "layout": [
++          { "name": "slot", "type": "i16" },
++          { "name": "clicked_item", "type": "slot" }
++        ]
++      },
++      {
++        "id": 49, "name": "use_item_on",
++        "layout": [
++          { "name": "hand", "type": "varint" },
++          { "name": "position", "type": "position" },
++          { "name": "face", "type": "varint" },
++          { "name": "cursor_x", "type": "f32" },
++          { "name": "cursor_y", "type": "f32" },
++          { "name": "cursor_z", "type": "f32" },
++          { "name": "inside_block", "type": "bool" },
++          { "name": "sequence", "type": "varint" }
++        ]
++      },
++      {
++        "id": 50, "name": "use_item",
++        "layout": [
++          { "name": "hand", "type": "varint" },
++          { "name": "sequence", "type": "varint" }
++        ]
++      }
++    ]
++  }
++}
+diff --git a/tests/test_protocol_1_19_4_inventory.py b/tests/test_protocol_1_19_4_inventory.py
+new file mode 100644
+index 0000000..507abaa
+--- /dev/null
++++ b/tests/test_protocol_1_19_4_inventory.py
+@@ -0,0 +1,134 @@
++"""Test-only validator for the 1.19.4 inventory/container data fixture.
++
++Checks the fixture against the documented layout without touching any active
++protocol code: packet IDs are unique and in range, item-stack wire order is the
++classic pre-1.20.5 NBT layout, container/interact enums match the public
++sources, and every declared layout field is well-formed.
++"""
++import json
++import unittest
++from pathlib import Path
++
++FIXTURE = Path(__file__).resolve().parent / "fixtures" / "protocol_1_19_4_inventory.json"
++
++
++def load():
++    with FIXTURE.open(encoding="utf-8") as fh:
++        return json.load(fh)
++
++
++class Inventory1194FixtureTests(unittest.TestCase):
++    def setUp(self):
++        self.data = load()
++
++    def test_meta_versions(self):
++        meta = self.data["meta"]
++        self.assertEqual(meta["minecraft_version"], "1.19.4")
++        self.assertEqual(meta["protocol_version"], 762)
++        self.assertEqual(meta["data_version"], 3337)
++        self.assertEqual(meta["kind"], "data-only fixture, test-only; no active version, no UI change")
++
++    def test_item_stack_is_classic_nbt_layout(self):
++        stack = self.data["item_stack"]
++        self.assertEqual(stack["wire_layout"], ["present", "item_id", "item_count", "nbt_data"])
++        names = [f["name"] for f in stack["fields"]]
++        self.assertEqual(names, ["present", "item_id", "item_count", "nbt_data"])
++        types = {f["name"]: f["type"] for f in stack["fields"]}
++        self.assertEqual(types["present"], "bool")
++        self.assertEqual(types["item_id"], "varint")
++        self.assertEqual(types["item_count"], "i8")
++        self.assertEqual(types["nbt_data"], "optional_nbt")
++
++    def test_container_types_match_public_sources(self):
++        expected = [
++            "GENERIC_9X1", "GENERIC_9X2", "GENERIC_9X3", "GENERIC_9X4", "GENERIC_9X5", "GENERIC_9X6",
++            "GENERIC_3X3", "ANVIL", "BEACON", "BLAST_FURNACE", "BREWING_STAND", "CRAFTING",
++            "ENCHANTMENT", "FURNACE", "GRINDSTONE", "HOPPER", "LECTERN", "LOOM", "MERCHANT",
++            "SHULKER_BOX", "LEGACY_SMITHING", "SMITHING", "SMOKER", "CARTOGRAPHY", "STONECUTTER",
++        ]
++        self.assertEqual(self.data["container_types"], expected)
++
++    def test_container_and_interact_action_enums(self):
++        self.assertEqual(
++            self.data["container_action_types"],
++            ["CLICK_ITEM", "SHIFT_CLICK_ITEM", "MOVE_TO_HOTBAR_SLOT", "CREATIVE_GRAB_MAX_STACK",
++             "DROP_ITEM", "SPREAD_ITEM", "FILL_STACK"],
++        )
++        self.assertEqual(self.data["interact_actions"], ["INTERACT", "ATTACK", "INTERACT_AT"])
++
++    def test_packet_ids_unique_and_in_range(self):
++        seen = {}
++        for direction in ("clientbound", "serverbound"):
++            for packet in self.data["packets"][direction]:
++                pid = packet["id"]
++                self.assertIsInstance(pid, int)
++                self.assertTrue(0 <= pid <= 0xFF, f"{packet['name']} id {pid} out of byte range")
++                key = (direction, pid)
++                self.assertNotIn(key, seen, f"duplicate id {pid} in {direction}")
++                seen[key] = packet["name"]
++
++    def test_expected_inventory_packet_ids(self):
++        ids = {p["name"]: p["id"] for p in self.data["packets"]["clientbound"]}
++        self.assertEqual(ids["container_close"], 0x11)
++        self.assertEqual(ids["container_set_content"], 0x12)
++        self.assertEqual(ids["container_set_data"], 0x13)
++        self.assertEqual(ids["container_set_slot"], 0x14)
++        self.assertEqual(ids["horse_screen_open"], 0x20)
++        self.assertEqual(ids["merchant_offers"], 0x2A)
++        self.assertEqual(ids["open_book"], 0x2F)
++        self.assertEqual(ids["open_screen"], 0x30)
++        self.assertEqual(ids["open_sign_editor"], 0x31)
++        sids = {p["name"]: p["id"] for p in self.data["packets"]["serverbound"]}
++        self.assertEqual(sids["container_button_click"], 0x0A)
++        self.assertEqual(sids["container_click"], 0x0B)
++        self.assertEqual(sids["container_close"], 0x0C)
++        self.assertEqual(sids["interact"], 0x10)
++        self.assertEqual(sids["pick_item"], 0x1A)
++        self.assertEqual(sids["place_recipe"], 0x1B)
++        self.assertEqual(sids["rename_item"], 0x23)
++        self.assertEqual(sids["select_trade"], 0x26)
++        self.assertEqual(sids["set_beacon"], 0x27)
++        self.assertEqual(sids["set_carried_item"], 0x28)
++        self.assertEqual(sids["set_creative_mode_slot"], 0x2B)
++        self.assertEqual(sids["use_item_on"], 0x31)
++        self.assertEqual(sids["use_item"], 0x32)
++
++    def test_layouts_well_formed(self):
++        valid_scalar = {"bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64",
++                        "f32", "f64", "varint", "varlong", "string", "component",
++                        "position", "optional_nbt", "optional<varint>", "slot"}
++        for direction in ("clientbound", "serverbound"):
++            for packet in self.data["packets"][direction]:
++                self.assertTrue(packet["layout"], f"{packet['name']} has empty layout")
++                for field in packet["layout"]:
++                    self.assertIn("name", field)
++                    self.assertIn("type", field)
++                    ftype = field["type"]
++                    if ftype.startswith("array<") or ftype.startswith("optional<"):
++                        continue
++                    self.assertIn(ftype, valid_scalar, f"{packet['name']}.{field['name']} bad type {ftype}")
++
++    def test_container_click_layout_order(self):
++        click = next(p for p in self.data["packets"]["serverbound"] if p["name"] == "container_click")
++        names = [f["name"] for f in click["layout"]]
++        self.assertEqual(
++            names,
++            ["container_id", "state_id", "slot", "button", "mode", "changed_slots", "carried_item"],
++        )
++
++    def test_open_screen_layout_order(self):
++        screen = next(p for p in self.data["packets"]["clientbound"] if p["name"] == "open_screen")
++        names = [f["name"] for f in screen["layout"]]
++        self.assertEqual(names, ["container_id", "container_type", "title"])
++
++    def test_sources_documented(self):
++        sources = self.data["meta"]["sources"]
++        names = [s["name"] for s in sources]
++        self.assertIn("ViaVersion (GPL-3.0)", names)
++        self.assertIn("MCProtocolLib (MIT)", names)
++        self.assertIn("minecraft-data (MIT)", names)
++        self.assertIn("Minecraft Wiki (CC-BY-SA)", names)
++
++
++if __name__ == "__main__":
++    unittest.main()
