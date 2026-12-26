@@ -619,45 +619,50 @@
       "task": "T-0010-L01-QA",
       "section": "T-0010-L01-QA",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A18/T-0010-L01-QA-result.md",
-      "patch": "docs/arena-team/inbox/A18/T-0010-L01-QA.patch"
+      "patch": "docs/arena-team/inbox/A18/T-0010-L01-QA.patch",
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
     },
     {
       "agent": "A7",
       "task": "T-0010-L03-QA",
       "section": "T-0010-L03-QA",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A7/T-0010-L03-QA-result.md",
-      "patch": "docs/arena-team/inbox/A7/T-0010-L03-QA.patch"
+      "patch": "docs/arena-team/inbox/A7/T-0010-L03-QA.patch",
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
     },
     {
       "agent": "A15",
       "task": "T-0010-L04-P2",
       "section": "T-0010-L04-P2",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A15/T-0010-L04-P2-result.md",
-      "patch": "docs/arena-team/inbox/A15/T-0010-L04-P2.patch"
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04-P2.patch",
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
     },
     {
       "agent": "A17",
       "task": "T-0010-L05-P2",
       "section": "T-0010-L05-P2",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A17/T-0010-L05-P2-result.md",
-      "patch": "docs/arena-team/inbox/A17/T-0010-L05-P2.patch"
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05-P2.patch",
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
     },
     {
       "agent": "A14",
       "task": "T-0010-L02-P3",
       "section": "T-0010-L02-P3",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P3-result.md",
-      "patch": "docs/arena-team/inbox/A14/T-0010-L02-P3.patch"
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-P3.patch",
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
     }
   ]
 }
