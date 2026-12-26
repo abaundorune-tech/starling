@@ -109,3 +109,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 14:49: exact A17/A15 Rust candidates compiled, 4/5 and 22/23 as delivered. Dispatcher corrected two test expectations in isolated copies, now 5/5 and 23/23. Two bounded amendment tasks prepared; real join remains unverified.
 
 - 15:19: A15 L04-R1 и A17 L05-RUST-R1 доставлены в существующие чаты, UI Stop generating подтверждено; повторно RUN не отправлять. Ждём исправленные артефакты, реальный вход пока не подтверждён.
+
+- 15:47: A15 R1 Rust 25/25 and Python 22/22, A17 R1 Rust 6/6 and parity exact, verified independent. L06 assigned (not yet sent); no actual join or APK.
