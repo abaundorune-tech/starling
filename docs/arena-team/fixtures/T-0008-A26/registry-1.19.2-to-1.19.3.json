@@ -1,0 +1,350 @@
+{
+ "fixture": "T-0008-A26 registry diff 1.19.2 -> 1.19.3 (test-only data, summary)",
+ "scope": "blocks, items, entities; data-only; no ServerVersion/UI activation",
+ "protocol": {
+  "1.19.2": 760,
+  "1.19.3": 761
+ },
+ "provenance": {
+  "package": "minecraft-data@3.120.0 (npm, MIT, PrismarineJS/node-minecraft-data)",
+  "tarball": "https://registry.npmjs.org/minecraft-data/-/minecraft-data-3.120.0.tgz",
+  "tarball_sha256": "d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c",
+  "tarball_integrity": "sha512-YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==",
+  "files_sha256": {
+   "1.19.2/blocks.json": "f2fb6606b46f192c0eabcada6ed227250507e13fc2a4713f82e8f9a3f060324f",
+   "1.19.3/blocks.json": "6b6fc77ee5e927f2e184675fd6859c1cdcb32cb8c1c2446b063bd0015f8d8ca4",
+   "1.19.2/items.json": "8762a2401d42470c4c69283843e3a5c0b8cf87259c058da372c802214a44df77",
+   "1.19.3/items.json": "b2ed080d8750b167dcc0e5d9251df2fe6f7dfb9be49a1adff4b19bb35243008b",
+   "1.19.2/entities.json": "98b376150795547622390d941ecae12caef5259e6e99b4754b363abffeaf234f",
+   "1.19.3/entities.json": "9cef4b6a0781d01fbb8b8578ff21b130c2950c18a510d91d672acc4c74f4fefe"
+  },
+  "caveat": "Community-maintained derivative of Mojang data; not checked against Mojang piston-meta (host not allowed in this sandbox)."
+ },
+ "counts": {
+  "blocks.json": {
+   "1.19.2": 933,
+   "1.19.3": 972
+  },
+  "items.json": {
+   "1.19.2": 1152,
+   "1.19.3": 1186
+  },
+  "entities.json": {
+   "1.19.2": 118,
+   "1.19.3": 119
+  }
+ },
+ "raw_name_diff": {
+  "blocks.json": {
+   "added": [
+    "acacia_hanging_sign",
+    "acacia_wall_hanging_sign",
+    "bamboo_block",
+    "bamboo_button",
+    "bamboo_door",
+    "bamboo_fence",
+    "bamboo_fence_gate",
+    "bamboo_hanging_sign",
+    "bamboo_mosaic",
+    "bamboo_mosaic_slab",
+    "bamboo_mosaic_stairs",
+    "bamboo_planks",
+    "bamboo_pressure_plate",
+    "bamboo_sign",
+    "bamboo_slab",
+    "bamboo_stairs",
+    "bamboo_trapdoor",
+    "bamboo_wall_hanging_sign",
+    "bamboo_wall_sign",
+    "birch_hanging_sign",
+    "birch_wall_hanging_sign",
+    "chiseled_bookshelf",
+    "crimson_hanging_sign",
+    "crimson_wall_hanging_sign",
+    "dark_oak_hanging_sign",
+    "dark_oak_wall_hanging_sign",
+    "jungle_hanging_sign",
+    "jungle_wall_hanging_sign",
+    "mangrove_hanging_sign",
+    "mangrove_wall_hanging_sign",
+    "oak_hanging_sign",
+    "oak_wall_hanging_sign",
+    "piglin_head",
+    "piglin_wall_head",
+    "spruce_hanging_sign",
+    "spruce_wall_hanging_sign",
+    "stripped_bamboo_block",
+    "warped_hanging_sign",
+    "warped_wall_hanging_sign"
+   ],
+   "removed": []
+  },
+  "items.json": {
+   "added": [
+    "acacia_hanging_sign",
+    "bamboo_block",
+    "bamboo_button",
+    "bamboo_chest_raft",
+    "bamboo_door",
+    "bamboo_fence",
+    "bamboo_fence_gate",
+    "bamboo_hanging_sign",
+    "bamboo_mosaic",
+    "bamboo_mosaic_slab",
+    "bamboo_mosaic_stairs",
+    "bamboo_planks",
+    "bamboo_pressure_plate",
+    "bamboo_raft",
+    "bamboo_sign",
+    "bamboo_slab",
+    "bamboo_stairs",
+    "bamboo_trapdoor",
+    "birch_hanging_sign",
+    "camel_spawn_egg",
+    "chiseled_bookshelf",
+    "crimson_hanging_sign",
+    "dark_oak_hanging_sign",
+    "ender_dragon_spawn_egg",
+    "iron_golem_spawn_egg",
+    "jungle_hanging_sign",
+    "mangrove_hanging_sign",
+    "oak_hanging_sign",
+    "piglin_head",
+    "snow_golem_spawn_egg",
+    "spruce_hanging_sign",
+    "stripped_bamboo_block",
+    "warped_hanging_sign",
+    "wither_spawn_egg"
+   ],
+   "removed": []
+  },
+  "entities.json": {
+   "added": [
+    "camel"
+   ],
+   "removed": []
+  }
+ },
+ "normalized_changes": {
+  "blocks.json": {
+   "attached_pumpkin_stem": {
+    "drops": [
+     [
+      "air"
+     ],
+     [
+      "pumpkin_seeds"
+     ]
+    ]
+   },
+   "brown_mushroom_block": {
+    "drops": [
+     [
+      "air"
+     ],
+     [
+      "brown_mushroom"
+     ]
+    ]
+   },
+   "flowering_azalea_leaves": {
+    "drops": [
+     [],
+     [
+      "flowering_azalea"
+     ]
+    ]
+   },
+   "note_block": {
+    "states": [
+     [
+      {
+       "name": "instrument",
+       "type": "enum",
+       "num_values": 16,
+       "values": [
+        "harp",
+        "basedrum",
+        "snare",
+        "hat",
+        "bass",
+        "flute",
+        "bell",
+        "guitar",
+        "chime",
+        "xylophone",
+        "iron_xylophone",
+        "cow_bell",
+        "didgeridoo",
+        "bit",
+        "banjo",
+        "pling"
+       ]
+      },
+      {
+       "name": "note",
+       "type": "int",
+       "num_values": 25,
+       "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24"
+       ]
+      },
+      {
+       "name": "powered",
+       "type": "bool",
+       "num_values": 2
+      }
+     ],
+     [
+      {
+       "name": "instrument",
+       "type": "enum",
+       "num_values": 23,
+       "values": [
+        "harp",
+        "basedrum",
+        "snare",
+        "hat",
+        "bass",
+        "flute",
+        "bell",
+        "guitar",
+        "chime",
+        "xylophone",
+        "iron_xylophone",
+        "cow_bell",
+        "didgeridoo",
+        "bit",
+        "banjo",
+        "pling",
+        "zombie",
+        "skeleton",
+        "creeper",
+        "dragon",
+        "wither_skeleton",
+        "piglin",
+        "custom_head"
+       ]
+      },
+      {
+       "name": "note",
+       "type": "int",
+       "num_values": 25,
+       "values": [
+        "0",
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13",
+        "14",
+        "15",
+        "16",
+        "17",
+        "18",
+        "19",
+        "20",
+        "21",
+        "22",
+        "23",
+        "24"
+       ]
+      },
+      {
+       "name": "powered",
+       "type": "bool",
+       "num_values": 2
+      }
+     ]
+    ]
+   },
+   "spawner": {
+    "displayName": [
+     "Spawner",
+     "Monster Spawner"
+    ]
+   },
+   "spruce_leaves": {
+    "drops": [
+     [],
+     [
+      "spruce_sapling"
+     ]
+    ]
+   },
+   "twisting_vines": {
+    "drops": [
+     [],
+     [
+      "twisting_vines"
+     ]
+    ]
+   },
+   "weeping_vines_plant": {
+    "drops": [
+     [],
+     [
+      "weeping_vines"
+     ]
+    ]
+   }
+  },
+  "items.json": {
+   "spawner": {
+    "displayName": [
+     "Spawner",
+     "Monster Spawner"
+    ]
+   }
+  },
+  "entities.json": {
+   "spawner_minecart": {
+    "displayName": [
+     "Minecart with Spawner",
+     "Minecart with Monster Spawner"
+    ]
+   }
+  }
+ },
+ "note_block_instrument_added": [
+  "zombie",
+  "skeleton",
+  "creeper",
+  "dragon",
+  "wither_skeleton",
+  "piglin",
+  "custom_head"
+ ]
+}
