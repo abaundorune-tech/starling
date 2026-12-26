@@ -1,0 +1,36 @@
+diff -ruN r1base/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs r1work/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs
+--- r1base/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs	2026-12-26 10:21:05.979010362 +0000
++++ r1work/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs	2026-12-26 10:21:15.931060599 +0000
+@@ -884,8 +884,8 @@
+         assert!(decode_metadata(&hex("00050000ff"), 764).is_err());
+         // slot with NBT child tag 11 (int array, unsupported): present 01, id 01, count 01, root 0a, name 0000, child 0b
+         assert!(decode_slot(&hex("0101010a00000b0001610000000000"), 763).is_err());
+-        // count 0 with present flag
+-        assert!(decode_slot(&hex("01010100"), 764).is_err());
++        // count 0 with present flag: present 01, id 01, count 00, no NBT
++        assert!(decode_slot(&hex("01010000"), 764).is_err());
+         // 763 root with non-empty name "ab"
+         assert!(decode_slot(&hex("0101010a0002616200"), 763).is_err());
+         // unknown version 765 (root 0a, then refused before reading the name)
+@@ -903,6 +903,21 @@
+     }
+ 
+     #[test]
++    fn count_boundaries_are_explicit() {
++        // count 0 (present 01, id 01, count 00, no NBT 00): refused, count must be 1..=127
++        assert!(decode_slot(&hex("01010000"), 764).is_err());
++        // count 1 (present 01, id 01, count 01, no NBT 00): accepted
++        let one = decode_slot(&hex("01010100"), 764).unwrap().expect("present slot");
++        assert_eq!(one.count, 1);
++        assert_eq!(one.id, 1);
++        // count 127 (present 01, id 01, count 7f, no NBT 00): accepted, the maximum
++        let max = decode_slot(&hex("01017f00"), 764).unwrap().expect("present slot");
++        assert_eq!(max.count, 127);
++        // count 128 (byte 0x80, i8 -128): refused, above the maximum
++        assert!(decode_slot(&hex("01018000"), 764).is_err());
++    }
++
++    #[test]
+     fn packet_table_matches_python() {
+         assert_eq!(packet_id(763, "clientbound", "open_window"), Ok(0x30));
+         assert_eq!(packet_id(764, "clientbound", "open_window"), Ok(0x31));
