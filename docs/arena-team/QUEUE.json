@@ -388,7 +388,7 @@
       "task": "T-0010-L01",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L01",
-      "state": "waiting_dependency",
+      "state": "assigned",
       "depends_on": [
         "T-0007-A13"
       ],
@@ -417,7 +417,7 @@
       "depends_on": [
         "T-0010-L01",
         "T-0010-L02",
-        "T-0007-A16",
+        "T-0007-R1-A16",
         "T-0010-L02-R1"
       ],
       "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
@@ -535,6 +535,18 @@
       "result": "docs/arena-team/inbox/A16/T-0007-D1-A16-result.md",
       "patch": null,
       "verification": "Artifacts obtained from normal UI download; GitHub not pushed. Delivery only."
+    },
+    {
+      "agent": "A16",
+      "task": "T-0007-R1-A16",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "section": "T-0007-R1-A16",
+      "state": "assigned",
+      "depends_on": [
+        "T-0007-A13"
+      ],
+      "result": "docs/arena-team/inbox/A16/T-0007-R1-A16-result.md",
+      "patch": "docs/arena-team/inbox/A16/T-0007-R1-A16.patch"
     }
   ]
 }
