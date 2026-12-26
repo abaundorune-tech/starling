@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "sent = assignment already delivered; never repeat. Status snapshots are not proof of completion; see the task board. New assigned entries include assignment and acceptance in the referenced task file.",
+  "note": "sent = assignment already delivered; never re-dispatch. Agent may execute matching freshly received RUN with assigned or sent state exactly once; task board records results. New assigned entries include assignment and acceptance in the referenced task file.",
   "entries": [
     {
       "agent": "A1",
@@ -359,7 +359,7 @@
       "task": "T-0006-R1-A9",
       "task_file": "docs/arena-team/tasks/T-0006.md",
       "section": "T-0006-R1-A9",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A9/T-0006-R1-A9-result.md",
       "patch": "docs/arena-team/inbox/A9/T-0006-R1-A9.patch"
     },
@@ -368,7 +368,7 @@
       "task": "T-0006-R2-A10",
       "task_file": "docs/arena-team/tasks/T-0006.md",
       "section": "T-0006-R2-A10",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A10/T-0006-R2-A10-result.md",
       "patch": "docs/arena-team/inbox/A10/T-0006-R2-A10.patch"
     }
