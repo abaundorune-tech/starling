@@ -786,6 +786,389 @@
       "patch": "docs/arena-team/inbox/A7/T-0010-L06-R1.patch",
       "verification": "22:38 UTC+5 published exact result blob 4959c916a13dca1f4aa7e7c3024f93025f25a223, patch blob a3e36315bdf71de3fc5ea99b3c7135333d45e8d9. Static review rejects: clientbound returns Option instead of Result; named NBT decoded as VarInt string before tag; respawn emits portalCooldown before optional death; serverbound table duplicate 29 at indices 19/35; report admits manual numeric 763 pin remains. No compilation or full join; do not activate.",
       "delivery": "26.12 17:48 UTC+5 exact unique RUN and Stop generating confirmed in existing A7 chat."
+    },
+    {
+      "agent": "A1",
+      "task": "T-0011-A1",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A1/T-0011-A1-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A2",
+      "task": "T-0011-A2",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A2/T-0011-A2-result.md",
+      "patch": "docs/arena-team/inbox/A2/T-0011-A2.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A3",
+      "task": "T-0011-A3",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A3/T-0011-A3-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A4",
+      "task": "T-0011-A4",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A4/T-0011-A4-result.md",
+      "patch": "docs/arena-team/inbox/A4/T-0011-A4.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A5",
+      "task": "T-0011-A5",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A5/T-0011-A5-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A6",
+      "task": "T-0011-A6",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A6/T-0011-A6-result.md",
+      "patch": "docs/arena-team/inbox/A6/T-0011-A6.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A7",
+      "task": "T-0011-A7",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A7/T-0011-A7-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0011-A7.patch",
+      "ref": "arena/25848ad4-starling",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A8",
+      "task": "T-0011-A8",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A8/T-0011-A8-result.md",
+      "patch": "docs/arena-team/inbox/A8/T-0011-A8.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A9",
+      "task": "T-0011-A9",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A9/T-0011-A9-result.md",
+      "patch": "docs/arena-team/inbox/A9/T-0011-A9.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A10",
+      "task": "T-0011-A10",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A10/T-0011-A10-result.md",
+      "patch": "docs/arena-team/inbox/A10/T-0011-A10.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A11",
+      "task": "T-0011-A11",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A11/T-0011-A11-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A12",
+      "task": "T-0011-A12",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A12/T-0011-A12-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A13",
+      "task": "T-0011-A13",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A13/T-0011-A13-result.md",
+      "patch": "docs/arena-team/inbox/A13/T-0011-A13.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A14",
+      "task": "T-0011-A14",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A14/T-0011-A14-result.md",
+      "patch": null,
+      "ref": "arena/225ccfa1-starling",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A15",
+      "task": "T-0011-A15",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A15/T-0011-A15-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0011-A15.patch",
+      "ref": "arena/f1fa0d5d-starling",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A16",
+      "task": "T-0011-A16",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A16/T-0011-A16-result.md",
+      "patch": "docs/arena-team/inbox/A16/T-0011-A16.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A17",
+      "task": "T-0011-A17",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A17/T-0011-A17-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0011-A17.patch",
+      "ref": "arena/9582b5a5-starling",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A18",
+      "task": "T-0011-A18",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A18/T-0011-A18-result.md",
+      "patch": null,
+      "ref": "arena/1c7aa801-starling",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A19",
+      "task": "T-0011-A19",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A19/T-0011-A19-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A20",
+      "task": "T-0011-A20",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A20/T-0011-A20-result.md",
+      "patch": "docs/arena-team/inbox/A20/T-0011-A20.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A21",
+      "task": "T-0011-A21",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A21/T-0011-A21-result.md",
+      "patch": "docs/arena-team/inbox/A21/T-0011-A21.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A22",
+      "task": "T-0011-A22",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A22/T-0011-A22-result.md",
+      "patch": "docs/arena-team/inbox/A22/T-0011-A22.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A23",
+      "task": "T-0011-A23",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A23/T-0011-A23-result.md",
+      "patch": "docs/arena-team/inbox/A23/T-0011-A23.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A24",
+      "task": "T-0011-A24",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A24/T-0011-A24-result.md",
+      "patch": "docs/arena-team/inbox/A24/T-0011-A24.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A25",
+      "task": "T-0011-A25",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A25/T-0011-A25-result.md",
+      "patch": "docs/arena-team/inbox/A25/T-0011-A25.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A26",
+      "task": "T-0011-A26",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A26/T-0011-A26-result.md",
+      "patch": "docs/arena-team/inbox/A26/T-0011-A26.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A27",
+      "task": "T-0011-A27",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A27/T-0011-A27-result.md",
+      "patch": "docs/arena-team/inbox/A27/T-0011-A27.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A28",
+      "task": "T-0011-A28",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A28/T-0011-A28-result.md",
+      "patch": "docs/arena-team/inbox/A28/T-0011-A28.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A29",
+      "task": "T-0011-A29",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A29/T-0011-A29-result.md",
+      "patch": "docs/arena-team/inbox/A29/T-0011-A29.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A30",
+      "task": "T-0011-A30",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A30/T-0011-A30-result.md",
+      "patch": "docs/arena-team/inbox/A30/T-0011-A30.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A31",
+      "task": "T-0011-A31",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A31/T-0011-A31-result.md",
+      "patch": "docs/arena-team/inbox/A31/T-0011-A31.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A32",
+      "task": "T-0011-A32",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A32/T-0011-A32-result.md",
+      "patch": "docs/arena-team/inbox/A32/T-0011-A32.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A33",
+      "task": "T-0011-A33",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A33/T-0011-A33-result.md",
+      "patch": "docs/arena-team/inbox/A33/T-0011-A33.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A34",
+      "task": "T-0011-A34",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A34/T-0011-A34-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A35",
+      "task": "T-0011-A35",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A35/T-0011-A35-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A36",
+      "task": "T-0011-A36",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A36/T-0011-A36-result.md",
+      "patch": "docs/arena-team/inbox/A36/T-0011-A36.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A37",
+      "task": "T-0011-A37",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A37/T-0011-A37-result.md",
+      "patch": "docs/arena-team/inbox/A37/T-0011-A37.patch",
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A38",
+      "task": "T-0011-A38",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A38/T-0011-A38-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A39",
+      "task": "T-0011-A39",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A39/T-0011-A39-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A40",
+      "task": "T-0011-A40",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A40/T-0011-A40-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A41",
+      "task": "T-0011-A41",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A41/T-0011-A41-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
+    },
+    {
+      "agent": "A42",
+      "task": "T-0011-A42",
+      "task_file": "docs/arena-team/dispatch/SHIFT-2026-12-26.json",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A42/T-0011-A42-result.md",
+      "patch": null,
+      "verification": "Manual launch only when idle; not delivered. See exact roster assignment/acceptance; respect normal provider limits."
     }
   ]
 }
