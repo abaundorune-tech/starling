@@ -54,17 +54,19 @@
       "agent": "A7",
       "task": "T-0006-A7",
       "task_file": "docs/arena-team/tasks/T-0006.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A7/T-0006-A7-result.md",
-      "patch": "docs/arena-team/inbox/A7/T-0006-A7.patch"
+      "patch": "docs/arena-team/inbox/A7/T-0006-A7.patch",
+      "verification": "Exact patch SHA, apply and 35/35 independent module tests; report.md not received."
     },
     {
       "agent": "A8",
       "task": "T-0006-A8",
       "task_file": "docs/arena-team/tasks/T-0006.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A8/T-0006-A8-result.md",
-      "patch": "docs/arena-team/inbox/A8/T-0006-A8.patch"
+      "patch": "docs/arena-team/inbox/A8/T-0006-A8.patch",
+      "verification": "12/12 data/negotiation tests; no actual 26.4 support."
     },
     {
       "agent": "A9",
@@ -352,27 +354,30 @@
       "agent": "A11",
       "task": "T-0006-R1-A11",
       "task_file": "docs/arena-team/tasks/T-0006.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A11/T-0006-R1-A11-result.md",
-      "patch": "docs/arena-team/inbox/A11/T-0006-R1-A11.patch"
+      "patch": "docs/arena-team/inbox/A11/T-0006-R1-A11.patch",
+      "verification": "50/50 Python stub tests; no real Java join."
     },
     {
       "agent": "A9",
       "task": "T-0006-R1-A9",
       "task_file": "docs/arena-team/tasks/T-0006.md",
       "section": "T-0006-R1-A9",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A9/T-0006-R1-A9-result.md",
-      "patch": "docs/arena-team/inbox/A9/T-0006-R1-A9.patch"
+      "patch": "docs/arena-team/inbox/A9/T-0006-R1-A9.patch",
+      "verification": "Exact SHA & cached apply; 4/4 independent Rust extracted-source geometry/scroll function tests; full GUI/Android unverified."
     },
     {
       "agent": "A10",
       "task": "T-0006-R2-A10",
       "task_file": "docs/arena-team/tasks/T-0006.md",
       "section": "T-0006-R2-A10",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A10/T-0006-R2-A10-result.md",
-      "patch": "docs/arena-team/inbox/A10/T-0006-R2-A10.patch"
+      "patch": "docs/arena-team/inbox/A10/T-0006-R2-A10.patch",
+      "verification": "Exact SHA & cached apply; both locales validated, 5 referenced keys each; no duplicate, placeholders retained."
     },
     {
       "agent": "A13",
