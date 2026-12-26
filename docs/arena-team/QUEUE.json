@@ -449,7 +449,7 @@
       "task": "T-0010-L05",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L05",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -460,7 +460,8 @@
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch",
-      "verification": "All fixture prerequisites verified 13:15; isolated source candidate only. No runtime activation. Await UI dispatch."
+      "verification": "All fixture prerequisites verified 13:15; isolated source candidate only. No runtime activation. Await UI dispatch.",
+      "delivery": "26.12 second day-shift cycle: verified UI RUN and Stop generating."
     },
     {
       "agent": "A7",
@@ -675,18 +676,20 @@
       "task": "T-0010-L02-P4",
       "section": "T-0010-L02-P4",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P4-result.md",
-      "patch": null
+      "patch": null,
+      "delivery": "26.12 second day-shift cycle: verified UI RUN and Stop generating."
     },
     {
       "agent": "A11",
       "task": "T-0010-L07-PREP",
       "section": "T-0010-L07-PREP",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A11/T-0010-L07-PREP-result.md",
-      "patch": null
+      "patch": null,
+      "verification": "A11 existing chat composer Send message disabled after new draft filled. No RUN sent. Do not retry until confirmed usable."
     }
   ]
 }
