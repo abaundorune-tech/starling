@@ -1,0 +1,52 @@
+PASS P1 generator sha256 matches heightmap_sources.json
+PASS P1 source_tables sha256 matches heightmap_sources.json
+PASS 763 protocol blob sha recorded (P1 tables)
+PASS 764 protocol blob sha recorded (P1 tables)
+PASS 763 P1 reference: extra names are exactly OCEAN_FLOOR and MOTION_BLOCKING_NO_LEAVES :: P1 names=['WORLD_SURFACE', 'OCEAN_FLOOR', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES']; extra=['MOTION_BLOCKING_NO_LEAVES', 'OCEAN_FLOOR'] (correction: P2 variants send only ['WORLD_SURFACE', 'MOTION_BLOCKING'])
+PASS 764 P1 reference: extra names are exactly OCEAN_FLOOR and MOTION_BLOCKING_NO_LEAVES :: P1 names=['WORLD_SURFACE', 'OCEAN_FLOOR', 'MOTION_BLOCKING', 'MOTION_BLOCKING_NO_LEAVES']; extra=['MOTION_BLOCKING_NO_LEAVES', 'OCEAN_FLOOR'] (correction: P2 variants send only ['WORLD_SURFACE', 'MOTION_BLOCKING'])
+-- 763
+PASS 763 base2: byte round-trip :: 60437 bytes, sha256 0b08b6c6c873193a
+PASS 763 base2: heightmap names are the client two (order as sent) :: order=['WORLD_SURFACE', 'MOTION_BLOCKING']
+PASS 763 base2: values equal the P1 column tops :: min=81 max=82
+PASS 763 permuted: byte round-trip :: 60437 bytes, sha256 e7b2b6656588aceb
+PASS 763 permuted: heightmap names are the client two (order as sent) :: order=['MOTION_BLOCKING', 'WORLD_SURFACE']
+PASS 763 permuted: values equal the P1 column tops :: min=81 max=82
+PASS 763 missing: byte round-trip :: 59803 bytes, sha256 db4fb04b5de69a0e
+PASS 763 missing: zero heightmap entries (client initialises minimum)
+PASS 763 blank: byte round-trip :: 60437 bytes, sha256 bc2f55a1a8af792e
+PASS 763 blank: heightmap names are the client two (order as sent) :: order=['WORLD_SURFACE', 'MOTION_BLOCKING']
+PASS 763 blank: every value is 0 (blank column)
+PASS 763 light_empty: byte round-trip :: 11229 bytes, sha256 b06f5b01e96224b5
+PASS 763 light_empty: no sky/block arrays, all 26 sections empty
+PASS 763 base2: header and everything after heightmaps identical to P1 bytes
+PASS 763 permuted: header and everything after heightmaps identical to P1 bytes
+PASS 763 missing: header and everything after heightmaps identical to P1 bytes
+PASS 763 blank: header and everything after heightmaps identical to P1 bytes
+PASS 763 light_empty: sections and block entities identical to P1 bytes
+-- 764
+PASS 764 base2: byte round-trip :: 60433 bytes, sha256 20e72b01f2da63b4
+PASS 764 base2: heightmap names are the client two (order as sent) :: order=['WORLD_SURFACE', 'MOTION_BLOCKING']
+PASS 764 base2: values equal the P1 column tops :: min=81 max=82
+PASS 764 permuted: byte round-trip :: 60433 bytes, sha256 775ef4a3f47a0866
+PASS 764 permuted: heightmap names are the client two (order as sent) :: order=['MOTION_BLOCKING', 'WORLD_SURFACE']
+PASS 764 permuted: values equal the P1 column tops :: min=81 max=82
+PASS 764 missing: byte round-trip :: 59799 bytes, sha256 389b3c8da3ef9ab4
+PASS 764 missing: zero heightmap entries (client initialises minimum)
+PASS 764 blank: byte round-trip :: 60433 bytes, sha256 4b4c7718d18144e2
+PASS 764 blank: heightmap names are the client two (order as sent) :: order=['WORLD_SURFACE', 'MOTION_BLOCKING']
+PASS 764 blank: every value is 0 (blank column)
+PASS 764 light_empty: byte round-trip :: 11225 bytes, sha256 c68ab97ddd92eb24
+PASS 764 light_empty: no sky/block arrays, all 26 sections empty
+PASS 764 base2: header and everything after heightmaps identical to P1 bytes
+PASS 764 permuted: header and everything after heightmaps identical to P1 bytes
+PASS 764 missing: header and everything after heightmaps identical to P1 bytes
+PASS 764 blank: header and everything after heightmaps identical to P1 bytes
+PASS 764 light_empty: sections and block entities identical to P1 bytes
+PASS 763 permuted bytes differ from base2 bytes
+PASS 763 permuted decodes to the same heightmaps by name
+PASS 763 name-keyed decode is right for differing values, position-based decode is caught
+PASS 764 permuted bytes differ from base2 bytes
+PASS 764 permuted decodes to the same heightmaps by name
+PASS 764 name-keyed decode is right for differing values, position-based decode is caught
+PASS 763 base2 and 764 base2 decode to the same heightmaps by name
+SUMMARY 49/49 checks passed

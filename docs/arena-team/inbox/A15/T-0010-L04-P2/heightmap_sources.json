@@ -1,0 +1,59 @@
+{
+  "task": "T-0010-L04-P2",
+  "retrieved": "2026-12-26",
+  "p1_files": {
+    "chunk_763_764_fixture.py": {
+      "sha256": "03b681c53bb435ff71bfc6d7fa8bca6a1ec094bdf4b2d0df6d660387e36b8271",
+      "note": "P1 generator; reused by import, not regenerated"
+    },
+    "source_tables.json": {
+      "sha256": "ca63e609976fc0e03734222390a059b156f0211cac08d2457bfeba58f7036be9"
+    }
+  },
+  "protocol_blobs": {
+    "763": "ded2ed27cd56818fef731b65738fbe6c7fe0893a",
+    "764": "e527ecd721cc4c07edc5e1d961daad4c576eeea3"
+  },
+  "heightmap_sources": [
+    {
+      "id": "H1",
+      "title": "Chunk Format - wiki.vg (mirror wikivg.booky.dev/Chunk_Format)",
+      "url": "https://wikivg.booky.dev/Chunk_Format",
+      "fetched": "this session, chunks 0 and 1 of 5",
+      "version_scope": "Page text says 'exhaustive as of 1.20.2' (protocol 764). Applies to 763 only by assumption; no version-specific 1.20.1 text was found.",
+      "quotes": [
+        "The Heightmaps structure is an NBT Compound Tag containing a Long Array Tag element for each heightmap. The name of each Long Array is the name of the corresponding heightmap.",
+        "The following heightmaps are currently used by the client: MOTION_BLOCKING (solid blocks, fluids), WORLD_SURFACE (all non-air blocks). This list appears to be exhaustive as of 1.20.2.",
+        "If a heightmap is missing from a Chunk Data packet, the client will initialize it with all heights set to their minimum values.",
+        "ranging from 0 (completely blank column; not even bedrock) to world height (highest position is occupied)",
+        "The Bits Per Entry value used is calculated as ceil(log2(world height + 1))."
+      ],
+      "establishes": "Client-used set = {MOTION_BLOCKING, WORLD_SURFACE}; compound keyed by name; no key order stated; missing and blank forms are legal."
+    },
+    {
+      "id": "H2",
+      "title": "Heightmap - Minecraft Wiki",
+      "url": "https://minecraft.wiki/w/Heightmap",
+      "fetched": "search-result snippet only (web_search), not the full page; unversioned",
+      "version_scope": "Java Edition, current article, not version-pinned",
+      "quotes_paraphrased": [
+        "Six Java heightmap types are listed.",
+        "OCEAN_FLOOR and MOTION_BLOCKING_NO_LEAVES are server-side only.",
+        "WORLD_SURFACE_WG and OCEAN_FLOOR_WG are worldgen-only."
+      ],
+      "establishes": "Server-side and worldgen-only types exist and are not in the client list of H1. Supports excluding OCEAN_FLOOR and MOTION_BLOCKING_NO_LEAVES from what the client receives. Not version-pinned."
+    }
+  ],
+  "rejected_sources": [
+    {
+      "url": "https://github.com/aridlin/BotFury/pull/264",
+      "reason": "Third-party PR; claims a 1.20.1 shouldSendToClient() detail without a versioned source. Not used as evidence."
+    }
+  ],
+  "not_verified": [
+    "Vanilla 1.20.1 / 1.20.2 Heightmap.Types sendToClient flags from the server source (no open versioned copy fetched).",
+    "A version-pinned copy of the wiki pages (not SHA-pinned; retrieval date only).",
+    "Whether a real 1.20.1 client accepts the empty-light form (schema-valid; not run in a client).",
+    "Wiki chunk 1 Chunk Section / light details beyond the heightmap section were not checked against the P1 light layout."
+  ]
+}
