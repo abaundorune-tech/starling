@@ -121,3 +121,8 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 26.12 17:47 UTC+5: A7 L06-EXPORT exact recovered draft downloaded, verified hash. Actual pinned schemas expose login/respawn/chunk layout differences and 763 auto/manual/menu opening. Integration not accepted; R1 bounded corrective audit/gate assigned; no real join/APK.
 
 - 22:38: A7 R1 published (patch blob a3e36315…, report 4959c916…). Independent source review finds incorrect Rust return type, named NBT parsing, respawn field order, duplicate packet mapping, and incomplete 763 gate. Blocked; not applied, not enabled. No real join/APK.
+
+
+## Смена T-0011 — 26.12 22:42 UTC+5
+
+42 отдельные задания для A1–A42, каждое с точным ID и результатом: [SHIFT-2026-12-26.json](dispatch/SHIFT-2026-12-26.json). Приоритет: независимые исправления A7 L06-R1, нормальный переход Login→Play 763, registry/NBT/chunk fixtures, контроль регрессий, аудит старых версий. Статус `assigned` означает размещение в очереди; это не подтверждение запуска. Новые задачи не отправлены в Arena автоматически. Запускать только из существующего чата вручную, когда его предыдущая работа закончена, соблюдая доступные лимиты. Результаты принимать через официальный GitHub API по exact result/patch path на собственной агентской ветке; проверка и приёмка отдельно. Никакого включения 763 или публикации APK без полноценной проверки.
