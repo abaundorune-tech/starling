@@ -509,7 +509,7 @@
       "task": "T-0010-L02-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02-R1",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-R1-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-R1.patch"
     },
@@ -518,7 +518,7 @@
       "task": "T-0007-D1-A13",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-D1-A13",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A13/T-0007-D1-A13-result.md",
       "patch": null
     },
@@ -527,7 +527,7 @@
       "task": "T-0007-D1-A16",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-D1-A16",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A16/T-0007-D1-A16-result.md",
       "patch": null
     }
