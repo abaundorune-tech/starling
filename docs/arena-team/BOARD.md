@@ -115,3 +115,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 15:49: A7 L06 RUN действительно отправлен, Stop generating подтверждено. Интеграция тестового кандидата, 763 не активирован. Следующая проверка 16:15.
 
 - 17:17: A7 L06 previous response ended after partial work without export; GitHub result/patch both 404. L06 blocked; unique draft-export task prepared, no real join/APK claimed.
+
+- 17:18: A7 L06-EXPORT exact RUN delivered, UI Stop generating confirmed. Only recover already-existing draft; no repeated L06, no activation.
