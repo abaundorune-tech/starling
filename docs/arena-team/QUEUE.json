@@ -110,15 +110,16 @@
       "agent": "A14",
       "task": "T-0007-A14",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A14/T-0007-A14-result.md",
-      "patch": "docs/arena-team/inbox/A14/T-0007-A14.patch"
+      "patch": "docs/arena-team/inbox/A14/T-0007-A14.patch",
+      "verification": "Fixture-only; SHA/apply and 23/23 independent Python tests; numeric block entity mapping missing; no live join."
     },
     {
       "agent": "A15",
       "task": "T-0007-A15",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A15/T-0007-A15-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0007-A15.patch"
     },
@@ -134,15 +135,16 @@
       "agent": "A17",
       "task": "T-0007-A17",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A17/T-0007-A17-result.md",
-      "patch": "docs/arena-team/inbox/A17/T-0007-A17.patch"
+      "patch": "docs/arena-team/inbox/A17/T-0007-A17.patch",
+      "verification": "Fixture-only; SHA/apply, 14 tests passed and 1 skipped; no live join."
     },
     {
       "agent": "A18",
       "task": "T-0007-A18",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A18/T-0007-A18-result.md",
       "patch": "docs/arena-team/inbox/A18/T-0007-A18.patch"
     },
@@ -158,7 +160,7 @@
       "agent": "A20",
       "task": "T-0008-A20",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A20/T-0008-A20-result.md",
       "patch": "docs/arena-team/inbox/A20/T-0008-A20.patch"
     },
@@ -174,7 +176,7 @@
       "agent": "A22",
       "task": "T-0008-A22",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A22/T-0008-A22-result.md",
       "patch": "docs/arena-team/inbox/A22/T-0008-A22.patch"
     },
@@ -190,7 +192,7 @@
       "agent": "A24",
       "task": "T-0008-A24",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A24/T-0008-A24-result.md",
       "patch": "docs/arena-team/inbox/A24/T-0008-A24.patch"
     },
@@ -198,7 +200,7 @@
       "agent": "A25",
       "task": "T-0008-A25",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A25/T-0008-A25-result.md",
       "patch": "docs/arena-team/inbox/A25/T-0008-A25.patch"
     },
@@ -206,7 +208,7 @@
       "agent": "A26",
       "task": "T-0008-A26",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A26/T-0008-A26-result.md",
       "patch": "docs/arena-team/inbox/A26/T-0008-A26.patch"
     },
@@ -214,7 +216,7 @@
       "agent": "A27",
       "task": "T-0008-A27",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A27/T-0008-A27-result.md",
       "patch": "docs/arena-team/inbox/A27/T-0008-A27.patch"
     },
@@ -230,7 +232,7 @@
       "agent": "A29",
       "task": "T-0008-A29",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A29/T-0008-A29-result.md",
       "patch": "docs/arena-team/inbox/A29/T-0008-A29.patch"
     },
@@ -238,7 +240,7 @@
       "agent": "A30",
       "task": "T-0008-A30",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A30/T-0008-A30-result.md",
       "patch": "docs/arena-team/inbox/A30/T-0008-A30.patch"
     },
@@ -246,7 +248,7 @@
       "agent": "A31",
       "task": "T-0008-A31",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A31/T-0008-A31-result.md",
       "patch": "docs/arena-team/inbox/A31/T-0008-A31.patch"
     },
@@ -262,7 +264,7 @@
       "agent": "A33",
       "task": "T-0008-A33",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A33/T-0008-A33-result.md",
       "patch": "docs/arena-team/inbox/A33/T-0008-A33.patch"
     },
@@ -270,7 +272,7 @@
       "agent": "A34",
       "task": "T-0008-A34",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A34/T-0008-A34-result.md",
       "patch": "docs/arena-team/inbox/A34/T-0008-A34.patch"
     },
@@ -286,7 +288,7 @@
       "agent": "A36",
       "task": "T-0008-A36",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A36/T-0008-A36-result.md",
       "patch": "docs/arena-team/inbox/A36/T-0008-A36.patch"
     },
@@ -294,7 +296,7 @@
       "agent": "A37",
       "task": "T-0008-A37",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A37/T-0008-A37-result.md",
       "patch": "docs/arena-team/inbox/A37/T-0008-A37.patch"
     },
@@ -389,7 +391,7 @@
       "task": "T-0010-L02",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02",
-      "state": "waiting_dependency",
+      "state": "assigned",
       "depends_on": [
         "T-0007-A14"
       ],
