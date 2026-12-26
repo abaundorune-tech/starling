@@ -1,0 +1,578 @@
+diff --git a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-metadata-chat/README.md
+new file mode 100644
+index 0000000..5ad007b
+--- /dev/null
++++ b/tools/a17-item-nbt-metadata-chat/README.md
+@@ -0,0 +1,50 @@
++# A17 (T-0007) — item stack/NBT, metadata serializer, chat layout: 763 (1.20/1.20.1) vs 764 (1.20.2)
++
++Isolated, test-only. No change to `ServerVersion`, menus, UI, auth, blocks or chunks. Not wired into horizon-protocol.
++
++## Base
++- Public `9ef119ab186bf094f4e661768e569f784aabb565` + 9 patches from the T-0005-R5-A11 manifest (tree `ee442952ba746a7bd39f728e2ab2bd32f1b4d8cb`, 12132 files; checked by hash and apply).
++- Patch order and sha256 (from the manifest): A7 R1 `12b6bd50…`, A7 R2 `930755f2…`, A7 R3 `6b2d2752…`, A7 R4 `10118dd9…`, A8 R2 `57e120a9…`, A9 R3 `58538f22…`, A10 R1 `9c516034…`, A10 R4 `8bfb00c6…`, A11 R1 `a6363963…`.
++
++## Sources (public)
++- minecraft-data 3.120.0 (npm): `data/pc/1.20/protocol.json` (protocol 763, shared by 1.20 and 1.20.1), `data/pc/1.20.2/protocol.json` (764), `data/pc/1.20.3/protocol.json` (765, only for the boundary check). Item ids: `1.20/items.json` vs `1.20.2/items.json`.
++- wiki.vg/Nbt: before 1.20.2 the network root is `0x0a` + u16 empty name + payload; from 1.20.2 `0x0a` + payload (no name).
++
++## Verified differences
++| Area | 763 (1.20.1) | 764 (1.20.2) | Status |
++|---|---|---|---|
++| NBT codec (slot NBT, entity metadata `compound_tag`, block entity, tile_entity_data, nbt_query_response, map_chunk heightmaps) | named root (`nbt`/`optionalNbt`) | nameless root (`anonymousNbt`/`anonOptionalNbt`) | verified (minecraft-data + wiki.vg), fixtures |
++| Slot layout (bool, varint id, i8 count, NBT) | same | same; only NBT codec differs | verified |
++| Item ids (1255 entries) | identical, 0 differences | identical | verified |
++| Entity metadata serializer ids (28 types, loop u8 key, varint type, 0xFF end) | identical | identical | verified |
++| Chat text fields (`string` JSON, `system_chat`/`player_chat`/`profileless_chat` bodies) | `string` | `string` (unchanged) | verified; NBT only from 765 (`system_chat` content = anonymousNbt in 765) |
++| Packet ids: system_chat 0x64→0x67, player_chat 0x35→0x37, profileless_chat 0x1B→0x1C, entity_metadata 0x52→0x54, set_slot 0x14→0x15, window_items 0x12→0x13 | | | verified by script |
++
++Outside A17 scope but noticed in the same data: `unload_chunk` field order changed (763 chunkX, chunkZ; 764 chunkZ, chunkX); `login`, `respawn`, `map_chunk`, `nbt_query_response`, `tile_entity_data` also changed (NBT codec and/or fields); `named_entity_spawn`/`feature_flags` exist only in 763; configuration state exists only in 764. These belong to A13/A14/A15/A16.
++
++## Repository gap found (static)
++- `crates/horizon-protocol/src/buf.rs` `Reader::nbt` and `Writer::nbt` only use the network (nameless) codec (`nbt::read_network`/`write_network`).
++- `crates/horizon-core/src/nbt.rs` has `read_named`/`write_named`, used by `servers.rs`, but not by the protocol reader. A 763 item/metadata path would need a named-root reader. Not implemented here.
++
++## Files
++- `fixtures.py` — stdlib encoders (named/network NBT, slot, entity metadata, system chat).
++- `make_fixtures.py` — writes `fixtures/a17_fixtures.json` (12 cases, hex bytes, packet ids, sources).
++- `tests/test_a17_fixtures.py` — independent stdlib decoders and assertions.
++
++## Commands
++```
++cd tools/a17-item-nbt-metadata-chat
++python3 make_fixtures.py            # regenerate JSON
++python3 -m unittest discover -s tests -v
++A17_MCD_DIR=/path/to/minecraft-data/data/pc python3 -m unittest discover -s tests -v   # optional id cross-check
++```
++
++## Actually run (this sandbox)
++- `python3 -m unittest discover -s tests` → 15 tests, OK, 1 skipped (no minecraft-data path set).
++- With `A17_MCD_DIR` pointing at minecraft-data 3.120.0 `data/pc` → 15 OK, packet-id cross-check passed.
++- Negative control: changing one 764 packet id in the JSON makes 2 tests fail (the check is live).
++
++## Not run / not proven
++- No Rust build or test (no cargo in the sandbox; crates.io is not an allowed host). No horizon-protocol or client test was run.
++- Fixtures are self-consistency checks of the byte layouts plus public-data anchors. They are not a real server join test and do not prove a 763 login works.
++- No game server, no EULA, no network to game servers.
+diff --git a/tools/a17-item-nbt-metadata-chat/fixtures.py b/tools/a17-item-nbt-metadata-chat/fixtures.py
+new file mode 100644
+index 0000000..8dfcf3a
+--- /dev/null
++++ b/tools/a17-item-nbt-metadata-chat/fixtures.py
+@@ -0,0 +1,73 @@
++"""Test-only wire fixtures for A17 (protocol 763 = 1.20/1.20.1 vs 764 = 1.20.2).
++
++Pure stdlib. Byte layouts follow wiki.vg/Nbt (named root before 764, nameless from 764)
++and the minecraft-data 3.120.0 protocol.json definitions recorded in README.md.
++Nothing here touches horizon-protocol, ServerVersion or any UI.
++"""
++import struct
++
++TAG_END, TAG_BYTE, TAG_INT, TAG_STRING, TAG_COMPOUND = 0, 1, 3, 8, 10
++
++
++def _string(s):
++    raw = s.encode("utf-8")
++    return struct.pack(">H", len(raw)) + raw
++
++
++def _payload(tag_type, value):
++    if tag_type == TAG_BYTE:
++        return struct.pack(">b", value)
++    if tag_type == TAG_INT:
++        return struct.pack(">i", value)
++    if tag_type == TAG_STRING:
++        return _string(value)
++    if tag_type == TAG_COMPOUND:
++        out = b""
++        for name, (t, v) in value.items():
++            out += bytes([t]) + _string(name) + _payload(t, v)
++        return out + bytes([TAG_END])
++    raise ValueError(tag_type)
++
++
++def nbt_named(compound):
++    """763 (<= 1.20.1) file/named form: type id, u16 root name length (empty), payload."""
++    return bytes([TAG_COMPOUND]) + _string("") + _payload(TAG_COMPOUND, compound)
++
++
++def nbt_network(compound):
++    """764+ network form: type id, payload, no root name."""
++    return bytes([TAG_COMPOUND]) + _payload(TAG_COMPOUND, compound)
++
++
++def varint(n):
++    out = b""
++    n &= 0xFFFFFFFF
++    while True:
++        b = n & 0x7F
++        n >>= 7
++        if n:
++            out += bytes([b | 0x80])
++        else:
++            return out + bytes([b])
++
++
++def slot(present, item_id=0, count=0, nbt=None, named=True):
++    """Slot: bool present; if present: varint id, i8 count, optional NBT (TAG_End = none)."""
++    if not present:
++        return b"\x00"
++    tag = b"\x00" if nbt is None else (nbt_named(nbt) if named else nbt_network(nbt))
++    return b"\x01" + varint(item_id) + struct.pack(">b", count) + tag
++
++
++def entity_metadata(entries, named):
++    """Loop of (u8 key, varint serializer id, value) ended by 0xFF. Ids per minecraft-data mapper."""
++    out = b""
++    for key, serializer, value_bytes in entries:
++        out += bytes([key]) + varint(serializer) + value_bytes
++    return out + b"\xff"
++
++
++def system_chat(text_json, action_bar=False):
++    """System chat body: JSON text component as a varint-prefixed string, then bool."""
++    raw = text_json.encode("utf-8")
++    return varint(len(raw)) + raw + (b"\x01" if action_bar else b"\x00")
+diff --git a/tools/a17-item-nbt-metadata-chat/fixtures/a17_fixtures.json b/tools/a17-item-nbt-metadata-chat/fixtures/a17_fixtures.json
+new file mode 100644
+index 0000000..ba53a59
+--- /dev/null
++++ b/tools/a17-item-nbt-metadata-chat/fixtures/a17_fixtures.json
+@@ -0,0 +1,117 @@
++{
++  "purpose": "A17 test-only fixtures: item stack/NBT, metadata serializer, chat layout. 763 vs 764.",
++  "sources": {
++    "wiki.vg": "https://wiki.vg/Nbt (named root before 1.20.2 / protocol 764, nameless from 764)",
++    "minecraft-data": "npm minecraft-data 3.120.0: data/pc/1.20/protocol.json (763), data/pc/1.20.2/protocol.json (764), data/pc/1.20.3/protocol.json (765)"
++  },
++  "cases": [
++    {
++      "id": "nbt_empty_763",
++      "version": 763,
++      "hex": "0a000000",
++      "kind": "nbt"
++    },
++    {
++      "id": "nbt_empty_764",
++      "version": 764,
++      "hex": "0a00",
++      "kind": "nbt"
++    },
++    {
++      "id": "nbt_byte_763",
++      "version": 763,
++      "hex": "0a0000010001610100",
++      "kind": "nbt"
++    },
++    {
++      "id": "nbt_byte_764",
++      "version": 764,
++      "hex": "0a010001610100",
++      "kind": "nbt"
++    },
++    {
++      "id": "slot_empty_763",
++      "version": 763,
++      "hex": "00",
++      "kind": "slot"
++    },
++    {
++      "id": "slot_empty_764",
++      "version": 764,
++      "hex": "00",
++      "kind": "slot"
++    },
++    {
++      "id": "slot_sword_damage_763",
++      "version": 763,
++      "hex": "019d06010a000003000644616d6167650000000500",
++      "kind": "slot",
++      "item": "diamond_sword",
++      "item_id": 797
++    },
++    {
++      "id": "slot_sword_damage_764",
++      "version": 764,
++      "hex": "019d06010a03000644616d6167650000000500",
++      "kind": "slot",
++      "item": "diamond_sword",
++      "item_id": 797
++    },
++    {
++      "id": "metadata_763",
++      "version": 763,
++      "hex": "0000020107019d06010a000003000644616d616765000000050002100a00000100017801000301ac02ff",
++      "kind": "metadata"
++    },
++    {
++      "id": "metadata_764",
++      "version": 764,
++      "hex": "0000020107019d06010a03000644616d616765000000050002100a0100017801000301ac02ff",
++      "kind": "metadata"
++    },
++    {
++      "id": "system_chat_763",
++      "version": 763,
++      "hex": "177b2274657874223a22d09fd180d0b8d0b2d0b5d182227d00",
++      "kind": "chat",
++      "packet_id": 100,
++      "packet": "system_chat"
++    },
++    {
++      "id": "system_chat_764",
++      "version": 764,
++      "hex": "177b2274657874223a22d09fd180d0b8d0b2d0b5d182227d00",
++      "kind": "chat",
++      "packet_id": 103,
++      "packet": "system_chat"
++    }
++  ],
++  "packet_ids": {
++    "system_chat": {
++      "763": 100,
++      "764": 103,
++      "765_note": "765 changes the component codec to anonymousNbt (not tested here)"
++    },
++    "player_chat": {
++      "763": 53,
++      "764": 55
++    },
++    "profileless_chat": {
++      "763": 27,
++      "764": 28
++    },
++    "entity_metadata": {
++      "763": 82,
++      "764": 84
++    },
++    "set_slot": {
++      "763": 20,
++      "764": 21
++    },
++    "window_items": {
++      "763": 18,
++      "764": 19
++    }
++  },
++  "chat_json": "{\"text\":\"Привет\"}"
++}
+diff --git a/tools/a17-item-nbt-metadata-chat/make_fixtures.py b/tools/a17-item-nbt-metadata-chat/make_fixtures.py
+new file mode 100644
+index 0000000..e6bbbcf
+--- /dev/null
++++ b/tools/a17-item-nbt-metadata-chat/make_fixtures.py
+@@ -0,0 +1,61 @@
++"""Writes fixtures/a17_fixtures.json from fixtures.py. Run: python3 make_fixtures.py"""
++import json, os, struct, sys
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++from fixtures import *
++
++SWORD_NBT = {"Damage": (TAG_INT, 5)}
++META_763 = [
++    (0, 0, b"\x02"),                                   # flags byte
++    (1, 7, slot(True, 797, 1, SWORD_NBT, named=True)),  # item_stack
++    (2, 16, nbt_named({"x": (TAG_BYTE, 1)})),           # compound_tag
++    (3, 1, varint(300)),                                # int
++]
++META_764 = [
++    (0, 0, b"\x02"),
++    (1, 7, slot(True, 797, 1, SWORD_NBT, named=False)),
++    (2, 16, nbt_network({"x": (TAG_BYTE, 1)})),
++    (3, 1, varint(300)),
++]
++CHAT_JSON = '{"text":"Привет"}'
++
++doc = {
++    "purpose": "A17 test-only fixtures: item stack/NBT, metadata serializer, chat layout. 763 vs 764.",
++    "sources": {
++        "wiki.vg": "https://wiki.vg/Nbt (named root before 1.20.2 / protocol 764, nameless from 764)",
++        "minecraft-data": "npm minecraft-data 3.120.0: data/pc/1.20/protocol.json (763), data/pc/1.20.2/protocol.json (764), data/pc/1.20.3/protocol.json (765)",
++    },
++    "cases": [
++        {"id": "nbt_empty_763", "version": 763, "hex": nbt_named({}).hex(), "kind": "nbt"},
++        {"id": "nbt_empty_764", "version": 764, "hex": nbt_network({}).hex(), "kind": "nbt"},
++        {"id": "nbt_byte_763", "version": 763, "hex": nbt_named({"a": (TAG_BYTE, 1)}).hex(), "kind": "nbt"},
++        {"id": "nbt_byte_764", "version": 764, "hex": nbt_network({"a": (TAG_BYTE, 1)}).hex(), "kind": "nbt"},
++        {"id": "slot_empty_763", "version": 763, "hex": slot(False).hex(), "kind": "slot"},
++        {"id": "slot_empty_764", "version": 764, "hex": slot(False).hex(), "kind": "slot"},
++        {"id": "slot_sword_damage_763", "version": 763, "hex": slot(True, 797, 1, SWORD_NBT, True).hex(), "kind": "slot", "item": "diamond_sword", "item_id": 797},
++        {"id": "slot_sword_damage_764", "version": 764, "hex": slot(True, 797, 1, SWORD_NBT, False).hex(), "kind": "slot", "item": "diamond_sword", "item_id": 797},
++        {"id": "metadata_763", "version": 763, "hex": entity_metadata(META_763, True).hex(), "kind": "metadata"},
++        {"id": "metadata_764", "version": 764, "hex": entity_metadata(META_764, False).hex(), "kind": "metadata"},
++        {"id": "system_chat_763", "version": 763, "hex": system_chat(CHAT_JSON).hex(), "kind": "chat", "packet_id": 0x64, "packet": "system_chat"},
++        {"id": "system_chat_764", "version": 764, "hex": system_chat(CHAT_JSON).hex(), "kind": "chat", "packet_id": 0x67, "packet": "system_chat"},
++    ],
++    "packet_ids": {
++        "system_chat": {"763": 0x64, "764": 0x67, "765_note": "765 changes the component codec to anonymousNbt (not tested here)"},
++        "player_chat": {"763": 0x35, "764": 0x37},
++        "profileless_chat": {"763": 0x1B, "764": 0x1C},
++        "entity_metadata": {"763": 0x52, "764": 0x54},
++        "set_slot": {"763": 0x14, "764": 0x15},
++        "window_items": {"763": 0x12, "764": 0x13},
++    },
++    "chat_json": CHAT_JSON,
++}
++def main():
++    here = os.path.dirname(os.path.abspath(__file__))
++    os.makedirs(os.path.join(here, "fixtures"), exist_ok=True)
++    with open(os.path.join(here, "fixtures", "a17_fixtures.json"), "w", encoding="utf-8") as f:
++        json.dump(doc, f, ensure_ascii=False, indent=2)
++        f.write("\n")
++    print("wrote", len(doc["cases"]), "cases")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/tools/a17-item-nbt-metadata-chat/tests/test_a17_fixtures.py b/tools/a17-item-nbt-metadata-chat/tests/test_a17_fixtures.py
+new file mode 100644
+index 0000000..ae2bed3
+--- /dev/null
++++ b/tools/a17-item-nbt-metadata-chat/tests/test_a17_fixtures.py
+@@ -0,0 +1,247 @@
++"""A17 isolated tests: stdlib only, no Rust, no network, no game server.
++
++Run from tools/a17-item-nbt-metadata-chat:  python3 -m unittest discover -s tests -v
++Optional cross-check against a local minecraft-data checkout:
++  A17_MCD_DIR=/path/to/minecraft-data/data/pc python3 -m unittest discover -s tests -v
++"""
++import json, os, struct, sys, unittest
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++ROOT = os.path.dirname(HERE)
++sys.path.insert(0, ROOT)
++from fixtures import nbt_named, nbt_network, slot, varint, system_chat  # noqa: E402
++from make_fixtures import META_763, META_764, SWORD_NBT, CHAT_JSON  # noqa: E402
++
++with open(os.path.join(ROOT, "fixtures", "a17_fixtures.json"), encoding="utf-8") as f:
++    DOC = json.load(f)
++CASES = {c["id"]: c for c in DOC["cases"]}
++
++
++class Reader:
++    def __init__(self, data):
++        self.d, self.p = data, 0
++
++    def take(self, n):
++        if self.p + n > len(self.d):
++            raise ValueError("truncated")
++        out = self.d[self.p:self.p + n]
++        self.p += n
++        return out
++
++    def u8(self):
++        return self.take(1)[0]
++
++    def u16(self):
++        return struct.unpack(">H", self.take(2))[0]
++
++    def i8(self):
++        return struct.unpack(">b", self.take(1))[0]
++
++    def varint(self):
++        n = shift = 0
++        while True:
++            b = self.u8()
++            n |= (b & 0x7F) << shift
++            if not b & 0x80:
++                break
++            shift += 7
++            if shift > 28:
++                raise ValueError("varint too big")
++        return n - (1 << 32) if n & 0x80000000 else n
++
++    def string(self):
++        return self.take(self.u16()).decode("utf-8")
++
++    def varint_string(self):
++        return self.take(self.varint()).decode("utf-8")
++
++    def done(self):
++        if self.p != len(self.d):
++            raise ValueError("trailing bytes")
++
++
++def read_payload(r, t):
++    if t == 1:
++        return struct.unpack(">b", r.take(1))[0]
++    if t == 3:
++        return struct.unpack(">i", r.take(4))[0]
++    if t == 8:
++        return r.string()
++    if t == 10:
++        out = {}
++        while True:
++            child = r.u8()
++            if child == 0:
++                return out
++            name = r.string()
++            out[name] = read_payload(r, child)
++    raise ValueError(f"unsupported tag {t}")
++
++
++def read_nbt(r, named):
++    if r.u8() != 10:
++        raise ValueError("root must be a compound")
++    if named:
++        r.string()  # root name, empty in vanilla 1.20.1 network use
++    return read_payload(r, 10)
++
++
++def read_slot(r, named):
++    if r.u8() == 0:
++        return None
++    item_id = r.varint()
++    count = r.i8()
++    # optional NBT: first byte TAG_End (0) means none
++    if r.d[r.p] == 0:
++        r.p += 1
++        nbt = None
++    else:
++        nbt = read_nbt(r, named)
++    return {"id": item_id, "count": count, "nbt": nbt}
++
++
++def read_metadata(r, named):
++    out = []
++    while True:
++        key = r.u8()
++        if key == 0xFF:
++            return out
++        serializer = r.varint()
++        if serializer == 0:
++            value = r.i8()
++        elif serializer == 1:
++            value = r.varint()
++        elif serializer == 7:
++            value = read_slot(r, named)
++        elif serializer == 16:
++            value = read_nbt(r, named)
++        else:
++            raise ValueError(f"serializer {serializer} not covered by fixtures")
++        out.append((key, serializer, value))
++
++
++class NbtLayout(unittest.TestCase):
++    def test_named_root_763_has_empty_name_prefix(self):
++        # wiki.vg: before 1.20.2 the root compound carries a u16 name length (0x00 0x00).
++        self.assertEqual(bytes.fromhex(CASES["nbt_empty_763"]["hex"]), b"\x0a\x00\x00\x00")
++
++    def test_nameless_root_764_has_no_name_bytes(self):
++        # wiki.vg: from 1.20.2 the root is 0x0a followed directly by the payload.
++        self.assertEqual(bytes.fromhex(CASES["nbt_empty_764"]["hex"]), b"\x0a\x00")
++
++    def test_named_and_network_differ_exactly_by_two_name_bytes(self):
++        named = bytes.fromhex(CASES["nbt_byte_763"]["hex"])
++        network = bytes.fromhex(CASES["nbt_byte_764"]["hex"])
++        self.assertEqual(named[:3], b"\x0a\x00\x00")
++        self.assertEqual(named[3:], network[1:])  # identical payload after the root header
++        self.assertEqual(len(named) - len(network), 2)
++
++    def test_fixture_helpers_match_json(self):
++        self.assertEqual(nbt_named({}).hex(), CASES["nbt_empty_763"]["hex"])
++        self.assertEqual(nbt_network({"a": (1, 1)}).hex(), CASES["nbt_byte_764"]["hex"])
++
++    def test_decoders_read_back_fixture_values(self):
++        r = Reader(bytes.fromhex(CASES["nbt_byte_763"]["hex"]))
++        self.assertEqual(read_nbt(r, named=True), {"a": 1})
++        r.done()
++        r = Reader(bytes.fromhex(CASES["nbt_byte_764"]["hex"]))
++        self.assertEqual(read_nbt(r, named=False), {"a": 1})
++        r.done()
++
++    def test_wrong_layout_is_rejected(self):
++        # A 764 (nameless) root read with the 763 named rule must not yield the same value.
++        data = bytes.fromhex(CASES["nbt_byte_764"]["hex"])
++        try:
++            r = Reader(data)
++            value = read_nbt(r, named=True)
++            r.done()
++        except ValueError:
++            return  # rejected outright: acceptable
++        self.assertNotEqual(value, {"a": 1})
++
++
++class SlotLayout(unittest.TestCase):
++    def test_empty_slot_identical(self):
++        self.assertEqual(CASES["slot_empty_763"]["hex"], CASES["slot_empty_764"]["hex"])
++        for cid, named in [("slot_empty_763", True), ("slot_empty_764", False)]:
++            r = Reader(bytes.fromhex(CASES[cid]["hex"]))
++            self.assertIsNone(read_slot(r, named))
++            r.done()
++
++    def test_sword_with_damage_decodes_same_stack_on_both_versions(self):
++        self.assertEqual(CASES["slot_sword_damage_763"]["item_id"], 797)
++        for cid, named in [("slot_sword_damage_763", True), ("slot_sword_damage_764", False)]:
++            r = Reader(bytes.fromhex(CASES[cid]["hex"]))
++            stack = read_slot(r, named)
++            r.done()
++            self.assertEqual(stack, {"id": 797, "count": 1, "nbt": {"Damage": 5}})
++
++    def test_only_nbt_codec_differs_between_versions(self):
++        a = bytes.fromhex(CASES["slot_sword_damage_763"]["hex"])
++        b = bytes.fromhex(CASES["slot_sword_damage_764"]["hex"])
++        self.assertEqual(a[:2], b[:2])  # present flag, item id varint, count
++        self.assertEqual(a[2:3], b[2:3])
++        self.assertEqual(len(a) - len(b), 2)
++
++
++class MetadataLayout(unittest.TestCase):
++    def test_metadata_round_trip_both_versions(self):
++        r = Reader(bytes.fromhex(CASES["metadata_763"]["hex"]))
++        got763 = read_metadata(r, named=True)
++        r.done()
++        r = Reader(bytes.fromhex(CASES["metadata_764"]["hex"]))
++        got764 = read_metadata(r, named=False)
++        r.done()
++        self.assertEqual(got763[0], (0, 0, 2))
++        self.assertEqual(got763[1][:2], (1, 7))
++        self.assertEqual(got763[1][2], {"id": 797, "count": 1, "nbt": {"Damage": 5}})
++        self.assertEqual(got763[2], (2, 16, {"x": 1}))
++        self.assertEqual(got763[3], (3, 1, 300))
++        self.assertEqual(got763, got764)
++
++    def test_metadata_terminator_and_serializer_ids(self):
++        self.assertEqual(bytes.fromhex(CASES["metadata_764"]["hex"])[-1], 0xFF)
++        self.assertEqual([e[1] for e in META_763], [0, 7, 16, 1])
++        self.assertEqual([e[1] for e in META_764], [0, 7, 16, 1])
++
++
++class ChatLayout(unittest.TestCase):
++    def test_system_chat_body_identical_between_versions(self):
++        self.assertEqual(CASES["system_chat_763"]["hex"], CASES["system_chat_764"]["hex"])
++
++    def test_system_chat_body_decodes_to_json_and_flag(self):
++        r = Reader(bytes.fromhex(CASES["system_chat_764"]["hex"]))
++        self.assertEqual(r.varint_string(), CHAT_JSON)
++        self.assertEqual(r.u8(), 0)
++        r.done()
++        self.assertEqual(json.loads(CHAT_JSON), {"text": "Привет"})
++
++    def test_chat_packet_ids_differ_as_recorded(self):
++        ids = DOC["packet_ids"]
++        self.assertEqual(ids["system_chat"]["763"], 0x64)
++        self.assertEqual(ids["system_chat"]["764"], 0x67)
++        self.assertEqual(ids["player_chat"]["763"], 0x35)
++        self.assertEqual(ids["player_chat"]["764"], 0x37)
++        self.assertEqual(ids["profileless_chat"]["763"], 0x1B)
++        self.assertEqual(ids["profileless_chat"]["764"], 0x1C)
++        self.assertEqual(CASES["system_chat_763"]["packet_id"], 0x64)
++        self.assertEqual(CASES["system_chat_764"]["packet_id"], 0x67)
++
++
++class OptionalMinecraftDataCrossCheck(unittest.TestCase):
++    """Runs only when A17_MCD_DIR points at a local minecraft-data data/pc directory."""
++
++    @unittest.skipUnless(os.environ.get("A17_MCD_DIR"), "A17_MCD_DIR not set")
++    def test_packet_ids_match_minecraft_data(self):
++        base = os.environ["A17_MCD_DIR"]
++        want = {"system_chat", "player_chat", "profileless_chat", "entity_metadata", "set_slot", "window_items"}
++        for ver, folder in [("763", "1.20"), ("764", "1.20.2")]:
++            P = json.load(open(os.path.join(base, folder, "protocol.json"), encoding="utf-8"))
++            mappings = next(f["type"][1]["mappings"] for f in P["play"]["toClient"]["types"]["packet"][1] if f["name"] == "name")
++            found = {v: int(k, 16) if k.lower().startswith("0x") else int(k) for k, v in mappings.items() if v in want}
++            for name in want:
++                self.assertEqual(found[name], DOC["packet_ids"][name][ver], f"{name} {ver}")
++
++
++if __name__ == "__main__":
++    unittest.main()
