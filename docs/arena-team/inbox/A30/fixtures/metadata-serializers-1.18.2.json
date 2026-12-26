@@ -1,0 +1,79 @@
+{
+ "source": {
+  "package": "minecraft-data",
+  "version": "3.120.0",
+  "license": "MIT",
+  "file": "data/pc/1.18.2/protocol.json",
+  "sha256": "ccc0da0598fc2d704dc1beac311ee8cbb98950baa813c1cf4e56377b8eb3b244",
+  "path": "types.entityMetadataItem"
+ },
+ "minecraftVersion": "1.18.2",
+ "protocolVersion": 758,
+ "metadataTypeIds": {
+  "0": "i8",
+  "1": "varint",
+  "2": "f32",
+  "3": "string",
+  "4": "string",
+  "5": [
+   "option",
+   "string"
+  ],
+  "6": "slot",
+  "7": "bool",
+  "8": [
+   "container",
+   [
+    {
+     "name": "pitch",
+     "type": "f32"
+    },
+    {
+     "name": "yaw",
+     "type": "f32"
+    },
+    {
+     "name": "roll",
+     "type": "f32"
+    }
+   ]
+  ],
+  "9": "position",
+  "10": [
+   "option",
+   "position"
+  ],
+  "11": "varint",
+  "12": [
+   "option",
+   "UUID"
+  ],
+  "13": "varint",
+  "14": "nbt",
+  "15": "particle",
+  "16": [
+   "container",
+   [
+    {
+     "name": "villagerType",
+     "type": "varint"
+    },
+    {
+     "name": "villagerProfession",
+     "type": "varint"
+    },
+    {
+     "name": "level",
+     "type": "varint"
+    }
+   ]
+  ],
+  "17": "optvarint",
+  "18": "varint"
+ },
+ "loop": {
+  "key": "u8",
+  "typeField": "varint",
+  "endMarker": 255
+ }
+}
