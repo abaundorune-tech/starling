@@ -1,0 +1,1225 @@
+diff --git a/tools/flattening-1-13-fixture/README.md b/tools/flattening-1-13-fixture/README.md
+new file mode 100644
+index 0000000..a0ca018
+--- /dev/null
++++ b/tools/flattening-1-13-fixture/README.md
+@@ -0,0 +1,58 @@
++# 1.12.2 → 1.13 flattening fixture (T-0008-A35, agent A35)
++
++Test-only data fixture for the flattening boundary between protocol 340
++(Java 1.12.2, DataVersion 1343) and protocol 393 (Java 1.13, DataVersion 1519).
++It backs the architecture/data mapping proof in
++`docs/arena-team/inbox/A35/T-0008-A35-result.md` and proves nothing is wired in:
++this directory adds no production code, no `ServerVersion` entry, no UI, and is
++loaded by nothing at game time.
++
++## What `flattening_1_13.json` holds
++
++- **Versions**: protocol and DataVersion of 1.12.2 (340 / 1343), 1.13 (393 / 1519),
++  1.13.1 (401 / 1628), 1.13.2 (404 / 1631).
++- **Play packet maps** for 340 and 393, both directions, from
++  PrismarineJS/minecraft-data (MIT; commit stamped inside the file).
++- **Wiki cross-checks**: the packet IDs I also verified against archived wiki.vg
++  snapshots (read 2026-12-26), each row carrying its snapshot URL.
++- **Flattening examples**: small machine-verified excerpts of the numeric-id →
++  flattened-name mapping (the 16 wool metas, the log axis metas, three item
++  splits), paired from minecraft-data's 1.12 and 1.13 data.
++- **Wire format notes**: chunk packet and chunk section fields of both
++  protocols with the archived wiki.vg sources, the pre-1.13 global palette
++  (`id << 4 | metadata`) versus 1.13's own state numbering, and the two 1.13
++  packets that still carry legacy numeric ids (Statistics, Block Action).
++- **Open questions** that must be checked against a jar before implementation
++  (biome entry type on 393; whether 1.13 datagen can feed
++  `tools/generate_packet_id_adapter.py` — 1.12.2 predates the data generator).
++
++Deliberately **not** here: vanilla's own fixer tables (`BlockStateData`,
++`ItemStackTheFlatteningFix`, `ItemIdFix`). `tools/check_public_tree.py` rejects
++copies of them, and the repository reads them from the player's own jar
++(`horizon-prepare` → `datafix-tables.json`, `VanillaDataFixTablesExporter`;
++see `docs/how-horizon-is-built.md` and
++`crates/horizon-world/src/datafix/tables.rs`). The committed excerpts stay far
++below the checker's 50-entry fingerprint threshold and avoid its row shapes.
++
++## Run
++
++```sh
++cd tools/flattening-1-13-fixture
++python3 -m unittest discover -s tests
++```
++
++No third-party packages, no network, no compiled code. The tests re-verify the
++committed JSON against itself and against two anchors in the repository's own
++source: `pub const FLATTENING: i32 = 1519` in
++`crates/horizon-world/src/datafix/mod.rs` and the `DYE_COLORS` order in
++`crates/horizon-world/src/datafix/chunk_flatten.rs` (vanilla-derived, exported
++in production; the fixture's wool order must match it).
++
++## Sources
++
++All inside the JSON's `provenance` section with URLs, exact files/commit,
++licence and access date: PrismarineJS/minecraft-data (MIT), four archived
++wiki.vg snapshots (two Protocol, two Chunk Format), Minecraft Wiki infoboxes
++for 1.13 and 1.12.2 (which carry Mojang's own piston-meta/piston-data URLs),
++Mojang's official `version_manifest_v2.json`, and the repository's own
++datafix/adapter code as the internal anchor.
+diff --git a/tools/flattening-1-13-fixture/flattening_1_13.json b/tools/flattening-1-13-fixture/flattening_1_13.json
+new file mode 100644
+index 0000000..d17e133
+--- /dev/null
++++ b/tools/flattening-1-13-fixture/flattening_1_13.json
+@@ -0,0 +1,934 @@
++{
++  "meta": {
++    "task": "T-0008-A35 (agent A35): 1.12.2 -> 1.13 flattening, architecture/data mapping proof",
++    "generated": "2026-12-26",
++    "purpose": "Test-only data fixture of public, provenance-stamped facts for the flattening boundary. Not loaded by game code; no ServerVersion/UI change; no production source touched by this patch (additive files only).",
++    "license_note": "Rows are small excerpts derived from the cited public sources. Vanilla's own data fixer tables are deliberately not committed: tools/check_public_tree.py rejects copies of them and horizon-prepare exports them from the player's own jar (datafix-tables.json)."
++  },
++  "versions": {
++    "1.13.2": {
++      "protocol": 404,
++      "data_version": 1631
++    },
++    "1.13.1": {
++      "protocol": 401,
++      "data_version": 1628
++    },
++    "1.13": {
++      "protocol": 393,
++      "data_version": 1519,
++      "release": "2018-07-18"
++    },
++    "1.12.2": {
++      "protocol": 340,
++      "data_version": 1343,
++      "release": "2017-09-18"
++    }
++  },
++  "play_packet_maps": {
++    "340": {
++      "toClient": {
++        "0x00": "spawn_entity",
++        "0x01": "spawn_entity_experience_orb",
++        "0x02": "spawn_entity_weather",
++        "0x03": "spawn_entity_living",
++        "0x04": "spawn_entity_painting",
++        "0x05": "named_entity_spawn",
++        "0x06": "animation",
++        "0x07": "statistics",
++        "0x08": "block_break_animation",
++        "0x09": "tile_entity_data",
++        "0x0A": "block_action",
++        "0x0B": "block_change",
++        "0x0C": "boss_bar",
++        "0x0D": "difficulty",
++        "0x0E": "tab_complete",
++        "0x0F": "chat",
++        "0x10": "multi_block_change",
++        "0x11": "transaction",
++        "0x12": "close_window",
++        "0x13": "open_window",
++        "0x14": "window_items",
++        "0x15": "craft_progress_bar",
++        "0x16": "set_slot",
++        "0x17": "set_cooldown",
++        "0x18": "custom_payload",
++        "0x19": "named_sound_effect",
++        "0x1A": "kick_disconnect",
++        "0x1B": "entity_status",
++        "0x1C": "explosion",
++        "0x1D": "unload_chunk",
++        "0x1E": "game_state_change",
++        "0x1F": "keep_alive",
++        "0x20": "map_chunk",
++        "0x21": "world_event",
++        "0x22": "world_particles",
++        "0x23": "login",
++        "0x24": "map",
++        "0x25": "entity",
++        "0x26": "rel_entity_move",
++        "0x27": "entity_move_look",
++        "0x28": "entity_look",
++        "0x29": "vehicle_move",
++        "0x2A": "open_sign_entity",
++        "0x2B": "craft_recipe_response",
++        "0x2C": "abilities",
++        "0x2D": "combat_event",
++        "0x2E": "player_info",
++        "0x2F": "position",
++        "0x30": "bed",
++        "0x31": "unlock_recipes",
++        "0x32": "entity_destroy",
++        "0x33": "remove_entity_effect",
++        "0x34": "resource_pack_send",
++        "0x35": "respawn",
++        "0x36": "entity_head_rotation",
++        "0x37": "select_advancement_tab",
++        "0x38": "world_border",
++        "0x39": "camera",
++        "0x3A": "held_item_slot",
++        "0x3B": "scoreboard_display_objective",
++        "0x3C": "entity_metadata",
++        "0x3D": "attach_entity",
++        "0x3E": "entity_velocity",
++        "0x3F": "entity_equipment",
++        "0x40": "experience",
++        "0x41": "update_health",
++        "0x42": "scoreboard_objective",
++        "0x43": "set_passengers",
++        "0x44": "teams",
++        "0x45": "scoreboard_score",
++        "0x46": "spawn_position",
++        "0x47": "update_time",
++        "0x48": "title",
++        "0x49": "sound_effect",
++        "0x4A": "playerlist_header",
++        "0x4B": "collect",
++        "0x4C": "entity_teleport",
++        "0x4D": "advancements",
++        "0x4E": "entity_update_attributes",
++        "0x4F": "entity_effect"
++      },
++      "toServer": {
++        "0x00": "teleport_confirm",
++        "0x01": "tab_complete",
++        "0x02": "chat",
++        "0x03": "client_command",
++        "0x04": "settings",
++        "0x05": "transaction",
++        "0x06": "enchant_item",
++        "0x07": "window_click",
++        "0x08": "close_window",
++        "0x09": "custom_payload",
++        "0x0A": "use_entity",
++        "0x0B": "keep_alive",
++        "0x0C": "flying",
++        "0x0D": "position",
++        "0x0E": "position_look",
++        "0x0F": "look",
++        "0x10": "vehicle_move",
++        "0x11": "steer_boat",
++        "0x12": "craft_recipe_request",
++        "0x13": "abilities",
++        "0x14": "block_dig",
++        "0x15": "entity_action",
++        "0x16": "steer_vehicle",
++        "0x17": "crafting_book_data",
++        "0x18": "resource_pack_receive",
++        "0x19": "advancement_tab",
++        "0x1A": "held_item_slot",
++        "0x1B": "set_creative_slot",
++        "0x1C": "update_sign",
++        "0x1D": "arm_animation",
++        "0x1E": "spectate",
++        "0x1F": "block_place",
++        "0x20": "use_item"
++      }
++    },
++    "393": {
++      "toClient": {
++        "0x00": "spawn_entity",
++        "0x01": "spawn_entity_experience_orb",
++        "0x02": "spawn_entity_weather",
++        "0x03": "spawn_entity_living",
++        "0x04": "spawn_entity_painting",
++        "0x05": "named_entity_spawn",
++        "0x06": "animation",
++        "0x07": "statistics",
++        "0x08": "block_break_animation",
++        "0x09": "tile_entity_data",
++        "0x0A": "block_action",
++        "0x0B": "block_change",
++        "0x0C": "boss_bar",
++        "0x0D": "difficulty",
++        "0x0E": "chat",
++        "0x0F": "multi_block_change",
++        "0x10": "tab_complete",
++        "0x11": "declare_commands",
++        "0x12": "transaction",
++        "0x13": "close_window",
++        "0x14": "open_window",
++        "0x15": "window_items",
++        "0x16": "craft_progress_bar",
++        "0x17": "set_slot",
++        "0x18": "set_cooldown",
++        "0x19": "custom_payload",
++        "0x1A": "named_sound_effect",
++        "0x1B": "kick_disconnect",
++        "0x1C": "entity_status",
++        "0x1D": "nbt_query_response",
++        "0x1E": "explosion",
++        "0x1F": "unload_chunk",
++        "0x20": "game_state_change",
++        "0x21": "keep_alive",
++        "0x22": "map_chunk",
++        "0x23": "world_event",
++        "0x24": "world_particles",
++        "0x25": "login",
++        "0x26": "map",
++        "0x27": "entity",
++        "0x28": "rel_entity_move",
++        "0x29": "entity_move_look",
++        "0x2A": "entity_look",
++        "0x2B": "vehicle_move",
++        "0x2C": "open_sign_entity",
++        "0x2D": "craft_recipe_response",
++        "0x2E": "abilities",
++        "0x2F": "combat_event",
++        "0x30": "player_info",
++        "0x31": "face_player",
++        "0x32": "position",
++        "0x33": "bed",
++        "0x34": "unlock_recipes",
++        "0x35": "entity_destroy",
++        "0x36": "remove_entity_effect",
++        "0x37": "resource_pack_send",
++        "0x38": "respawn",
++        "0x39": "entity_head_rotation",
++        "0x3A": "select_advancement_tab",
++        "0x3B": "world_border",
++        "0x3C": "camera",
++        "0x3D": "held_item_slot",
++        "0x3E": "scoreboard_display_objective",
++        "0x3F": "entity_metadata",
++        "0x40": "attach_entity",
++        "0x41": "entity_velocity",
++        "0x42": "entity_equipment",
++        "0x43": "experience",
++        "0x44": "update_health",
++        "0x45": "scoreboard_objective",
++        "0x46": "set_passengers",
++        "0x47": "teams",
++        "0x48": "scoreboard_score",
++        "0x49": "spawn_position",
++        "0x4A": "update_time",
++        "0x4B": "title",
++        "0x4C": "stop_sound",
++        "0x4D": "sound_effect",
++        "0x4E": "playerlist_header",
++        "0x4F": "collect",
++        "0x50": "entity_teleport",
++        "0x51": "advancements",
++        "0x52": "entity_update_attributes",
++        "0x53": "entity_effect",
++        "0x54": "declare_recipes",
++        "0x55": "tags"
++      },
++      "toServer": {
++        "0x00": "teleport_confirm",
++        "0x01": "query_block_nbt",
++        "0x02": "chat",
++        "0x03": "client_command",
++        "0x04": "settings",
++        "0x05": "tab_complete",
++        "0x06": "transaction",
++        "0x07": "enchant_item",
++        "0x08": "window_click",
++        "0x09": "close_window",
++        "0x0A": "custom_payload",
++        "0x0B": "edit_book",
++        "0x0C": "query_entity_nbt",
++        "0x0D": "use_entity",
++        "0x0E": "keep_alive",
++        "0x0F": "flying",
++        "0x10": "position",
++        "0x11": "position_look",
++        "0x12": "look",
++        "0x13": "vehicle_move",
++        "0x14": "steer_boat",
++        "0x15": "pick_item",
++        "0x16": "craft_recipe_request",
++        "0x17": "abilities",
++        "0x18": "block_dig",
++        "0x19": "entity_action",
++        "0x1A": "steer_vehicle",
++        "0x1B": "crafting_book_data",
++        "0x1C": "name_item",
++        "0x1D": "resource_pack_receive",
++        "0x1E": "advancement_tab",
++        "0x1F": "select_trade",
++        "0x20": "set_beacon_effect",
++        "0x21": "held_item_slot",
++        "0x22": "update_command_block",
++        "0x23": "update_command_block_minecart",
++        "0x24": "set_creative_slot",
++        "0x25": "update_structure_block",
++        "0x26": "update_sign",
++        "0x27": "arm_animation",
++        "0x28": "spectate",
++        "0x29": "block_place",
++        "0x2A": "use_item"
++      }
++    }
++  },
++  "play_packet_counts": {
++    "340": {
++      "toClient": 80,
++      "toServer": 33
++    },
++    "393": {
++      "toClient": 86,
++      "toServer": 43
++    }
++  },
++  "wiki_cross_checks": [
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x0B",
++      "packet": "block_change",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x0E",
++      "packet": "tab_complete",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x0F",
++      "packet": "chat",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x10",
++      "packet": "multi_block_change",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x11",
++      "packet": "transaction",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x20",
++      "packet": "map_chunk",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toServer",
++      "packet_id": "0x01",
++      "packet": "tab_complete",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toServer",
++      "packet_id": "0x0B",
++      "packet": "keep_alive",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toServer",
++      "packet_id": "0x14",
++      "packet": "block_dig",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toServer",
++      "packet_id": "0x1F",
++      "packet": "block_place",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x0B",
++      "packet": "block_change",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x0E",
++      "packet": "chat",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x0F",
++      "packet": "multi_block_change",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x10",
++      "packet": "tab_complete",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x11",
++      "packet": "declare_commands",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x1D",
++      "packet": "nbt_query_response",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x1F",
++      "packet": "unload_chunk",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x21",
++      "packet": "keep_alive",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x22",
++      "packet": "map_chunk",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x23",
++      "packet": "world_event",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toClient",
++      "packet_id": "0x25",
++      "packet": "login",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toServer",
++      "packet_id": "0x01",
++      "packet": "query_block_nbt",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toServer",
++      "packet_id": "0x05",
++      "packet": "tab_complete",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toServer",
++      "packet_id": "0x0E",
++      "packet": "keep_alive",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toServer",
++      "packet_id": "0x18",
++      "packet": "block_dig",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 393,
++      "direction": "toServer",
++      "packet_id": "0x29",
++      "packet": "block_place",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    {
++      "protocol": 340,
++      "direction": "toClient",
++      "packet_id": "0x20",
++      "packet": "map_chunk",
++      "source": "https://web.archive.org/web/20180722030804/http://wiki.vg/Chunk_Format"
++    }
++  ],
++  "flattening_examples": {
++    "note": "Paired from PrismarineJS/minecraft-data (MIT): 1.12 numeric id+metadata -> 1.13 names. The full lossless meta->state table is vanilla's BlockStateData and stays out of Git.",
++    "wool_blocks": [
++      {
++        "meta": 0,
++        "old_display_name": "White Wool",
++        "color": "white",
++        "name_1_13": "minecraft:white_wool"
++      },
++      {
++        "meta": 1,
++        "old_display_name": "Orange Wool",
++        "color": "orange",
++        "name_1_13": "minecraft:orange_wool"
++      },
++      {
++        "meta": 2,
++        "old_display_name": "Magenta Wool",
++        "color": "magenta",
++        "name_1_13": "minecraft:magenta_wool"
++      },
++      {
++        "meta": 3,
++        "old_display_name": "Light blue Wool",
++        "color": "light_blue",
++        "name_1_13": "minecraft:light_blue_wool"
++      },
++      {
++        "meta": 4,
++        "old_display_name": "Yellow Wool",
++        "color": "yellow",
++        "name_1_13": "minecraft:yellow_wool"
++      },
++      {
++        "meta": 5,
++        "old_display_name": "Lime Wool",
++        "color": "lime",
++        "name_1_13": "minecraft:lime_wool"
++      },
++      {
++        "meta": 6,
++        "old_display_name": "Pink Wool",
++        "color": "pink",
++        "name_1_13": "minecraft:pink_wool"
++      },
++      {
++        "meta": 7,
++        "old_display_name": "Gray Wool",
++        "color": "gray",
++        "name_1_13": "minecraft:gray_wool"
++      },
++      {
++        "meta": 8,
++        "old_display_name": "Light gray Wool",
++        "color": "light_gray",
++        "name_1_13": "minecraft:light_gray_wool"
++      },
++      {
++        "meta": 9,
++        "old_display_name": "Cyan Wool",
++        "color": "cyan",
++        "name_1_13": "minecraft:cyan_wool"
++      },
++      {
++        "meta": 10,
++        "old_display_name": "Purple Wool",
++        "color": "purple",
++        "name_1_13": "minecraft:purple_wool"
++      },
++      {
++        "meta": 11,
++        "old_display_name": "Blue Wool",
++        "color": "blue",
++        "name_1_13": "minecraft:blue_wool"
++      },
++      {
++        "meta": 12,
++        "old_display_name": "Brown Wool",
++        "color": "brown",
++        "name_1_13": "minecraft:brown_wool"
++      },
++      {
++        "meta": 13,
++        "old_display_name": "Green Wool",
++        "color": "green",
++        "name_1_13": "minecraft:green_wool"
++      },
++      {
++        "meta": 14,
++        "old_display_name": "Red Wool",
++        "color": "red",
++        "name_1_13": "minecraft:red_wool"
++      },
++      {
++        "meta": 15,
++        "old_display_name": "Black Wool",
++        "color": "black",
++        "name_1_13": "minecraft:black_wool"
++      }
++    ],
++    "log_axis_blocks": [
++      {
++        "meta": 0,
++        "old_display_name": "Oak Wood",
++        "description": "Facing up and down",
++        "axis": "y",
++        "name_1_13": "minecraft:oak_log"
++      },
++      {
++        "meta": 1,
++        "old_display_name": "Spruce Wood",
++        "description": "Facing up and down",
++        "axis": "y",
++        "name_1_13": "minecraft:spruce_log"
++      },
++      {
++        "meta": 2,
++        "old_display_name": "Birch Wood",
++        "description": "Facing up and down",
++        "axis": "y",
++        "name_1_13": "minecraft:birch_log"
++      },
++      {
++        "meta": 3,
++        "old_display_name": "Jungle Wood",
++        "description": "Facing up and down",
++        "axis": "y",
++        "name_1_13": "minecraft:jungle_log"
++      },
++      {
++        "meta": 4,
++        "old_display_name": "Oak Wood",
++        "description": "Facing west and east",
++        "axis": "x",
++        "name_1_13": "minecraft:oak_log"
++      },
++      {
++        "meta": 5,
++        "old_display_name": "Spruce Wood",
++        "description": "Facing west and east",
++        "axis": "x",
++        "name_1_13": "minecraft:spruce_log"
++      },
++      {
++        "meta": 6,
++        "old_display_name": "Birch Wood",
++        "description": "Facing west and east",
++        "axis": "x",
++        "name_1_13": "minecraft:birch_log"
++      },
++      {
++        "meta": 7,
++        "old_display_name": "Jungle Wood",
++        "description": "Facing west and east",
++        "axis": "x",
++        "name_1_13": "minecraft:jungle_log"
++      },
++      {
++        "meta": 8,
++        "old_display_name": "Oak Wood",
++        "description": "Facing north and south",
++        "axis": "z",
++        "name_1_13": "minecraft:oak_log"
++      },
++      {
++        "meta": 9,
++        "old_display_name": "Spruce Wood",
++        "description": "Facing north and south",
++        "axis": "z",
++        "name_1_13": "minecraft:spruce_log"
++      },
++      {
++        "meta": 10,
++        "old_display_name": "Birch Wood",
++        "description": "Facing north and south",
++        "axis": "z",
++        "name_1_13": "minecraft:birch_log"
++      },
++      {
++        "meta": 11,
++        "old_display_name": "Jungle Wood",
++        "description": "Facing north and south",
++        "axis": "z",
++        "name_1_13": "minecraft:jungle_log"
++      }
++    ],
++    "item_splits": [
++      {
++        "old_name": "log",
++        "old_item_id": 17,
++        "meta_note": "damage 0..3 = oak/spruce/birch/jungle (1.12 damage value)",
++        "new_names": [
++          {
++            "name_1_13": "minecraft:oak_log",
++            "item_id_1_13": 32
++          },
++          {
++            "name_1_13": "minecraft:spruce_log",
++            "item_id_1_13": 33
++          },
++          {
++            "name_1_13": "minecraft:birch_log",
++            "item_id_1_13": 34
++          },
++          {
++            "name_1_13": "minecraft:jungle_log",
++            "item_id_1_13": 35
++          }
++        ]
++      },
++      {
++        "old_name": "planks",
++        "old_item_id": 5,
++        "meta_note": "damage 0..5 = the six wood types",
++        "new_names": [
++          {
++            "name_1_13": "minecraft:oak_planks",
++            "item_id_1_13": 13
++          },
++          {
++            "name_1_13": "minecraft:spruce_planks",
++            "item_id_1_13": 14
++          },
++          {
++            "name_1_13": "minecraft:birch_planks",
++            "item_id_1_13": 15
++          },
++          {
++            "name_1_13": "minecraft:jungle_planks",
++            "item_id_1_13": 16
++          },
++          {
++            "name_1_13": "minecraft:acacia_planks",
++            "item_id_1_13": 17
++          },
++          {
++            "name_1_13": "minecraft:dark_oak_planks",
++            "item_id_1_13": 18
++          }
++        ]
++      },
++      {
++        "old_name": "wool",
++        "old_item_id": 35,
++        "meta_note": "damage 0..15 = the 16 dye colors, same order as the block table above",
++        "new_names": [
++          {
++            "name_1_13": "minecraft:white_wool",
++            "item_id_1_13": 82
++          },
++          {
++            "name_1_13": "minecraft:orange_wool",
++            "item_id_1_13": 83
++          },
++          {
++            "name_1_13": "minecraft:magenta_wool",
++            "item_id_1_13": 84
++          },
++          {
++            "name_1_13": "minecraft:light_blue_wool",
++            "item_id_1_13": 85
++          },
++          {
++            "name_1_13": "minecraft:yellow_wool",
++            "item_id_1_13": 86
++          },
++          {
++            "name_1_13": "minecraft:lime_wool",
++            "item_id_1_13": 87
++          },
++          {
++            "name_1_13": "minecraft:pink_wool",
++            "item_id_1_13": 88
++          },
++          {
++            "name_1_13": "minecraft:gray_wool",
++            "item_id_1_13": 89
++          },
++          {
++            "name_1_13": "minecraft:light_gray_wool",
++            "item_id_1_13": 90
++          },
++          {
++            "name_1_13": "minecraft:cyan_wool",
++            "item_id_1_13": 91
++          },
++          {
++            "name_1_13": "minecraft:purple_wool",
++            "item_id_1_13": 92
++          },
++          {
++            "name_1_13": "minecraft:blue_wool",
++            "item_id_1_13": 93
++          },
++          {
++            "name_1_13": "minecraft:brown_wool",
++            "item_id_1_13": 94
++          },
++          {
++            "name_1_13": "minecraft:green_wool",
++            "item_id_1_13": 95
++          },
++          {
++            "name_1_13": "minecraft:red_wool",
++            "item_id_1_13": 96
++          },
++          {
++            "name_1_13": "minecraft:black_wool",
++            "item_id_1_13": 97
++          }
++        ]
++      }
++    ]
++  },
++  "wire_format_notes": {
++    "chunk_packet": {
++      "1.12.2 (protocol 340)": {
++        "packet_id": "0x20",
++        "fields": [
++          "chunk_x i32",
++          "chunk_z i32",
++          "ground_up_continuous bool",
++          "primary_bit_mask varint",
++          "size varint",
++          "data byte array",
++          "block_entity_count varint",
++          "block_entities nbt array"
++        ],
++        "source": "https://web.archive.org/web/20180722030804/http://wiki.vg/Chunk_Format"
++      },
++      "1.13 (protocol 393)": {
++        "packet_id": "0x22",
++        "fields": [
++          "chunk_x i32",
++          "chunk_z i32",
++          "ground_up_continuous bool",
++          "primary_bit_mask varint",
++          "size varint",
++          "data byte array",
++          "block_entity_count varint",
++          "block_entities nbt array"
++        ],
++        "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++      }
++    },
++    "chunk_section_1_12_2": {
++      "fields": [
++        "bits_per_block u8",
++        "palette (indirect 4-8 bits / direct 9+ bits)",
++        "data_array_length varint",
++        "data_array packed longs (4096 entries, least significant bit first, entries may span longs)",
++        "block_light 2048 bytes",
++        "sky_light 2048 bytes (overworld only)"
++      ],
++      "global_palette": "pre-flattening state id = block_id << 4 | metadata (wiki.vg notes this construction 'will change in 1.13')",
++      "biomes": "256 bytes, sent when ground_up_continuous is true",
++      "source": "https://web.archive.org/web/20180722030804/http://wiki.vg/Chunk_Format"
++    },
++    "chunk_section_1_13_2": {
++      "fields": [
++        "bits_per_block u8",
++        "palette (indirect 4-8 bits / direct 9+ bits)",
++        "data_array_length varint",
++        "data_array packed longs (4096 entries)",
++        "block_light 2048 bytes",
++        "sky_light 2048 bytes (overworld only)"
++      ],
++      "global_palette": "1.13's own block state numbering (no longer id << 4 | metadata); the direct width must be computed, not hardcoded (13 bits noted for 1.13-era, 14 bits noted for 1.13.2-era pages)",
++      "biomes": "256 entries; the 1.13.2-era page says Int array, the 1.12.2-era page says Byte array",
++      "source": "https://web.archive.org/web/20190114034612/https://wiki.vg/Chunk_Format"
++    },
++    "block_change": {
++      "1.12.2 (protocol 340)": "Block ID VarInt, decoded as type = id >> 4, meta = id & 15 (pre-flattening global palette)",
++      "1.13 (protocol 393)": "Block ID VarInt is 'the new block state ID for the block as given in the global palette' (no id<<4|meta formula in the 1.13-era page)",
++      "source": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol vs https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    "numeric_ids_inside_1_13_packets": {
++      "statistics": "1.13-era Statistics packet still uses block (not block state), item and entity ids",
++      "block_action_0x0A": "1.13-era Block Action carries a block ID, not a block state ('block IDs are not directly included in the output from Data Generators')",
++      "source": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol"
++    },
++    "open_questions": [
++      "biome entry type on protocol 393 exactly (byte vs int): the surviving snapshots document 256 bytes (1.12.2-era page) and 256 ints (1.13.2-era page); no snapshot found for 1.13/393 itself - verify against the jar before implementation",
++      "whether the 1.13 data generator can emit a packets report usable by tools/generate_packet_id_adapter.py (its input contract is datagen/reports/packets.json from both jars); 1.12.2 predates the data generator entirely"
++    ]
++  },
++  "provenance": [
++    {
++      "name": "PrismarineJS/minecraft-data",
++      "url": "https://github.com/PrismarineJS/minecraft-data",
++      "exact": "commit 0472b895985a7be903a86dfd8ce814c1edb8d8d2 (data/pc/1.12.2/protocol.json, data/pc/1.13/protocol.json, data/pc/1.12/blocks.json, data/pc/1.13/blocks.json, data/pc/1.12/items.json, data/pc/1.13/items.json, data/pc/common/protocolVersions.json)",
++      "license": "MIT",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "wiki.vg Protocol (archived, 1.12.2-era)",
++      "url": "https://web.archive.org/web/20180726013012/http://wiki.vg/Protocol",
++      "license": "public documentation (wiki.vg, archived)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "wiki.vg Protocol (archived, 1.13-era)",
++      "url": "https://web.archive.org/web/20180928142238/https://wiki.vg/Protocol",
++      "license": "public documentation (wiki.vg, archived)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "wiki.vg Chunk Format (archived, 1.12.2-era)",
++      "url": "https://web.archive.org/web/20180722030804/http://wiki.vg/Chunk_Format",
++      "license": "public documentation (wiki.vg, archived)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "wiki.vg Chunk Format (archived, 1.13.2-era)",
++      "url": "https://web.archive.org/web/20190114034612/https://wiki.vg/Chunk_Format",
++      "license": "public documentation (wiki.vg, archived)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "Minecraft Wiki infoboxes 1.13 / 1.12.2 (protocol + data version + Mojang piston URLs)",
++      "url": "https://minecraft.wiki/w/Java_Edition_1.13 ; https://minecraft.wiki/w/Java_Edition_1.12.2",
++      "license": "CC BY-NC-SA (Minecraft Wiki)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "Minecraft Wiki pre-flattening data values",
++      "url": "https://minecraft.wiki/w/Java_Edition_pre-flattening_data_values",
++      "license": "CC BY-NC-SA (Minecraft Wiki)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "Mojang version manifest v2 (official)",
++      "url": "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json",
++      "license": "Mojang public launcher metadata",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "Minecraft Wiki data generator tutorial (datagen exists since 1.13)",
++      "url": "https://minecraft.wiki/w/Tutorial:Running_the_data_generator",
++      "license": "CC BY-NC-SA (Minecraft Wiki)",
++      "accessed": "2026-12-26"
++    },
++    {
++      "name": "This repository (internal anchors)",
++      "url": "crates/horizon-world/src/datafix/{mod.rs,chunk_flatten.rs}, crates/horizon-protocol/src/adapter.rs, docs/how-horizon-is-built.md",
++      "license": "repository licence",
++      "accessed": "2026-12-26"
++    }
++  ]
++}
+diff --git a/tools/flattening-1-13-fixture/tests/test_flattening_fixture.py b/tools/flattening-1-13-fixture/tests/test_flattening_fixture.py
+new file mode 100644
+index 0000000..6a39ab8
+--- /dev/null
++++ b/tools/flattening-1-13-fixture/tests/test_flattening_fixture.py
+@@ -0,0 +1,215 @@
++"""Tests for tools/flattening-1-13-fixture/flattening_1_13.json (T-0008-A35).
++
++Test-only: they read the committed JSON and two source anchors of the
++repository. Nothing here touches game code, the network or prepared resources.
++Run:  cd tools/flattening-1-13-fixture && python3 -m unittest discover -s tests
++"""
++
++import json
++import re
++import unittest
++from pathlib import Path
++
++FIXTURE_DIR = Path(__file__).resolve().parents[1]
++REPO_ROOT = Path(__file__).resolve().parents[3]
++DOC = json.loads((FIXTURE_DIR / "flattening_1_13.json").read_text(encoding="utf-8"))
++
++EXPECTED_VERSIONS = {
++    "1.12.2": {"protocol": 340, "data_version": 1343},
++    "1.13": {"protocol": 393, "data_version": 1519},
++    "1.13.1": {"protocol": 401, "data_version": 1628},
++    "1.13.2": {"protocol": 404, "data_version": 1631},
++}
++EXPECTED_COUNTS = {"340": {"toClient": 80, "toServer": 33}, "393": {"toClient": 86, "toServer": 43}}
++
++
++def repo_text(rel):
++    return (REPO_ROOT / rel).read_text(encoding="utf-8")
++
++
++class TestVersions(unittest.TestCase):
++    def test_protocol_and_data_versions(self):
++        for version, expected in EXPECTED_VERSIONS.items():
++            entry = DOC["versions"][version]
++            self.assertEqual(entry["protocol"], expected["protocol"], version)
++            self.assertEqual(entry["data_version"], expected["data_version"], version)
++
++    def test_matches_the_repositorys_own_flattening_constant(self):
++        text = repo_text("crates/horizon-world/src/datafix/mod.rs")
++        match = re.search(r"pub const FLATTENING: i32 = (\d+);", text)
++        self.assertIsNotNone(match)
++        self.assertEqual(int(match.group(1)), EXPECTED_VERSIONS["1.13"]["data_version"])
++
++    def test_boundary_spans_the_datafixer_range_the_repository_ports(self):
++        text = repo_text("crates/horizon-world/src/datafix/fixes_flat.rs")
++        header = " ".join(text.splitlines()[:2])
++        self.assertIn("1343", header)
++        self.assertIn("1631", header)
++        self.assertEqual(EXPECTED_VERSIONS["1.12.2"]["data_version"], 1343)
++        self.assertEqual(EXPECTED_VERSIONS["1.13.2"]["data_version"], 1631)
++
++
++class TestPacketMaps(unittest.TestCase):
++    def test_counts_match_the_stamped_source(self):
++        self.assertEqual(DOC["play_packet_counts"], EXPECTED_COUNTS)
++        for protocol, directions in DOC["play_packet_maps"].items():
++            for direction, packets in directions.items():
++                self.assertEqual(len(packets), EXPECTED_COUNTS[protocol][direction], (protocol, direction))
++
++    def test_ids_are_contiguous_without_duplicates(self):
++        for protocol, directions in DOC["play_packet_maps"].items():
++            for direction, packets in directions.items():
++                ids = [int(k, 16) for k in packets]
++                self.assertEqual(ids, list(range(len(ids))), (protocol, direction))
++
++    def test_names_are_nonempty_unique_per_direction(self):
++        for protocol, directions in DOC["play_packet_maps"].items():
++            for direction, packets in directions.items():
++                names = list(packets.values())
++                self.assertTrue(all(n for n in names), (protocol, direction))
++                self.assertEqual(len(set(names)), len(names), (protocol, direction))
++
++    def test_shift_shape_of_the_flattening_release(self):
++        to_server_340 = DOC["play_packet_maps"]["340"]["toServer"]
++        to_server_393 = DOC["play_packet_maps"]["393"]["toServer"]
++        # tab_complete moved back and ten new serverbound packets pushed it:
++        self.assertEqual(to_server_340["0x01"], "tab_complete")
++        self.assertEqual(to_server_393["0x01"], "query_block_nbt")
++        self.assertEqual(to_server_393["0x05"], "tab_complete")
++        self.assertEqual(to_server_393["0x0E"], "keep_alive")
++        to_client_340 = DOC["play_packet_maps"]["340"]["toClient"]
++        to_client_393 = DOC["play_packet_maps"]["393"]["toClient"]
++        self.assertEqual(to_client_340["0x20"], "map_chunk")
++        self.assertEqual(to_client_393["0x22"], "map_chunk")
++        self.assertEqual(to_client_393["0x11"], "declare_commands")
++        self.assertIn("declare_commands", to_client_393.values())
++        self.assertNotIn("declare_commands", to_client_340.values())
++        # every packet of 340 has a 1.13 successor name present in 393
++        for direction in ("toClient", "toServer"):
++            missing = set(to_client_340.values() if direction == "toClient" else to_server_340.values()) - set(
++                to_client_393.values() if direction == "toClient" else to_server_393.values()
++            )
++            self.assertEqual(missing, set(), (direction, missing))
++
++
++class TestWikiCrossChecks(unittest.TestCase):
++    def test_every_cross_check_row_matches_the_committed_map(self):
++        maps = DOC["play_packet_maps"]
++        for row in DOC["wiki_cross_checks"]:
++            protocol = str(row["protocol"])
++            self.assertIn(row["packet"], maps[protocol][row["direction"]][row["packet_id"]], row)
++            self.assertTrue(row["source"].startswith("https://"), row)
++
++    def test_the_double_sourced_anchor_rows(self):
++        rows = {(r["protocol"], r["direction"], r["packet_id"]): r["packet"] for r in DOC["wiki_cross_checks"]}
++        self.assertEqual(rows[(340, "toClient", "0x0B")], "block_change")
++        self.assertEqual(rows[(340, "toClient", "0x20")], "map_chunk")
++        self.assertEqual(rows[(393, "toClient", "0x11")], "declare_commands")
++        self.assertEqual(rows[(393, "toClient", "0x22")], "map_chunk")
++
++
++class TestFlatteningExamples(unittest.TestCase):
++    def test_wool_metas_map_to_the_sixteen_colors_in_vanilla_order(self):
++        rows = DOC["flattening_examples"]["wool_blocks"]
++        self.assertEqual([r["meta"] for r in rows], list(range(16)))
++        colors = [r["color"] for r in rows]
++        self.assertEqual(len(set(colors)), 16)
++        # the repository's own vanilla-derived constant must agree on the order
++        text = repo_text("crates/horizon-world/src/datafix/chunk_flatten.rs")
++        block = re.search(r"const DYE_COLORS: \[&str; 16\] = \[(.*?)\];", text, re.S)
++        repo_colors = re.findall(r'"([a-z_]+)"', block.group(1))
++        self.assertEqual(repo_colors, colors)
++
++    def test_log_axis_rows(self):
++        rows = DOC["flattening_examples"]["log_axis_blocks"]
++        self.assertEqual(len(rows), 12)
++        # per wood: exactly one row per axis, metas differing by 4 (1.12 axis bits)
++        for wood in ("oak", "spruce", "birch", "jungle"):
++            per_axis = {r["axis"]: r["meta"] for r in rows if r["name_1_13"] == f"minecraft:{wood}_log"}
++            self.assertEqual(set(per_axis), {"y", "x", "z"}, wood)
++            self.assertEqual(per_axis["x"], per_axis["y"] + 4, wood)
++            self.assertEqual(per_axis["z"], per_axis["y"] + 8, wood)
++        # the axis property values of 1.13 are the stamped source's own enum
++        names = {r["name_1_13"] for r in rows}
++        self.assertEqual(len(names), 4)
++        for name in names:
++            self.assertRegex(name, r"^minecraft:(oak|spruce|birch|jungle)_log$")
++
++    def test_item_splits_reference_1_13_item_ids(self):
++        splits = {s["old_name"]: s for s in DOC["flattening_examples"]["item_splits"]}
++        self.assertEqual(splits["log"]["old_item_id"], 17)
++        self.assertEqual(splits["planks"]["old_item_id"], 5)
++        self.assertEqual(splits["wool"]["old_item_id"], 35)
++        self.assertEqual([n["name_1_13"] for n in splits["log"]["new_names"]],
++                         [f"minecraft:{w}_log" for w in ("oak", "spruce", "birch", "jungle")])
++        self.assertEqual(len(splits["planks"]["new_names"]), 6)
++        self.assertEqual(len(splits["wool"]["new_names"]), 16)
++        for split in splits.values():
++            for entry in split["new_names"]:
++                self.assertIsInstance(entry["item_id_1_13"], int)
++
++
++class TestWireNotes(unittest.TestCase):
++    def test_chunk_packet_ids_differ_across_the_boundary(self):
++        wire = DOC["wire_format_notes"]["chunk_packet"]
++        self.assertEqual(wire["1.12.2 (protocol 340)"]["packet_id"], "0x20")
++        self.assertEqual(wire["1.13 (protocol 393)"]["packet_id"], "0x22")
++
++    def test_section_shapes_and_global_palette_change(self):
++        old = DOC["wire_format_notes"]["chunk_section_1_12_2"]
++        new = DOC["wire_format_notes"]["chunk_section_1_13_2"]
++        for fields in (old["fields"], new["fields"]):
++            self.assertTrue(any(f.startswith("bits_per_block") for f in fields))
++            self.assertTrue(any(f.startswith("data_array") for f in fields))
++        self.assertIn("id << 4 | metadata", old["global_palette"])
++        self.assertIn("will change in 1.13", old["global_palette"])
++        self.assertIn("no longer id << 4 | metadata", new["global_palette"])
++        self.assertIn("must be computed, not hardcoded", new["global_palette"])
++
++    def test_the_two_1_13_packets_that_still_carry_numeric_ids_are_recorded(self):
++        survivors = DOC["wire_format_notes"]["numeric_ids_inside_1_13_packets"]
++        self.assertIn("statistics", survivors)
++        self.assertIn("block_action_0x0A", survivors)
++
++    def test_open_questions_are_explicit(self):
++        self.assertEqual(len(DOC["wire_format_notes"]["open_questions"]), 2)
++
++
++class TestProvenance(unittest.TestCase):
++    def test_sources_are_stamped(self):
++        sources = DOC["provenance"]
++        self.assertGreaterEqual(len(sources), 8)
++        for source in sources:
++            for key in ("name", "url", "license", "accessed"):
++                self.assertTrue(source.get(key), (source.get("name"), key))
++        names = {s["name"] for s in sources}
++        self.assertTrue(any("minecraft-data" in n for n in names))
++        self.assertTrue(any("wiki.vg" in n for n in names))
++        self.assertTrue(any("version manifest" in n for n in names))
++
++    def test_minecraft_data_commit_is_pinned(self):
++        exact = next(s for s in DOC["provenance"] if "minecraft-data" in s["name"])["exact"]
++        self.assertRegex(exact, r"commit [0-9a-f]{40}")
++
++    def test_meta_states_the_test_only_scope(self):
++        note = DOC["meta"]["license_note"]
++        self.assertIn("check_public_tree", note)
++        self.assertIn("loaded by game code", DOC["meta"]["purpose"].lower())
++
++
++class TestFingerprintSafety(unittest.TestCase):
++    """The fixture must never look like vanilla's own fixer tables (check_public_tree)."""
++
++    TEXT = (FIXTURE_DIR / "flattening_1_13.json").read_text(encoding="utf-8")
++
++    def test_no_tabs_and_no_id_damage_shape(self):
++        self.assertNotIn("\t", self.TEXT)
++        self.assertIsNone(re.search(r"minecraft:[a-z_]+\.\d", self.TEXT))
++
++    def test_stays_well_below_the_table_fingerprint_threshold(self):
++        self.assertLess(len(re.findall(r"minecraft:[a-z_]+\.\d", self.TEXT)), 50)
++        self.assertLess(self.TEXT.count("minecraft:"), 50 * 50)
++
++
++if __name__ == "__main__":
++    unittest.main()
