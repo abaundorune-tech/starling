@@ -417,10 +417,11 @@
       "section": "T-0010-L03",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01",
+        "T-0010-L01-R1",
         "T-0010-L02",
-        "T-0007-R1-A16",
-        "T-0010-L02-R1"
+        "T-0010-L03-P1",
+        "T-0010-L02-R1",
+        "T-0010-L02-R2"
       ],
       "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
       "patch": "docs/arena-team/inbox/A16/T-0010-L03.patch"
@@ -435,7 +436,9 @@
         "T-0010-L02",
         "T-0010-L03",
         "T-0007-A15",
-        "T-0010-L02-R1"
+        "T-0010-L02-R1",
+        "T-0010-L04-P1",
+        "T-0010-L02-R2"
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch"
@@ -447,10 +450,11 @@
       "section": "T-0010-L05",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01",
+        "T-0010-L01-R1",
         "T-0010-L02",
         "T-0007-A17",
-        "T-0010-L02-R1"
+        "T-0010-L02-R1",
+        "T-0010-L05-P1"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch"
@@ -462,12 +466,13 @@
       "section": "T-0010-L06",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01",
+        "T-0010-L01-R1",
         "T-0010-L02",
         "T-0010-L03",
         "T-0010-L04",
         "T-0010-L05",
-        "T-0010-L02-R1"
+        "T-0010-L02-R1",
+        "T-0010-L02-R2"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
@@ -551,6 +556,51 @@
       "patch": "docs/arena-team/inbox/A16/T-0007-R1-A16.patch",
       "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed.",
       "verification": "UI Download patch relay. 763 LoginSuccess→Play and no login ack correctly modeled, git apply --check passes, but malformed inner doc comments after outer doc comments, incorrect 764 expected vector [0,1,2,3,None], no compiled Rust test. Not accepted."
+    },
+    {
+      "agent": "A13",
+      "task": "T-0010-L01-R1",
+      "section": "T-0010-L01-R1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A13/T-0010-L01-R1-result.md",
+      "patch": "docs/arena-team/inbox/A13/T-0010-L01-R1.patch"
+    },
+    {
+      "agent": "A16",
+      "task": "T-0010-L03-P1",
+      "section": "T-0010-L03-P1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A16/T-0010-L03-P1-result.md",
+      "patch": "docs/arena-team/inbox/A16/T-0010-L03-P1.patch"
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02-R2",
+      "section": "T-0010-L02-R2",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-R2-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-R2.patch"
+    },
+    {
+      "agent": "A15",
+      "task": "T-0010-L04-P1",
+      "section": "T-0010-L04-P1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A15/T-0010-L04-P1-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04-P1.patch"
+    },
+    {
+      "agent": "A17",
+      "task": "T-0010-L05-P1",
+      "section": "T-0010-L05-P1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A17/T-0010-L05-P1-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05-P1.patch"
     }
   ]
 }
