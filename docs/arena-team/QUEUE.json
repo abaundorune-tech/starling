@@ -449,7 +449,7 @@
       "task": "T-0010-L05",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L05",
-      "state": "waiting_dependency",
+      "state": "assigned",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -459,7 +459,8 @@
         "T-0010-L05-P2"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
-      "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch"
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch",
+      "verification": "All fixture prerequisites verified 13:15; isolated source candidate only. No runtime activation. Await UI dispatch."
     },
     {
       "agent": "A7",
@@ -619,50 +620,73 @@
       "task": "T-0010-L01-QA",
       "section": "T-0010-L01-QA",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A18/T-0010-L01-QA-result.md",
       "patch": "docs/arena-team/inbox/A18/T-0010-L01-QA.patch",
-      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
+      "verification": "GitHub patch 5a5c51f2… exact SHA/apply, 9/9 Python tests; regenerated c6f182d1… reference JSON and whole-document equality for both pinned sources, 361 login/config/play entries, missing definitions 0; nested changedSlots preserved. Data-only."
     },
     {
       "agent": "A7",
       "task": "T-0010-L03-QA",
       "section": "T-0010-L03-QA",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A7/T-0010-L03-QA-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L03-QA.patch",
-      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
+      "verification": "GitHub patch e8fe88fb… exact SHA/apply, raw source checker 29/29. 13 stand-alone Rust tests supplied, rustc absent and not executed; remains prerequisite blocked."
     },
     {
       "agent": "A15",
       "task": "T-0010-L04-P2",
       "section": "T-0010-L04-P2",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A15/T-0010-L04-P2-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04-P2.patch",
-      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
+      "verification": "GitHub patch 639c7da2… SHA/apply on P1 and 49/49 independent tests. Named key reorder, empty light, two-name variants. Actual 763 heightmap field list remains unverified; fixture only."
     },
     {
       "agent": "A17",
       "task": "T-0010-L05-P2",
       "section": "T-0010-L05-P2",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A17/T-0010-L05-P2-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-P2.patch",
-      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
+      "verification": "GitHub patch d6ffdde0… SHA/apply after T7+P1, 47/47 Python with pinned inputs (16 new), literal open/close/click, named/nameless NBT. Fixture only."
     },
     {
       "agent": "A14",
       "task": "T-0010-L02-P3",
       "section": "T-0010-L02-P3",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P3-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-P3.patch",
-      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed."
+      "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
+      "verification": "GitHub patch 55c9ddd2… SHA/apply and 25/25 synthetic dynamic registry/NBT checks. Actual IDs/received registry and runtime unverified; reject fixed identity."
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02-P4",
+      "section": "T-0010-L02-P4",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-P4-result.md",
+      "patch": null
+    },
+    {
+      "agent": "A11",
+      "task": "T-0010-L07-PREP",
+      "section": "T-0010-L07-PREP",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A11/T-0010-L07-PREP-result.md",
+      "patch": null
     }
   ]
 }
