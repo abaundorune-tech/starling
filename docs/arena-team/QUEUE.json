@@ -417,11 +417,11 @@
       "section": "T-0010-L03",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01-R1",
+        "T-0010-L01-QA",
         "T-0010-L02",
-        "T-0010-L03-P1",
+        "T-0010-L03-QA",
         "T-0010-L02-R1",
-        "T-0010-L02-R2"
+        "T-0010-L02-P3"
       ],
       "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
       "patch": "docs/arena-team/inbox/A16/T-0010-L03.patch"
@@ -438,7 +438,8 @@
         "T-0007-A15",
         "T-0010-L02-R1",
         "T-0010-L04-P1",
-        "T-0010-L02-R2"
+        "T-0010-L02-P3",
+        "T-0010-L04-P2"
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch"
@@ -450,11 +451,12 @@
       "section": "T-0010-L05",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01-R1",
+        "T-0010-L01-QA",
         "T-0010-L02",
         "T-0007-A17",
         "T-0010-L02-R1",
-        "T-0010-L05-P1"
+        "T-0010-L05-P1",
+        "T-0010-L05-P2"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch"
@@ -466,13 +468,13 @@
       "section": "T-0010-L06",
       "state": "waiting_dependency",
       "depends_on": [
-        "T-0010-L01-R1",
+        "T-0010-L01-QA",
         "T-0010-L02",
         "T-0010-L03",
         "T-0010-L04",
         "T-0010-L05",
         "T-0010-L02-R1",
-        "T-0010-L02-R2"
+        "T-0010-L02-P3"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
@@ -562,50 +564,100 @@
       "task": "T-0010-L01-R1",
       "section": "T-0010-L01-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A13/T-0010-L01-R1-result.md",
       "patch": "docs/arena-team/inbox/A13/T-0010-L01-R1.patch",
-      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed."
+      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed.",
+      "verification": "UI download 72efecb1… fixture retains all 35 collapsed container counts, 9 tests executed=false; git apply --check corrupt at terminal line (possibly UI newline). Not accepted."
     },
     {
       "agent": "A16",
       "task": "T-0010-L03-P1",
       "section": "T-0010-L03-P1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A16/T-0010-L03-P1-result.md",
       "patch": "docs/arena-team/inbox/A16/T-0010-L03-P1.patch",
-      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed."
+      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed.",
+      "verification": "UI download patch e28fcb0a… corrupt at line 35 (missing + in hunk), 764 model semantic improvement but no Rust compilation, self-contained file not supplied."
     },
     {
       "agent": "A14",
       "task": "T-0010-L02-R2",
       "section": "T-0010-L02-R2",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-R2-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-R2.patch",
-      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed."
+      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed.",
+      "verification": "Official GitHub patch f809a87b… verified 13/13 checks; names 64/64, both biome numeric files same blob, no independent numeric source. Data-only unresolved."
     },
     {
       "agent": "A15",
       "task": "T-0010-L04-P1",
       "section": "T-0010-L04-P1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A15/T-0010-L04-P1-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04-P1.patch",
-      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed."
+      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed.",
+      "verification": "Official patch 648b8f8d… apply isolated, 50/50 independent test-only checks; payload SHA exact 763/764, heightmap names and biome numeric sources pending, not runtime."
     },
     {
       "agent": "A17",
       "task": "T-0010-L05-P1",
       "section": "T-0010-L05-P1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A17/T-0010-L05-P1-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-P1.patch",
-      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed."
+      "delivery": "26.12 12:21 UTC+5 RUN through Arena UI; Stop generating confirmed.",
+      "verification": "Official patch 1a46f5f9… apply isolated on original A17 patch, 31/31 verified with exact source protocol files. 16 additional tests; synthetic fixture only, not client."
+    },
+    {
+      "agent": "A18",
+      "task": "T-0010-L01-QA",
+      "section": "T-0010-L01-QA",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A18/T-0010-L01-QA-result.md",
+      "patch": "docs/arena-team/inbox/A18/T-0010-L01-QA.patch"
+    },
+    {
+      "agent": "A7",
+      "task": "T-0010-L03-QA",
+      "section": "T-0010-L03-QA",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A7/T-0010-L03-QA-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0010-L03-QA.patch"
+    },
+    {
+      "agent": "A15",
+      "task": "T-0010-L04-P2",
+      "section": "T-0010-L04-P2",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A15/T-0010-L04-P2-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04-P2.patch"
+    },
+    {
+      "agent": "A17",
+      "task": "T-0010-L05-P2",
+      "section": "T-0010-L05-P2",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A17/T-0010-L05-P2-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05-P2.patch"
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02-P3",
+      "section": "T-0010-L02-P3",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-P3-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-P3.patch"
     }
   ]
 }
