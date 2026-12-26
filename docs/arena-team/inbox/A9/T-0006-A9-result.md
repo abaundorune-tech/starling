@@ -230,6 +230,16 @@ cargo test -p horizon-client --lib multiplayer::tests::the_server_list_opens_the
 каждого теста просчитано), включая случаи refusal «в силе» (нет помеченной строки) и устаревшее
 удержание после Enter-Apply (читается как «нет изменения»).
 
+### 6. Публикация (запись, дополнена после пуша)
+
+* Коммит доставки: `d0988a4` («A9 T-0006-A9: hold-then-apply Server Version picker UX (patch +
+  report)») в `arena/2e8b9a17-starling`, поверх `4c0af50` (fast-forward после побайтовой сверки
+  опубликованных ранее файлов); в коммите ровно два файла — patch и этот отчёт.
+* Удалённая верификация: GitHub contents API для
+  `docs/arena-team/inbox/A9/T-0006-A9-result.md` и `…/T-0006-A9.patch` при
+  `ref=arena/2e8b9a17-starling` — **HTTP 200** обоих; sha256 patch-файла, прочитанного с
+  удалённой ветки, = `598e507e…c6cee2` — совпадает с локальным.
+
 ## [NEXT]
 
 1. Стенду с тулчейном: прогнать команды из CHECK; при расхождении — точечный репорт, патч
