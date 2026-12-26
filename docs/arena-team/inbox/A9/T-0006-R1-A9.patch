@@ -1,0 +1,357 @@
+diff --git a/crates/horizon-client/src/multiplayer.rs b/crates/horizon-client/src/multiplayer.rs
+index 8cccc59879..85915fabfd 100644
+--- a/crates/horizon-client/src/multiplayer.rs
++++ b/crates/horizon-client/src/multiplayer.rs
+@@ -507,12 +507,29 @@ const VERSION_APPLY: u8 = 63;
+ /// The footer button that opens the page from the server list.
+ const VERSION_OPEN: u8 = 48;
+ 
+-/// The version page's list area: the server list's, moved below its note line.
++/// The version page's row width on a screen `w` GUI pixels wide: the list's full column while
++/// the scrollbar still fits beside it, else what the screen holds, so the drawing, the hitboxes
++/// and the scrollbar stay in step on narrow screens instead of running off the edges.
++fn version_row_width(w: f32) -> f32 {
++    ROW_WIDTH.min((w - 28.0).max(40.0)).floor()
++}
++
++/// The version page's footer on a screen `w` GUI pixels wide: the three buttons' left edge and
++/// width, 100 wide and 4 apart while that fits the screen, else shrunk together, so the way
++/// out, the undo and Apply stay on the screen at narrow widths.
++fn version_footer(w: f32) -> (f32, f32) {
++    let width = 100.0f32.min(((w - 16.0) / 3.0).floor().max(40.0));
++    let x = ((w - (width * 3.0 + 8.0)) / 2.0).floor().max(0.0);
++    (x, width)
++}
++
++/// The version page's list area: the server list's, moved below its note line, centred on the
++/// column the page actually draws (narrow screens included, where the full column does not fit).
+ fn version_area(w: f32, h: f32) -> (f32, f32, f32) {
+     (
+         HEADER + 12.0,
+         h - FOOTER,
+-        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
++        ((w - version_row_width(w)) / 2.0).floor().max(0.0),
+     )
+ }
+ 
+@@ -530,7 +547,8 @@ fn version_row_at(
+     scroll: f32,
+ ) -> Option<usize> {
+     let (top, bottom, left) = version_area(size.0, size.1);
+-    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
++    let width = version_row_width(size.0);
++    if y < top || y >= bottom || x < left || x >= left + width {
+         return None;
+     }
+     let index = ((y - top - 2.0 + scroll.trunc()) / VERSION_ROW_HEIGHT).floor();
+@@ -987,7 +1005,7 @@ impl Screen {
+             // forgets a stored choice and says so on the button before it does.
+             Self::Version { pending, armed, .. } => {
+                 let (w, h) = (w.ceil(), h.ceil());
+-                let x = ((w - 308.0) / 2.0).floor();
++                let (x, bw) = version_footer(w);
+                 let held =
+                     version_pending_row(pending.as_deref(), &crate::net::version_select::menu())
+                         .is_some();
+@@ -995,15 +1013,15 @@ impl Screen {
+                     b(
+                         x,
+                         h - 28.0,
+-                        100.0,
++                        bw,
+                         &crate::lang::get_or("gui.cancel", "Cancel"),
+                         true,
+                         VERSION_DONE,
+                     ),
+                     b(
+-                        x + 104.0,
++                        x + bw + 4.0,
+                         h - 28.0,
+-                        100.0,
++                        bw,
+                         &if *armed {
+                             crate::lang::get_or(
+                                 "horizon.multiplayer.version.reset.confirm",
+@@ -1016,9 +1034,9 @@ impl Screen {
+                         VERSION_RESET,
+                     ),
+                     b(
+-                        x + 208.0,
++                        x + (bw + 4.0) * 2.0,
+                         h - 28.0,
+-                        100.0,
++                        bw,
+                         &crate::lang::get_or("horizon.multiplayer.version.apply", "Apply"),
+                         held,
+                         VERSION_APPLY,
+@@ -1526,6 +1544,9 @@ impl Screen {
+                 let (w, h) = (w.ceil(), h.ceil());
+                 let rows = crate::net::version_select::menu();
+                 let (top, bottom, left) = version_area(w, h);
++                // The column this screen actually draws, narrow screens included: one width for
++                // the rects, the held outline, the row tags and the scrollbar.
++                let width = version_row_width(w);
+                 let content = version_content(rows.len());
+                 let mut scroll = *scroll;
+                 scroll.clamp(top, bottom, content);
+@@ -1596,7 +1617,7 @@ impl Screen {
+                         continue;
+                     }
+                     let label = version_label(row);
+-                    let rect = [left, y, ROW_WIDTH, VERSION_ROW_HEIGHT];
++                    let rect = [left, y, width, VERSION_ROW_HEIGHT];
+                     crate::widgets::record_as(
+                         &label,
+                         rect,
+@@ -1606,12 +1627,12 @@ impl Screen {
+                     crate::widgets::target_as(rect, crate::widgets::Kind::Row);
+                     if marked == Some(i) {
+                         // `ServerSelectionList`'s selection: a white outline round black.
+-                        batch.fill(atlas, left, y, ROW_WIDTH, VERSION_ROW_HEIGHT, u32::MAX);
++                        batch.fill(atlas, left, y, width, VERSION_ROW_HEIGHT, u32::MAX);
+                         batch.fill(
+                             atlas,
+                             left + 1.0,
+                             y + 1.0,
+-                            ROW_WIDTH - 2.0,
++                            width - 2.0,
+                             VERSION_ROW_HEIGHT - 2.0,
+                             rgba(0, 0, 0, 255),
+                         );
+@@ -1620,7 +1641,7 @@ impl Screen {
+                             atlas,
+                             left,
+                             y,
+-                            ROW_WIDTH,
++                            width,
+                             VERSION_ROW_HEIGHT,
+                             rgba(255, 255, 255, 48),
+                         );
+@@ -1628,17 +1649,17 @@ impl Screen {
+                     if held == Some(i) {
+                         // The held row: the outline the row in force has, drawn hollow, so the
+                         // two are one glance apart. Apply stores it, leaving drops it.
+-                        batch.fill(atlas, left, y, ROW_WIDTH, 1.0, u32::MAX);
++                        batch.fill(atlas, left, y, width, 1.0, u32::MAX);
+                         batch.fill(
+                             atlas,
+                             left,
+                             y + VERSION_ROW_HEIGHT - 1.0,
+-                            ROW_WIDTH,
++                            width,
+                             1.0,
+                             u32::MAX,
+                         );
+                         batch.fill(atlas, left, y, 1.0, VERSION_ROW_HEIGHT, u32::MAX);
+-                        batch.fill(atlas, left + ROW_WIDTH - 1.0, y, 1.0, VERSION_ROW_HEIGHT, u32::MAX);
++                        batch.fill(atlas, left + width - 1.0, y, 1.0, VERSION_ROW_HEIGHT, u32::MAX);
+                     }
+                     let (cx, cy) = (left + 4.0, y + 3.0);
+                     // A refusal is shown as what it is: red, and not something to press.
+@@ -1651,7 +1672,7 @@ impl Screen {
+                         batch.text(
+                             atlas,
+                             &word,
+-                            left + ROW_WIDTH - wide - 4.0,
++                            left + width - wide - 4.0,
+                             cy,
+                             rgba(160, 160, 160, 255),
+                             true,
+@@ -1663,7 +1684,7 @@ impl Screen {
+                         batch.text(
+                             atlas,
+                             &word,
+-                            left + ROW_WIDTH - wide - 4.0,
++                            left + width - wide - 4.0,
+                             cy,
+                             rgba(160, 160, 160, 255),
+                             true,
+@@ -1675,7 +1696,7 @@ impl Screen {
+                 crate::ui::scrollbar(
+                     batch,
+                     atlas,
+-                    left + ROW_WIDTH + 8.0,
++                    left + width + 8.0,
+                     top,
+                     bottom,
+                     content,
+@@ -2169,12 +2190,26 @@ impl Screen {
+                     }
+                 }
+             }
+-            // A row of the version page is held, not stored: the page stays open, the row shows
+-            // its hold beside the row in force, and Apply (or Enter) writes it. A refusal row
+-            // has no request and does nothing: pressing it cannot deny every join. Pressing the
+-            // row in force is keeping it, which drops the hold.
++            // The scrollbar column takes the press first (as the server list's does), so a thumb
++            // drag starts here; a press that lands on the bar holds no row. Then a row of the
++            // version page is held, not stored: the page stays open, the row shows its hold
++            // beside the row in force, and Apply (or Enter) writes it. A refusal row has no
++            // request and does nothing: pressing it cannot deny every join. Pressing the row in
++            // force is keeping it, which drops the hold.
+             (Self::Version { scroll, pending, armed }, None) => {
+                 let rows = crate::net::version_select::menu();
++                let (w, h) = (size.0.ceil(), size.1.ceil());
++                let (top, bottom, left) = version_area(w, h);
++                let content = version_content(rows.len());
++                if scroll.press(
++                    (x, y),
++                    left + version_row_width(w) + 8.0,
++                    top,
++                    bottom,
++                    content,
++                ) {
++                    return Outcome::None;
++                }
+                 if let Some(at) = version_row_at(rows.len(), (x, y), size, scroll.amount)
+                     && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
+                 {
+@@ -3884,13 +3919,62 @@ mod tests {
+             Some("26.2"),
+             "the walk starts at the row in force"
+         );
+-        // The wheel and a drag of the bar move the page, and a release lets go of it.
++        // The wheel moves the page by whole half-rows. The scrollbar: a press on its column
++        // holds it (and holds no row), a drag below the list runs the thumb to the end, and a
++        // release lets go with the amount kept.
+         let rows = crate::net::version_select::menu();
+         let content = version_content(rows.len());
+         assert!(content > size.1 - FOOTER - (HEADER + 12.0), "the page needs to scroll: {content}");
+         page.wheel(-4.0, (200.0, 100.0), size);
+-        page.drag(120.0, size);
++        match &page {
++            Screen::Version { scroll, .. } => {
++                assert!(scroll.amount > 0.0, "the wheel scrolled");
++            }
++            _ => unreachable!(),
++        }
++        let (top, bottom, left) = version_area(size.0, size.1);
++        let bar_x = left + version_row_width(size.0) + 8.0;
++        assert_eq!(
++            version_row_at(rows.len(), (bar_x + 3.0, top + 20.0), size, 0.0),
++            None,
++            "the scrollbar column is not a row"
++        );
++        page.click(None, bar_x + 3.0, top + 20.0, size, saves);
++        match &page {
++            Screen::Version { scroll, pending, .. } => {
++                assert!(scroll.held(), "the press on the bar held it");
++                assert_eq!(
++                    pending.as_deref(),
++                    Some("26.2"),
++                    "the press on the bar held no row"
++                );
++            }
++            _ => unreachable!(),
++        }
++        page.drag(size.1, size);
++        match &page {
++            Screen::Version { scroll, .. } => {
++                assert_eq!(
++                    scroll.amount,
++                    content - (bottom - top),
++                    "a drag past the list runs the thumb to the end"
++                );
++                assert!(scroll.held(), "the drag keeps the hold");
++            }
++            _ => unreachable!(),
++        }
+         page.release(saves);
++        match &page {
++            Screen::Version { scroll, .. } => {
++                assert!(!scroll.held(), "the release let go");
++                assert_eq!(
++                    scroll.amount,
++                    content - (bottom - top),
++                    "the release kept the amount"
++                );
++            }
++            _ => unreachable!(),
++        }
+         drop(choice);
+     }
+ 
+@@ -3952,6 +4036,83 @@ mod tests {
+         assert_eq!(version_row_at(15, (x, y), size, VERSION_ROW_HEIGHT), Some(1));
+     }
+ 
++    /// A narrow screen keeps the page on itself: the column and the footer shrink instead of
++    /// running off the edges, the scrollbar stays beside the column, the drawing and the
++    /// hitboxes share the one layout, and the footer's buttons still work. The full-sized
++    /// screen keeps the list's column, unchanged.
++    #[test]
++    fn the_version_page_fits_a_narrow_screen() {
++        let saves = Path::new("/tmp/horizon-version-narrow/saves");
++        let rows = crate::net::version_select::menu();
++        for w in [320.0, 304.0, 240.0, 200.0] {
++            let size = (w, 240.0);
++            let (top, _bottom, left) = version_area(size.0, size.1);
++            let width = version_row_width(size.0);
++            assert!(left >= 0.0, "the column starts on the screen at w={w}");
++            assert!(
++                left + width + 8.0 + 6.0 <= w,
++                "the scrollbar fits beside the column at w={w}"
++            );
++            // The footer's three buttons stay on the screen, in the footer's row.
++            let buttons = Screen::version().buttons(size.0, size.1);
++            assert_eq!(buttons.len(), 3, "three footer buttons at w={w}");
++            for b in &buttons {
++                assert!(
++                    b.0 >= 0.0 && b.0 + b.2 <= w,
++                    "button {} fits at w={w}: x={}, width={}",
++                    b.5,
++                    b.0,
++                    b.2
++                );
++                assert_eq!(b.1, size.1 - 28.0, "button {} sits in the footer at w={w}", b.5);
++            }
++            // The hitbox agrees with the drawing: the row ends where the column ends, and a
++            // point inside the old full-width column but past the shrunken one is the bar, not
++            // a row.
++            assert_eq!(
++                version_row_at(
++                    rows.len(),
++                    (left + width - 1.0, top + 3.0 + VERSION_ROW_HEIGHT / 2.0),
++                    size,
++                    0.0
++                ),
++                Some(0),
++                "the last pixel column of the row is the row, at w={w}"
++            );
++            assert_eq!(
++                version_row_at(rows.len(), (left + width + 2.0, top + 20.0), size, 0.0),
++                None,
++                "past the shrunken column is not a row at w={w}"
++            );
++            // A press on a row holds it, narrow included, and Cancel still leaves.
++            let native = rows
++                .iter()
++                .position(|row| matches!(row, crate::net::version_select::Entry::Native))
++                .expect("native is a row of the page");
++            let mut page = Screen::version();
++            let (x, y) = version_point(native, size, 0.0);
++            assert!(matches!(page.click(None, x, y, size, saves), Outcome::None));
++            match &page {
++                Screen::Version { pending, .. } => {
++                    assert_eq!(
++                        pending.as_deref(),
++                        Some("native"),
++                        "the narrow press held the row at w={w}"
++                    );
++                }
++                _ => unreachable!(),
++            }
++            match page.click(Some(61), 0.0, 0.0, size, saves) {
++                Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
++                _ => panic!("Cancel did not open the list at w={w}"),
++            }
++        }
++        // The full-sized screen keeps the list's column and footer, unchanged.
++        assert_eq!(version_row_width(427.0), ROW_WIDTH);
++        assert_eq!(version_area(427.0, 240.0).2, 61.0);
++        assert_eq!(version_footer(427.0), (59.0, 100.0));
++    }
++
+     /// The server list's footer holds one more button of its own grid, named for the request in
+     /// force, and it opens the page. Nothing set anywhere reads as the rule this tree already had.
+     #[test]
