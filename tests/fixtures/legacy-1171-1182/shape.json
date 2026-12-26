@@ -1,0 +1,112 @@
+{
+ "task": "T-0009 A39",
+ "note": "Machine form of ../legacy-1171-1182/source-table.json facts, for the fixture builder and the checks in tests/test_legacy_1171_1182_chunk_shape.py. Provenance and licence of every number live in source-table.json; a mismatch between the two files is itself a test failure.",
+ "registry_note": "minecraft-data ships registries for the major versions 1.17 and 1.18; 1.17.1 and 1.18.2 are assumed to carry them unchanged and that is not verified here (no vanilla jar is reachable from this sandbox).",
+ "protocol": {
+  "1.17.1": 756,
+  "1.18.2": 758
+ },
+ "data_version": {
+  "1.17.1": 2730,
+  "1.18.2": 2975
+ },
+ "packet_id": {
+  "1.17.1": 34,
+  "1.18.2": 34
+ },
+ "shapes": {
+  "1.17.1": {
+   "min_y": 0,
+   "height": 256,
+   "sections": 16,
+   "global_block_bits": 15,
+   "global_biome_bits": 7
+  },
+  "1.18.2": {
+   "min_y": -64,
+   "height": 384,
+   "sections": 24,
+   "global_block_bits": 15,
+   "global_biome_bits": 6
+  }
+ },
+ "biome_array_length": {
+  "1.17.1": 1024,
+  "1.18.2": null
+ },
+ "biome_containers_per_column": {
+  "1.17.1": 0,
+  "1.18.2": 24
+ },
+ "heightmap_bits": 9,
+ "heightmap_long_count": 37,
+ "heightmap_upgrade_shift": 64,
+ "data_layer_bytes": 2048,
+ "biome_registry_size": {
+  "1.17.1": 81,
+  "1.18.2": 61
+ },
+ "biome_registry_dense": {
+  "1.17.1": false,
+  "1.18.2": true
+ },
+ "biome_ids": {
+  "1.17.1": {
+   "plains": 1,
+   "desert": 2,
+   "forest": 4,
+   "deep_cold_ocean": 49,
+   "the_void": 127
+  },
+  "1.18.2": {
+   "plains": 1,
+   "desert": 5,
+   "forest": 7,
+   "deep_cold_ocean": 45,
+   "the_void": 0
+  }
+ },
+ "state_ids": {
+  "1.17.1": {
+   "air": 0,
+   "stone": 1,
+   "dirt": 10,
+   "grass_block": 9
+  },
+  "1.18.2": {
+   "air": 0,
+   "stone": 1,
+   "dirt": 10,
+   "grass_block": 9
+  }
+ },
+ "field_order": {
+  "1.17.1": [
+   "x",
+   "z",
+   "bitMap",
+   "heightmaps",
+   "biomes",
+   "chunkData",
+   "blockEntities"
+  ],
+  "1.18.2": [
+   "x",
+   "z",
+   "heightmaps",
+   "chunkData",
+   "blockEntities",
+   "trustEdges",
+   "skyLightMask",
+   "blockLightMask",
+   "emptySkyLightMask",
+   "emptyBlockLightMask",
+   "skyLight",
+   "blockLight"
+  ]
+ },
+ "single_valued_containers_used": {
+  "1.17.1": false,
+  "1.18.2": true
+ }
+}

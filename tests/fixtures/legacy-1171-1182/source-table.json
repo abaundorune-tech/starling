@@ -1,0 +1,454 @@
+{
+ "task": "T-0009 A39",
+ "scope": "Java Edition 1.17.1 -> 1.18.2: dimension height and biome coordinate changes as they reach the Level Chunk (map_chunk) packet; data only.",
+ "retrieved": "2026-12-26",
+ "sources": {
+  "mcdata": {
+   "name": "PrismarineJS/minecraft-data",
+   "url": "https://github.com/PrismarineJS/minecraft-data",
+   "commit": "0472b895985a7be903a86dfd8ce814c1edb8d8d2",
+   "license": "MIT (README.md, section License)",
+   "license_note": "README states some data was extracted from wiki.vg and minecraft.gamepedia.com and that the licence may change if a source requires it; only facts were read here, no text or code copied into this repository.",
+   "paths": [
+    "data/pc/1.17.1/protocol.json",
+    "data/pc/1.17.1/proto.yml",
+    "data/pc/1.17.1/version.json",
+    "data/pc/1.18.2/protocol.json",
+    "data/pc/1.18.2/proto.yml",
+    "data/pc/1.18.2/version.json",
+    "data/pc/common/protocolVersions.json",
+    "data/pc/1.17/biomes.json",
+    "data/pc/1.18/biomes.json",
+    "data/pc/1.17/blocks.json",
+    "data/pc/1.18/blocks.json"
+   ],
+   "retrieved_by": "git clone --depth 1 of the public repository (allowed host github.com)"
+  },
+  "pchunk": {
+   "name": "PrismarineJS/prismarine-chunk",
+   "url": "https://github.com/PrismarineJS/prismarine-chunk",
+   "commit": "7fe2d54b9875afed71620f0197bf1751d41c76c7",
+   "license": "MIT (LICENSE, Copyright (c) 2021 PrismarineJS)",
+   "paths": [
+    "src/pc/1.17/ChunkColumn.js",
+    "src/pc/1.18/ChunkColumn.js",
+    "src/pc/common/CommonChunkSection.js",
+    "src/pc/common/PaletteBiome.js",
+    "src/pc/common/PaletteContainer.js",
+    "src/pc/common/constants.js"
+   ],
+   "retrieved_by": "git clone --depth 1 of the public repository"
+  },
+  "quarry": {
+   "name": "barneygale/quarry",
+   "url": "https://github.com/barneygale/quarry",
+   "commit": "8e07eb1845f3446e528d1ae575cbebde9a882e9c",
+   "license": "MIT-style (COPYING.txt, Copyright (C) 2020 Barnaby Gale)",
+   "paths": [
+    "quarry/types/chunk.py"
+   ],
+   "retrieved_by": "git clone --depth 1 of the public repository"
+  },
+  "starling": {
+   "name": "Starling base tree (private repository, read-only)",
+   "url": "https://github.com/abaundorune-tech/starling",
+   "commit": "9ef119ab186bf094f4e661768e569f784aabb565",
+   "license": "PolyForm Shield 1.0.0 with the Starling Additional Terms (LICENSE)",
+   "paths": [
+    "crates/horizon-client-render/src/chunk.rs",
+    "crates/horizon-client/src/save.rs",
+    "crates/horizon-protocol/src/adapter/translate.rs",
+    "crates/horizon-protocol/src/adapter/client_session.rs",
+    "crates/horizon-protocol/src/adapter/client_session/step_1_21_11.rs",
+    "crates/horizon-protocol/src/chunk.rs",
+    "crates/horizon-world/src/datafix/fixes_cliffs.rs",
+    "crates/horizon-world/src/datafix/fixes_mid.rs"
+   ],
+   "retrieved_by": "git archive of the pinned base commit, read only"
+  },
+  "wiki": {
+   "name": "Minecraft Wiki (minecraft.wiki)",
+   "url": "https://minecraft.wiki/w/Java_Edition_protocol/Chunk_format",
+   "other_urls": [
+    "https://minecraft.wiki/w/Chunk_format",
+    "https://minecraft.wiki/w/Data_version",
+    "https://minecraft.wiki/w/Dimension_type",
+    "https://minecraft.wiki/w/Java_Edition_1.18"
+   ],
+   "license": "CC BY-NC-SA 4.0 (non-commercial; no text, table or image copied - numbers and structural facts only)",
+   "note": "Reached through the agent's search tool; the sandbox cannot fetch the wiki host directly. Read as documentation, not as a redistribution source.",
+   "retrieved_by": "read through the agent's web search tool; the wiki host itself is not reachable from this sandbox"
+  },
+  "mojang": {
+   "name": "Mojang 1.18 release notes",
+   "url": "https://feedback.minecraft.net/hc/en-us/articles/4415128577293-Minecraft-Java-Edition-1-18",
+   "license": "Mojang AB (cited as a link only)",
+   "fact": "Generation range and build limits expanded by 64 blocks up and 64 blocks down, a total range of 384 blocks.",
+   "retrieved_by": "read through the agent's web search tool; cited as the release note that states the 384-block range"
+  }
+ },
+ "confidence": {
+  "verified-schema": "read out of a machine-readable schema or source file (mcdata / pchunk / quarry / starling)",
+  "derived": "computed from a verified rule inside this repository's test",
+  "model": "stated by documentation only; not checked against a vanilla jar or a live server in this session"
+ },
+ "rows": [
+  {
+   "field": "protocol_version",
+   "v1_17_1": 756,
+   "v1_18_2": 758,
+   "sources": [
+    "mcdata",
+    "wiki"
+   ],
+   "where": "data/pc/*/version.json and data/pc/common/protocolVersions.json",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "data_version",
+   "v1_17_1": 2730,
+   "v1_18_2": 2975,
+   "sources": [
+    "mcdata",
+    "wiki",
+    "starling"
+   ],
+   "where": "data/pc/common/protocolVersions.json; starling crates/horizon-client/src/save.rs names 2730 as a 1.17.1 chunk",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "map_chunk_packet_id",
+   "v1_17_1": 34,
+   "v1_18_2": 34,
+   "sources": [
+    "mcdata"
+   ],
+   "where": "data/pc/*/proto.yml play.toClient id 0x22; unchanged in this window",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "overworld_min_y",
+   "v1_17_1": 0,
+   "v1_18_2": -64,
+   "sources": [
+    "pchunk",
+    "wiki",
+    "mojang"
+   ],
+   "where": "src/pc/1.17/ChunkColumn.js minY default 0; src/pc/1.18/ChunkColumn.js CAVES_UPDATE_MIN_Y = -64",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "overworld_height",
+   "v1_17_1": 256,
+   "v1_18_2": 384,
+   "sources": [
+    "pchunk",
+    "wiki",
+    "mojang",
+    "starling"
+   ],
+   "where": "src/pc/common/constants.js CHUNK_HEIGHT = 256; src/pc/1.18/ChunkColumn.js CAVES_UPDATE_WORLD_HEIGHT = 384; starling crates/horizon-client-render/src/chunk.rs MIN_Y/HEIGHT",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "overworld_sections_per_column",
+   "v1_17_1": 16,
+   "v1_18_2": 24,
+   "sources": [
+    "pchunk",
+    "wiki",
+    "starling"
+   ],
+   "where": "height >> 4 in both version classes; starling SECTIONS = HEIGHT / 16",
+   "confidence": "derived"
+  },
+  {
+   "field": "chunk_data_section_count_rule",
+   "v1_17_1": "only the sections whose bit is set in bitMap, bottom to top",
+   "v1_18_2": "exactly height/16 entries, bottom to top, not length prefixed",
+   "sources": [
+    "mcdata",
+    "pchunk",
+    "wiki"
+   ],
+   "where": "mcdata: bitMap exists in 1.17.1 and is gone in 1.18.2; pchunk 1.17 load(data, bitMap) vs 1.18 load(data) looping numSections",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "biome_storage",
+   "v1_17_1": "one column-level array of varints, length (height/4)*16 = 1024, sent as the packet's own biomes field",
+   "v1_18_2": "one PalettedContainer of 64 entries per section (4x4x4 cells), inside chunkData",
+   "sources": [
+    "mcdata",
+    "pchunk",
+    "wiki",
+    "quarry",
+    "starling"
+   ],
+   "where": "mcdata packet_map_chunk: biomes:array<varint> in 1.17.1, absent in 1.18.2; pchunk 1.17 biomes = Array(4*4*(worldHeight>>2)) vs 1.18 one BiomeSection per section; starling ChunkHeightAndBiomeFix",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "biome_cell_index_formula",
+   "v1_17_1": "index = (((y - min_y) >> 2) & 63) << 4 | ((z >> 2) & 3) << 2 | ((x >> 2) & 3)",
+   "v1_18_2": "section = (y - min_y) >> 4; cell = (local_y >> 2) << 4 | (z >> 2) << 2 | (x >> 2)",
+   "sources": [
+    "pchunk",
+    "quarry",
+    "starling"
+   ],
+   "where": "pchunk 1.17 getBiomeIndex(pos, minY) and PaletteBiome getBiomeIndex(pos); starling biome_containers reads old[y*64 + i]",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "biome_renumbering_below_and_above",
+   "v1_17_1": "n/a",
+   "v1_18_2": "the four new bottom sections repeat the old cells 0..15 and the four new top sections repeat the old cells 1008..1023",
+   "sources": [
+    "starling"
+   ],
+   "where": "crates/horizon-world/src/datafix/fixes_cliffs.rs biome_containers: get(old, i % 16) and get(old, i % 16 + 1008)",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "biome_registry_numbering",
+   "v1_17_1": "sparse: 81 names over ids 0..175 (plains 1, forest 4, deep_cold_ocean 49, the_void 127)",
+   "v1_18_2": "dense: 61 names over ids 0..60 (plains 1, forest 7, deep_cold_ocean 45, the_void 0)",
+   "sources": [
+    "mcdata"
+   ],
+   "where": "the id sets of data/pc/1.17/biomes.json and data/pc/1.18/biomes.json, read as sorted lists",
+   "confidence": "model",
+   "caveat": "same major-version caveat as biome_registry_size; what is verified is the shape of the two id sets (gapped versus 0..n-1), which is what an adapter has to remap."
+  },
+  {
+   "field": "biome_registry_size",
+   "v1_17_1": 81,
+   "v1_18_2": 61,
+   "sources": [
+    "mcdata",
+    "wiki"
+   ],
+   "where": "data/pc/1.17/biomes.json and data/pc/1.18/biomes.json lengths; the wiki records the 1.18 removal of the hill/variant sub-biomes",
+   "confidence": "model",
+   "caveat": "minecraft-data ships the registry for the major version (1.17, 1.18), not for 1.17.1 / 1.18.2; no vanilla jar is reachable from this sandbox, so equality with the point releases is assumed and unverified."
+  },
+  {
+   "field": "biome_ids_renumbered",
+   "v1_17_1": "ocean 0, plains 1, desert 2, forest 4, deep_cold_ocean 49, the_void 127",
+   "v1_18_2": "the_void 0, plains 1, desert 5, forest 7, ocean 42, deep_cold_ocean 45 (1.18 table)",
+   "sources": [
+    "mcdata"
+   ],
+   "where": "data/pc/1.17/biomes.json vs data/pc/1.18/biomes.json",
+   "confidence": "model",
+   "caveat": "same major-version caveat as biome_registry_size; the fixture therefore keys every biome by its name and only uses the numeric id of the version that owns the packet."
+  },
+  {
+   "field": "heightmap_bits_per_entry",
+   "v1_17_1": 9,
+   "v1_18_2": 9,
+   "sources": [
+    "starling",
+    "wiki",
+    "mcdata"
+   ],
+   "where": "crates/horizon-world/src/heightmap.rs:120 `let bits = (32 - (height as u32).leading_zeros()) as u8` on a map built from the dimension's min_y and height, and the same file packs 256 columns; the wiki gives the rule as ceil(log2(height + 1)), which is the same number for 256 and for 384",
+   "confidence": "verified-schema",
+   "caveat": "the two rules differ in form; they agree for every vanilla height used here (256 and 384 -> 9). No vanilla jar was read, so the numbers are not checked against a real world."
+  },
+  {
+   "field": "heightmap_long_count",
+   "v1_17_1": 37,
+   "v1_18_2": 37,
+   "sources": [
+    "starling",
+    "wiki"
+   ],
+   "where": "crates/horizon-protocol/src/chunk.rs:55-60 storage_len: entries.div_ceil(64 / bits) = 256.div_ceil(7) = 37, the same no-span packing the paletted containers use",
+   "confidence": "verified-schema",
+   "caveat": "both releases give 37, so this fixture cannot distinguish the two rules; it only pins the packing the fixtures use"
+  },
+  {
+   "field": "heightmap_value_meaning",
+   "v1_17_1": "count of blocks above the bottom of the world: value = world_y - min_y + 1",
+   "v1_18_2": "same rule with min_y = -64, so an upgraded column reads value + 64",
+   "sources": [
+    "wiki",
+    "starling"
+   ],
+   "where": "starling fixes_cliffs.rs fixed_heightmap_long: (old + 64).min(511)",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "heightmaps_wire_form",
+   "v1_17_1": "NBT compound of long arrays named by heightmap type",
+   "v1_18_2": "the same NBT compound",
+   "sources": [
+    "mcdata",
+    "starling"
+   ],
+   "where": "mcdata heightmaps:nbt in both; starling translate.rs: the heightmaps are NBT long arrays by name up to 1.21.4",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "section_container_prefix",
+   "v1_17_1": "one big-endian short (non-air block count) then the block container",
+   "v1_18_2": "one big-endian short (non-air block count) then the block container, then the biome container",
+   "sources": [
+    "pchunk",
+    "mcdata",
+    "starling"
+   ],
+   "where": "pchunk 1.17 load(): readInt16BE, readUInt8; 1.18 ChunkSection.read(reader, ..., hasFluidCount) with hasFluidCount = version >= 26.1",
+   "confidence": "verified-schema",
+   "caveat": "the second short (fluid count) belongs to 26.1 and later, so it is NOT part of either fixture; starling step_1_21_11.rs documents the same: 1.21.11 has no fluid count, 26.1 added it."
+  },
+  {
+   "field": "container_long_count_prefix",
+   "v1_17_1": "present (a VarInt before the longs)",
+   "v1_18_2": "present (a VarInt before the longs)",
+   "sources": [
+    "pchunk",
+    "starling"
+   ],
+   "where": "pchunk noSizePrefix = version >= 1.21.5; starling chunk.rs: PalettedContainer.Data.write before 1.21.5 wrote a VarInt long count",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "single_valued_container",
+   "v1_17_1": "not relied on: the readers surveyed for pre-1.18 have no bits-per-entry 0 case",
+   "v1_18_2": "used: bits 0, one palette value, a zero long count",
+   "sources": [
+    "pchunk",
+    "quarry",
+    "starling"
+   ],
+   "where": "pchunk src/pc/1.17/ChunkColumn.js load() reads a palette length whenever bits <= 8 and has no 0 case, while src/pc/common/PaletteContainer.js SingleValueContainer (used by 1.18) writes u8 0 + value + u8 0; quarry v1_14 (still the base of its v1_19 class) does the same; starling chunk.rs read_layout handles bits 0 for the versions it supports (1.20.2 up)",
+   "confidence": "model",
+   "caveat": "This says what the surveyed implementations accept, not what a 1.17.1 server emits. No vanilla jar was reachable, so the 1.17.1 fixture avoids the case entirely."
+  },
+  {
+   "field": "block_palette_bit_floors",
+   "v1_17_1": "0 for a single-valued palette, 4..8 for an indirect one, wider means the global palette",
+   "v1_18_2": "same",
+   "sources": [
+    "pchunk",
+    "starling"
+   ],
+   "where": "pchunk constants MIN/MAX_BITS_PER_BLOCK 4/8; starling chunk.rs Strategy::configuration",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "biome_palette_bit_floors",
+   "v1_17_1": "0 for single-valued, 1..3 for indirect (64 entries per section, no 4-bit floor)",
+   "v1_18_2": "same",
+   "sources": [
+    "pchunk",
+    "starling"
+   ],
+   "where": "pchunk constants MIN/MAX_BITS_PER_BIOME 1/3; starling chunk.rs Strategy::configuration for Biomes",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "global_biome_palette_bits",
+   "v1_17_1": "ceil(log2(81)) = 7",
+   "v1_18_2": "ceil(log2(61)) = 6",
+   "sources": [
+    "mcdata",
+    "starling"
+   ],
+   "where": "crates/horizon-client/src/lan/chunks.rs:629 `biome_bits: ceil_log2(biome_registry.len())` and crates/horizon-client/src/game/network/remote/mod.rs:3007",
+   "confidence": "derived",
+   "caveat": "depends on the registry_size row, which is model-confidence."
+  },
+  {
+   "field": "block_entities_wire_form",
+   "v1_17_1": "array of full NBT compounds (x, y, z, id)",
+   "v1_18_2": "array of {packed xz byte with 4+4 bits, y i16, type varint, optional NBT}",
+   "sources": [
+    "mcdata"
+   ],
+   "where": "blockEntities: array<nbt> in 1.17.1 vs array<chunkBlockEntity> in 1.18.2 (types.chunkBlockEntity)",
+   "confidence": "verified-schema",
+   "caveat": "both fixtures carry zero block entities: no reachable licensed source gives the 1.18.2 block_entity_type number for a specific block, and inventing one is out of scope."
+  },
+  {
+   "field": "trust_edges",
+   "v1_17_1": "not in the packet",
+   "v1_18_2": "one boolean after blockEntities",
+   "sources": [
+    "mcdata"
+   ],
+   "where": "mcdata packet_map_chunk field lists",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "light_transport",
+   "v1_17_1": "separate update_light packet (id 0x25)",
+   "v1_18_2": "inside map_chunk: four BitSet masks as long arrays, then sky and block DataLayers",
+   "sources": [
+    "mcdata",
+    "wiki"
+   ],
+   "where": "mcdata 1.17.1 has no light fields in packet_map_chunk, 1.18.2 has skyLightMask .. blockLight",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "chunk_data_field_order",
+   "v1_17_1": "x, z, bitMap, heightmaps, biomes, chunkData, blockEntities",
+   "v1_18_2": "x, z, heightmaps, chunkData, blockEntities, trustEdges, skyLightMask, blockLightMask, emptySkyLightMask, emptyBlockLightMask, skyLight, blockLight",
+   "sources": [
+    "mcdata"
+   ],
+   "where": "packet_map_chunk in data/pc/1.17.1/protocol.json and data/pc/1.18.2/protocol.json",
+   "confidence": "verified-schema"
+  },
+  {
+   "field": "light_sections",
+   "v1_17_1": "sections + 2 = 18",
+   "v1_18_2": "sections + 2 = 26",
+   "sources": [
+    "pchunk",
+    "starling"
+   ],
+   "where": "pchunk 1.17/1.18 masks capacity numSections + 2; starling chunk.rs: bit i of a mask is light section minLightSection + i (one below the lowest block section)",
+   "confidence": "derived"
+  },
+  {
+   "field": "data_layer_bytes",
+   "v1_17_1": 2048,
+   "v1_18_2": 2048,
+   "sources": [
+    "starling",
+    "wiki"
+   ],
+   "where": "crates/horizon-protocol/src/chunk.rs Layers: byteArray(2048) per DataLayer",
+   "confidence": "verified-schema"
+  }
+ ],
+ "out_of_scope_findings": [
+  {
+   "note": "The Nether build height change (128 -> 256) falls in the same window and changes its section count 8 -> 16, but no licensed machine-readable source for the 1.17.1 Nether dimension type was reachable from this sandbox, so no Nether fixture is claimed here.",
+   "status": "unverified in this session"
+  },
+  {
+   "note": "Block state ids are only used inside the fixtures' local palettes. minecraft-data's 1.17 and 1.18 blocks.json agree for the four states used here, which is not evidence that state ids are stable across the window; the item/serializer question belongs to A40.",
+   "status": "flagged, not relied on"
+  },
+  {
+   "note": "Starling's ServerVersion stops at V1_20_2, and its Section::read always consumes two shorts (the 26.x layout). A real 1.17.1/1.18.2 chunk codec therefore needs its own section reader, not the current one. No adapter was added or activated by this task.",
+   "status": "reported to the dispatcher"
+  }
+ ],
+ "cross_check": {
+  "tool": "PrismarineJS/prismarine-chunk 1.41.0 @7fe2d54b9875afed71620f0197bf1751d41c76c7 (MIT) under Node v22.22.3",
+  "registries": "minecraft-data @0472b895985a7be903a86dfd8ce814c1edb8d8d2 data/pc/1.17 and data/pc/1.18",
+  "what": "the fixtures' chunkData blobs were handed to that library's 1.17 and 1.18 column loaders; its own section/biome readers reproduced the model",
+  "reads": "312 block-state and biome reads over 15 heights x 6 columns: 0 mismatches",
+  "round_trip": "its dump() re-serialised both blobs byte-identically to the committed bytes",
+  "correction_it_forced": "a 1.17.1 section may not use the bits-per-entry 0 (single-valued) container: that library and quarry both have no such case before 1.18, so every 1.17.1 section in the fixture is a 4-bit indirect container",
+  "script": "kept outside the repository (it needs node_modules); the commands are recorded in docs/arena-team/inbox/A39/T-0009-A39-result.md"
+ }
+}
