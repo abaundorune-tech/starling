@@ -105,3 +105,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 14:21: 21/21 Rust state tests, 16/16 Rust dynamic registry tests; A17 resumed after clarification. A15 L04 ready to assign; full runtime unverified.
 
 - 14:22: A15 L04 RUN Stop generating confirmed. A17 continues after clarification; both need compiler verification.
+
+- 14:49: exact A17/A15 Rust candidates compiled, 4/5 and 22/23 as delivered. Dispatcher corrected two test expectations in isolated copies, now 5/5 and 23/23. Two bounded amendment tasks prepared; real join remains unverified.
