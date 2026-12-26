@@ -733,20 +733,22 @@
       "task": "T-0010-L05-RUST-R1",
       "section": "T-0010-L05-RUST-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-R1-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST-R1.patch",
-      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime."
+      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime.",
+      "delivery": "26.12 15:19 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
       "agent": "A15",
       "task": "T-0010-L04-R1",
       "section": "T-0010-L04-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "assigned",
+      "state": "sent",
       "result": "docs/arena-team/inbox/A15/T-0010-L04-R1-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04-R1.patch",
-      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime."
+      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime.",
+      "delivery": "26.12 15:19 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     }
   ]
 }
