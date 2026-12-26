@@ -474,7 +474,7 @@
       "task": "T-0010-L06",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06",
-      "state": "sent",
+      "state": "blocked",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -487,7 +487,7 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch",
-      "verification": "All model-only prerequisite checks verified; integration is isolated and gated, not enabled by default; exact constraints in T10 section 15:45.",
+      "verification": "17:17: A7 UI shows substantial partial work in /tmp/a7-l06/base; response ended without final report or patch. Exact GitHub result/patch both 404. Not accepted, no testing, 763 remains gated. Do not repeat L06; recover existing draft only.",
       "delivery": "26.12 15:49 UTC+5 RUN through Arena UI; exact command and Stop generating confirmed."
     },
     {
@@ -751,6 +751,26 @@
       "patch": "docs/arena-team/inbox/A15/T-0010-L04-R1.patch",
       "verification": "A15 exact patch c9b94fd5… SHA256 b344d2e4…; original P1/P2/L04 predecessors applied cleanly, Rust 1.95.0 25/25, Python regenerated 22/22. Standalone fixtures only, real 763 keys not proven.",
       "delivery": "26.12 15:19 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
+    },
+    {
+      "agent": "A7",
+      "task": "T-0010-L06-EXPORT",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L06-EXPORT",
+      "state": "assigned",
+      "depends_on": [
+        "T-0010-L01-QA",
+        "T-0010-L02",
+        "T-0010-L03",
+        "T-0010-L02-R1",
+        "T-0010-L02-P3",
+        "T-0010-L02-P5",
+        "T-0010-L04-R1",
+        "T-0010-L05-RUST-R1"
+      ],
+      "result": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT.patch",
+      "verification": "Export existing partial L06 draft only; if ephemeral tree lost, write blocker report, no new implementation."
     }
   ]
 }
