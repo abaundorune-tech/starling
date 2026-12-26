@@ -474,7 +474,7 @@
       "task": "T-0010-L06",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -487,7 +487,8 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch",
-      "verification": "All model-only prerequisite checks verified; integration is isolated and gated, not enabled by default; exact constraints in T10 section 15:45."
+      "verification": "All model-only prerequisite checks verified; integration is isolated and gated, not enabled by default; exact constraints in T10 section 15:45.",
+      "delivery": "26.12 15:49 UTC+5 RUN through Arena UI; exact command and Stop generating confirmed."
     },
     {
       "agent": "A11",
