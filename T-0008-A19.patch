@@ -1,0 +1,1204 @@
+diff --git a/crates/horizon-protocol/tests/play_packet_ids_1_19_4_1_20_1.json b/crates/horizon-protocol/tests/play_packet_ids_1_19_4_1_20_1.json
+new file mode 100644
+index 00000000..f9900c32
+--- /dev/null
++++ b/crates/horizon-protocol/tests/play_packet_ids_1_19_4_1_20_1.json
+@@ -0,0 +1,1037 @@
++{
++  "task": "T-0008-A19",
++  "agent": "A19",
++  "title": "Ordinary Play packet IDs, Java 1.19.4 -> 1.20.1 (test-only mapping)",
++  "protocol_numbers": {
++    "1.19.4": 762,
++    "1.20": 763,
++    "1.20.1": 763
++  },
++  "mapping_summary": "Identity mapping: 1.19.4 and 1.20.1 use the same ordinary Play packet IDs in both directions. 1.20.1 shares protocol 763 with 1.20 (no separate protocol.json in minecraft-data; version.json states 763 / majorVersion 1.20).",
++  "sources": [
++    {
++      "name": "ViaVersion",
++      "repo": "ViaVersion/ViaVersion",
++      "commit": "b7cd397228f539ad525ab74a173938035fe93322",
++      "files": [
++        {
++          "path": "common/src/main/java/com/viaversion/viaversion/protocols/v1_19_3to1_19_4/packet/ClientboundPackets1_19_4.java",
++          "blob_sha": "ce1b9f8e172b54567a81b20d4b041f09eed7f5dc"
++        },
++        {
++          "path": "common/src/main/java/com/viaversion/viaversion/protocols/v1_19_3to1_19_4/packet/ServerboundPackets1_19_4.java",
++          "blob_sha": "b7db9b2c1d2b7ad3080fa3c896264aba445fe174"
++        },
++        {
++          "path": "api/src/main/java/com/viaversion/viaversion/api/protocol/version/ProtocolVersion.java",
++          "blob_sha": "fbfb39e9a7f447d15ae793de304ef4c9259731aa"
++        },
++        {
++          "path": "common/src/main/java/com/viaversion/viaversion/protocols/v1_20to1_20_2/Protocol1_20To1_20_2.java",
++          "blob_sha": "386e9d09d9610e5730c4aa878634d8f3c7c953b4"
++        }
++      ]
++    },
++    {
++      "name": "minecraft-data",
++      "repo": "PrismarineJS/minecraft-data",
++      "commit": "0472b895985a7be903a86dfd8ce814c1edb8d8d2",
++      "files": [
++        {
++          "path": "data/pc/1.19.4/protocol.json",
++          "note": "Play toClient/toServer packet mapper"
++        },
++        {
++          "path": "data/pc/1.20/protocol.json",
++          "note": "Play toClient/toServer packet mapper; identical ID set to 1.19.4"
++        },
++        {
++          "path": "data/pc/1.20.1/version.json",
++          "note": "protocol 763, majorVersion 1.20 (no separate protocol.json)"
++        }
++      ]
++    }
++  ],
++  "clientbound": {
++    "count": 111,
++    "packets": [
++      {
++        "id": 0,
++        "id_hex": "0x00",
++        "name_viaversion": "BUNDLE_DELIMITER",
++        "name_minecraft_data": "bundle_delimiter"
++      },
++      {
++        "id": 1,
++        "id_hex": "0x01",
++        "name_viaversion": "ADD_ENTITY",
++        "name_minecraft_data": "spawn_entity"
++      },
++      {
++        "id": 2,
++        "id_hex": "0x02",
++        "name_viaversion": "ADD_EXPERIENCE_ORB",
++        "name_minecraft_data": "spawn_entity_experience_orb"
++      },
++      {
++        "id": 3,
++        "id_hex": "0x03",
++        "name_viaversion": "ADD_PLAYER",
++        "name_minecraft_data": "named_entity_spawn"
++      },
++      {
++        "id": 4,
++        "id_hex": "0x04",
++        "name_viaversion": "ANIMATE",
++        "name_minecraft_data": "animation"
++      },
++      {
++        "id": 5,
++        "id_hex": "0x05",
++        "name_viaversion": "AWARD_STATS",
++        "name_minecraft_data": "statistics"
++      },
++      {
++        "id": 6,
++        "id_hex": "0x06",
++        "name_viaversion": "BLOCK_CHANGED_ACK",
++        "name_minecraft_data": "acknowledge_player_digging"
++      },
++      {
++        "id": 7,
++        "id_hex": "0x07",
++        "name_viaversion": "BLOCK_DESTRUCTION",
++        "name_minecraft_data": "block_break_animation"
++      },
++      {
++        "id": 8,
++        "id_hex": "0x08",
++        "name_viaversion": "BLOCK_ENTITY_DATA",
++        "name_minecraft_data": "tile_entity_data"
++      },
++      {
++        "id": 9,
++        "id_hex": "0x09",
++        "name_viaversion": "BLOCK_EVENT",
++        "name_minecraft_data": "block_action"
++      },
++      {
++        "id": 10,
++        "id_hex": "0x0A",
++        "name_viaversion": "BLOCK_UPDATE",
++        "name_minecraft_data": "block_change"
++      },
++      {
++        "id": 11,
++        "id_hex": "0x0B",
++        "name_viaversion": "BOSS_EVENT",
++        "name_minecraft_data": "boss_bar"
++      },
++      {
++        "id": 12,
++        "id_hex": "0x0C",
++        "name_viaversion": "CHANGE_DIFFICULTY",
++        "name_minecraft_data": "difficulty"
++      },
++      {
++        "id": 13,
++        "id_hex": "0x0D",
++        "name_viaversion": "CHUNKS_BIOMES",
++        "name_minecraft_data": "chunk_biomes"
++      },
++      {
++        "id": 14,
++        "id_hex": "0x0E",
++        "name_viaversion": "CLEAR_TITLES",
++        "name_minecraft_data": "clear_titles"
++      },
++      {
++        "id": 15,
++        "id_hex": "0x0F",
++        "name_viaversion": "COMMAND_SUGGESTIONS",
++        "name_minecraft_data": "tab_complete"
++      },
++      {
++        "id": 16,
++        "id_hex": "0x10",
++        "name_viaversion": "COMMANDS",
++        "name_minecraft_data": "declare_commands"
++      },
++      {
++        "id": 17,
++        "id_hex": "0x11",
++        "name_viaversion": "CONTAINER_CLOSE",
++        "name_minecraft_data": "close_window"
++      },
++      {
++        "id": 18,
++        "id_hex": "0x12",
++        "name_viaversion": "CONTAINER_SET_CONTENT",
++        "name_minecraft_data": "window_items"
++      },
++      {
++        "id": 19,
++        "id_hex": "0x13",
++        "name_viaversion": "CONTAINER_SET_DATA",
++        "name_minecraft_data": "craft_progress_bar"
++      },
++      {
++        "id": 20,
++        "id_hex": "0x14",
++        "name_viaversion": "CONTAINER_SET_SLOT",
++        "name_minecraft_data": "set_slot"
++      },
++      {
++        "id": 21,
++        "id_hex": "0x15",
++        "name_viaversion": "COOLDOWN",
++        "name_minecraft_data": "set_cooldown"
++      },
++      {
++        "id": 22,
++        "id_hex": "0x16",
++        "name_viaversion": "CUSTOM_CHAT_COMPLETIONS",
++        "name_minecraft_data": "chat_suggestions"
++      },
++      {
++        "id": 23,
++        "id_hex": "0x17",
++        "name_viaversion": "CUSTOM_PAYLOAD",
++        "name_minecraft_data": "custom_payload"
++      },
++      {
++        "id": 24,
++        "id_hex": "0x18",
++        "name_viaversion": "DAMAGE_EVENT",
++        "name_minecraft_data": "damage_event"
++      },
++      {
++        "id": 25,
++        "id_hex": "0x19",
++        "name_viaversion": "DELETE_CHAT",
++        "name_minecraft_data": "hide_message"
++      },
++      {
++        "id": 26,
++        "id_hex": "0x1A",
++        "name_viaversion": "DISCONNECT",
++        "name_minecraft_data": "kick_disconnect"
++      },
++      {
++        "id": 27,
++        "id_hex": "0x1B",
++        "name_viaversion": "DISGUISED_CHAT",
++        "name_minecraft_data": "profileless_chat"
++      },
++      {
++        "id": 28,
++        "id_hex": "0x1C",
++        "name_viaversion": "ENTITY_EVENT",
++        "name_minecraft_data": "entity_status"
++      },
++      {
++        "id": 29,
++        "id_hex": "0x1D",
++        "name_viaversion": "EXPLODE",
++        "name_minecraft_data": "explosion"
++      },
++      {
++        "id": 30,
++        "id_hex": "0x1E",
++        "name_viaversion": "FORGET_LEVEL_CHUNK",
++        "name_minecraft_data": "unload_chunk"
++      },
++      {
++        "id": 31,
++        "id_hex": "0x1F",
++        "name_viaversion": "GAME_EVENT",
++        "name_minecraft_data": "game_state_change"
++      },
++      {
++        "id": 32,
++        "id_hex": "0x20",
++        "name_viaversion": "HORSE_SCREEN_OPEN",
++        "name_minecraft_data": "open_horse_window"
++      },
++      {
++        "id": 33,
++        "id_hex": "0x21",
++        "name_viaversion": "HURT_ANIMATION",
++        "name_minecraft_data": "hurt_animation"
++      },
++      {
++        "id": 34,
++        "id_hex": "0x22",
++        "name_viaversion": "INITIALIZE_BORDER",
++        "name_minecraft_data": "initialize_world_border"
++      },
++      {
++        "id": 35,
++        "id_hex": "0x23",
++        "name_viaversion": "KEEP_ALIVE",
++        "name_minecraft_data": "keep_alive"
++      },
++      {
++        "id": 36,
++        "id_hex": "0x24",
++        "name_viaversion": "LEVEL_CHUNK_WITH_LIGHT",
++        "name_minecraft_data": "map_chunk"
++      },
++      {
++        "id": 37,
++        "id_hex": "0x25",
++        "name_viaversion": "LEVEL_EVENT",
++        "name_minecraft_data": "world_event"
++      },
++      {
++        "id": 38,
++        "id_hex": "0x26",
++        "name_viaversion": "LEVEL_PARTICLES",
++        "name_minecraft_data": "world_particles"
++      },
++      {
++        "id": 39,
++        "id_hex": "0x27",
++        "name_viaversion": "LIGHT_UPDATE",
++        "name_minecraft_data": "update_light"
++      },
++      {
++        "id": 40,
++        "id_hex": "0x28",
++        "name_viaversion": "LOGIN",
++        "name_minecraft_data": "login"
++      },
++      {
++        "id": 41,
++        "id_hex": "0x29",
++        "name_viaversion": "MAP_ITEM_DATA",
++        "name_minecraft_data": "map"
++      },
++      {
++        "id": 42,
++        "id_hex": "0x2A",
++        "name_viaversion": "MERCHANT_OFFERS",
++        "name_minecraft_data": "trade_list"
++      },
++      {
++        "id": 43,
++        "id_hex": "0x2B",
++        "name_viaversion": "MOVE_ENTITY_POS",
++        "name_minecraft_data": "rel_entity_move"
++      },
++      {
++        "id": 44,
++        "id_hex": "0x2C",
++        "name_viaversion": "MOVE_ENTITY_POS_ROT",
++        "name_minecraft_data": "entity_move_look"
++      },
++      {
++        "id": 45,
++        "id_hex": "0x2D",
++        "name_viaversion": "MOVE_ENTITY_ROT",
++        "name_minecraft_data": "entity_look"
++      },
++      {
++        "id": 46,
++        "id_hex": "0x2E",
++        "name_viaversion": "MOVE_VEHICLE",
++        "name_minecraft_data": "vehicle_move"
++      },
++      {
++        "id": 47,
++        "id_hex": "0x2F",
++        "name_viaversion": "OPEN_BOOK",
++        "name_minecraft_data": "open_book"
++      },
++      {
++        "id": 48,
++        "id_hex": "0x30",
++        "name_viaversion": "OPEN_SCREEN",
++        "name_minecraft_data": "open_window"
++      },
++      {
++        "id": 49,
++        "id_hex": "0x31",
++        "name_viaversion": "OPEN_SIGN_EDITOR",
++        "name_minecraft_data": "open_sign_entity"
++      },
++      {
++        "id": 50,
++        "id_hex": "0x32",
++        "name_viaversion": "PING",
++        "name_minecraft_data": "ping"
++      },
++      {
++        "id": 51,
++        "id_hex": "0x33",
++        "name_viaversion": "PLACE_GHOST_RECIPE",
++        "name_minecraft_data": "craft_recipe_response"
++      },
++      {
++        "id": 52,
++        "id_hex": "0x34",
++        "name_viaversion": "PLAYER_ABILITIES",
++        "name_minecraft_data": "abilities"
++      },
++      {
++        "id": 53,
++        "id_hex": "0x35",
++        "name_viaversion": "PLAYER_CHAT",
++        "name_minecraft_data": "player_chat"
++      },
++      {
++        "id": 54,
++        "id_hex": "0x36",
++        "name_viaversion": "PLAYER_COMBAT_END",
++        "name_minecraft_data": "end_combat_event"
++      },
++      {
++        "id": 55,
++        "id_hex": "0x37",
++        "name_viaversion": "PLAYER_COMBAT_ENTER",
++        "name_minecraft_data": "enter_combat_event"
++      },
++      {
++        "id": 56,
++        "id_hex": "0x38",
++        "name_viaversion": "PLAYER_COMBAT_KILL",
++        "name_minecraft_data": "death_combat_event"
++      },
++      {
++        "id": 57,
++        "id_hex": "0x39",
++        "name_viaversion": "PLAYER_INFO_REMOVE",
++        "name_minecraft_data": "player_remove"
++      },
++      {
++        "id": 58,
++        "id_hex": "0x3A",
++        "name_viaversion": "PLAYER_INFO_UPDATE",
++        "name_minecraft_data": "player_info"
++      },
++      {
++        "id": 59,
++        "id_hex": "0x3B",
++        "name_viaversion": "PLAYER_LOOK_AT",
++        "name_minecraft_data": "face_player"
++      },
++      {
++        "id": 60,
++        "id_hex": "0x3C",
++        "name_viaversion": "PLAYER_POSITION",
++        "name_minecraft_data": "position"
++      },
++      {
++        "id": 61,
++        "id_hex": "0x3D",
++        "name_viaversion": "RECIPE",
++        "name_minecraft_data": "unlock_recipes"
++      },
++      {
++        "id": 62,
++        "id_hex": "0x3E",
++        "name_viaversion": "REMOVE_ENTITIES",
++        "name_minecraft_data": "entity_destroy"
++      },
++      {
++        "id": 63,
++        "id_hex": "0x3F",
++        "name_viaversion": "REMOVE_MOB_EFFECT",
++        "name_minecraft_data": "remove_entity_effect"
++      },
++      {
++        "id": 64,
++        "id_hex": "0x40",
++        "name_viaversion": "RESOURCE_PACK",
++        "name_minecraft_data": "resource_pack_send"
++      },
++      {
++        "id": 65,
++        "id_hex": "0x41",
++        "name_viaversion": "RESPAWN",
++        "name_minecraft_data": "respawn"
++      },
++      {
++        "id": 66,
++        "id_hex": "0x42",
++        "name_viaversion": "ROTATE_HEAD",
++        "name_minecraft_data": "entity_head_rotation"
++      },
++      {
++        "id": 67,
++        "id_hex": "0x43",
++        "name_viaversion": "SECTION_BLOCKS_UPDATE",
++        "name_minecraft_data": "multi_block_change"
++      },
++      {
++        "id": 68,
++        "id_hex": "0x44",
++        "name_viaversion": "SELECT_ADVANCEMENTS_TAB",
++        "name_minecraft_data": "select_advancement_tab"
++      },
++      {
++        "id": 69,
++        "id_hex": "0x45",
++        "name_viaversion": "SERVER_DATA",
++        "name_minecraft_data": "server_data"
++      },
++      {
++        "id": 70,
++        "id_hex": "0x46",
++        "name_viaversion": "SET_ACTION_BAR_TEXT",
++        "name_minecraft_data": "action_bar"
++      },
++      {
++        "id": 71,
++        "id_hex": "0x47",
++        "name_viaversion": "SET_BORDER_CENTER",
++        "name_minecraft_data": "world_border_center"
++      },
++      {
++        "id": 72,
++        "id_hex": "0x48",
++        "name_viaversion": "SET_BORDER_LERP_SIZE",
++        "name_minecraft_data": "world_border_lerp_size"
++      },
++      {
++        "id": 73,
++        "id_hex": "0x49",
++        "name_viaversion": "SET_BORDER_SIZE",
++        "name_minecraft_data": "world_border_size"
++      },
++      {
++        "id": 74,
++        "id_hex": "0x4A",
++        "name_viaversion": "SET_BORDER_WARNING_DELAY",
++        "name_minecraft_data": "world_border_warning_delay"
++      },
++      {
++        "id": 75,
++        "id_hex": "0x4B",
++        "name_viaversion": "SET_BORDER_WARNING_DISTANCE",
++        "name_minecraft_data": "world_border_warning_reach"
++      },
++      {
++        "id": 76,
++        "id_hex": "0x4C",
++        "name_viaversion": "SET_CAMERA",
++        "name_minecraft_data": "camera"
++      },
++      {
++        "id": 77,
++        "id_hex": "0x4D",
++        "name_viaversion": "SET_CARRIED_ITEM",
++        "name_minecraft_data": "held_item_slot"
++      },
++      {
++        "id": 78,
++        "id_hex": "0x4E",
++        "name_viaversion": "SET_CHUNK_CACHE_CENTER",
++        "name_minecraft_data": "update_view_position"
++      },
++      {
++        "id": 79,
++        "id_hex": "0x4F",
++        "name_viaversion": "SET_CHUNK_CACHE_RADIUS",
++        "name_minecraft_data": "update_view_distance"
++      },
++      {
++        "id": 80,
++        "id_hex": "0x50",
++        "name_viaversion": "SET_DEFAULT_SPAWN_POSITION",
++        "name_minecraft_data": "spawn_position"
++      },
++      {
++        "id": 81,
++        "id_hex": "0x51",
++        "name_viaversion": "SET_DISPLAY_OBJECTIVE",
++        "name_minecraft_data": "scoreboard_display_objective"
++      },
++      {
++        "id": 82,
++        "id_hex": "0x52",
++        "name_viaversion": "SET_ENTITY_DATA",
++        "name_minecraft_data": "entity_metadata"
++      },
++      {
++        "id": 83,
++        "id_hex": "0x53",
++        "name_viaversion": "SET_ENTITY_LINK",
++        "name_minecraft_data": "attach_entity"
++      },
++      {
++        "id": 84,
++        "id_hex": "0x54",
++        "name_viaversion": "SET_ENTITY_MOTION",
++        "name_minecraft_data": "entity_velocity"
++      },
++      {
++        "id": 85,
++        "id_hex": "0x55",
++        "name_viaversion": "SET_EQUIPMENT",
++        "name_minecraft_data": "entity_equipment"
++      },
++      {
++        "id": 86,
++        "id_hex": "0x56",
++        "name_viaversion": "SET_EXPERIENCE",
++        "name_minecraft_data": "experience"
++      },
++      {
++        "id": 87,
++        "id_hex": "0x57",
++        "name_viaversion": "SET_HEALTH",
++        "name_minecraft_data": "update_health"
++      },
++      {
++        "id": 88,
++        "id_hex": "0x58",
++        "name_viaversion": "SET_OBJECTIVE",
++        "name_minecraft_data": "scoreboard_objective"
++      },
++      {
++        "id": 89,
++        "id_hex": "0x59",
++        "name_viaversion": "SET_PASSENGERS",
++        "name_minecraft_data": "set_passengers"
++      },
++      {
++        "id": 90,
++        "id_hex": "0x5A",
++        "name_viaversion": "SET_PLAYER_TEAM",
++        "name_minecraft_data": "teams"
++      },
++      {
++        "id": 91,
++        "id_hex": "0x5B",
++        "name_viaversion": "SET_SCORE",
++        "name_minecraft_data": "scoreboard_score"
++      },
++      {
++        "id": 92,
++        "id_hex": "0x5C",
++        "name_viaversion": "SET_SIMULATION_DISTANCE",
++        "name_minecraft_data": "simulation_distance"
++      },
++      {
++        "id": 93,
++        "id_hex": "0x5D",
++        "name_viaversion": "SET_SUBTITLE_TEXT",
++        "name_minecraft_data": "set_title_subtitle"
++      },
++      {
++        "id": 94,
++        "id_hex": "0x5E",
++        "name_viaversion": "SET_TIME",
++        "name_minecraft_data": "update_time"
++      },
++      {
++        "id": 95,
++        "id_hex": "0x5F",
++        "name_viaversion": "SET_TITLE_TEXT",
++        "name_minecraft_data": "set_title_text"
++      },
++      {
++        "id": 96,
++        "id_hex": "0x60",
++        "name_viaversion": "SET_TITLES_ANIMATION",
++        "name_minecraft_data": "set_title_time"
++      },
++      {
++        "id": 97,
++        "id_hex": "0x61",
++        "name_viaversion": "SOUND_ENTITY",
++        "name_minecraft_data": "entity_sound_effect"
++      },
++      {
++        "id": 98,
++        "id_hex": "0x62",
++        "name_viaversion": "SOUND",
++        "name_minecraft_data": "sound_effect"
++      },
++      {
++        "id": 99,
++        "id_hex": "0x63",
++        "name_viaversion": "STOP_SOUND",
++        "name_minecraft_data": "stop_sound"
++      },
++      {
++        "id": 100,
++        "id_hex": "0x64",
++        "name_viaversion": "SYSTEM_CHAT",
++        "name_minecraft_data": "system_chat"
++      },
++      {
++        "id": 101,
++        "id_hex": "0x65",
++        "name_viaversion": "TAB_LIST",
++        "name_minecraft_data": "playerlist_header"
++      },
++      {
++        "id": 102,
++        "id_hex": "0x66",
++        "name_viaversion": "TAG_QUERY",
++        "name_minecraft_data": "nbt_query_response"
++      },
++      {
++        "id": 103,
++        "id_hex": "0x67",
++        "name_viaversion": "TAKE_ITEM_ENTITY",
++        "name_minecraft_data": "collect"
++      },
++      {
++        "id": 104,
++        "id_hex": "0x68",
++        "name_viaversion": "TELEPORT_ENTITY",
++        "name_minecraft_data": "entity_teleport"
++      },
++      {
++        "id": 105,
++        "id_hex": "0x69",
++        "name_viaversion": "UPDATE_ADVANCEMENTS",
++        "name_minecraft_data": "advancements"
++      },
++      {
++        "id": 106,
++        "id_hex": "0x6A",
++        "name_viaversion": "UPDATE_ATTRIBUTES",
++        "name_minecraft_data": "entity_update_attributes"
++      },
++      {
++        "id": 107,
++        "id_hex": "0x6B",
++        "name_viaversion": "UPDATE_ENABLED_FEATURES",
++        "name_minecraft_data": "feature_flags"
++      },
++      {
++        "id": 108,
++        "id_hex": "0x6C",
++        "name_viaversion": "UPDATE_MOB_EFFECT",
++        "name_minecraft_data": "entity_effect"
++      },
++      {
++        "id": 109,
++        "id_hex": "0x6D",
++        "name_viaversion": "UPDATE_RECIPES",
++        "name_minecraft_data": "declare_recipes"
++      },
++      {
++        "id": 110,
++        "id_hex": "0x6E",
++        "name_viaversion": "UPDATE_TAGS",
++        "name_minecraft_data": "tags"
++      }
++    ]
++  },
++  "serverbound": {
++    "count": 51,
++    "packets": [
++      {
++        "id": 0,
++        "id_hex": "0x00",
++        "name_viaversion": "ACCEPT_TELEPORTATION",
++        "name_minecraft_data": "teleport_confirm"
++      },
++      {
++        "id": 1,
++        "id_hex": "0x01",
++        "name_viaversion": "BLOCK_ENTITY_TAG_QUERY",
++        "name_minecraft_data": "query_block_nbt"
++      },
++      {
++        "id": 2,
++        "id_hex": "0x02",
++        "name_viaversion": "CHANGE_DIFFICULTY",
++        "name_minecraft_data": "set_difficulty"
++      },
++      {
++        "id": 3,
++        "id_hex": "0x03",
++        "name_viaversion": "CHAT_ACK",
++        "name_minecraft_data": "message_acknowledgement"
++      },
++      {
++        "id": 4,
++        "id_hex": "0x04",
++        "name_viaversion": "CHAT_COMMAND",
++        "name_minecraft_data": "chat_command"
++      },
++      {
++        "id": 5,
++        "id_hex": "0x05",
++        "name_viaversion": "CHAT",
++        "name_minecraft_data": "chat_message"
++      },
++      {
++        "id": 6,
++        "id_hex": "0x06",
++        "name_viaversion": "CHAT_SESSION_UPDATE",
++        "name_minecraft_data": "chat_session_update"
++      },
++      {
++        "id": 7,
++        "id_hex": "0x07",
++        "name_viaversion": "CLIENT_COMMAND",
++        "name_minecraft_data": "client_command"
++      },
++      {
++        "id": 8,
++        "id_hex": "0x08",
++        "name_viaversion": "CLIENT_INFORMATION",
++        "name_minecraft_data": "settings"
++      },
++      {
++        "id": 9,
++        "id_hex": "0x09",
++        "name_viaversion": "COMMAND_SUGGESTION",
++        "name_minecraft_data": "tab_complete"
++      },
++      {
++        "id": 10,
++        "id_hex": "0x0A",
++        "name_viaversion": "CONTAINER_BUTTON_CLICK",
++        "name_minecraft_data": "enchant_item"
++      },
++      {
++        "id": 11,
++        "id_hex": "0x0B",
++        "name_viaversion": "CONTAINER_CLICK",
++        "name_minecraft_data": "window_click"
++      },
++      {
++        "id": 12,
++        "id_hex": "0x0C",
++        "name_viaversion": "CONTAINER_CLOSE",
++        "name_minecraft_data": "close_window"
++      },
++      {
++        "id": 13,
++        "id_hex": "0x0D",
++        "name_viaversion": "CUSTOM_PAYLOAD",
++        "name_minecraft_data": "custom_payload"
++      },
++      {
++        "id": 14,
++        "id_hex": "0x0E",
++        "name_viaversion": "EDIT_BOOK",
++        "name_minecraft_data": "edit_book"
++      },
++      {
++        "id": 15,
++        "id_hex": "0x0F",
++        "name_viaversion": "ENTITY_TAG_QUERY",
++        "name_minecraft_data": "query_entity_nbt"
++      },
++      {
++        "id": 16,
++        "id_hex": "0x10",
++        "name_viaversion": "INTERACT",
++        "name_minecraft_data": "use_entity"
++      },
++      {
++        "id": 17,
++        "id_hex": "0x11",
++        "name_viaversion": "JIGSAW_GENERATE",
++        "name_minecraft_data": "generate_structure"
++      },
++      {
++        "id": 18,
++        "id_hex": "0x12",
++        "name_viaversion": "KEEP_ALIVE",
++        "name_minecraft_data": "keep_alive"
++      },
++      {
++        "id": 19,
++        "id_hex": "0x13",
++        "name_viaversion": "LOCK_DIFFICULTY",
++        "name_minecraft_data": "lock_difficulty"
++      },
++      {
++        "id": 20,
++        "id_hex": "0x14",
++        "name_viaversion": "MOVE_PLAYER_POS",
++        "name_minecraft_data": "position"
++      },
++      {
++        "id": 21,
++        "id_hex": "0x15",
++        "name_viaversion": "MOVE_PLAYER_POS_ROT",
++        "name_minecraft_data": "position_look"
++      },
++      {
++        "id": 22,
++        "id_hex": "0x16",
++        "name_viaversion": "MOVE_PLAYER_ROT",
++        "name_minecraft_data": "look"
++      },
++      {
++        "id": 23,
++        "id_hex": "0x17",
++        "name_viaversion": "MOVE_PLAYER_STATUS_ONLY",
++        "name_minecraft_data": "flying"
++      },
++      {
++        "id": 24,
++        "id_hex": "0x18",
++        "name_viaversion": "MOVE_VEHICLE",
++        "name_minecraft_data": "vehicle_move"
++      },
++      {
++        "id": 25,
++        "id_hex": "0x19",
++        "name_viaversion": "PADDLE_BOAT",
++        "name_minecraft_data": "steer_boat"
++      },
++      {
++        "id": 26,
++        "id_hex": "0x1A",
++        "name_viaversion": "PICK_ITEM",
++        "name_minecraft_data": "pick_item"
++      },
++      {
++        "id": 27,
++        "id_hex": "0x1B",
++        "name_viaversion": "PLACE_RECIPE",
++        "name_minecraft_data": "craft_recipe_request"
++      },
++      {
++        "id": 28,
++        "id_hex": "0x1C",
++        "name_viaversion": "PLAYER_ABILITIES",
++        "name_minecraft_data": "abilities"
++      },
++      {
++        "id": 29,
++        "id_hex": "0x1D",
++        "name_viaversion": "PLAYER_ACTION",
++        "name_minecraft_data": "block_dig"
++      },
++      {
++        "id": 30,
++        "id_hex": "0x1E",
++        "name_viaversion": "PLAYER_COMMAND",
++        "name_minecraft_data": "entity_action"
++      },
++      {
++        "id": 31,
++        "id_hex": "0x1F",
++        "name_viaversion": "PLAYER_INPUT",
++        "name_minecraft_data": "steer_vehicle"
++      },
++      {
++        "id": 32,
++        "id_hex": "0x20",
++        "name_viaversion": "PONG",
++        "name_minecraft_data": "pong"
++      },
++      {
++        "id": 33,
++        "id_hex": "0x21",
++        "name_viaversion": "RECIPE_BOOK_CHANGE_SETTINGS",
++        "name_minecraft_data": "recipe_book"
++      },
++      {
++        "id": 34,
++        "id_hex": "0x22",
++        "name_viaversion": "RECIPE_BOOK_SEEN_RECIPE",
++        "name_minecraft_data": "displayed_recipe"
++      },
++      {
++        "id": 35,
++        "id_hex": "0x23",
++        "name_viaversion": "RENAME_ITEM",
++        "name_minecraft_data": "name_item"
++      },
++      {
++        "id": 36,
++        "id_hex": "0x24",
++        "name_viaversion": "RESOURCE_PACK",
++        "name_minecraft_data": "resource_pack_receive"
++      },
++      {
++        "id": 37,
++        "id_hex": "0x25",
++        "name_viaversion": "SEEN_ADVANCEMENTS",
++        "name_minecraft_data": "advancement_tab"
++      },
++      {
++        "id": 38,
++        "id_hex": "0x26",
++        "name_viaversion": "SELECT_TRADE",
++        "name_minecraft_data": "select_trade"
++      },
++      {
++        "id": 39,
++        "id_hex": "0x27",
++        "name_viaversion": "SET_BEACON",
++        "name_minecraft_data": "set_beacon_effect"
++      },
++      {
++        "id": 40,
++        "id_hex": "0x28",
++        "name_viaversion": "SET_CARRIED_ITEM",
++        "name_minecraft_data": "held_item_slot"
++      },
++      {
++        "id": 41,
++        "id_hex": "0x29",
++        "name_viaversion": "SET_COMMAND_BLOCK",
++        "name_minecraft_data": "update_command_block"
++      },
++      {
++        "id": 42,
++        "id_hex": "0x2A",
++        "name_viaversion": "SET_COMMAND_MINECART",
++        "name_minecraft_data": "update_command_block_minecart"
++      },
++      {
++        "id": 43,
++        "id_hex": "0x2B",
++        "name_viaversion": "SET_CREATIVE_MODE_SLOT",
++        "name_minecraft_data": "set_creative_slot"
++      },
++      {
++        "id": 44,
++        "id_hex": "0x2C",
++        "name_viaversion": "SET_JIGSAW_BLOCK",
++        "name_minecraft_data": "update_jigsaw_block"
++      },
++      {
++        "id": 45,
++        "id_hex": "0x2D",
++        "name_viaversion": "SET_STRUCTURE_BLOCK",
++        "name_minecraft_data": "update_structure_block"
++      },
++      {
++        "id": 46,
++        "id_hex": "0x2E",
++        "name_viaversion": "SIGN_UPDATE",
++        "name_minecraft_data": "update_sign"
++      },
++      {
++        "id": 47,
++        "id_hex": "0x2F",
++        "name_viaversion": "SWING",
++        "name_minecraft_data": "arm_animation"
++      },
++      {
++        "id": 48,
++        "id_hex": "0x30",
++        "name_viaversion": "TELEPORT_TO_ENTITY",
++        "name_minecraft_data": "spectate"
++      },
++      {
++        "id": 49,
++        "id_hex": "0x31",
++        "name_viaversion": "USE_ITEM_ON",
++        "name_minecraft_data": "block_place"
++      },
++      {
++        "id": 50,
++        "id_hex": "0x32",
++        "name_viaversion": "USE_ITEM",
++        "name_minecraft_data": "use_item"
++      }
++    ]
++  }
++}
+\ No newline at end of file
+diff --git a/tools/verify_play_packet_ids_1_19_4_1_20_1.py b/tools/verify_play_packet_ids_1_19_4_1_20_1.py
+new file mode 100644
+index 00000000..5d2de0e1
+--- /dev/null
++++ b/tools/verify_play_packet_ids_1_19_4_1_20_1.py
+@@ -0,0 +1,154 @@
++#!/usr/bin/env python3
++"""Test-only verification for the 1.19.4 -> 1.20.1 ordinary Play packet ID mapping.
++
++This is a data-only check. It does not touch ServerVersion, the UI, or any active
++protocol path. It validates the JSON fixture in
++`crates/horizon-protocol/tests/play_packet_ids_1_19_4_1_20_1.json` against:
++
++1. internal consistency (counts, contiguous ids, both name sources present);
++2. the two independent public sources the fixture was built from, when their
++   files are supplied:
++   - ViaVersion enums (ClientboundPackets1_19_4.java / ServerboundPackets1_19_4.java)
++   - minecraft-data protocol.json (data/pc/1.19.4/protocol.json)
++
++Run:
++    python3 tools/verify_play_packet_ids_1_19_4_1_20_1.py \
++        --fixture crates/horizon-protocol/tests/play_packet_ids_1_19_4_1_20_1.json \
++        --via-cb /path/ClientboundPackets1_19_4.java \
++        --via-sb /path/ServerboundPackets1_19_4.java \
++        --mcdata /path/data/pc/1.19.4/protocol.json
++
++Without the source paths it still runs the internal-consistency checks.
++"""
++
++import argparse
++import json
++import re
++import sys
++from pathlib import Path
++
++EXPECTED_CLIENTBOUND = 111  # 0x00..0x6E
++EXPECTED_SERVERBOUND = 51   # 0x00..0x32
++
++
++def parse_via_enum(path: Path):
++    """Parse a ViaVersion packet enum into {id: name}."""
++    out = {}
++    for line in path.read_text().splitlines():
++        m = re.match(r"\s+([A-Z_0-9]+)[,;]?\s*//\s*(0x[0-9A-Fa-f]+)", line)
++        if m:
++            out[int(m.group(2), 16)] = m.group(1)
++    return out
++
++
++def parse_mcdata_play(path: Path):
++    """Parse minecraft-data protocol.json Play packet mapper into {dirn: {id: name}}."""
++    d = json.loads(path.read_text())
++    out = {}
++    for dirn, key in (("clientbound", "toClient"), ("serverbound", "toServer")):
++        packet = d["play"][key]["types"]["packet"]
++        mapper = packet[1][0]["type"][1]
++        out[dirn] = {int(k, 16): v for k, v in mapper["mappings"].items()}
++    return out
++
++
++def check_contiguous(name, ids):
++    s = sorted(ids)
++    if s != list(range(len(s))):
++        raise AssertionError(f"{name}: ids are not contiguous 0..{len(s)-1}: {s}")
++
++
++def main():
++    ap = argparse.ArgumentParser(description=__doc__)
++    ap.add_argument("--fixture", required=True, type=Path)
++    ap.add_argument("--via-cb", type=Path)
++    ap.add_argument("--via-sb", type=Path)
++    ap.add_argument("--mcdata", type=Path)
++    ap.add_argument("--mcdata-120", type=Path,
++                    help="minecraft-data 1.20 protocol.json; 1.20.1 shares protocol 763, so its "
++                         "Play IDs must equal this file's (identity mapping proof)")
++    args = ap.parse_args()
++
++    fx = json.loads(args.fixture.read_text())
++    errors = []
++
++    # 1. internal consistency
++    for dirn, expected in (("clientbound", EXPECTED_CLIENTBOUND), ("serverbound", EXPECTED_SERVERBOUND)):
++        block = fx[dirn]
++        packets = block["packets"]
++        if block["count"] != len(packets):
++            errors.append(f"{dirn}: count field {block['count']} != packets length {len(packets)}")
++        if len(packets) != expected:
++            errors.append(f"{dirn}: expected {expected} packets, got {len(packets)}")
++        ids = [p["id"] for p in packets]
++        try:
++            check_contiguous(dirn, ids)
++        except AssertionError as e:
++            errors.append(str(e))
++        for p in packets:
++            if p["name_viaversion"] is None or p["name_minecraft_data"] is None:
++                errors.append(f"{dirn}: id {p['id']} missing a name source")
++
++    # protocol numbers / identity mapping claim
++    if fx["protocol_numbers"].get("1.19.4") != 762:
++        errors.append("protocol_numbers: 1.19.4 is not 762")
++    if fx["protocol_numbers"].get("1.20.1") != 763:
++        errors.append("protocol_numbers: 1.20.1 is not 763")
++
++    # 2. cross-check against public sources
++    if args.via_cb and args.via_sb:
++        via_cb = parse_via_enum(args.via_cb)
++        via_sb = parse_via_enum(args.via_sb)
++        for dirn, via in (("clientbound", via_cb), ("serverbound", via_sb)):
++            for p in fx[dirn]["packets"]:
++                if via.get(p["id"]) != p["name_viaversion"]:
++                    errors.append(
++                        f"{dirn}: id {p['id']} viaversion mismatch: fixture={p['name_viaversion']} source={via.get(p['id'])}"
++                    )
++        if set(via_cb) != {p["id"] for p in fx["clientbound"]["packets"]}:
++            errors.append("clientbound: ViaVersion id set differs from fixture")
++        if set(via_sb) != {p["id"] for p in fx["serverbound"]["packets"]}:
++            errors.append("serverbound: ViaVersion id set differs from fixture")
++
++    if args.mcdata:
++        mc = parse_mcdata_play(args.mcdata)
++        for dirn in ("clientbound", "serverbound"):
++            for p in fx[dirn]["packets"]:
++                if mc[dirn].get(p["id"]) != p["name_minecraft_data"]:
++                    errors.append(
++                        f"{dirn}: id {p['id']} minecraft-data mismatch: fixture={p['name_minecraft_data']} source={mc[dirn].get(p['id'])}"
++                    )
++        if set(mc["clientbound"]) != {p["id"] for p in fx["clientbound"]["packets"]}:
++            errors.append("clientbound: minecraft-data id set differs from fixture")
++        if set(mc["serverbound"]) != {p["id"] for p in fx["serverbound"]["packets"]}:
++            errors.append("serverbound: minecraft-data id set differs from fixture")
++
++    # 3. identity mapping proof: 1.20.1 shares protocol 763 with 1.20, so the
++    #    1.20 Play packet IDs must equal the fixture's (1.19.4) IDs exactly.
++    if args.mcdata_120:
++        mc120 = parse_mcdata_play(args.mcdata_120)
++        for dirn in ("clientbound", "serverbound"):
++            if set(mc120[dirn]) != {p["id"] for p in fx[dirn]["packets"]}:
++                errors.append(f"{dirn}: 1.20 (shared by 1.20.1) id set differs from fixture -> identity mapping broken")
++
++    if errors:
++        print("FAIL")
++        for e in errors:
++            print("  -", e)
++        return 1
++
++    cb = fx["clientbound"]["count"]
++    sb = fx["serverbound"]["count"]
++    checks = []
++    if args.via_cb and args.mcdata:
++        checks.append("viaversion+minecraft-data")
++    if args.mcdata_120:
++        checks.append("identity-vs-1.20")
++    print(f"OK clientbound={cb} serverbound={sb} "
++          f"(1.19.4=762, 1.20.1=763, identity mapping; "
++          f"cross-checked: {', '.join(checks) if checks else 'internal only'})")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
