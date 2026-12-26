@@ -778,13 +778,14 @@
       "task": "T-0010-L06-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06-R1",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L06-EXPORT"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-R1-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06-R1.patch",
-      "verification": "Correct only schema discrepancy audit and explicit default-disabled gating; no actual runtime or UI activation, no APK. Existing exact L06 draft retained as reference. No passthrough claim."
+      "verification": "Correct only schema discrepancy audit and explicit default-disabled gating; no actual runtime or UI activation, no APK. Existing exact L06 draft retained as reference. No passthrough claim.",
+      "delivery": "26.12 17:48 UTC+5 exact unique RUN and Stop generating confirmed in existing A7 chat."
     }
   ]
 }
