@@ -1,0 +1,559 @@
+diff --git a/tools/loopback-matrix/README.md b/tools/loopback-matrix/README.md
+index 93906da..d6a3969 100644
+--- a/tools/loopback-matrix/README.md
++++ b/tools/loopback-matrix/README.md
+@@ -46,16 +46,43 @@ python3 tools/loopback-matrix/run_loopback.py \
+ ```
+ 
+ Exit codes: 0 all selected cases pass; 1 at least one fail, or a usage error; 2 nothing failed but a case is blocked.
+-Results go to `<workdir>/results.json`: per case the JAR SHA-256, the probe argv and cwd, the probe output tail,
+-decode-error and chunk-batch counts, join and stop flags, and error-line counts.
++
++Statuses in `<workdir>/results.json` (`summary` holds the counts, `results` one entry per case):
++- `pass`: the case was tested and every phase below passed.
++- `fail`: the case was tested (a server was started, or the probe was run) and at least one phase failed. `reason` lists them.
++- `blocked`: the case was not tested. `blocked_by` is one of `eula` (no `--owner-accepts-eula`), `jar` (no
++  `<label>/server.jar`), `probe_env` (no `Cargo.toml` in the repository root for the default probe), `java`
++  (a bare `--java` name not found on PATH; every selected case is blocked). `tested` is `false` for every blocked case.
++- A usage error about one value (a non-loopback target, a bad label) is reported as `fail` with `reason: usage: ...`.
++  A missing explicit `--java` path is a usage error for the whole run (exit 1).
++
++Per case, `phases` is `true`/`false` for each phase that was reached, or `null` if it was not reached:
++`start` (`Done (` in the server log), `login` (probe printed `logged in as HorizonProbe <uuid>` with the offline uuid),
++`probe_exit` (probe exit 0, no timeout), `chunks` (`N chunk batches` with N ≥ 1), `decode` (no `decode error`
++line and no `chunk X Z sections:` line), `join` (`HorizonProbe joined the game` in the server log), `disconnect`
++(probe finished its window and exited 0: no `disconnected:` from the server, no timeout), `stop` (server exited on
++`stop` within `--stop-timeout`), `movement` (only with `--movement-probe-arg`).
++`events` records `probe_timed_out` and `stop_killed`. A timed-out probe is killed by the harness; a server that
++ignores `stop` is killed after `--stop-timeout`, and the reason says so.
++
++Probe output is read from stdout and stderr together. The line formats are the ones `crates/horizon-protocol/examples/probe.rs`
++prints. The join itself is judged only from the server log, never from the probe's own output.
+ 
+ ## What a pass means
+ 
+-`pass` means all of the following:
+-- the server reached `Done`;
+-- every probe exited 0, printed no `decode error`, and reported at least one `N chunk batches` with N ≥ 1;
+-- the server log has `HorizonProbe joined the game`;
+-- the server stopped on the `stop` command within the timeout.
++`pass` means every phase above is `true` for the case: the server reached `Done`; the probe logged in as
++`HorizonProbe` with the offline uuid; the probe exited 0 without timing out, printed at least one `N chunk batches`
++with N ≥ 1, and printed no decode failure; the server log has `HorizonProbe joined the game`; the probe ended its
++window normally; the server stopped on the `stop` command within the timeout.
+ 
+ It says nothing about movement (unless `--movement-probe-arg` is given), inventory, chat, resource packs, or online
+ authentication, and nothing about versions whose JAR you did not run.
++
++## What the tests show
++
++`python3 -m unittest discover -s tools/loopback-matrix/tests -v` runs 43 tests. Java, the probe and cargo are fake
++fixtures (`tests/test_run_loopback.py`): they print the same lines the real programs print, and they let the tests
++force each outcome (no `Done`, no join, a wrong login uuid, a chunk decode line, a server disconnect on stderr, a
++probe that hangs past `--probe-timeout`, a server that ignores `stop`, a missing JAR, a missing EULA consent, a missing
++Java on PATH). Passing these tests shows the harness reports those outcomes correctly. They do not show that any
++vanilla server works, and no test in this directory has started a real Java server.
+diff --git a/tools/loopback-matrix/run_loopback.py b/tools/loopback-matrix/run_loopback.py
+index 81a4112..08f1580 100644
+--- a/tools/loopback-matrix/run_loopback.py
++++ b/tools/loopback-matrix/run_loopback.py
+@@ -38,6 +38,14 @@ LABEL_RE = re.compile(r"[A-Za-z0-9._-]{1,32}")
+ NAME_RE = re.compile(r"[A-Za-z0-9_]{3,16}")
+ HOST_PORT_RE = re.compile(r"([A-Za-z0-9._-]+):(\d+)")
+ ERROR_RE = re.compile(r"(Exception|ERROR|decode error|Can't keep up)", re.IGNORECASE)
++# Failure lines printed by probe.rs: "decode error in <name> ..." / "configuration decode error in ..." and
++# "chunk <x> <z> sections: <err>" (chunk decode failures are printed without the words "decode error").
++DECODE_RE = re.compile(r"decode error|^chunk -?\d+ -?\d+ sections: ", re.MULTILINE)
++# probe.rs prints "logged in as <name> <uuid>" once LoginFinished arrives.
++LOGIN_RE = re.compile(r"^logged in as (\S+) ([0-9A-Za-z-]{36})\s*$", re.MULTILINE)
++BATCH_RE = re.compile(r"^(\d+) chunk batches$", re.MULTILINE)
++DISCONNECT_MARK = "disconnected:"  # probe.rs returns Err("disconnected: ...") on a server Disconnect packet
++TIMEOUT_RC = 124
+ TOOL_DIR = pathlib.Path(__file__).resolve().parent
+ DEFAULT_MATRIX = TOOL_DIR / "matrix.json"
+ DEFAULT_REPO_ROOT = TOOL_DIR.parent.parent
+@@ -136,28 +144,58 @@ def write_world_files(world, port, offline):
+ 
+ 
+ def run_probe(argv, cwd, timeout):
++    """Run one probe. Returns (CompletedProcess, timed_out). stdout and stderr are both captured."""
+     try:
+-        return subprocess.run(argv, cwd=cwd, capture_output=True, text=True, timeout=timeout, shell=False)
++        cp = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, errors="replace",
++                            timeout=timeout, shell=False)
++        return cp, False
+     except subprocess.TimeoutExpired as e:
+-        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+-        return subprocess.CompletedProcess(argv, 124, out + "\n[timeout]", "")
++        def text(v):
++            return v.decode(errors="replace") if isinstance(v, bytes) else (v or "")
++        out = text(e.stdout) + text(e.stderr) + "\n[timeout]"
++        return subprocess.CompletedProcess(argv, TIMEOUT_RC, out, ""), True
++
++
++def probe_outcome(cp, timed_out, expected_uuid):
++    """Read one probe run. The probe's own output is only evidence of the probe side; the join itself is
++    judged from the server log (see run_case)."""
++    text = (cp.stdout or "") + (cp.stderr or "")
++    batches = [int(m) for m in BATCH_RE.findall(text)]
++    logins = LOGIN_RE.findall(text)
++    login_ok = any(name == PROBE_NAME and uuid.UUID(u) == uuid.UUID(expected_uuid) for name, u in logins)
++    return {
++        "rc": cp.returncode,
++        "timed_out": timed_out,
++        "decode_errors": len(DECODE_RE.findall(text)),
++        "chunk_batches": batches[-1] if batches else None,
++        "login_ok": login_ok,
++        "server_disconnect": DISCONNECT_MARK in text,
++        "tail": text[-1500:],
++    }
++
++
++def blocked(case, reason, blocked_by):
++    return {"label": case["label"], "protocol": case["protocol"], "tested": False,
++            "status": "blocked", "blocked_by": blocked_by, "reason": reason}
+ 
+ 
+ def run_case(case, opts):
+     label = case["label"]
+-    result = {"label": label, "protocol": case["protocol"], "status": "blocked", "reason": None}
++    result = {"label": label, "protocol": case["protocol"], "tested": False,
++              "status": "blocked", "blocked_by": None, "reason": None}
+     jar = jar_path(case, opts)
+     if jar is None or not jar.is_file():
+-        result["reason"] = f"server JAR not found: {jar}"
++        result.update(blocked_by="jar", reason=f"server JAR not found: {jar}")
+         return result
+     if not opts["owner_accepts_eula"]:
+-        result["reason"] = "EULA not accepted by owner (pass --owner-accepts-eula after reading it)"
++        result.update(blocked_by="eula", reason="EULA not accepted by owner (pass --owner-accepts-eula after reading it)")
+         return result
+     if opts["probe_argv"][0] == "cargo" and not (opts["repo_root"] / "Cargo.toml").is_file():
+-        result["reason"] = f"probe needs Cargo.toml in the repository root {opts['repo_root']}"
++        result.update(blocked_by="probe_env", reason=f"probe needs Cargo.toml in the repository root {opts['repo_root']}")
+         return result
+     result["jar_sha256"] = sha256(jar)
+     result["jar_bytes"] = jar.stat().st_size
++    result["tested"] = True
+ 
+     port = free_loopback_port()
+     offline = offline_uuid(PROBE_NAME)
+@@ -169,7 +207,10 @@ def run_case(case, opts):
+     log = case_dir / f"{label}-server.log"
+     values = {"PORT": port, "PROTOCOL": case["protocol"], "LABEL": label, "USERNAME": PROBE_NAME}
+ 
+-    checks = {"offline_uuid": offline, "port": port}
++    checks = {"offline_uuid": offline, "port": port, "started": False, "stopped_cleanly": False,
++              "stop_killed": False, "joined": False, "probes": []}
++    probe_results = []
++    movement_rc = None
+     with log.open("wb") as out:
+         server = subprocess.Popen(
+             [opts["java"], "-Xms256m", "-Xmx1200m", "-jar", str(jar), "nogui"],
+@@ -177,85 +218,103 @@ def run_case(case, opts):
+         )
+         try:
+             until = time.monotonic() + opts["start_timeout"]
+-            started = False
+             while time.monotonic() < until:
+                 if "Done (" in log.read_text(errors="replace"):
+-                    started = True
++                    checks["started"] = True
+                     break
+                 if server.poll() is not None:
+                     break
+                 time.sleep(0.2)
+-            checks["started"] = started
+-            if not started:
+-                result["status"] = "fail"
+-                result["reason"] = f"server did not reach 'Done' (see {log})"
+-                return result
+-
+-            probes = []
+-            for template in [opts["probe_argv"]]:
+-                argv = fill_argv(template, values)
++            if checks["started"]:
++                argv = fill_argv(opts["probe_argv"], values)
+                 if case["protocol"] != CURRENT_PROTOCOL:
+                     argv += ["--server-protocol", str(case["protocol"])]
+                 check_loopback(argv)
+-                run = run_probe(argv, opts["repo_root"], opts["probe_timeout"])
+-                decode_errors = len(re.findall(r"decode error", run.stdout))
+-                batches = [int(m) for m in re.findall(r"^(\d+) chunk batches$", run.stdout, re.MULTILINE)]
+-                probes.append({"argv": argv, "cwd": str(opts["repo_root"]), "rc": run.returncode,
+-                               "decode_errors": decode_errors, "chunk_batches": batches[-1] if batches else None,
+-                               "tail": run.stdout[-1500:]})
+-            checks["probes"] = probes
+-            checks["probes_ok"] = all(p["rc"] == 0 for p in probes)
+-            checks["probe_decode_errors"] = sum(p["decode_errors"] for p in probes)
+-            checks["chunks_ok"] = all(p["chunk_batches"] is not None and p["chunk_batches"] >= 1 for p in probes)
+-
+-            checks["joined"] = f"{PROBE_NAME} joined the game" in log.read_text(errors="replace")
+-
+-            if opts["movement_probe_argv"]:
+-                argv = fill_argv(opts["movement_probe_argv"], values)
+-                check_loopback(argv)
+-                movement = run_probe(argv, opts["repo_root"], opts["probe_timeout"])
+-                checks["movement_probe_rc"] = movement.returncode
+-                checks["movement_probe_tail"] = movement.stdout[-1500:]
+-                if movement.returncode == 0:
+-                    server.stdin.write("save-all flush\n")
+-                    server.stdin.flush()
+-                    time.sleep(2)
++                cp, timed_out = run_probe(argv, opts["repo_root"], opts["probe_timeout"])
++                outcome = probe_outcome(cp, timed_out, offline)
++                outcome["argv"] = argv
++                outcome["cwd"] = str(opts["repo_root"])
++                probe_results.append(outcome)
++
++                if opts["movement_probe_argv"]:
++                    margv = fill_argv(opts["movement_probe_argv"], values)
++                    check_loopback(margv)
++                    mcp, _ = run_probe(margv, opts["repo_root"], opts["probe_timeout"])
++                    movement_rc = mcp.returncode
++                    checks["movement_probe_rc"] = mcp.returncode
++                    checks["movement_probe_tail"] = ((mcp.stdout or "") + (mcp.stderr or ""))[-1500:]
++                    if mcp.returncode == 0:
++                        server.stdin.write("save-all flush\n")
++                        server.stdin.flush()
++                        time.sleep(2)
+         finally:
+             if server.poll() is None:
+                 try:
+                     server.stdin.write("stop\n")
+                     server.stdin.flush()
+                     server.wait(timeout=opts["stop_timeout"])
+-                    clean = True
++                    checks["stopped_cleanly"] = True
+                 except (subprocess.TimeoutExpired, BrokenPipeError, OSError):
+-                    clean = False
++                    checks["stopped_cleanly"] = False
++                    checks["stop_killed"] = True
+                     server.kill()
+                     server.wait()
+             else:
+-                clean = server.returncode == 0
++                checks["stopped_cleanly"] = server.returncode == 0
+             with contextlib.suppress(OSError):
+                 server.stdin.close()
+-            checks["stopped_cleanly"] = clean
+ 
++    checks["probes"] = probe_results
++    joined = f"{PROBE_NAME} joined the game" in log.read_text(errors="replace")
++    checks["joined"] = joined
+     errors = [line for line in log.read_text(errors="replace").splitlines() if ERROR_RE.search(line)]
+     checks["error_lines"] = len(errors)
+     checks["error_sample"] = errors[:5]
+-    result["checks"] = checks
+     result["log"] = str(log)
++    result["checks"] = checks
+ 
+     failed = []
+-    if not checks.get("probes_ok"):
+-        failed.append("probe")
+-    if checks.get("probe_decode_errors"):
+-        failed.append("decode")
+-    if not checks.get("chunks_ok"):
+-        failed.append("chunks")
+-    if not checks.get("joined"):
++    if not checks["started"]:
++        failed.append("start (server did not reach 'Done'; see " + str(log) + ")")
++    if probe_results:
++        p = probe_results[0]
++        checks["probes_ok"] = p["rc"] == 0 and not p["timed_out"]
++        checks["probe_timed_out"] = p["timed_out"]
++        checks["probe_decode_errors"] = p["decode_errors"]
++        checks["chunks_ok"] = p["chunk_batches"] is not None and p["chunk_batches"] >= 1
++        checks["login_ok"] = p["login_ok"]
++        checks["disconnect_normal"] = (p["rc"] == 0 and not p["timed_out"] and p["chunk_batches"] is not None
++                                       and not p["server_disconnect"])
++        if not checks["probes_ok"]:
++            failed.append("probe timeout" if p["timed_out"] else "probe")
++        if p["decode_errors"]:
++            failed.append("decode")
++        if not checks["chunks_ok"]:
++            failed.append("chunks")
++        if not checks["login_ok"]:
++            failed.append("login")
++        if not checks["disconnect_normal"]:
++            failed.append("disconnect")
++    if checks["started"] and not joined:
+         failed.append("join")
+-    if not checks.get("stopped_cleanly"):
++    if checks["started"] and not checks["stopped_cleanly"]:
+         failed.append("stop")
+-    if opts["movement_probe_argv"] and checks.get("movement_probe_rc") != 0:
++    if opts["movement_probe_argv"] and movement_rc != 0:
+         failed.append("movement")
++
++    p0 = probe_results[0] if probe_results else {}
++    result["phases"] = {
++        "start": checks["started"],
++        "login": checks.get("login_ok"),
++        "probe_exit": checks.get("probes_ok"),
++        "chunks": checks.get("chunks_ok"),
++        "decode": (checks.get("probe_decode_errors") == 0) if probe_results else None,
++        "join": joined if checks["started"] else None,
++        "disconnect": checks.get("disconnect_normal"),
++        "stop": checks["stopped_cleanly"] if checks["started"] else None,
++        "movement": (movement_rc == 0) if movement_rc is not None else None,
++    }
++    result["events"] = {"probe_timed_out": bool(p0.get("timed_out")), "stop_killed": checks["stop_killed"]}
+     result["status"] = "fail" if failed else "pass"
+     result["reason"] = ", ".join(failed) if failed else None
+     return result
+@@ -283,11 +342,35 @@ def build_parser():
+     return p
+ 
+ 
++def write_results(opts, results):
++    opts["workdir"].mkdir(parents=True, exist_ok=True)
++    summary = {s: sum(1 for r in results if r["status"] == s) for s in ("pass", "fail", "blocked")}
++    summary["tested"] = sum(1 for r in results if r.get("tested"))
++    out = opts["workdir"] / "results.json"
++    out.write_text(json.dumps({"summary": summary, "results": results}, indent=2), encoding="utf-8")
++    for r in results:
++        note = r.get("reason") or ""
++        if r["status"] == "blocked":
++            note = f"[{r.get('blocked_by')}] {note}"
++        print(f"{r['label']:>10}  protocol {r['protocol']:<4}  {r['status']:<8} {note}")
++    print(f"summary: {summary}")
++    print(f"results: {out}")
++    return out
++
++
+ def main(argv=None):
+     args = build_parser().parse_args(argv)
++    java_missing = None
+     try:
+         if args.start_timeout < 1 or args.probe_timeout < 1 or args.stop_timeout < 1:
+             raise UsageError("timeouts must be positive")
++        bare_java = "/" not in args.java and "\\" not in args.java
++        try:
++            java = resolve_executable(args.java)
++        except UsageError as e:
++            if not bare_java:
++                raise
++            java, java_missing = None, str(e)
+         opts = {
+             "owner_accepts_eula": args.owner_accepts_eula,
+             "start_timeout": args.start_timeout,
+@@ -296,7 +379,7 @@ def main(argv=None):
+             "repo_root": pathlib.Path(args.repo_root).expanduser().resolve(),
+             "workdir": pathlib.Path(args.workdir).expanduser().resolve(),
+             "jar_dir": pathlib.Path(args.jar_dir).expanduser().resolve() if args.jar_dir else None,
+-            "java": resolve_executable(args.java),
++            "java": java,
+             "jar_overrides": {},
+             "probe_argv": list(args.probe_arg) if args.probe_arg else list(DEFAULT_PROBE_ARGV),
+             "movement_probe_argv": list(args.movement_probe_arg),
+@@ -322,20 +405,20 @@ def main(argv=None):
+             print("error: no matching cases", file=sys.stderr)
+             return 1
+ 
+-    results = []
+-    for case in cases:
+-        try:
+-            results.append(run_case(case, opts))
+-        except UsageError as e:
+-            results.append({"label": case["label"], "protocol": case["protocol"], "status": "fail",
+-                            "reason": f"usage: {e}"})
+-    opts["workdir"].mkdir(parents=True, exist_ok=True)
+-    out = opts["workdir"] / "results.json"
+-    out.write_text(json.dumps({"results": results}, indent=2), encoding="utf-8")
+-
+-    for r in results:
+-        print(f"{r['label']:>10}  protocol {r['protocol']:<4}  {r['status']:<8} {r.get('reason') or ''}")
+-    print(f"results: {out}")
++    if java_missing is not None:
++        results = [blocked(c, java_missing, "java") for c in cases]
++    else:
++        results = []
++        for case in cases:
++            try:
++                results.append(run_case(case, opts))
++            except UsageError as e:
++                results.append({"label": case["label"], "protocol": case["protocol"], "tested": True,
++                                "status": "fail", "blocked_by": None, "reason": f"usage: {e}"})
++            except Exception as e:  # keep results.json complete even if one case crashes
++                results.append({"label": case["label"], "protocol": case["protocol"], "tested": True,
++                                "status": "fail", "blocked_by": None, "reason": f"internal: {type(e).__name__}: {e}"})
++    write_results(opts, results)
+     if any(r["status"] == "fail" for r in results):
+         return 1
+     if any(r["status"] == "blocked" for r in results):
+diff --git a/tools/loopback-matrix/tests/test_run_loopback.py b/tools/loopback-matrix/tests/test_run_loopback.py
+index 4721835..4d027de 100644
+--- a/tools/loopback-matrix/tests/test_run_loopback.py
++++ b/tools/loopback-matrix/tests/test_run_loopback.py
+@@ -17,6 +17,7 @@ import shutil
+ import stat
+ import sys
+ import tempfile
++import time
+ import unittest
+ import uuid
+ 
+@@ -50,22 +51,40 @@ for line in sys.stdin:
+ '''
+ 
+ PROBE_STUB = r'''#!__PY__
+-import json, os, sys
++import hashlib, json, os, sys, time, uuid
+ out = os.environ.get("PROBE_OUT")
+ if out:
+     with open(out, "w") as f:
+         json.dump({"cwd": os.getcwd(), "argv": sys.argv}, f)
+-print("login: Success")
+-print(os.environ.get("PROBE_EXTRA", ""))
+-print(os.environ.get("PROBE_BATCHES", "3") + " chunk batches")
++
++
++def offline(name):
++    h = bytearray(hashlib.md5(("OfflinePlayer:" + name).encode()).digest())
++    h[6] = (h[6] & 0x0F) | 0x30
++    h[8] = (h[8] & 0x3F) | 0x80
++    return str(uuid.UUID(bytes=bytes(h)))
++
++
++if os.environ.get("PROBE_SLEEP"):
++    time.sleep(float(os.environ["PROBE_SLEEP"]))
++# Output format copied from crates/horizon-protocol/examples/probe.rs (login line, batch line, error lines).
++if os.environ.get("PROBE_LOGIN", "ok") == "ok":
++    print("logged in as HorizonProbe " + os.environ.get("PROBE_LOGIN_UUID", offline("HorizonProbe")), flush=True)
++print(os.environ.get("PROBE_EXTRA", ""), flush=True)
++print(os.environ.get("PROBE_BATCHES", "3") + " chunk batches", flush=True)
++if os.environ.get("PROBE_STDERR"):
++    print("Error: " + os.environ["PROBE_STDERR"], file=sys.stderr, flush=True)
+ sys.exit(int(os.environ.get("PROBE_RC", "0")))
+ '''
+ 
+ CARGO_STUB = r'''#!__PY__
+-import json, os, sys
++import hashlib, json, os, sys, uuid
+ with open(os.environ["CARGO_OUT"], "w") as f:
+     json.dump({"cwd": os.getcwd(), "argv": sys.argv[1:]}, f)
+-print("login: Success")
++h = bytearray(hashlib.md5(b"OfflinePlayer:HorizonProbe").digest())
++h[6] = (h[6] & 0x0F) | 0x30
++h[8] = (h[8] & 0x3F) | 0x80
++print("logged in as HorizonProbe " + str(uuid.UUID(bytes=bytes(h))))
+ print("3 chunk batches")
+ sys.exit(0)
+ '''
+@@ -379,5 +398,115 @@ class Plumbing(Base):
+         self.assertEqual([r["label"] for r in self.results()], ["stub-1"])
+ 
+ 
++class Scenarios(Base):
++    """Fake-fixture scenarios: each one is a local stub run with a known outcome."""
++
++    def test_recorded_phases_on_a_pass(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        r = self.results()[0]
++        self.assertTrue(r["tested"])
++        self.assertEqual(r["phases"], {"start": True, "login": True, "probe_exit": True, "chunks": True,
++                                        "decode": True, "join": True, "disconnect": True, "stop": True,
++                                        "movement": None})
++        self.assertEqual(r["events"], {"probe_timed_out": False, "stop_killed": False})
++
++    def test_login_with_another_uuid_is_a_login_failure(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula",
++                                  env={"PROBE_LOGIN_UUID": "00000000-0000-0000-0000-000000000000"}), 1)
++        r = self.results()[0]
++        self.assertIn("login", r["reason"])
++        self.assertFalse(r["phases"]["login"])
++
++    def test_missing_login_line_is_a_login_failure(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"PROBE_LOGIN": "none"}), 1)
++        self.assertIn("login", self.results()[0]["reason"])
++
++    def test_chunk_decode_line_in_probe_format_fails_even_with_probe_exit_one(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula",
++                                  env={"PROBE_EXTRA": "chunk 0 0 sections: bad palette", "PROBE_RC": "1"}), 1)
++        r = self.results()[0]
++        self.assertEqual(r["checks"]["probe_decode_errors"], 1)
++        self.assertIn("decode", r["reason"])
++
++    def test_chunk_decode_line_with_exit_zero_still_fails(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", env={"PROBE_EXTRA": "chunk -3 7 sections: bad"}), 1)
++        self.assertIn("decode", self.results()[0]["reason"])
++
++    def test_server_side_disconnect_is_not_a_normal_disconnect(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula",
++                                  env={"PROBE_RC": "1", "PROBE_STDERR": "disconnected: Reason(text: kicked)"}), 1)
++        r = self.results()[0]
++        self.assertFalse(r["phases"]["disconnect"])
++        self.assertIn("disconnect", r["reason"])
++
++    def test_normal_end_of_probe_window_is_a_normal_disconnect(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula"), 0)
++        self.assertTrue(self.results()[0]["phases"]["disconnect"])
++
++    def test_probe_timeout_fails_as_timeout_and_the_server_still_stops_cleanly(self):
++        self.make_jar()
++        t0 = time.monotonic()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--probe-timeout", "1",
++                                  env={"PROBE_SLEEP": "30"}), 1)
++        self.assertLess(time.monotonic() - t0, 25, "probe timeout must cut the probe, not wait for it")
++        r = self.results()[0]
++        self.assertIn("probe timeout", r["reason"])
++        self.assertTrue(r["events"]["probe_timed_out"])
++        self.assertTrue(r["checks"]["stopped_cleanly"])
++        self.assertFalse(r["events"]["stop_killed"])
++
++    def test_start_timeout_never_runs_the_probe_and_stops_the_server(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--start-timeout", "1",
++                                  env={"STUB_MODE": "nodone"}), 1)
++        r = self.results()[0]
++        self.assertFalse(self.probe_out.exists(), "no probe may run before Done")
++        self.assertFalse(r["phases"]["start"])
++        self.assertIsNone(r["phases"]["login"])
++        self.assertIn("Done", r["reason"])
++        self.assertTrue(r["checks"]["stopped_cleanly"])
++
++    def test_no_eula_is_blocked_with_tested_false_and_category(self):
++        self.make_jar()
++        self.assertEqual(self.cli(), 2)
++        r = self.results()[0]
++        self.assertEqual((r["status"], r["tested"], r["blocked_by"]), ("blocked", False, "eula"))
++
++    def test_missing_jar_is_blocked_by_jar(self):
++        self.assertEqual(self.cli("--owner-accepts-eula"), 2)
++        r = self.results()[0]
++        self.assertEqual((r["status"], r["tested"], r["blocked_by"]), ("blocked", False, "jar"))
++
++    def test_missing_java_on_path_blocks_every_case_and_starts_nothing(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--java", "no-such-java-for-tests-7f3a"), 2)
++        rs = self.results()
++        self.assertEqual([(r["status"], r["tested"], r["blocked_by"]) for r in rs], [("blocked", False, "java")])
++        self.assertFalse(self.java_out.exists())
++        self.assertFalse(self.probe_out.exists())
++
++    def test_explicit_missing_java_path_is_still_a_usage_error(self):
++        self.make_jar()
++        self.assertEqual(self.cli("--owner-accepts-eula", "--java", str(self.tmp / "nope")), 1)
++
++    def test_summary_counts_are_written_to_results_json(self):
++        self.make_jar()
++        self.matrix.write_text(json.dumps({"cases": [
++            {"label": "stub-1", "protocol": 777}, {"label": "other", "protocol": 776}]}))
++        self.assertEqual(self.cli("--owner-accepts-eula", "--only", "stub-1"), 0)
++        self.assertEqual(json.loads((self.workdir / "results.json").read_text())["summary"],
++                         {"pass": 1, "fail": 0, "blocked": 0, "tested": 1})
++        self.assertEqual(self.cli("--only", "stub-1"), 2)
++        self.assertEqual(json.loads((self.workdir / "results.json").read_text())["summary"],
++                         {"pass": 0, "fail": 0, "blocked": 1, "tested": 0})
++
++
+ if __name__ == "__main__":
+     unittest.main()
