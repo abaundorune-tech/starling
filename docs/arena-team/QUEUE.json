@@ -391,7 +391,7 @@
       "task": "T-0010-L02",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0007-A14"
       ],
