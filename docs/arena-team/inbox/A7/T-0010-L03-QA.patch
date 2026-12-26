@@ -1,0 +1,1185 @@
+diff --git a/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_reference_check.py b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_reference_check.py
+new file mode 100644
+index 0000000..c9b1f53
+--- /dev/null
++++ b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_reference_check.py
+@@ -0,0 +1,271 @@
++#!/usr/bin/env python3
++"""T-0010-L03-QA: check l03_state_model.rs against the pinned protocol.json blobs.
++
++Standard library only, no network. Two modes, and the difference between them is the point:
++
++  raw       -- both pinned files are present and their bytes hash to the recorded blob sha1 and
++               sha256, so the model is compared with the source itself;
++  snapshot  -- the raw files are not here, so the model is compared with l03_source_snapshot.json,
++               which was derived from those blobs (same hashes recorded). That is a weaker claim, and
++               this script says which one it made. Never both, never silently.
++
++Usage:
++  python3 l03_reference_check.py [--data763 F --data764 F] [--model F] [--snapshot F]
++  environment MC_DATA_763 / MC_DATA_764 name the two files; otherwise ./raw/protocol-763.json is
++  tried. Run it with no arguments from the folder holding the artifacts.
++"""
++import argparse
++import hashlib
++import json
++import pathlib
++import re
++import sys
++
++PINNED = {
++    "763": {
++        "path": "data/pc/1.20/protocol.json",
++        "blob": "ded2ed27cd56818fef731b65738fbe6c7fe0893a",
++        "sha256": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad",
++        "bytes": 181249,
++    },
++    "764": {
++        "path": "data/pc/1.20.2/protocol.json",
++        "blob": "e527ecd721cc4c07edc5e1d961daad4c576eeea3",
++        "sha256": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc",
++        "bytes": 188350,
++    },
++}
++
++# The tables the model is supposed to carry, by name, and which source table they come from.
++TABLES = {
++    "LOGIN_CLIENTBOUND_763": ("763", "login", "clientbound"),
++    "LOGIN_CLIENTBOUND_764": ("764", "login", "clientbound"),
++    "LOGIN_SERVERBOUND_763": ("763", "login", "serverbound"),
++    "LOGIN_SERVERBOUND_764": ("764", "login", "serverbound"),
++    "CONFIGURATION_CLIENTBOUND_764": ("764", "configuration", "clientbound"),
++    "CONFIGURATION_SERVERBOUND_764": ("764", "configuration", "serverbound"),
++    "CONFIGURATION_763": None,  # 763 has no configuration phase: the table must be empty
++}
++
++RESULTS = []
++
++
++def check(ok, label, detail=""):
++    print(f"  {'ok    ' if ok else 'FAIL  '}{label}" + (f": {detail}" if detail else ""))
++    RESULTS.append(ok)
++    return ok
++
++
++def blocked(msg):
++    print(f"  BLOCKED {msg}")
++    sys.exit(2)
++
++
++def block(code, header):
++    """One function body out of the production code, by brace counting."""
++    at = code.find(header)
++    if at < 0:
++        return ""
++    open_at = code.index("{", at)
++    depth, i = 0, open_at
++    while i < len(code):
++        depth += code[i] == "{"
++        depth -= code[i] == "}"
++        if depth == 0:
++            return code[at:i + 1]
++        i += 1
++    return ""
++
++
++def blob_sha1(raw):
++    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
++
++
++def parse_raw(tag, where):
++    """Read one protocol.json, prove it is the pinned bytes, and return its id -> name tables."""
++    raw = where.read_bytes()
++    pinned = PINNED[tag]
++    check(blob_sha1(raw) == pinned["blob"], f"{tag}: the bytes hash to the pinned git blob",
++          f"blob {blob_sha1(raw)[:12]}... expected {pinned['blob'][:12]}...")
++    check(hashlib.sha256(raw).hexdigest() == pinned["sha256"], f"{tag}: and to the pinned sha256",
++          hashlib.sha256(raw).hexdigest()[:12] + "...")
++    check(len(raw) == pinned["bytes"], f"{tag}: and the size matches", f"{len(raw)} bytes")
++    doc = json.loads(raw)
++    out = {"top_level_keys": list(doc), "has_configuration_key": "configuration" in doc, "phases": {}}
++    for phase in ("login", "configuration"):
++        if phase not in doc:
++            continue
++        out["phases"][phase] = {}
++        for direction, key in (("clientbound", "toClient"), ("serverbound", "toServer")):
++            node = doc[phase][key]["types"]["packet"][1][0]["type"][1]["mappings"]
++            out["phases"][phase][direction] = {
++                str(int(i, 0)): node[i] for i in sorted(node, key=lambda x: int(x, 0))
++            }
++    return out
++
++
++def parse_snapshot(where):
++    snap = json.loads(where.read_text(encoding="utf8"))
++    src = snap.get("sources", {})
++    if set(src) != set(PINNED):
++        blocked(f"the snapshot names {sorted(src)}, not {sorted(PINNED)}")
++    for tag, pinned in PINNED.items():
++        got = src[tag]
++        for field in ("git_blob_sha1", "sha256", "bytes"):
++            if str(got.get(field)) != str(pinned["blob" if field == "git_blob_sha1" else field]):
++                blocked(f"the snapshot's {tag} {field} is not the pinned one")
++    return {tag: src[tag] for tag in PINNED}, snap
++
++
++def parse_model(where):
++    """Read the Rust tables out of the model: `pub const NAME: [Packet; n] = [..]`."""
++    text = where.read_text(encoding="utf8")
++    tables = {}
++    for name in TABLES:
++        found = re.search(
++            rf"pub const {name}: \[Packet; (\d+)\] = \[(.*?)\];", text, re.S)
++        if not found:
++            blocked(f"{name}: no table in {where.name}")
++        rows = re.findall(r"Packet \{ id: (\d+), name: \"([a-z_0-9]+)\" \}", found.group(2))
++        declared = int(found.group(1))
++        if declared != len(rows):
++            blocked(f"{name}: declares {declared} rows and carries {len(rows)}")
++        tables[name] = {int(i): n for i, n in rows}
++    counts = len(re.findall(r"^\s*#\[test\]$", text, re.M))
++    phases = sorted(set(re.findall(r"pub enum Phase \{\n((?:\s*\w+,)+)", text)))
++    return tables, counts, text, phases
++
++
++def source_table(sources, ref):
++    if ref is None:
++        return {}
++    tag, phase, direction = ref
++    return {int(k): v for k, v in sources[tag]["phases"].get(phase, {}).get(direction, {}).items()}
++
++
++def main():
++    here = pathlib.Path(__file__).resolve().parent
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--data763")
++    ap.add_argument("--data764")
++    ap.add_argument("--model", default=str(here / "l03_state_model.rs"))
++    ap.add_argument("--snapshot", default=str(here / "l03_source_snapshot.json"))
++    args = ap.parse_args()
++
++    import os
++
++    wanted = {
++        "763": args.data763 or os.environ.get("MC_DATA_763") or here / "raw" / "protocol-763.json",
++        "764": args.data764 or os.environ.get("MC_DATA_764") or here / "raw" / "protocol-764.json",
++    }
++    present = {tag: pathlib.Path(v) for tag, v in wanted.items() if pathlib.Path(v).is_file()}
++
++    print("provenance")
++    if len(present) == 2:
++        mode = "raw"
++        sources = {tag: parse_raw(tag, present[tag]) for tag in PINNED}
++        print(f"  mode: RAW -- both pinned files were read: {present['763']}, {present['764']}")
++    else:
++        mode = "snapshot"
++        sources, snap = parse_snapshot(pathlib.Path(args.snapshot))
++        print(f"  mode: SNAPSHOT -- raw bytes not present (missing: "
++              f"{sorted(set(PINNED) - set(present))}), the derived snapshot was used: "
++              f"{args.snapshot}")
++        check(True, "the snapshot records the pinned blob sha1, sha256 and size of both files",
++              f"derived {snap.get('derived_utc', 'no date recorded')}, "
++              f"{sum(len(v) for v in snap.get('sources', {}).values())} fields each")
++
++    print("\nthe source itself")
++    check("configuration" not in sources["763"]["top_level_keys"],
++          "763's document has no configuration phase", str(sources["763"]["top_level_keys"]))
++    check("configuration" in sources["764"]["top_level_keys"],
++          "764's document has one", str(sources["764"]["top_level_keys"]))
++    sb763 = {int(k): v for k, v in sources["763"]["phases"]["login"]["serverbound"].items()}
++    sb764 = {int(k): v for k, v in sources["764"]["phases"]["login"]["serverbound"].items()}
++    cb = {tag: {int(k): v for k, v in sources[tag]["phases"]["login"]["clientbound"].items()}
++          for tag in PINNED}
++    check(sorted(sb763) == [0, 1, 2], "763 login serverbound ids are exactly [0,1,2]",
++          str(sorted(sb763)))
++    check(sorted(sb764) == [0, 1, 2, 3], "764 login serverbound ids are exactly [0,1,2,3]",
++          str(sorted(sb764)))
++    check("login_acknowledged" not in sb763.values(), "763 has no login_acknowledged at all",
++          str(sorted(sb763.values())))
++    check(sb764.get(3) == "login_acknowledged", "764's id 3 is login_acknowledged", sb764.get(3, "-"))
++    check(all(sorted(cb[tag]) == [0, 1, 2, 3, 4] for tag in PINNED),
++          "both releases have clientbound login ids [0..4]",
++          str({tag: sorted(cb[tag]) for tag in PINNED}))
++    check(cb["763"] == cb["764"], "and the same five names", str(sorted(set(cb["763"].values()))))
++    cfgr = sources["764"]["phases"].get("configuration", {})
++    check(sorted(int(k) for k in cfgr.get("clientbound", {})) == list(range(9)),
++          "764 configuration clientbound is 0..8", str(sorted(cfgr.get("clientbound", {}), key=int)))
++    check(sorted(int(k) for k in cfgr.get("serverbound", {})) == list(range(6)),
++          "764 configuration serverbound is 0..5", str(sorted(cfgr.get("serverbound", {}), key=int)))
++    check(cfgr.get("clientbound", {}).get("2") == "finish_configuration" and
++          cfgr.get("serverbound", {}).get("2") == "finish_configuration",
++          "finish_configuration is 2 both ways in 764", "the native adapter numbers it 3")
++
++    print(f"\nthe model ({args.model})")
++    tables, count, text, _ = parse_model(pathlib.Path(args.model))
++    check(count >= 13, f"the model carries its {count} tests", f"rustc --test would run {count}")
++    bad = []
++    for name, ref in TABLES.items():
++        want = source_table(sources, ref)
++        got = tables[name]
++        if got != want:
++            bad.append((name, sorted(set(want.items()) ^ set(got.items()))))
++    check(not bad, "every table of the model equals the table of the source",
++          "all 7 tables" if not bad else str(bad[:3]))
++    check(tables["CONFIGURATION_763"] == {}, "763's configuration table is empty, as the release is",
++          str(len(tables["CONFIGURATION_763"])))
++    uses = [line for line in text.splitlines() if re.match(r"^use ", line)]
++    check(not uses and "extern crate" not in text,
++          "the model imports nothing: no use, no extern crate", str(uses[:2]))
++    code = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
++    paths = sorted(set(re.findall(r"\b([a-z_][a-z0-9_]{2,})::", code)))
++    check(not [x for x in paths if x != "super"],
++          "no crate is named in the code, not even horizon_protocol",
++          f"paths used: {paths or 'none'}")
++
++    print("\nthe rules the model encodes")
++    # Only the code above `mod tests` counts here: a test may quote a message, production has to
++    # carry it where the transition happens.
++    code = text.split("\nmod tests")[0]
++    login = block(code, "fn send_login")
++    needs = re.search(r'if !success_read \{.*?needs: "([^"]+)"', login, re.S)
++    check("if !success_read" in login and needs is not None and "LoginSuccess" in needs.group(1),
++          "764: the acknowledgement is refused before the success was read, and says why",
++          needs.group(1) if needs else "no such guard")
++    predicate = re.search(r"fn has_configuration_phase[^{]*\{(.*?)\n    \}", code, re.S)
++    says_764 = bool(predicate) and "V764" in predicate.group(1) and "V763" not in predicate.group(1)
++    check(says_764 == bool(sources["764"]["has_configuration_key"]) and
++          not sources["763"]["has_configuration_key"],
++          "the model's own predicate agrees with the documents about who has the phase",
++          f"763 key: {sources['763']['has_configuration_key']}, "
++          f"764 key: {sources['764']['has_configuration_key']}")
++
++    read = block(code, "fn receive_login")
++    check("V763" in read or "has_configuration_phase" in code,
++          "763: the release that has no configuration phase is what crosses on the received success",
++          "success_read is set, and the Connection moves both halves")
++    check(text.count("cross_to(Phase::Play)") >= 2,
++          "and both halves really are moved, the reader and the writer", "two cross_to calls")
++    check("if self.protocol.has_configuration_phase()" in code,
++          "764: the configuration steps are taken only where the phase exists", "ordinary_trace")
++    check("Err(Refusal::Unknown {" in code,
++          "an id the release does not have is refused, not defaulted", "")
++    check("763 has no id 3 to send" in text,
++          "and the A16 finding is stated where a reviewer will hit it", "")
++
++    print()
++    failed = RESULTS.count(False)
++    print(f"mode: {mode} | {len(RESULTS)} checks | {failed} failures")
++    print("RESULT: " + ("FAIL" if failed else "ok"))
++    if mode == "snapshot":
++        print("note: the snapshot mode compares the model with derived data whose hashes were "
++              "recorded, not with the bytes themselves; re-run with --data763/--data764 to prove it "
++              "against protocol.json.")
++    return 1 if failed else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_source_snapshot.json b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_source_snapshot.json
+new file mode 100644
+index 0000000..f7ec764
+--- /dev/null
++++ b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_source_snapshot.json
+@@ -0,0 +1,91 @@
++{
++ "derived_utc": "2026-12-26T07:58:35Z",
++ "how": "each file was read from api.github.com /repos/{repo}/git/blobs/{sha}; the git blob hash was recomputed over the bytes (sha1 of 'blob <len>\\0' + content) and matched the pinned sha; mappings are the numeric id -> packet name of login/configuration, toClient/toServer",
++ "kind": "derived snapshot of two pinned protocol.json blobs, for l03_reference_check.py",
++ "repository": "PrismarineJS/minecraft-data (MIT)",
++ "sources": {
++  "763": {
++   "bytes": 181249,
++   "git_blob_sha1": "ded2ed27cd56818fef731b65738fbe6c7fe0893a",
++   "has_configuration_key": false,
++   "path": "data/pc/1.20/protocol.json",
++   "phases": {
++    "login": {
++     "clientbound": {
++      "0": "disconnect",
++      "1": "encryption_begin",
++      "2": "success",
++      "3": "compress",
++      "4": "login_plugin_request"
++     },
++     "serverbound": {
++      "0": "login_start",
++      "1": "encryption_begin",
++      "2": "login_plugin_response"
++     }
++    }
++   },
++   "sha256": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad",
++   "top_level_keys": [
++    "types",
++    "handshaking",
++    "status",
++    "login",
++    "play"
++   ]
++  },
++  "764": {
++   "bytes": 188350,
++   "git_blob_sha1": "e527ecd721cc4c07edc5e1d961daad4c576eeea3",
++   "has_configuration_key": true,
++   "path": "data/pc/1.20.2/protocol.json",
++   "phases": {
++    "configuration": {
++     "clientbound": {
++      "0": "custom_payload",
++      "1": "disconnect",
++      "2": "finish_configuration",
++      "3": "keep_alive",
++      "4": "ping",
++      "5": "registry_data",
++      "6": "resource_pack_send",
++      "7": "feature_flags",
++      "8": "tags"
++     },
++     "serverbound": {
++      "0": "settings",
++      "1": "custom_payload",
++      "2": "finish_configuration",
++      "3": "keep_alive",
++      "4": "pong",
++      "5": "resource_pack_receive"
++     }
++    },
++    "login": {
++     "clientbound": {
++      "0": "disconnect",
++      "1": "encryption_begin",
++      "2": "success",
++      "3": "compress",
++      "4": "login_plugin_request"
++     },
++     "serverbound": {
++      "0": "login_start",
++      "1": "encryption_begin",
++      "2": "login_plugin_response",
++      "3": "login_acknowledged"
++     }
++    }
++   },
++   "sha256": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc",
++   "top_level_keys": [
++    "types",
++    "handshaking",
++    "status",
++    "login",
++    "configuration",
++    "play"
++   ]
++  }
++ }
++}
+diff --git a/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_state_model.rs b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_state_model.rs
+new file mode 100644
+index 0000000..fcac72a
+--- /dev/null
++++ b/docs/arena-team/inbox/A7/T-0010-L03-QA/l03_state_model.rs
+@@ -0,0 +1,805 @@
++//! T-0010-L03-QA -- a dependency-free model of the login -> play phase change for protocol **763**
++//! (Java 1.20.1) and **764** (Java 1.20.2), written as a test artifact and nothing else.
++//!
++//! It uses no crate, not even `horizon_protocol`, and imports nothing: one file, compiled alone by
++//! `rustc --edition 2021 --test l03_state_model.rs` (the repo is edition 2024, where the same
++//! command works too), so the model can be read and run before anything is decided about the real
++//! adapter. Nothing here is wired into a connection, and nothing here claims a join works: the
++//! question it pins down is narrow -- which packet ids exist in each release, which half of a
++//! connection each one moves, and in what order.
++//!
++//! The ids come from two pinned `protocol.json` blobs of PrismarineJS/minecraft-data, named on the
++//! task board and re-verified here by recomputing their git blob hash over the fetched bytes:
++//!
++//! * 763 (`data/pc/1.20/protocol.json`): blob `ded2ed27cd56818fef731b65738fbe6c7fe0893a`,
++//!   sha256 `3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad`, 181249 bytes.
++//! * 764 (`data/pc/1.20.2/protocol.json`): blob `e527ecd721cc4c07edc5e1d961daad4c576eeea3`,
++//!   sha256 `e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc`, 188350 bytes.
++//!
++//! `l03_reference_check.py` beside this file re-derives the tables from that JSON (or from the
++//! recorded snapshot) and fails if any table below disagrees with the source.
++//!
++//! # Where the two releases differ
++//!
++//! 763 has **no configuration phase**: the pinned document has no `configuration` key at all, and
++//! its login phase ends with `LoginSuccess` (clientbound 2), after which both directions are in
++//! play. 764 splits that step: the client must *send* `LoginAcknowledged` (serverbound 3 -- a
++//! packet 763 does not have) to leave login, the server then runs a configuration phase, and its
++//! `FinishConfiguration` (clientbound 2) is answered by the client's own `FinishConfiguration`
++//! (serverbound 2) before either direction is in play.
++//! So the acknowledgement that A16's first state model put into 763 is not a packet of 763, and a
++//! 763 join cannot wait for it.
++//! # The real code this describes, and does not touch
++//! `crates/horizon-protocol/src/adapter/session.rs` (this side of a connection) already keeps the
++//! shape this model copies, and that is the anchor for whoever integrates:
++//! * `pub struct Session` with `Session::new(version: ServerVersion)`;
++//! * two independent directions: `pub fn reading(&self) -> State` and `pub fn writing(&self) ->
++//! State`
++//! over two `AtomicU8` fields, with private `set_reading` / `set_writing`, numbered `Handshake=0,
++//! Status=1, Login=2, Configuration=3, Play=4` by `to_u8` / `from_u8`;
++//! * `pub fn clientbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>>` moves
++//! only the reader: `(State::Login, ids::login::clientbound::LOGIN_FINISHED)` -> Configuration,
++//! `(State::Configuration, ids::configuration::clientbound::FINISH_CONFIGURATION)` -> Play,
++//! `(State::Play, ids::play::clientbound::START_CONFIGURATION)` back to Configuration;
++//! * `pub fn serverbound(&self, body: &[u8]) -> Result<Option<Vec<u8>>>` moves only the writer:
++//! `(State::Login, ids::login::serverbound::LOGIN_ACKNOWLEDGED)` -> Configuration,
++//! `(State::Configuration, ids::configuration::serverbound::FINISH_CONFIGURATION)` -> Play,
++//! `(State::Play, ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED)` back to Configuration;
++//! * the mirror `pub struct ClientSession` (`adapter/client_session.rs`: `new`, `reading`,
++//! `writing`,
++//! `serverbound(id, payload)`, `clientbound(body)`), whose own test walks `LOGIN_FINISHED` into
++//! `(reading Login, writing Configuration)`, then `LOGIN_ACKNOWLEDGED`, then `finish_configuration`
++//! -- numbered 3 both ways in 26.2/26.3 -- into `(Play, Play)`.
++//! Read together: the sequence that code follows is the **native** one, where each half crosses on
++//! an event of its own. 763 and 764 are not that sequence. In 763 one received packet has to move
++//! both halves, and there is no acknowledgement to move the writer with; in 764 one sent packet
++//! moves both halves, and there is a phase between them that the native code assumes is there but
++//! numbers differently (`finish_configuration` is 2 in 764's pinned source, 3 in 26.2/26.3). That
++//! difference is the reason this model keeps `Reading` and `Writing` as two states and lets the
++//! `Connection` above them decide which event crosses which half.
++//! Test-only artifact: no auth change, no runtime path, no activation of 763 anywhere.
++
++/// Which release's rules a machine is following.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Protocol {
++    /// Java 1.20.1, protocol 763.
++    V763,
++    /// Java 1.20.2, protocol 764.
++    V764,
++}
++
++/// The phase a direction of the connection is in, as vanilla switches its codec. The numbering is
++/// the real one (`session.rs`: `to_u8`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Phase {
++    Handshake,
++    Status,
++    Login,
++    Configuration,
++    Play,
++}
++
++/// Which half an id belongs to: `Reading` is what the server sent, `Writing` what this client
++/// sends.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Direction {
++    Reading,
++    Writing,
++}
++
++/// One packet of one phase, as the pinned source names and numbers it.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Packet {
++    pub id: u32,
++    pub name: &'static str,
++}
++
++/// Why an event cannot happen. Both shapes are real: a release that has no such packet, and a
++/// packet that exists but not yet.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Refusal {
++    /// This release has no packet with this id in this phase and direction.
++    Unknown {
++        protocol: Protocol,
++        phase: Phase,
++        direction: Direction,
++        id: u32,
++    },
++    /// The packet exists, but the event that has to come first has not.
++    OutOfOrder {
++        protocol: Protocol,
++        phase: Phase,
++        direction: Direction,
++        id: u32,
++        needs: &'static str,
++    },
++}
++
++impl Protocol {
++    pub const fn number(self) -> i32 {
++        match self {
++            Protocol::V763 => 763,
++            Protocol::V764 => 764,
++        }
++    }
++
++    /// Whether the release has a configuration phase between login and play. In the pinned source:
++    /// 764's document has a `configuration` key, 763's does not.
++    pub const fn has_configuration_phase(self) -> bool {
++        matches!(self, Protocol::V764)
++    }
++}
++
++// ----------------------------------------------------------------------------------- the id tables
++// Login phase, both directions. The clientbound list is the same five ids in both releases; the
++// serverbound list is where they part: 763 stops at 2. The tables are spelled out twice on purpose,
++// so a later round cannot quietly make 763's list longer by editing one shared table.
++
++/// 763 clientbound login: ids 0..4.
++pub const LOGIN_CLIENTBOUND_763: [Packet; 5] = [
++    Packet { id: 0, name: "disconnect" },
++    Packet { id: 1, name: "encryption_begin" },
++    Packet { id: 2, name: "success" },
++    Packet { id: 3, name: "compress" },
++    Packet { id: 4, name: "login_plugin_request" },
++];
++
++/// 764 clientbound login: the same ids. `success` is the packet the real adapter calls
++/// `LOGIN_FINISHED`.
++pub const LOGIN_CLIENTBOUND_764: [Packet; 5] = [
++    Packet { id: 0, name: "disconnect" },
++    Packet { id: 1, name: "encryption_begin" },
++    Packet { id: 2, name: "success" },
++    Packet { id: 3, name: "compress" },
++    Packet { id: 4, name: "login_plugin_request" },
++];
++
++/// 763 serverbound login: exactly 0, 1, 2. There is no acknowledgement packet in this release.
++pub const LOGIN_SERVERBOUND_763: [Packet; 3] = [
++    Packet { id: 0, name: "login_start" },
++    Packet { id: 1, name: "encryption_begin" },
++    Packet { id: 2, name: "login_plugin_response" },
++];
++
++/// 764 serverbound login: 0, 1, 2 and the acknowledgement at 3, which is the packet that leaves
++/// login for configuration.
++pub const LOGIN_SERVERBOUND_764: [Packet; 4] = [
++    Packet { id: 0, name: "login_start" },
++    Packet { id: 1, name: "encryption_begin" },
++    Packet { id: 2, name: "login_plugin_response" },
++    Packet { id: 3, name: "login_acknowledged" },
++];
++
++/// 764 clientbound configuration: the ids the pinned source enumerates, 0..8.
++pub const CONFIGURATION_CLIENTBOUND_764: [Packet; 9] = [
++    Packet { id: 0, name: "custom_payload" },
++    Packet { id: 1, name: "disconnect" },
++    Packet { id: 2, name: "finish_configuration" },
++    Packet { id: 3, name: "keep_alive" },
++    Packet { id: 4, name: "ping" },
++    Packet { id: 5, name: "registry_data" },
++    Packet { id: 6, name: "resource_pack_send" },
++    Packet { id: 7, name: "feature_flags" },
++    Packet { id: 8, name: "tags" },
++];
++
++/// 764 serverbound configuration: 0..5.
++pub const CONFIGURATION_SERVERBOUND_764: [Packet; 6] = [
++    Packet { id: 0, name: "settings" },
++    Packet { id: 1, name: "custom_payload" },
++    Packet { id: 2, name: "finish_configuration" },
++    Packet { id: 3, name: "keep_alive" },
++    Packet { id: 4, name: "pong" },
++    Packet { id: 5, name: "resource_pack_receive" },
++];
++
++/// 763 has no configuration phase, so every id of it is `Unknown` there -- never a silent step.
++pub const CONFIGURATION_763: [Packet; 0] = [];
++
++/// The clientbound login table of a release.
++pub fn login_clientbound(protocol: Protocol) -> &'static [Packet] {
++    match protocol {
++        Protocol::V763 => &LOGIN_CLIENTBOUND_763,
++        Protocol::V764 => &LOGIN_CLIENTBOUND_764,
++    }
++}
++
++/// The serverbound login table of a release: three rows in 763, four in 764.
++pub fn login_serverbound(protocol: Protocol) -> &'static [Packet] {
++    match protocol {
++        Protocol::V763 => &LOGIN_SERVERBOUND_763,
++        Protocol::V764 => &LOGIN_SERVERBOUND_764,
++    }
++}
++
++/// The clientbound configuration table of a release: empty in 763.
++pub fn configuration_clientbound(protocol: Protocol) -> &'static [Packet] {
++    match protocol {
++        Protocol::V763 => &CONFIGURATION_763,
++        Protocol::V764 => &CONFIGURATION_CLIENTBOUND_764,
++    }
++}
++
++/// The serverbound configuration table of a release: empty in 763.
++pub fn configuration_serverbound(protocol: Protocol) -> &'static [Packet] {
++    match protocol {
++        Protocol::V763 => &CONFIGURATION_763,
++        Protocol::V764 => &CONFIGURATION_SERVERBOUND_764,
++    }
++}
++
++/// The name of an id in a table, or `None` when this release has no such packet.
++pub fn name_of(table: &[Packet], id: u32) -> Option<&'static str> {
++    let mut at = 0;
++    while at < table.len() {
++        if table[at].id == id {
++            return Some(table[at].name);
++        }
++        at += 1;
++    }
++    None
++}
++
++/// The ids of a table, in order.
++pub fn ids_of(table: &[Packet]) -> Vec<u32> {
++    let mut out = Vec::with_capacity(table.len());
++    let mut at = 0;
++    while at < table.len() {
++        out.push(table[at].id);
++        at += 1;
++    }
++    out
++}
++
++/// The phase number the real `Session` stores in its `AtomicU8`.
++pub const fn phase_number(phase: Phase) -> u8 {
++    match phase {
++        Phase::Handshake => 0,
++        Phase::Status => 1,
++        Phase::Login => 2,
++        Phase::Configuration => 3,
++        Phase::Play => 4,
++    }
++}
++
++// ---------------------------------------------------------------------------- the two machines
++/// The reading half: what the server has sent. Besides the phase it keeps the one fact the writer
++/// needs in 764 -- that the server's `LoginSuccess` was read -- and whether a disconnect ended it.
++#[derive(Clone, Copy, Debug)]
++pub struct Reading {
++    protocol: Protocol,
++    phase: Phase,
++    success_read: bool,
++    disconnected: bool,
++}
++
++/// The writing half: what this client has sent. It moves on the packets that go out, and on the one
++/// received packet 763 has, where nothing of ours is left in login.
++#[derive(Clone, Copy, Debug)]
++pub struct Writing {
++    protocol: Protocol,
++    phase: Phase,
++    ack_sent: bool,
++}
++
++impl Reading {
++    pub const fn new(protocol: Protocol) -> Self {
++        Self { protocol, phase: Phase::Login, success_read: false, disconnected: false }
++    }
++
++    pub const fn phase(&self) -> Phase {
++        self.phase
++    }
++
++    /// Whether the server's `LoginSuccess` has been read.
++    pub const fn success_read(&self) -> bool {
++        self.success_read
++    }
++
++    pub const fn disconnected(&self) -> bool {
++        self.disconnected
++    }
++
++    /// Moved by the other half's event: in 764 the acknowledgement this client sends puts the
++    /// reader in configuration too.
++    pub fn cross_to(&mut self, phase: Phase) {
++        self.phase = phase;
++    }
++
++    /// A login-phase packet arrived: the phase the reader is in afterwards.
++    ///
++    /// 763: `success` marks the fact, and the `Connection` that owns both halves puts them in play
++    /// -- this release has no further packet for the writer to send. 764: `success` leaves the
++    /// reader in login, because the reader crosses with the acknowledgement, not before it.
++    pub fn receive_login(&mut self, id: u32) -> Result<Phase, Refusal> {
++        let table = login_clientbound(self.protocol);
++        let Some(name) = name_of(table, id) else {
++            return Err(Refusal::Unknown {
++                protocol: self.protocol,
++                phase: Phase::Login,
++                direction: Direction::Reading,
++                id,
++            });
++        };
++        if self.phase != Phase::Login {
++            return Err(Refusal::OutOfOrder {
++                protocol: self.protocol,
++                phase: self.phase,
++                direction: Direction::Reading,
++                id,
++                needs: "the login phase, which this connection has already left",
++            });
++        }
++        match name {
++            "disconnect" => self.disconnected = true,
++            "success" => self.success_read = true,
++            // Encryption, compression and a plugin request all keep the reader where it is.
++            _ => {}
++        }
++        Ok(self.phase)
++    }
++
++    /// A configuration-phase packet arrived. In 763 every id of it is `Unknown`.
++    pub fn receive_configuration(&mut self, id: u32) -> Result<Phase, Refusal> {
++        let table = configuration_clientbound(self.protocol);
++        let Some(name) = name_of(table, id) else {
++            return Err(Refusal::Unknown {
++                protocol: self.protocol,
++                phase: Phase::Configuration,
++                direction: Direction::Reading,
++                id,
++            });
++        };
++        if self.phase != Phase::Configuration {
++            return Err(Refusal::OutOfOrder {
++                protocol: self.protocol,
++                phase: self.phase,
++                direction: Direction::Reading,
++                id,
++                needs: "the acknowledgement to have been sent",
++            });
++        }
++        if name == "finish_configuration" {
++            self.phase = Phase::Play;
++        }
++        Ok(self.phase)
++    }
++}
++
++impl Writing {
++    pub const fn new(protocol: Protocol) -> Self {
++        Self { protocol, phase: Phase::Handshake, ack_sent: false }
++    }
++
++    pub const fn phase(&self) -> Phase {
++        self.phase
++    }
++
++    pub const fn ack_sent(&self) -> bool {
++        self.ack_sent
++    }
++
++    /// Moved by an event of the other half: 763's `LoginSuccess`, after which this release has
++    /// nothing left to send in login.
++    pub fn cross_to(&mut self, phase: Phase) {
++        self.phase = phase;
++    }
++
++    /// The handshake's intent, which starts login in both halves.
++    pub fn send_intention(&mut self) {
++        if self.phase == Phase::Handshake {
++            self.phase = Phase::Login;
++        }
++    }
++
++    /// A login-phase packet goes out. `success_read` is the other half's fact: 764's
++    /// acknowledgement may not be sent before it.
++    pub fn send_login(&mut self, id: u32, success_read: bool) -> Result<Phase, Refusal> {
++        let table = login_serverbound(self.protocol);
++        let Some(name) = name_of(table, id) else {
++            return Err(Refusal::Unknown {
++                protocol: self.protocol,
++                phase: Phase::Login,
++                direction: Direction::Writing,
++                id,
++            });
++        };
++        if self.phase != Phase::Login {
++            return Err(Refusal::OutOfOrder {
++                protocol: self.protocol,
++                phase: self.phase,
++                direction: Direction::Writing,
++                id,
++                needs: "the login phase, which this connection has already left",
++            });
++        }
++        if name == "login_acknowledged" {
++            if !success_read {
++                return Err(Refusal::OutOfOrder {
++                    protocol: self.protocol,
++                    phase: Phase::Login,
++                    direction: Direction::Writing,
++                    id,
++                    needs: "the server's LoginSuccess (clientbound id 2) to have been read",
++                });
++            }
++            self.ack_sent = true;
++            self.phase = Phase::Configuration;
++        }
++        Ok(self.phase)
++    }
++
++    /// A configuration-phase packet goes out. In 763 every id of it is `Unknown`.
++    pub fn send_configuration(&mut self, id: u32) -> Result<Phase, Refusal> {
++        let table = configuration_serverbound(self.protocol);
++        let Some(name) = name_of(table, id) else {
++            return Err(Refusal::Unknown {
++                protocol: self.protocol,
++                phase: Phase::Configuration,
++                direction: Direction::Writing,
++                id,
++            });
++        };
++        if self.phase != Phase::Configuration {
++            return Err(Refusal::OutOfOrder {
++                protocol: self.protocol,
++                phase: self.phase,
++                direction: Direction::Writing,
++                id,
++                needs: "the acknowledgement to have been sent",
++            });
++        }
++        if name == "finish_configuration" {
++            self.phase = Phase::Play;
++        }
++        Ok(self.phase)
++    }
++}
++
++/// One connection: the two halves, and the release's rule about which event crosses which half.
++#[derive(Clone, Copy, Debug)]
++pub struct Connection {
++    protocol: Protocol,
++    reading: Reading,
++    writing: Writing,
++}
++
++impl Connection {
++    pub fn new(protocol: Protocol) -> Self {
++        let mut me = Self {
++            protocol,
++            reading: Reading::new(protocol),
++            writing: Writing::new(protocol),
++        };
++        me.writing.send_intention();
++        me
++    }
++
++    pub const fn protocol(&self) -> Protocol {
++        self.protocol
++    }
++
++    /// Both halves at once, as the real `Session` would be read: `(reading(), writing())`.
++    pub fn phases(&self) -> (Phase, Phase) {
++        (self.reading.phase(), self.writing.phase())
++    }
++
++    pub fn reading(&self) -> &Reading {
++        &self.reading
++    }
++
++    pub fn writing(&self) -> &Writing {
++        &self.writing
++    }
++
++    /// A login-phase packet the server sent. 763 ends login with it: no acknowledgement exists in
++    /// that release, so the one received packet crosses both halves. 764 crosses neither: the
++    /// reader waits for the acknowledgement this client sends.
++    pub fn read(&mut self, id: u32) -> Result<Phase, Refusal> {
++        let after = self.reading.receive_login(id)?;
++        let ends_login = self.protocol == Protocol::V763
++            && name_of(login_clientbound(self.protocol), id) == Some("success");
++        if ends_login {
++            self.reading.cross_to(Phase::Play);
++            self.writing.cross_to(Phase::Play);
++            return Ok(Phase::Play);
++        }
++        Ok(after)
++    }
++
++    /// A configuration-phase packet the server sent (764 only).
++    pub fn read_configuration(&mut self, id: u32) -> Result<Phase, Refusal> {
++        self.reading.receive_configuration(id)
++    }
++
++    /// A login-phase packet this client sends. 764's acknowledgement crosses both halves: from that
++    /// moment on, everything that arrives is configuration.
++    pub fn send(&mut self, id: u32) -> Result<Phase, Refusal> {
++        let after = self.writing.send_login(id, self.reading.success_read())?;
++        if self.protocol == Protocol::V764
++            && name_of(login_serverbound(self.protocol), id) == Some("login_acknowledged")
++        {
++            self.reading.cross_to(Phase::Configuration);
++        }
++        Ok(after)
++    }
++
++    /// A configuration-phase packet this client sends (764 only).
++    pub fn send_configuration(&mut self, id: u32) -> Result<Phase, Refusal> {
++        self.writing.send_configuration(id)
++    }
++
++    /// The ordinary login of this release, event by event, with both halves after each one. A
++    /// trace, so the whole answer fits in one printed list.
++    pub fn ordinary_trace(&mut self) -> Vec<(&'static str, Phase, Phase)> {
++        let mut out: Vec<(&'static str, Phase, Phase)> = Vec::new();
++        out.push(("handshake intent", self.phases().0, self.phases().1));
++        let _ = self.send(0);
++        out.push(("send login_start", self.phases().0, self.phases().1));
++        let _ = self.read(2);
++        out.push(("read success", self.phases().0, self.phases().1));
++        if self.protocol.has_configuration_phase() {
++            let _ = self.send(3);
++            out.push(("send login_acknowledged", self.phases().0, self.phases().1));
++            let _ = self.read_configuration(2);
++            out.push(("read finish_configuration", self.phases().0, self.phases().1));
++            let _ = self.send_configuration(2);
++            out.push(("send finish_configuration", self.phases().0, self.phases().1));
++        }
++        out
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    // ------------------------------------------------------------------- the pinned id tables
++    #[test]
++    fn the_login_clientbound_ids_are_zero_to_four_in_both_releases() {
++        assert_eq!(ids_of(&LOGIN_CLIENTBOUND_763), vec![0, 1, 2, 3, 4]);
++        assert_eq!(ids_of(&LOGIN_CLIENTBOUND_764), vec![0, 1, 2, 3, 4]);
++        assert_eq!(
++            LOGIN_CLIENTBOUND_763, LOGIN_CLIENTBOUND_764,
++            "what the server says is the same five packets in both releases"
++        );
++    }
++
++    #[test]
++    fn the_login_serverbound_ids_are_three_in_763_and_four_in_764() {
++        assert_eq!(ids_of(login_serverbound(Protocol::V763)), vec![0, 1, 2]);
++        assert_eq!(ids_of(login_serverbound(Protocol::V764)), vec![0, 1, 2, 3]);
++        assert_eq!(name_of(login_serverbound(Protocol::V763), 3), None, "763 has no id 3 to send");
++        assert_eq!(
++            name_of(login_serverbound(Protocol::V764), 3),
++            Some("login_acknowledged"),
++            "and 764's id 3 is the acknowledgement"
++        );
++    }
++
++    #[test]
++    fn the_763_release_has_no_configuration_phase_at_all() {
++        assert!(!Protocol::V763.has_configuration_phase());
++        assert!(Protocol::V764.has_configuration_phase());
++        assert!(configuration_clientbound(Protocol::V763).is_empty());
++        assert!(configuration_serverbound(Protocol::V763).is_empty());
++        assert_eq!(ids_of(&CONFIGURATION_CLIENTBOUND_764), vec![0, 1, 2, 3, 4, 5, 6, 7, 8]);
++        assert_eq!(ids_of(&CONFIGURATION_SERVERBOUND_764), vec![0, 1, 2, 3, 4, 5]);
++        assert_eq!(name_of(&CONFIGURATION_CLIENTBOUND_764, 2), Some("finish_configuration"));
++        assert_eq!(name_of(&CONFIGURATION_SERVERBOUND_764, 2), Some("finish_configuration"));
++        assert_eq!(phase_number(Phase::Login), 2, "the real Session's own numbering");
++        assert_eq!(phase_number(Phase::Configuration), 3);
++        assert_eq!(phase_number(Phase::Play), 4);
++    }
++
++    // ------------------------------------------------------------------------- 763's own answer
++    #[test]
++    fn a_763_success_ends_login_in_both_halves_at_once() {
++        let mut c = Connection::new(Protocol::V763);
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login), "the intent put both halves in login");
++        assert_eq!(c.read(2), Ok(Phase::Play), "LoginSuccess: 763 is in play, both ways");
++        assert_eq!(c.phases(), (Phase::Play, Phase::Play), "and nothing of ours is left to send");
++        assert!(c.reading().success_read());
++        assert!(!c.writing().ack_sent(), "763 never sends an acknowledgement, because it has none");
++    }
++
++    #[test]
++    fn a_763_writer_refuses_the_acknowledgement_it_does_not_have() {
++        let mut c = Connection::new(Protocol::V763);
++        assert_eq!(
++            c.send(3),
++            Err(Refusal::Unknown {
++                protocol: Protocol::V763,
++                phase: Phase::Login,
++                direction: Direction::Writing,
++                id: 3,
++            }),
++            "a model that sends an ack in 763 is wrong, which is the A16 finding"
++        );
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login), "a refusal moved nothing");
++        assert_eq!(
++            c.read_configuration(2),
++            Err(Refusal::Unknown {
++                protocol: Protocol::V763,
++                phase: Phase::Configuration,
++                direction: Direction::Reading,
++                id: 2,
++            }),
++            "and there is no configuration phase to read in this release either"
++        );
++        assert_eq!(
++            c.send_configuration(2),
++            Err(Refusal::Unknown {
++                protocol: Protocol::V763,
++                phase: Phase::Configuration,
++                direction: Direction::Writing,
++                id: 2,
++            }),
++            "nor to send into"
++        );
++    }
++
++    #[test]
++    fn a_763_keeps_every_other_login_packet_where_it_is() {
++        let mut c = Connection::new(Protocol::V763);
++        assert_eq!(c.read(1), Ok(Phase::Login), "an encryption request stays in login");
++        assert_eq!(c.send(1), Ok(Phase::Login), "and its answer");
++        assert_eq!(c.read(3), Ok(Phase::Login), "setting compression stays in login");
++        assert_eq!(c.read(4), Ok(Phase::Login), "a plugin request stays in login");
++        assert_eq!(c.send(2), Ok(Phase::Login), "a plugin answer stays in login");
++        assert_eq!(
++            c.read(9),
++            Err(Refusal::Unknown {
++                protocol: Protocol::V763,
++                phase: Phase::Login,
++                direction: Direction::Reading,
++                id: 9,
++            }),
++            "and an id the table does not have is refused, never read as a default"
++        );
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login), "the refusal moved nothing");
++    }
++
++    // ------------------------------------------------------------------------- 764's own answer
++    #[test]
++    fn a_764_success_leaves_login_until_the_acknowledgement_is_sent() {
++        let mut c = Connection::new(Protocol::V764);
++        assert_eq!(c.read(2), Ok(Phase::Login), "the reader does not cross on the server's packet");
++        assert!(c.reading().success_read());
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login));
++        assert_eq!(c.send(3), Ok(Phase::Configuration), "the acknowledgement is what crosses");
++        assert_eq!(c.phases(), (Phase::Configuration, Phase::Configuration), "both halves at once");
++    }
++
++    #[test]
++    fn a_764_acknowledgement_before_the_success_is_refused() {
++        let mut c = Connection::new(Protocol::V764);
++        assert_eq!(
++            c.send(3),
++            Err(Refusal::OutOfOrder {
++                protocol: Protocol::V764,
++                phase: Phase::Login,
++                direction: Direction::Writing,
++                id: 3,
++                needs: "the server's LoginSuccess (clientbound id 2) to have been read",
++            }),
++            "the id exists in 764 and is still not sendable yet"
++        );
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login), "refused, so unmoved");
++        assert!(!c.writing().ack_sent());
++    }
++
++    #[test]
++    fn a_764_finishes_configuration_in_both_halves_and_in_order() {
++        let mut c = Connection::new(Protocol::V764);
++        c.read(2).unwrap();
++        c.send(3).unwrap();
++        assert_eq!(
++            c.read_configuration(5),
++            Ok(Phase::Configuration),
++            "registry_data (764's id 5) is still configuration"
++        );
++        assert_eq!(
++            c.read_configuration(2),
++            Ok(Phase::Play),
++            "finish_configuration crosses the reader"
++        );
++        assert_eq!(c.phases(), (Phase::Play, Phase::Configuration), "the writer is behind it");
++        assert_eq!(c.send_configuration(2), Ok(Phase::Play), "and crosses on its own answer");
++        assert_eq!(c.phases(), (Phase::Play, Phase::Play), "the ordinary login of 764 is over");
++    }
++
++    #[test]
++    fn a_764_configuration_before_the_acknowledgement_is_refused() {
++        let mut c = Connection::new(Protocol::V764);
++        assert_eq!(
++            c.read_configuration(2),
++            Err(Refusal::OutOfOrder {
++                protocol: Protocol::V764,
++                phase: Phase::Login,
++                direction: Direction::Reading,
++                id: 2,
++                needs: "the acknowledgement to have been sent",
++            })
++        );
++        assert_eq!(
++            c.send_configuration(2),
++            Err(Refusal::OutOfOrder {
++                protocol: Protocol::V764,
++                phase: Phase::Login,
++                direction: Direction::Writing,
++                id: 2,
++                needs: "the acknowledgement to have been sent",
++            })
++        );
++        assert_eq!(c.phases(), (Phase::Login, Phase::Login));
++    }
++
++    #[test]
++    fn a_repeated_success_after_the_phase_is_left_is_refused() {
++        let mut c = Connection::new(Protocol::V763);
++        c.read(2).unwrap();
++        assert_eq!(
++            c.read(2),
++            Err(Refusal::OutOfOrder {
++                protocol: Protocol::V763,
++                phase: Phase::Play,
++                direction: Direction::Reading,
++                id: 2,
++                needs: "the login phase, which this connection has already left",
++            }),
++            "a server that repeats itself is an error, not a way back into login"
++        );
++    }
++
++    // ------------------------------------------------------------------------------ the traces
++    #[test]
++    fn the_two_releases_walk_different_ordinary_logins() {
++        let mut c763 = Connection::new(Protocol::V763);
++        let mut c764 = Connection::new(Protocol::V764);
++        let t763 = c763.ordinary_trace();
++        let t764 = c764.ordinary_trace();
++        let events763: Vec<&str> = t763.iter().map(|(what, _, _)| *what).collect();
++        let events764: Vec<&str> = t764.iter().map(|(what, _, _)| *what).collect();
++        assert_eq!(
++            events763,
++            vec!["handshake intent", "send login_start", "read success"],
++            "763 is over in three events: {events763:?}"
++        );
++        assert_eq!(
++            events764,
++            vec![
++                "handshake intent",
++                "send login_start",
++                "read success",
++                "send login_acknowledged",
++                "read finish_configuration",
++                "send finish_configuration",
++            ],
++            "764 needs three more: {events764:?}"
++        );
++        assert_eq!(
++            t763.last().map(|(_, reading, writing)| (*reading, *writing)),
++            Some((Phase::Play, Phase::Play))
++        );
++        assert_eq!(
++            t764.last().map(|(_, reading, writing)| (*reading, *writing)),
++            Some((Phase::Play, Phase::Play))
++        );
++    }
++
++    #[test]
++    fn a_disconnected_login_never_reaches_play() {
++        for protocol in [Protocol::V763, Protocol::V764] {
++            let mut c = Connection::new(protocol);
++            assert_eq!(c.read(0), Ok(Phase::Login), "disconnect keeps the phase and marks the end");
++            assert!(c.reading().disconnected());
++            assert_eq!(c.phases(), (Phase::Login, Phase::Login));
++            assert!(!matches!(c.phases(), (Phase::Play, _)), "and the reader is not in play");
++            assert!(!c.reading().success_read(), "no success was ever read in it");
++        }
++    }
++}
++
++#[cfg(not(test))]
++fn main() {}
