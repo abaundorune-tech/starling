@@ -1,0 +1,293 @@
+diff --git a/tools/protocol-reference/extract_protocol_reference.py b/tools/protocol-reference/extract_protocol_reference.py
+new file mode 100644
+index 0000000..03d5a57
+--- /dev/null
++++ b/tools/protocol-reference/extract_protocol_reference.py
+@@ -0,0 +1,168 @@
++#!/usr/bin/env python3
++"""Lossless reference extraction from pinned minecraft-data protocol.json files.
++
++Stdlib only. Reads the two pinned sources (763 = data/pc/1.20, 764 = data/pc/1.20.2),
++verifies their git blob SHA-1, byte length and file SHA-256, and writes a reference
++JSON that keeps the complete parsed document (no container collapsed to a count)
++plus a flat index of packets (state, direction, id, name, full raw definition).
++
++The output path is explicit; nothing is written next to the sources.
++"""
++import argparse
++import hashlib
++import json
++import sys
++
++PINNED = {
++    763: {
++        "version": "1.20",
++        "git_blob_sha1": "ded2ed27cd56818fef731b65738fbe6c7fe0893a",
++        "bytes": 181249,
++        "sha256": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad",
++    },
++    764: {
++        "version": "1.20.2",
++        "git_blob_sha1": "e527ecd721cc4c07edc5e1d961daad4c576eeea3",
++        "bytes": 188350,
++        "sha256": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc",
++    },
++}
++
++LOGIN_CONFIG_PLAY = ("login", "configuration", "play")
++
++# Field-less framing markers: minecraft-data defines no packet_<name> type for them.
++# Recorded explicitly (empty_marker=True), never silently treated as present.
++EMPTY_MARKERS = {"bundle_delimiter"}
++
++
++def canonical(obj):
++    """Deterministic JSON text: sorted keys, no extra whitespace, non-ASCII kept."""
++    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
++
++
++def git_blob_sha1(raw):
++    return hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
++
++
++def packet_mappings(packet_def):
++    """Return {hex_id: name} from a `packet` container definition (mapper field)."""
++    if not isinstance(packet_def, list) or len(packet_def) != 2 or packet_def[0] != "container":
++        raise ValueError("packet definition is not a container")
++    if not isinstance(packet_def[1], list):
++        raise ValueError("packet container fields are not a list")
++    for field in packet_def[1]:
++        if isinstance(field, dict) and field.get("name") == "name":
++            mapper = field["type"]
++            if not (isinstance(mapper, list) and mapper[0] == "mapper"):
++                raise ValueError("packet name field is not a mapper")
++            return dict(mapper[1]["mappings"])
++    raise ValueError("packet container has no name field")
++
++
++def build_index(doc):
++    """Flat list of packets for every state/direction, with full raw definitions."""
++    entries = []
++    for state, dirs in doc.items():
++        if state == "types":
++            continue
++        for direction, body in dirs.items():
++            types = body.get("types", {})
++            if "packet" not in types:
++                continue
++            for hex_id, name in packet_mappings(types["packet"]).items():
++                key = "packet_" + name
++                marker = name in EMPTY_MARKERS
++                entries.append({
++                    "state": state,
++                    "direction": direction,
++                    "id": int(hex_id, 16),
++                    "id_hex": hex_id,
++                    "name": name,
++                    "definition": types.get(key),
++                    "empty_marker": marker,
++                    "definition_missing": key not in types and not marker,
++                })
++    entries.sort(key=lambda e: (e["state"], e["direction"], e["id"]))
++    return entries
++
++
++def verify_pinned(raw, protocol):
++    pin = PINNED[protocol]
++    if len(raw) != pin["bytes"]:
++        raise ValueError("byte length mismatch for %d" % protocol)
++    if git_blob_sha1(raw) != pin["git_blob_sha1"]:
++        raise ValueError("git blob sha1 mismatch for %d" % protocol)
++    if hashlib.sha256(raw).hexdigest() != pin["sha256"]:
++        raise ValueError("sha256 mismatch for %d" % protocol)
++
++
++def extract(raw, protocol, verify=True):
++    if verify:
++        verify_pinned(raw, protocol)
++    doc = json.loads(raw.decode("utf-8"))
++    index = build_index(doc)
++    lcp = [e for e in index if e["state"] in LOGIN_CONFIG_PLAY]
++    return {
++        "schema": 1,
++        "protocol": protocol,
++        "version": PINNED[protocol]["version"] if protocol in PINNED else None,
++        "source": {
++            "git_blob_sha1": git_blob_sha1(raw),
++            "sha256": hashlib.sha256(raw).hexdigest(),
++            "bytes": len(raw),
++        },
++        "document_canonical_sha256": hashlib.sha256(canonical(doc).encode("utf-8")).hexdigest(),
++        "counts": {
++            "packets_total": len(index),
++            "packets_login_config_play": len(lcp),
++            "missing_definitions": sum(1 for e in index if e["definition_missing"]),
++            "empty_markers": sum(1 for e in index if e["empty_marker"]),
++        },
++        "index": index,
++        "document": doc,
++    }
++
++
++def compare(ref_a, ref_b):
++    """Same-name packet differences between two extracted references."""
++    def key(e):
++        return (e["state"], e["direction"], e["name"])
++    a = {key(e): e for e in ref_a["index"]}
++    b = {key(e): e for e in ref_b["index"]}
++    same_id_changed = []
++    same_name_definition_changed = []
++    for k in sorted(set(a) & set(b)):
++        if a[k]["definition"] == b[k]["definition"]:
++            continue
++        row = {"state": k[0], "direction": k[1], "name": k[2], "id_first": a[k]["id"], "id_second": b[k]["id"]}
++        same_name_definition_changed.append(row)
++        if a[k]["id"] == b[k]["id"]:
++            same_id_changed.append(row)
++    return {
++        "same_id_changed": same_id_changed,
++        "same_name_definition_changed": same_name_definition_changed,
++        "only_first": [list(k) for k in sorted(set(a) - set(b))],
++        "only_second": [list(k) for k in sorted(set(b) - set(a))],
++    }
++
++
++def main(argv=None):
++    p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
++    p.add_argument("--p763", required=True, help="protocol.json for 1.20 (763)")
++    p.add_argument("--p764", required=True, help="protocol.json for 1.20.2 (764)")
++    p.add_argument("--out", required=True, help="output reference JSON path")
++    args = p.parse_args(argv)
++    with open(args.p763, "rb") as f:
++        r763 = extract(f.read(), 763)
++    with open(args.p764, "rb") as f:
++        r764 = extract(f.read(), 764)
++    out = {"schema": 1, "v763": r763, "v764": r764, "compare_763_to_764": compare(r763, r764)}
++    with open(args.out, "w", encoding="utf-8") as f:
++        json.dump(out, f, sort_keys=True, ensure_ascii=False, indent=1)
++        f.write("\n")
++    print("wrote", args.out, "763:", r763["counts"], "764:", r764["counts"])
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/tools/protocol-reference/tests/test_extract_protocol_reference.py b/tools/protocol-reference/tests/test_extract_protocol_reference.py
+new file mode 100644
+index 0000000..2ab1c73
+--- /dev/null
++++ b/tools/protocol-reference/tests/test_extract_protocol_reference.py
+@@ -0,0 +1,113 @@
++"""Stdlib unittest for extract_protocol_reference.py.
++
++Synthetic tests always run. Pinned-source tests run only when PROTO_763 and
++PROTO_764 point to the exact pinned protocol.json files (see PINNED in the tool).
++"""
++import copy
++import json
++import os
++import pathlib
++import sys
++import unittest
++
++HERE = pathlib.Path(__file__).resolve().parent
++sys.path.insert(0, str(HERE.parent))
++import extract_protocol_reference as ex  # noqa: E402
++
++
++def tiny_doc():
++    return {
++        "types": {"varint": "varint"},
++        "login": {
++            "toServer": {"types": {
++                "packet": ["container", [
++                    {"name": "name", "type": ["mapper", {"type": "varint", "mappings": {"0x00": "login_start"}}]},
++                    {"name": "params", "type": ["switch", {"compareTo": "name", "fields": {"login_start": "packet_login_start"}}]},
++                ]],
++                "packet_login_start": ["container", [
++                    {"name": "username", "type": "string"},
++                    {"name": "playerUUID", "type": ["option", "UUID"]},
++                ]],
++            }},
++        },
++    }
++
++
++class SyntheticTests(unittest.TestCase):
++    def test_packet_mapping_and_full_definition(self):
++        idx = ex.build_index(tiny_doc())
++        self.assertEqual(len(idx), 1)
++        e = idx[0]
++        self.assertEqual((e["state"], e["direction"], e["id"], e["name"]), ("login", "toServer", 0, "login_start"))
++        self.assertFalse(e["definition_missing"])
++        # full field list kept; option is not collapsed to a count
++        self.assertEqual(e["definition"][1][1], {"name": "playerUUID", "type": ["option", "UUID"]})
++
++    def test_dropped_field_changes_canonical_text(self):
++        a = tiny_doc()
++        b = copy.deepcopy(a)
++        b["login"]["toServer"]["types"]["packet_login_start"][1].pop()
++        self.assertNotEqual(ex.canonical(a), ex.canonical(b))
++
++    def test_empty_marker_is_explicit(self):
++        d = tiny_doc()
++        d["login"]["toServer"]["types"]["packet"][1][0]["type"][1]["mappings"]["0x01"] = "bundle_delimiter"
++        idx = ex.build_index(d)
++        marker = [e for e in idx if e["name"] == "bundle_delimiter"][0]
++        self.assertTrue(marker["empty_marker"])
++        self.assertFalse(marker["definition_missing"])
++
++    def test_missing_definition_is_flagged(self):
++        d = tiny_doc()
++        del d["login"]["toServer"]["types"]["packet_login_start"]
++        idx = ex.build_index(d)
++        self.assertTrue(idx[0]["definition_missing"])
++        self.assertIsNone(idx[0]["definition"])
++
++    def test_bad_container_rejected(self):
++        with self.assertRaises(ValueError):
++            ex.packet_mappings(["container", "x"])
++        with self.assertRaises(ValueError):
++            ex.packet_mappings(["container", ["x"]])
++        with self.assertRaises(ValueError):
++            ex.packet_mappings(["array", []])
++
++    def test_canonical_roundtrip_is_lossless(self):
++        d = tiny_doc()
++        self.assertEqual(json.loads(ex.canonical(d)), d)
++
++    def test_compare_detects_same_id_change(self):
++        a = ex.build_index(tiny_doc())
++        b_doc = tiny_doc()
++        b_doc["login"]["toServer"]["types"]["packet_login_start"][1][1] = {"name": "playerUUID", "type": "UUID"}
++        b = ex.build_index(b_doc)
++        r = ex.compare({"index": a}, {"index": b})
++        self.assertEqual(
++            [(x["state"], x["direction"], x["name"], x["id_first"], x["id_second"]) for x in r["same_id_changed"]],
++            [("login", "toServer", "login_start", 0, 0)])
++        self.assertEqual(r["only_first"], [])
++        self.assertEqual(r["only_second"], [])
++
++    def test_verify_rejects_wrong_bytes(self):
++        with self.assertRaises(ValueError):
++            ex.verify_pinned(b"{}", 763)
++
++
++@unittest.skipUnless(os.environ.get("PROTO_763") and os.environ.get("PROTO_764"), "pinned sources not provided")
++class PinnedSourceTests(unittest.TestCase):
++    def test_pinned_763_764(self):
++        with open(os.environ["PROTO_763"], "rb") as f:
++            r763 = ex.extract(f.read(), 763)
++        with open(os.environ["PROTO_764"], "rb") as f:
++            r764 = ex.extract(f.read(), 764)
++        self.assertEqual(r763["counts"]["packets_login_config_play"] + r764["counts"]["packets_login_config_play"], 361)
++        self.assertEqual(r763["counts"]["missing_definitions"], 0)
++        self.assertEqual(r763["counts"]["empty_markers"], 1)
++        self.assertEqual(r764["counts"]["missing_definitions"], 0)
++        c = ex.compare(r763, r764)
++        self.assertIn("login_start", [x["name"] for x in c["same_id_changed"]])
++        self.assertIn(["login", "toServer", "login_acknowledged"], c["only_second"])
++
++
++if __name__ == "__main__":
++    unittest.main()
