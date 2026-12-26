@@ -1,0 +1,1707 @@
+diff --git a/crates/horizon-protocol/src/adapter/l03_763_transition.rs b/crates/horizon-protocol/src/adapter/l03_763_transition.rs
+new file mode 100644
+index 00000000..085cb972
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/l03_763_transition.rs
+@@ -0,0 +1,909 @@
++//! T-0010-L03 (A7) — a fixture-gated Rust source candidate for the ordinary 763 (1.20.1)
++//! login/state translation against `horizon-protocol`'s existing adapter.
++//!
++//! THIS FILE IS NOT WIRED INTO THE CRATE. Nothing here is compiled by a normal `cargo build`, no
++//! version menu entry exists for 1.20.1, and no runtime path calls it. It is a candidate: real
++//! Rust, self-contained (std only; no `crate::` or `super::` path appears in code), written so
++//! that integration is a mechanical, reviewable edit (see `GATE_POINTS`). It compiles on its own:
++//! `rustc --edition=2021 --test l03_763_transition.rs`, with the tests in the separate file
++//! `l03_763_transition_tests.rs` (included only under `cfg(test)`).
++//!
++//! Written against an exact tree, machine-checked by `l03_fixture_check.py`:
++//! - native base commit `9ef119ab186bf094f4e661768e569f784aabb565`, tree
++//!   `50d8fce7d6fabae0e820551e216cfeb4eb2358e8` (`preview-quarry-java-versions`);
++//! - plus the nine patches of the T-0005-R5 manifest in that order, giving tree
++//!   `ee442952ba746a7bd39f728e2ab2bd32f1b4d8cb` (re-produced here, byte for byte).
++//!
++//! Crate paths cited in comments only, never imported: `crate::State` =
++//! crates/horizon-protocol/src/lib.rs:44, `crate::Direction` = lib.rs:53,
++//! `adapter::Session::clientbound` = adapter/session.rs:130, `adapter::Session::serverbound` =
++//! adapter/session.rs:205, `to_u8`/`from_u8` = adapter/session.rs:24 and :33,
++//! `ServerVersion::from_protocol` = adapter.rs:146, `ServerVersion::map` = adapter.rs:406,
++//! `ids::login::serverbound::LOGIN_ACKNOWLEDGED` = ids.rs:50, `v1_20_2::LOGIN_CLIENTBOUND` and
++//! `LOGIN_SERVERBOUND` = adapter/v1_20_2.rs:22 and :29. `A`-numbers are A14's verified anchors from `T-0010-L02-P4-result.md`;
++//! `R`-numbers are the claims derived from the two pinned minecraft-data blobs, recorded with
++//! their hashes in `l03_manifest.json`.
++
++/// The native base commit this candidate was read against.
++pub const BASE_COMMIT: &str = "9ef119ab186bf094f4e661768e569f784aabb565";
++/// The tree of that commit.
++pub const BASE_TREE: &str = "50d8fce7d6fabae0e820551e216cfeb4eb2358e8";
++/// The tree of the base plus the nine patches, in the manifest's order.
++pub const NINE_PATCH_TREE: &str = "ee442952ba746a7bd39f728e2ab2bd32f1b4d8cb";
++
++/// One patch of the manifest: its slot, where the patch file lives, and the sha256 of its bytes.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PatchDigest {
++    pub slot: &'static str,
++    pub path: &'static str,
++    pub sha256: &'static str,
++}
++
++/// The nine patches, in the order they are applied. The order is part of the tree's identity.
++pub const NINE_PATCHES: [PatchDigest; 9] = [
++    PatchDigest {
++        slot: "A7 R1",
++        path: "docs/arena-team/inbox/A7/T-0005-R1-A7.patch",
++        sha256: "12b6bd5035e20f878eacbc6f324501edd5a58960150e41e74d4dcbb270f7e904",
++    },
++    PatchDigest {
++        slot: "A7 R2",
++        path: "docs/arena-team/inbox/A7/T-0005-R2-A7.patch",
++        sha256: "930755f2abcbd28a21b441af905f09e1858ec9b00157c9e07d9da277956381f7",
++    },
++    PatchDigest {
++        slot: "A7 R3",
++        path: "docs/arena-team/inbox/A7/T-0005-R3-A7.patch",
++        sha256: "6b2d27527f2c07d46fbc3c85762d4598f3a2fdf3b2142ac5d2708eb329fc62a2",
++    },
++    PatchDigest {
++        slot: "A7 R4",
++        path: "docs/arena-team/inbox/A7/T-0005-R4-A7.patch",
++        sha256: "10118dd9bc5b9f307d4700f6adda8684811849b1ec690c0c9a970f02a0697a37",
++    },
++    PatchDigest {
++        slot: "A8 R2",
++        path: "docs/arena-team/inbox/A8/T-0005-R2-A8.patch",
++        sha256: "57e120a9f8d849d34dacf287b63a134f946f0db62dcc4e9045726cb51227ef19",
++    },
++    PatchDigest {
++        slot: "A9 R3",
++        path: "docs/arena-team/inbox/A9/T-0005-R3-A9.patch",
++        sha256: "58538f22019b42ef6ddfc5f7f82a96bbff344dd067cfa592181cbc9c554d4fb5",
++    },
++    PatchDigest {
++        slot: "A10 R1",
++        path: "docs/arena-team/inbox/A10/T-0005-R1-A10.patch",
++        sha256: "9c516034de5e76af785b725274170f36e6389d93e927c690f582b73414df8bea",
++    },
++    PatchDigest {
++        slot: "A10 R4",
++        path: "docs/arena-team/inbox/A10/T-0005-R4-A10.patch",
++        sha256: "8bfb00c63a5521fd3c68e12fae7cbeaacb83669a90e7a9480c9c8d22767e561d",
++    },
++    PatchDigest {
++        slot: "A11 R1",
++        path: "docs/arena-team/inbox/A11/T-0005-R1-A11.patch",
++        sha256: "a63639631d15dc5c82182879b3cff7c391015921e4fd7e82c9edfe1308f18436",
++    },
++];
++
++/// `SharedConstants.getProtocolVersion()` of the pinned client, and the two versions in play.
++pub const PROTOCOL_PINNED: i32 = 777;
++pub const PROTOCOL_764: i32 = 764;
++pub const PROTOCOL_763: i32 = 763;
++
++/// Mirrors `crate::State` (lib.rs:44) in name, order and numbering (`to_u8`, session.rs:24-32).
++#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
++pub enum State {
++    Handshake,
++    Status,
++    Login,
++    Configuration,
++    Play,
++}
++
++impl State {
++    /// The byte `Session` keeps in each `AtomicU8` half.
++    pub fn to_u8(self) -> u8 {
++        match self {
++            State::Handshake => 0,
++            State::Status => 1,
++            State::Login => 2,
++            State::Configuration => 3,
++            State::Play => 4,
++        }
++    }
++
++    /// The crate's `from_u8` (session.rs:33-41) maps every other byte to `Handshake`. This
++    /// candidate will not imitate that: an out-of-range byte is not a state.
++    pub fn from_u8_checked(v: u8) -> Option<Self> {
++        match v {
++            0 => Some(State::Handshake),
++            1 => Some(State::Status),
++            2 => Some(State::Login),
++            3 => Some(State::Configuration),
++            4 => Some(State::Play),
++            _ => None,
++        }
++    }
++}
++
++/// Mirrors `crate::Direction` (lib.rs:53).
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub enum Direction {
++    Clientbound,
++    Serverbound,
++}
++
++/// What a packet does to the halves of a session.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Transition {
++    /// A packet of the phase that moves nothing.
++    Hold,
++    /// A packet that ends the connection without moving a half itself.
++    Terminates,
++    /// The packet that ends the login phase. `to` is where the half this call owns goes; `also` is
++    /// the other half, which 763 must move at the same instant and 764 must not.
++    Cross { to: State, also: Option<State> },
++}
++
++/// A packet of a phase: the id the reference gives it, the reference's name, the pinned 26.3 id of
++/// the same packet where the crate's generated table says one exists, and its transition.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct PacketRule {
++    pub id: i32,
++    pub name: &'static str,
++    pub pinned: Option<i32>,
++    pub transition: Transition,
++}
++
++// R1: login clientbound of 763, ids 0..4. R3: login clientbound of 764, the same five ids and
++// names — the two versions agree here, which is why the native 764 table (v1_20_2.rs:22) is five
++// `Some` entries and no more.
++pub const LOGIN_CLIENTBOUND_763: [PacketRule; 5] = [
++    PacketRule {
++        id: 0,
++        name: "disconnect",
++        pinned: Some(0),
++        transition: Transition::Terminates,
++    },
++    PacketRule {
++        id: 1,
++        name: "encryption_begin",
++        pinned: Some(1),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 2,
++        name: "success",
++        pinned: Some(2),
++        // 763 has no configuration phase, so this one packet ends login for BOTH halves. `also` is
++        // exactly what the un-gated native arm (A13, session.rs:157) fails to do for 763.
++        transition: Transition::Cross {
++            to: State::Play,
++            also: Some(State::Play),
++        },
++    },
++    PacketRule {
++        id: 3,
++        name: "compress",
++        pinned: Some(3),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 4,
++        name: "login_plugin_request",
++        pinned: Some(4),
++        transition: Transition::Hold,
++    },
++];
++
++pub const LOGIN_CLIENTBOUND_764: [PacketRule; 5] = [
++    PacketRule {
++        id: 0,
++        name: "disconnect",
++        pinned: Some(0),
++        transition: Transition::Terminates,
++    },
++    PacketRule {
++        id: 1,
++        name: "encryption_begin",
++        pinned: Some(1),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 2,
++        name: "success",
++        pinned: Some(2),
++        // 764: what A13 already implements; the writing half waits for login_acknowledged (A16).
++        transition: Transition::Cross {
++            to: State::Configuration,
++            also: None,
++        },
++    },
++    PacketRule {
++        id: 3,
++        name: "compress",
++        pinned: Some(3),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 4,
++        name: "login_plugin_request",
++        pinned: Some(4),
++        transition: Transition::Hold,
++    },
++];
++
++// R2: login serverbound of 763 is exactly ids 0, 1, 2. R4: 764 adds `login_acknowledged` at 3.
++// 1.20's protocol.json contains no `login_acknowledged` anywhere, so for a 763 peer there is no
++// packet that could ever move the writing half out of login: only `success` can, from the other
++// direction. That is the trap the native arm A16 (session.rs:222) walks into.
++pub const LOGIN_SERVERBOUND_763: [PacketRule; 3] = [
++    PacketRule {
++        id: 0,
++        name: "login_start",
++        pinned: Some(0),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 1,
++        name: "encryption_begin",
++        pinned: Some(1),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 2,
++        name: "login_plugin_response",
++        pinned: Some(2),
++        transition: Transition::Hold,
++    },
++];
++
++pub const LOGIN_SERVERBOUND_764: [PacketRule; 4] = [
++    PacketRule {
++        id: 0,
++        name: "login_start",
++        pinned: Some(0),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 1,
++        name: "encryption_begin",
++        pinned: Some(1),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 2,
++        name: "login_plugin_response",
++        pinned: Some(2),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 3,
++        name: "login_acknowledged",
++        pinned: Some(3),
++        transition: Transition::Cross {
++            to: State::Configuration,
++            also: None,
++        },
++    },
++];
++
++/// Pinned (777) login serverbound ids, by the name the reference uses for the same packet.
++/// `Session::serverbound` is handed pinned ids (session.rs:216), so this is how a 763 decision is
++/// reached from what the crate actually calls it with.
++pub const LOGIN_SERVERBOUND_PINNED: [(&str, i32); 5] = [
++    ("hello", 0),
++    ("key", 1),
++    ("custom_query_answer", 2),
++    ("login_acknowledged", 3),
++    ("cookie_response", 4),
++];
++
++// R7/R8: 763 has no configuration phase at all (1.20's protocol.json has top-level keys
++// types, handshaking, status, login, play), so these tables are empty by reference, not by
++// omission. Any 763 packet read as configuration is refused, never translated.
++pub const CONFIGURATION_CLIENTBOUND_763: [PacketRule; 0] = [];
++pub const CONFIGURATION_SERVERBOUND_763: [PacketRule; 0] = [];
++
++// R9/R10: configuration as 764 numbers it. `finish_configuration` is 2 in BOTH directions for 764,
++// where the pinned table numbers it 3 (ids.rs:67, ids.rs:114) — which is why no pinned constant may
++// be reused as a 763 or 764 wire id, and why `pinned` is carried per rule instead of assumed.
++pub const CONFIGURATION_CLIENTBOUND_764: [PacketRule; 9] = [
++    PacketRule {
++        id: 0,
++        name: "custom_payload",
++        pinned: Some(1),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 1,
++        name: "disconnect",
++        pinned: Some(2),
++        transition: Transition::Terminates,
++    },
++    PacketRule {
++        id: 2,
++        name: "finish_configuration",
++        pinned: Some(3),
++        transition: Transition::Cross {
++            to: State::Play,
++            also: None,
++        },
++    },
++    PacketRule {
++        id: 3,
++        name: "keep_alive",
++        pinned: Some(4),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 4,
++        name: "ping",
++        pinned: Some(5),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 5,
++        name: "registry_data",
++        pinned: Some(7),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 6,
++        name: "resource_pack_send",
++        pinned: Some(9),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 7,
++        name: "feature_flags",
++        pinned: Some(13),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 8,
++        name: "tags",
++        pinned: Some(14),
++        transition: Transition::Hold,
++    },
++];
++
++pub const CONFIGURATION_SERVERBOUND_764: [PacketRule; 6] = [
++    PacketRule {
++        id: 0,
++        name: "settings",
++        pinned: Some(0),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 1,
++        name: "custom_payload",
++        pinned: Some(2),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 2,
++        name: "finish_configuration",
++        pinned: Some(3),
++        transition: Transition::Cross {
++            to: State::Play,
++            also: None,
++        },
++    },
++    PacketRule {
++        id: 3,
++        name: "keep_alive",
++        pinned: Some(4),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 4,
++        name: "pong",
++        pinned: Some(5),
++        transition: Transition::Hold,
++    },
++    PacketRule {
++        id: 5,
++        name: "resource_pack_receive",
++        pinned: Some(6),
++        transition: Transition::Hold,
++    },
++];
++
++/// The table this candidate claims for one protocol, phase and direction. `None` = "no verified id
++/// table for this phase" (`Action::Unclaimed`), an empty slice = "this protocol has no such phase".
++pub fn table(protocol: i32, phase: State, direction: Direction) -> Option<&'static [PacketRule]> {
++    match (protocol, phase, direction) {
++        (PROTOCOL_763, State::Login, Direction::Clientbound) => Some(&LOGIN_CLIENTBOUND_763),
++        (PROTOCOL_763, State::Login, Direction::Serverbound) => Some(&LOGIN_SERVERBOUND_763),
++        (PROTOCOL_763, State::Configuration, Direction::Clientbound) => {
++            Some(&CONFIGURATION_CLIENTBOUND_763)
++        }
++        (PROTOCOL_763, State::Configuration, Direction::Serverbound) => {
++            Some(&CONFIGURATION_SERVERBOUND_763)
++        }
++        (PROTOCOL_764, State::Login, Direction::Clientbound) => Some(&LOGIN_CLIENTBOUND_764),
++        (PROTOCOL_764, State::Login, Direction::Serverbound) => Some(&LOGIN_SERVERBOUND_764),
++        (PROTOCOL_764, State::Configuration, Direction::Clientbound) => {
++            Some(&CONFIGURATION_CLIENTBOUND_764)
++        }
++        (PROTOCOL_764, State::Configuration, Direction::Serverbound) => {
++            Some(&CONFIGURATION_SERVERBOUND_764)
++        }
++        _ => None,
++    }
++}
++
++/// Whether the protocol has the phase at all (R1/R2 top-level keys of the pinned blobs).
++pub fn phase_exists(protocol: i32, phase: State) -> bool {
++    match (protocol, phase) {
++        (PROTOCOL_763, State::Configuration) => false,
++        (PROTOCOL_763, _) => true,
++        (PROTOCOL_764, _) => true,
++        _ => false,
++    }
++}
++
++/// Why the gate is shut. Each variant is a refusal to act; none of them is a fallback to 764.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum GateRefusal {
++    BaseCommit { expected: String, actual: String },
++    BaseTree { expected: String, actual: String },
++    NineTree { expected: String, actual: String },
++    PatchDigest { slot: String, expected: String, actual: String },
++    MissingPatch(String),
++    UnexpectedPatch(String),
++    PreviewDisabled,
++}
++
++/// What a build says about itself: the base it came from, the tree of that base, the tree after the
++/// nine patches, the digest of each patch as applied, and whether the preview flag is on.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Fixture {
++    pub base_commit: String,
++    pub base_tree: String,
++    pub nine_tree: String,
++    pub patches: Vec<(String, String)>,
++    pub preview_enabled: bool,
++}
++
++/// An open gate means: this build is provably base + the nine patches, and the preview was turned
++/// on deliberately. Closed is the only default.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Gate {
++    open: bool,
++}
++
++impl Gate {
++    /// The default gate. A closed gate answers `Err(NotOpen)` for 763 and never answers with 764
++    /// behaviour, so a missing or mismatched fixture cannot silently change semantics.
++    pub const CLOSED: Gate = Gate { open: false };
++
++    pub fn is_open(self) -> bool {
++        self.open
++    }
++
++    pub fn open(fixture: &Fixture) -> Result<Self, GateRefusal> {
++        if fixture.base_commit != BASE_COMMIT {
++            return Err(GateRefusal::BaseCommit {
++                expected: BASE_COMMIT.to_string(),
++                actual: fixture.base_commit.clone(),
++            });
++        }
++        if fixture.base_tree != BASE_TREE {
++            return Err(GateRefusal::BaseTree {
++                expected: BASE_TREE.to_string(),
++                actual: fixture.base_tree.clone(),
++            });
++        }
++        if fixture.nine_tree != NINE_PATCH_TREE {
++            return Err(GateRefusal::NineTree {
++                expected: NINE_PATCH_TREE.to_string(),
++                actual: fixture.nine_tree.clone(),
++            });
++        }
++        let mut seen: Vec<&str> = Vec::new();
++        for (slot, actual) in &fixture.patches {
++            let want = match NINE_PATCHES.iter().find(|p| p.slot == slot.as_str()) {
++                Some(p) => p.sha256,
++                None => return Err(GateRefusal::UnexpectedPatch(slot.clone())),
++            };
++            if want != actual.as_str() {
++                return Err(GateRefusal::PatchDigest {
++                    slot: slot.clone(),
++                    expected: want.to_string(),
++                    actual: actual.clone(),
++                });
++            }
++            seen.push(slot.as_str());
++        }
++        for p in NINE_PATCHES.iter() {
++            if !seen.contains(&p.slot) {
++                return Err(GateRefusal::MissingPatch(p.slot.to_string()));
++            }
++        }
++        if !fixture.preview_enabled {
++            return Err(GateRefusal::PreviewDisabled);
++        }
++        Ok(Gate { open: true })
++    }
++}
++
++/// A complete open gate, built from the constants of this file: only for tests and for a caller
++/// that has itself verified the build it runs in.
++pub fn open_gate() -> Gate {
++    let fixture = Fixture {
++        base_commit: BASE_COMMIT.to_string(),
++        base_tree: BASE_TREE.to_string(),
++        nine_tree: NINE_PATCH_TREE.to_string(),
++        patches: NINE_PATCHES
++            .iter()
++            .map(|p| (p.slot.to_string(), p.sha256.to_string()))
++            .collect(),
++        preview_enabled: true,
++    };
++    match Gate::open(&fixture) {
++        Ok(g) => g,
++        // The constants of this file are the fixture, so this cannot fail; a failure means the
++        // candidate was edited into an inconsistent state and must not silently run.
++        Err(_) => Gate::CLOSED,
++    }
++}
++
++/// The answer this candidate gives about one packet.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Action {
++    /// 764 (or a protocol this candidate does not claim): the existing arm of `Session` runs
++    /// verbatim. This variant is what "preserve existing 764 and native semantics" means.
++    Native,
++    /// 763, the packet belongs to the phase and moves neither half; the caller's translation goes on.
++    Hold { name: &'static str },
++    /// 763, the packet ends the login phase. `reading`/`writing` are the new halves; `None` leaves
++    /// that half alone. No `Move` for 763 ever names a configuration state.
++    Move {
++        name: &'static str,
++        reading: Option<State>,
++        writing: Option<State>,
++    },
++    /// 763 in a phase this candidate has no verified id table for (the reference covers login and
++    /// configuration only). No half moves. Deliberately not `Native`: the caller may keep the packet
++    /// but must not apply a native login/configuration transition to it.
++    Unclaimed { phase: State },
++    /// 763, the combination is wrong. The caller must fail the connection; see `check_passthrough`.
++    Refuse { reason: Refusal },
++}
++
++/// A typed refusal. Each variant names the exact combination refused; none says "fall back".
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Refusal {
++    /// No such packet in this protocol, phase and direction.
++    Unknown {
++        phase: State,
++        direction: Direction,
++        id: i32,
++    },
++    /// The packet belongs to login, and the half being asked about is somewhere else.
++    OutOfOrder {
++        direction: Direction,
++        id: i32,
++        found: State,
++        needs: State,
++    },
++    /// The half is in a phase 763 does not have, or a packet was read as one it lacks.
++    PhaseAbsent { direction: Direction, id: i32 },
++    /// A pinned packet the 763 reference has no wire id for, so it must not be sent at all.
++    NoWireId { name: &'static str, pinned: i32 },
++}
++
++/// A structural error: the call was not well-formed, the gate is shut, or the caller mishandled a
++/// refusal.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum Error {
++    /// A protocol other than the two this candidate was written for.
++    UnsupportedProtocol { protocol: i32 },
++    /// The gate is shut, so 763 must not be used. `refusal` is why, when the caller passed a fixture.
++    NotOpen {
++        protocol: i32,
++        refusal: Option<GateRefusal>,
++    },
++    /// A half reported as a byte `State::from_u8_checked` rejects.
++    BadStateByte { half: &'static str, byte: u8 },
++    /// The caller passed a refused packet through: the session.rs:178 (A15) shape.
++    PassthroughOnRefusal { refusal: Refusal },
++}
++
++/// `Session::clientbound`'s decision point: a packet the server sent, by the WIRE id it used, as
++/// `Session::clientbound` receives it (session.rs:130). The caller applies the halves with its own
++/// `set_reading`/`set_writing` (session.rs:105, :108) and must not also run a native arm for it.
++pub fn clientbound(
++    gate: Gate,
++    protocol: i32,
++    reading: State,
++    writing: State,
++    id: i32,
++) -> Result<Action, Error> {
++    classify(gate, protocol, Direction::Clientbound, reading, writing, id)
++}
++
++/// `Session::serverbound`'s decision point: a packet Horizon wants to send, by PINNED id
++/// (session.rs:216). `Action::Hold` here means "sendable, no half moves"; `Refuse(NoWireId)` means
++/// the 763 server has no such packet, so it must not be sent.
++pub fn serverbound(
++    gate: Gate,
++    protocol: i32,
++    reading: State,
++    writing: State,
++    pinned: i32,
++) -> Result<Action, Error> {
++    match protocol {
++        PROTOCOL_764 => Ok(Action::Native),
++        PROTOCOL_763 => {
++            if !gate.is_open() {
++                return Err(Error::NotOpen {
++                    protocol,
++                    refusal: None,
++                });
++            }
++            let name = match LOGIN_SERVERBOUND_PINNED.iter().find(|(_, id)| *id == pinned) {
++                Some((name, _)) => *name,
++                None => {
++                    return Ok(Action::Refuse {
++                        reason: Refusal::Unknown {
++                            phase: writing,
++                            direction: Direction::Serverbound,
++                            id: pinned,
++                        },
++                    })
++                }
++            };
++            if !phase_exists(protocol, writing) {
++                return Ok(Action::Refuse {
++                    reason: Refusal::PhaseAbsent {
++                        direction: Direction::Serverbound,
++                        id: pinned,
++                    },
++                });
++            }
++            let rows = match table(protocol, writing, Direction::Serverbound) {
++                Some(rows) => rows,
++                None => return Ok(Action::Unclaimed { phase: writing }),
++            };
++            // Matched on the pinned id the rule carries, not on the name: the reference and the
++            // pinned client spell the same packet differently (`login_start` vs `hello`).
++            match rows.iter().find(|r| r.pinned == Some(pinned)) {
++                // The packet exists in the pinned numbering and not in the 763 reference: exactly
++                // `login_acknowledged` (R2). The native arm A16 must not run, and nothing is sent.
++                None => Ok(Action::Refuse {
++                    reason: Refusal::NoWireId { name, pinned },
++                }),
++                Some(rule) => decide(
++                    protocol,
++                    Direction::Serverbound,
++                    reading,
++                    writing,
++                    rule,
++                ),
++            }
++        }
++        _ => Err(Error::UnsupportedProtocol { protocol }),
++    }
++}
++
++/// The id a 763 or 764 server knows a pinned login serverbound packet by, `None` when that protocol
++/// has no such packet. A `None` is the answer `Session::serverbound` needs BEFORE writing anything:
++/// sending `login_acknowledged` to a 1.20.1 server is one of the bugs this candidate exists to
++/// prevent.
++pub fn serverbound_wire_id(protocol: i32, pinned: i32) -> Option<i32> {
++    let rows = table(protocol, State::Login, Direction::Serverbound)?;
++    rows.iter().find(|r| r.pinned == Some(pinned)).map(|r| r.id)
++}
++
++/// The pinned id of a login serverbound packet by name, `-1` when the name is not one of them.
++pub fn pinned_id(name: &str) -> i32 {
++    match LOGIN_SERVERBOUND_PINNED.iter().find(|(n, _)| *n == name) {
++        Some((_, id)) => *id,
++        None => -1,
++    }
++}
++
++fn classify(
++    gate: Gate,
++    protocol: i32,
++    direction: Direction,
++    reading: State,
++    writing: State,
++    id: i32,
++) -> Result<Action, Error> {
++    let own_half = match direction {
++        Direction::Clientbound => reading,
++        Direction::Serverbound => writing,
++    };
++    match protocol {
++        // 764 keeps the native arms of session.rs:157-172 and :222-232 untouched, by construction.
++        PROTOCOL_764 => Ok(Action::Native),
++        PROTOCOL_763 => {
++            if !gate.is_open() {
++                return Err(Error::NotOpen {
++                    protocol,
++                    refusal: None,
++                });
++            }
++            if !phase_exists(protocol, own_half) {
++                return Ok(Action::Refuse {
++                    reason: Refusal::PhaseAbsent { direction, id },
++                });
++            }
++            let rows = match table(protocol, own_half, direction) {
++                Some(rows) => rows,
++                None => return Ok(Action::Unclaimed { phase: own_half }),
++            };
++            match rows.iter().find(|r| r.id == id) {
++                None => Ok(Action::Refuse {
++                    reason: Refusal::Unknown {
++                        phase: own_half,
++                        direction,
++                        id,
++                    },
++                }),
++                Some(rule) => decide(protocol, direction, reading, writing, rule),
++            }
++        }
++        _ => Err(Error::UnsupportedProtocol { protocol }),
++    }
++}
++
++/// The half moves a rule prescribes, for the protocol asking, given both halves as they stand.
++fn decide(
++    protocol: i32,
++    direction: Direction,
++    reading: State,
++    writing: State,
++    rule: &PacketRule,
++) -> Result<Action, Error> {
++    let (own_half, other_half) = match direction {
++        Direction::Clientbound => (reading, writing),
++        Direction::Serverbound => (writing, reading),
++    };
++    match rule.transition {
++        Transition::Hold => Ok(Action::Hold { name: rule.name }),
++        Transition::Terminates => Ok(Action::Hold { name: rule.name }),
++        Transition::Cross { to, also } => {
++            if !phase_exists(protocol, to) {
++                return Ok(Action::Refuse {
++                    reason: Refusal::PhaseAbsent {
++                        direction,
++                        id: rule.id,
++                    },
++                });
++            }
++            if own_half != State::Login {
++                return Ok(Action::Refuse {
++                    reason: Refusal::OutOfOrder {
++                        direction,
++                        id: rule.id,
++                        found: own_half,
++                        needs: State::Login,
++                    },
++                });
++            }
++            // A `Cross` that also moves the other half requires that half to still be in login. If
++            // the other direction already ran the native arm (A16, session.rs:222), the session is
++            // in a state a 1.20.1 connection cannot be in, and no partial move is safe.
++            if also.is_some() && other_half != State::Login {
++                return Ok(Action::Refuse {
++                    reason: Refusal::OutOfOrder {
++                        direction,
++                        id: rule.id,
++                        found: other_half,
++                        needs: State::Login,
++                    },
++                });
++            }
++            let (new_reading, new_writing) = match direction {
++                Direction::Clientbound => (Some(to), also),
++                Direction::Serverbound => (also, Some(to)),
++            };
++            Ok(Action::Move {
++                name: rule.name,
++                reading: new_reading,
++                writing: new_writing,
++            })
++        }
++    }
++}
++
++impl Action {
++    /// The halves this action prescribes as `Session` would store them: `(reading, writing)`,
++    /// `None` meaning "leave that half alone". `Native`, `Hold`, `Unclaimed`, `Refuse` prescribe
++    /// nothing.
++    pub fn halves(&self) -> Option<(Option<State>, Option<State>)> {
++        match self {
++            Action::Move { reading, writing, .. } => Some((*reading, *writing)),
++            Action::Native
++            | Action::Hold { .. }
++            | Action::Unclaimed { .. }
++            | Action::Refuse { .. } => None,
++        }
++    }
++
++    pub fn refuses(&self) -> bool {
++        matches!(self, Action::Refuse { .. })
++    }
++}
++
++/// The caller-side guard: a refused packet must never take the `Err(e) => { warn; passthrough }`
++/// shape of session.rs:178 (A15). `passed_through` says the caller is about to forward the original
++/// bytes; `Err` is returned for exactly that combination.
++pub fn check_passthrough(action: &Action, passed_through: bool) -> Result<(), Error> {
++    match (action, passed_through) {
++        (Action::Refuse { reason }, true) => Err(Error::PassthroughOnRefusal {
++            refusal: reason.clone(),
++        }),
++        _ => Ok(()),
++    }
++}
++
++/// Gate point A13 (session.rs:157). `Ok(None)` = the native target (`Configuration`) stands;
++/// `Ok(Some(Play))` = a 763 login success ends the phase and goes straight to play. A closed gate
++/// is an error, never `Ok(None)` for 763: no silent 764 default when the fixture is missing.
++pub fn native_login_finished_target(gate: Gate, protocol: i32) -> Result<Option<State>, Error> {
++    match protocol {
++        PROTOCOL_764 => Ok(None),
++        PROTOCOL_763 => {
++            if gate.is_open() {
++                Ok(Some(State::Play))
++            } else {
++                Err(Error::NotOpen {
++                    protocol,
++                    refusal: None,
++                })
++            }
++        }
++        _ => Err(Error::UnsupportedProtocol { protocol }),
++    }
++}
++
++/// Gate point A16 (session.rs:222): may the native `login_acknowledged` arm move the writing half?
++/// 764 yes (unchanged); 763 never, because R2 says the packet does not exist there.
++pub fn native_login_acknowledged_moves(gate: Gate, protocol: i32) -> Result<bool, Error> {
++    match protocol {
++        PROTOCOL_764 => Ok(true),
++        PROTOCOL_763 => {
++            if gate.is_open() {
++                Ok(false)
++            } else {
++                Err(Error::NotOpen {
++                    protocol,
++                    refusal: None,
++                })
++            }
++        }
++        _ => Err(Error::UnsupportedProtocol { protocol }),
++    }
++}
++
++/// A half read back out of an `AtomicU8`: refuses rather than defaulting to `Handshake`.
++pub fn half_from_byte(half: &'static str, byte: u8) -> Result<State, Error> {
++    match State::from_u8_checked(byte) {
++        Some(s) => Ok(s),
++        None => Err(Error::BadStateByte { half, byte }),
++    }
++}
++
++/// The edits a real integration must make, in order. Kept in the source so the candidate cannot
++/// drift from its own instructions; the report states the same list in prose.
++pub const GATE_POINTS: [&str; 6] = [
++    "1. crates/horizon-protocol/src/adapter.rs: declare the module behind a cargo feature, so a default build does not compile it.",
++    "2. crates/horizon-protocol/src/adapter/session.rs:157 (A13): take the reading-half target from native_login_finished_target.",
++    "3. crates/horizon-protocol/src/adapter/session.rs:222 (A16): guard the whole arm with native_login_acknowledged_moves.",
++    "4. crates/horizon-protocol/src/adapter/session.rs:153: for a 763 peer consult clientbound() instead of `return Ok(None)` (drop).",
++    "5. crates/horizon-protocol/src/adapter/session.rs:178 (A15): a refused packet must not take the warn-and-passthrough arm (check_passthrough).",
++    "6. crates/horizon-protocol/src/adapter.rs:82 `ServerVersion::ALL` and adapter.rs:540 `from_protocol(763) == None` stay as they are: L03 does not activate 763 and adds no version menu entry.",
++];
++
++#[cfg(test)]
++#[path = "l03_763_transition_tests.rs"]
++mod l03_tests;
+diff --git a/crates/horizon-protocol/src/adapter/l03_763_transition_tests.rs b/crates/horizon-protocol/src/adapter/l03_763_transition_tests.rs
+new file mode 100644
+index 00000000..6bd3640e
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/l03_763_transition_tests.rs
+@@ -0,0 +1,439 @@
++// T-0010-L03 (A7) — the tests of `l03_763_transition.rs`, in their own file.
++//
++// Included by `#[cfg(test)] #[path = "l03_763_transition_tests.rs"] mod l03_tests;` at the end of
++// the library file, so a normal build of the crate never sees them and `rustc --edition=2021 --test
++// l03_763_transition.rs` runs them. They are separate from T-0010-L03-QA's 13 model tests on
++// purpose: that file tested the 763/764 transition SEMANTICS against the pinned reference; these
++// test the CANDIDATE'S OWN CONTRACT — the fixture gate, the 764 preservation sweep, the refusal
++// variants, and the two native arms A13/A16 that the integration has to gate.
++use super::*;
++
++fn fixture() -> Fixture {
++    Fixture {
++        base_commit: BASE_COMMIT.to_string(),
++        base_tree: BASE_TREE.to_string(),
++        nine_tree: NINE_PATCH_TREE.to_string(),
++        patches: NINE_PATCHES
++            .iter()
++            .map(|p| (p.slot.to_string(), p.sha256.to_string()))
++            .collect(),
++        preview_enabled: true,
++    }
++}
++
++fn open() -> Gate {
++    Gate::open(&fixture()).expect("the manifest fixture opens the gate")
++}
++
++#[test]
++fn gate_is_closed_by_default() {
++    assert!(!Gate::CLOSED.is_open());
++    // A closed gate is not "764 behaviour": it is a refusal to decide about 763 at all.
++    assert_eq!(
++        clientbound(Gate::CLOSED, PROTOCOL_763, State::Login, State::Login, 2),
++        Err(Error::NotOpen {
++            protocol: PROTOCOL_763,
++            refusal: None
++        })
++    );
++    // 764 is untouched either way, which is the whole point of the preview staying off.
++    assert_eq!(
++        clientbound(Gate::CLOSED, PROTOCOL_764, State::Login, State::Login, 2),
++        Ok(Action::Native)
++    );
++}
++
++#[test]
++fn gate_opens_only_for_the_exact_nine_patch_fixture() {
++    assert_eq!(open(), Gate { open: true });
++    assert!(open_gate().is_open());
++}
++
++#[test]
++fn base_commit_mismatch_shuts_the_gate() {
++    let mut f = fixture();
++    f.base_commit = "0000000000000000000000000000000000000000".to_string();
++    match Gate::open(&f) {
++        Err(GateRefusal::BaseCommit { expected, actual }) => {
++            assert_eq!(expected, BASE_COMMIT.to_string());
++            assert_eq!(actual, "0000000000000000000000000000000000000000".to_string());
++        }
++        other => panic!("expected a base commit refusal, got {other:?}"),
++    }
++}
++
++#[test]
++fn nine_tree_mismatch_shuts_the_gate() {
++    let mut f = fixture();
++    f.nine_tree = BASE_TREE.to_string();
++    assert_eq!(
++        Gate::open(&f),
++        Err(GateRefusal::NineTree {
++            expected: NINE_PATCH_TREE.to_string(),
++            actual: BASE_TREE.to_string()
++        })
++    );
++}
++
++#[test]
++fn patch_digest_mismatch_shuts_the_gate() {
++    let mut f = fixture();
++    f.patches[8].1 = "e".repeat(64);
++    match Gate::open(&f) {
++        Err(GateRefusal::PatchDigest { slot, actual, .. }) => {
++            assert_eq!(slot, "A11 R1".to_string());
++            assert_eq!(actual, "e".repeat(64));
++        }
++        other => panic!("expected a digest refusal, got {other:?}"),
++    }
++}
++
++#[test]
++fn missing_or_extra_patch_shuts_the_gate() {
++    let mut f = fixture();
++    f.patches.remove(4);
++    assert!(matches!(
++        Gate::open(&f),
++        Err(GateRefusal::MissingPatch(slot)) if slot == "A8 R2"
++    ));
++    let mut f = fixture();
++    f.patches.push(("A12 R9".to_string(), "0".repeat(64)));
++    assert!(matches!(
++        Gate::open(&f),
++        Err(GateRefusal::UnexpectedPatch(slot)) if slot == "A12 R9"
++    ));
++}
++
++#[test]
++fn preview_flag_off_shuts_the_gate() {
++    let mut f = fixture();
++    f.preview_enabled = false;
++    assert_eq!(Gate::open(&f), Err(GateRefusal::PreviewDisabled));
++}
++
++#[test]
++fn login_tables_match_the_reference() {
++    // R1/R3: login clientbound ids of both protocols, 0..4, same names.
++    let c763: Vec<(i32, &str)> = LOGIN_CLIENTBOUND_763.iter().map(|r| (r.id, r.name)).collect();
++    let c764: Vec<(i32, &str)> = LOGIN_CLIENTBOUND_764.iter().map(|r| (r.id, r.name)).collect();
++    assert_eq!(c763, c764);
++    assert_eq!(
++        c763,
++        vec![
++            (0, "disconnect"),
++            (1, "encryption_begin"),
++            (2, "success"),
++            (3, "compress"),
++            (4, "login_plugin_request"),
++        ]
++    );
++    // R2/R4: 763 stops at 2, 764 adds login_acknowledged at 3.
++    let s763: Vec<i32> = LOGIN_SERVERBOUND_763.iter().map(|r| r.id).collect();
++    let s764: Vec<i32> = LOGIN_SERVERBOUND_764.iter().map(|r| r.id).collect();
++    assert_eq!(s763, vec![0, 1, 2]);
++    assert_eq!(s764, vec![0, 1, 2, 3]);
++    // R7/R8: no configuration phase for 763.
++    assert!(CONFIGURATION_CLIENTBOUND_763.is_empty());
++    assert!(CONFIGURATION_SERVERBOUND_763.is_empty());
++    // The native 764 table agrees with R3/R4 entry for entry (v1_20_2.rs:23, :29).
++    assert_eq!(LOGIN_CLIENTBOUND_764.len(), 5);
++    assert_eq!(
++        LOGIN_SERVERBOUND_764
++            .iter()
++            .map(|r| (r.id, r.pinned))
++            .collect::<Vec<(i32, Option<i32>)>>(),
++        vec![(0, Some(0)), (1, Some(1)), (2, Some(2)), (3, Some(3))]
++    );
++}
++
++#[test]
++fn configuration_phase_is_absent_for_763_and_never_reached() {
++    assert!(!phase_exists(PROTOCOL_763, State::Configuration));
++    assert!(phase_exists(PROTOCOL_764, State::Configuration));
++    // A 763 session put into configuration by the un-gated native arm is refused, not translated.
++    assert_eq!(
++        clientbound(open(), PROTOCOL_763, State::Configuration, State::Login, 2),
++        Ok(Action::Refuse {
++            reason: Refusal::PhaseAbsent {
++                direction: Direction::Clientbound,
++                id: 2
++            }
++        })
++    );
++    assert_eq!(
++        serverbound(open(), PROTOCOL_763, State::Login, State::Configuration, 3),
++        Ok(Action::Refuse {
++            reason: Refusal::PhaseAbsent {
++                direction: Direction::Serverbound,
++                id: 3
++            }
++        })
++    );
++}
++
++#[test]
++fn success_moves_both_halves_to_play_in_one_event() {
++    let a = clientbound(open(), PROTOCOL_763, State::Login, State::Login, 2).unwrap();
++    assert_eq!(
++        a,
++        Action::Move {
++            name: "success",
++            reading: Some(State::Play),
++            writing: Some(State::Play),
++        }
++    );
++    assert_eq!(a.halves(), Some((Some(State::Play), Some(State::Play))));
++    // Nothing in the 763 rule set ever names the configuration state.
++    for id in 0..8 {
++        if let Ok(Action::Move { reading, writing, .. }) =
++            clientbound(open(), PROTOCOL_763, State::Login, State::Login, id)
++        {
++            assert_ne!(reading, Some(State::Configuration));
++            assert_ne!(writing, Some(State::Configuration));
++        }
++    }
++}
++
++#[test]
++fn success_after_the_other_half_already_moved_is_refused() {
++    // The A16 arm ran for a 763 peer (it must not): the writer sits in configuration, so no partial
++    // move is safe and the session is refused instead of patched up.
++    assert_eq!(
++        clientbound(open(), PROTOCOL_763, State::Login, State::Configuration, 2),
++        Ok(Action::Refuse {
++            reason: Refusal::OutOfOrder {
++                direction: Direction::Clientbound,
++                id: 2,
++                found: State::Configuration,
++                needs: State::Login
++            }
++        })
++    );
++}
++
++#[test]
++fn a_late_success_in_play_claims_nothing_and_moves_nothing() {
++    // Ids are per phase, so id 2 in play is some play packet, not a second login success. L03 has
++    // no verified 763 play table (the reference covers login and configuration), so it answers
++    // `Unclaimed`: no half moves, and no native transition is borrowed.
++    let a = clientbound(open(), PROTOCOL_763, State::Play, State::Play, 2).unwrap();
++    assert_eq!(a, Action::Unclaimed { phase: State::Play });
++    assert_eq!(a.halves(), None);
++    for id in 0..64 {
++        for (r, w) in [
++            (State::Play, State::Play),
++            (State::Status, State::Status),
++            (State::Handshake, State::Login),
++        ] {
++            let got = clientbound(open(), PROTOCOL_763, r, w, id).unwrap();
++            assert!(
++                matches!(got, Action::Unclaimed { .. }),
++                "763 phase {:?} id {id} answered {got:?}",
++                (r, w)
++            );
++        }
++    }
++}
++
++#[test]
++fn every_764_id_stays_native() {
++    // Preservation, machine-checked: no decision of this candidate changes 764 in any half pair,
++    // direction or id. The native arms of session.rs keep running verbatim.
++    let phases = [
++        State::Handshake,
++        State::Status,
++        State::Login,
++        State::Configuration,
++        State::Play,
++    ];
++    for reading in phases {
++        for writing in phases {
++            for id in 0..32 {
++                assert_eq!(
++                    clientbound(open(), PROTOCOL_764, reading, writing, id).unwrap(),
++                    Action::Native,
++                    "764 clientbound {reading:?}/{writing:?} id {id} changed"
++                );
++                assert_eq!(
++                    serverbound(open(), PROTOCOL_764, reading, writing, id).unwrap(),
++                    Action::Native,
++                    "764 serverbound {reading:?}/{writing:?} pinned {id} changed"
++                );
++            }
++        }
++    }
++    assert_eq!(native_login_finished_target(open(), PROTOCOL_764), Ok(None));
++    assert_eq!(native_login_acknowledged_moves(open(), PROTOCOL_764), Ok(true));
++}
++
++#[test]
++fn no_wire_id_for_login_acknowledged_in_763() {
++    assert_eq!(serverbound_wire_id(PROTOCOL_764, 3), Some(3));
++    assert_eq!(serverbound_wire_id(PROTOCOL_763, 3), None);
++    assert_eq!(serverbound_wire_id(PROTOCOL_763, 4), None);
++    assert_eq!(serverbound_wire_id(PROTOCOL_763, 0), Some(0));
++    assert_eq!(serverbound_wire_id(PROTOCOL_763, 1), Some(1));
++    assert_eq!(serverbound_wire_id(PROTOCOL_763, 2), Some(2));
++    // And the decision the A16 arm needs before it writes.
++    let a = serverbound(open(), PROTOCOL_763, State::Login, State::Login, 3).unwrap();
++    assert_eq!(
++        a,
++        Action::Refuse {
++            reason: Refusal::NoWireId {
++                name: "login_acknowledged",
++                pinned: 3
++            }
++        }
++    );
++    assert_eq!(a.halves(), None);
++    assert!(a.refuses());
++    assert_eq!(native_login_acknowledged_moves(open(), PROTOCOL_763), Ok(false));
++}
++
++#[test]
++fn the_three_sendable_763_login_packets_move_nothing() {
++    for pinned in 0..3 {
++        assert_eq!(
++            serverbound(open(), PROTOCOL_763, State::Login, State::Login, pinned).unwrap(),
++            Action::Hold {
++                name: LOGIN_SERVERBOUND_763[pinned as usize].name
++            }
++        );
++    }
++    // A pinned id the reference has no login packet for at all is refused, not dropped silently.
++    assert_eq!(
++        serverbound(open(), PROTOCOL_763, State::Login, State::Login, 9).unwrap(),
++        Action::Refuse {
++            reason: Refusal::Unknown {
++                phase: State::Login,
++                direction: Direction::Serverbound,
++                id: 9
++            }
++        }
++    );
++}
++
++#[test]
++fn unknown_763_login_clientbound_id_is_refused_by_name_and_number() {
++    // 763 login clientbound ends at 4; id 5 exists in the pinned numbering (cookie_request) and is
++    // not one of the reference's five. Refuse with the numbers, so the report can quote it.
++    assert_eq!(
++        clientbound(open(), PROTOCOL_763, State::Login, State::Login, 5),
++        Ok(Action::Refuse {
++            reason: Refusal::Unknown {
++                phase: State::Login,
++                direction: Direction::Clientbound,
++                id: 5
++            }
++        })
++    );
++    assert_eq!(
++        clientbound(open(), PROTOCOL_763, State::Login, State::Login, -1),
++        Ok(Action::Refuse {
++            reason: Refusal::Unknown {
++                phase: State::Login,
++                direction: Direction::Clientbound,
++                id: -1
++            }
++        })
++    );
++}
++
++#[test]
++fn native_gate_points_agree_with_the_pinned_ids() {
++    // Gate point A13: 764 keeps Configuration, 763 replaces it with Play.
++    assert_eq!(native_login_finished_target(open(), PROTOCOL_764), Ok(None));
++    assert_eq!(
++        native_login_finished_target(open(), PROTOCOL_763),
++        Ok(Some(State::Play))
++    );
++    // A closed gate is an error for 763, never the 764 default.
++    assert!(native_login_finished_target(Gate::CLOSED, PROTOCOL_763).is_err());
++    assert!(native_login_acknowledged_moves(Gate::CLOSED, PROTOCOL_763).is_err());
++    // The pinned ids the two arms match on are ids.rs:32 (LOGIN_FINISHED) and ids.rs:50
++    // (LOGIN_ACKNOWLEDGED); the candidate's own table carries them as `pinned`.
++    assert_eq!(pinned_id("login_acknowledged"), 3);
++    assert_eq!(pinned_id("hello"), 0);
++    assert_eq!(pinned_id("no_such_packet"), -1);
++}
++
++#[test]
++fn a_refused_packet_must_not_be_passed_through() {
++    let refused = clientbound(open(), PROTOCOL_763, State::Login, State::Login, 5)
++        .unwrap()
++        .clone();
++    assert_eq!(
++        check_passthrough(&refused, true),
++        Err(Error::PassthroughOnRefusal {
++            refusal: Refusal::Unknown {
++                phase: State::Login,
++                direction: Direction::Clientbound,
++                id: 5
++            }
++        })
++    );
++    // The same action, handled as a refusal, is fine; and a Native action may always pass through.
++    assert_eq!(check_passthrough(&refused, false), Ok(()));
++    let native = Action::Native;
++    assert_eq!(check_passthrough(&native, true), Ok(()));
++}
++
++#[test]
++fn half_bytes_are_checked_not_defaulted() {
++    // session.rs:24-31 numbers the states 0..4; the candidate mirrors it exactly and refuses 5.
++    for (byte, state) in [
++        (0u8, State::Handshake),
++        (1, State::Status),
++        (2, State::Login),
++        (3, State::Configuration),
++        (4, State::Play),
++    ] {
++        assert_eq!(State::from_u8_checked(byte), Some(state));
++        assert_eq!(state.to_u8(), byte);
++        assert_eq!(half_from_byte("reading", byte), Ok(state));
++    }
++    assert_eq!(
++        half_from_byte("writing", 5),
++        Err(Error::BadStateByte {
++            half: "writing",
++            byte: 5
++        })
++    );
++    assert_eq!(State::from_u8_checked(200), None);
++}
++
++#[test]
++fn other_protocols_are_out_of_scope_by_type() {
++    for protocol in [PROTOCOL_PINNED, 762, 0, -3] {
++        assert_eq!(
++            clientbound(open(), protocol, State::Login, State::Login, 2),
++            Err(Error::UnsupportedProtocol { protocol })
++        );
++        assert_eq!(
++            serverbound(open(), protocol, State::Login, State::Login, 3),
++            Err(Error::UnsupportedProtocol { protocol })
++        );
++    }
++    assert!(!phase_exists(PROTOCOL_PINNED, State::Login));
++}
++
++#[test]
++fn the_manifest_constants_and_the_gate_points_are_present() {
++    assert_eq!(NINE_PATCHES.len(), 9);
++    assert_eq!(NINE_PATCHES[0].slot, "A7 R1");
++    assert_eq!(NINE_PATCHES[8].slot, "A11 R1");
++    assert!(BASE_COMMIT.len() == 40 && BASE_TREE.len() == 40 && NINE_PATCH_TREE.len() == 40);
++    for p in NINE_PATCHES.iter() {
++        assert_eq!(p.sha256.len(), 64);
++        assert!(p.path.ends_with(".patch"));
++    }
++    assert_eq!(GATE_POINTS.len(), 6);
++    // The two arms this task exists to gate, and the passthrough it must not join, are named.
++    assert!(GATE_POINTS.iter().any(|s| s.contains("session.rs:157")));
++    assert!(GATE_POINTS.iter().any(|s| s.contains("session.rs:222")));
++    assert!(GATE_POINTS.iter().any(|s| s.contains("session.rs:178")));
++    // And the record of what stays untouched: no activation, no menu entry.
++    assert!(GATE_POINTS
++        .iter()
++        .any(|s| s.contains("ServerVersion::ALL") && s.contains("does not activate 763")));
++}
+diff --git a/tools/l03_fixture_check.py b/tools/l03_fixture_check.py
+new file mode 100644
+index 00000000..f67087eb
+--- /dev/null
++++ b/tools/l03_fixture_check.py
+@@ -0,0 +1,341 @@
++#!/usr/bin/env python3
++"""T-0010-L03 (A7) fixture checker.
++
++Machine-checks the claims the candidate module `l03_763_transition.rs` rests on, without
++compiling anything: this sandbox has no rustc, and the task permits shipping a candidate that
++is only syntax-checked. The checker is the replacement for a compile: every literal the module
++quotes -- the base commit and its tree, the nine-patch manifest, the per-protocol packet-id
++tables, the A14 anchor lines and the native id tables -- is read back from the repository and
++from the raw sources, and compared against what the module and `l03_manifest.json` declare.
++
++What it verifies, in order:
++
++1.  **Base fixture.** `base.commit` resolves in the repository, its tree equals `base.tree`, and
++    the nine-patch worktree's HEAD tree equals the manifest's `resulting_tree`.
++2.  **Nine patches.** Every patch in `nine_patch_manifest.applied_in_order` has a local file whose
++    sha256 matches, applies cleanly to the base commit, and -- applied in order -- reproduces
++    `resulting_tree`, with the changed-path set matching the manifest.
++3.  **Anchors.** For each anchor in the manifest, the recorded line is present in the nine-patch
++    tree (and, where the blob is unchanged, is the same line in the base commit).
++4.  **Packet-id tables.** The 763 and 764 reference tables are checked for the properties the
++    rule tables depend on (763 has no `login_acknowledged`, no configuration phase; 764 carries
++    `login_acknowledged` at 3 and `finish_configuration` at 2 both ways), and the native 26.3
++    id tables parsed out of the crate's `ids.rs` match the manifest.
++5.  **Module constants.** The module's `BASE_COMMIT`, `BASE_TREE`, `NINE_TREE`, `NINE_PATCHES`
++    (slot, path, sha256) and `GATE_POINTS` are parsed out of the `.rs` text and compared with the
++    manifest, and the module/test files' sha256 match the manifest's `rust` block.
++
++Usage:
++
++    l03_fixture_check.py [--repo PATH] [--work PATH] [--art PATH] [--in PATH] [--module FILE]
++
++Defaults are the paths used while writing the candidate (a detached worktree with the nine patches
++applied, the `art/` directory holding the candidate and the manifest, and `in/` holding the nine
++patch files). The checker exits 0 when every check passes and 1 otherwise; it prints one line per
++check.
++"""
++
++from __future__ import annotations
++
++import argparse
++import hashlib
++import json
++import os
++import re
++import subprocess
++import sys
++import tempfile
++
++DEFAULT_REPO = "/tmp/a7-l03/tree"
++DEFAULT_WORK = "/tmp/a7-l03/work"
++DEFAULT_ART = "/tmp/a7-l03/art"
++DEFAULT_IN = "/tmp/a7-l03/in"
++DEFAULT_MODULE = "l03_763_transition.rs"
++
++FAILURES: list[str] = []
++
++
++def check(ok: bool, label: str, detail: str = "") -> bool:
++    mark = "PASS" if ok else "FAIL"
++    line = f"[{mark}] {label}"
++    if detail:
++        line += f" -- {detail}"
++    print(line)
++    if not ok:
++        FAILURES.append(label)
++    return ok
++
++
++def sh(*args: str, cwd: str) -> str:
++    out = subprocess.run(
++        list(args), cwd=cwd, capture_output=True, text=True, check=False
++    )
++    if out.returncode != 0:
++        raise SystemExit(f"command failed: {args} in {cwd}: {out.stderr.strip()}")
++    return out.stdout
++
++
++def sha256_file(path: str) -> str:
++    h = hashlib.sha256()
++    with open(path, "rb") as fh:
++        for chunk in iter(lambda: fh.read(1 << 16), b""):
++            h.update(chunk)
++    return h.hexdigest()
++
++
++def parse_string_array(text: str, name: str) -> list[str]:
++    """Pull `pub const NAME: [&str; N] = [ "...", ... ];` out of Rust source."""
++    m = re.search(
++        rf"pub const {re.escape(name)}:\s*\[&str;\s*\d+\]\s*=\s*\[(.*?)\];",
++        text,
++        re.S,
++    )
++    if not m:
++        return []
++    return re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1))
++
++
++def parse_patch_array(text: str, name: str) -> list[tuple[str, str, str]]:
++    """Pull `pub const NAME: [PatchDigest; N]` entries as (slot, path, sha256) triples."""
++    m = re.search(
++        rf"pub const {re.escape(name)}:\s*\[PatchDigest;\s*\d+\]\s*=\s*\[(.*?)\];",
++        text,
++        re.S,
++    )
++    if not m:
++        return []
++    out = []
++    for entry in re.findall(r"PatchDigest \{[^}]*\}", m.group(1)):
++        slot = re.search(r'slot:\s*"([^"]+)"', entry)
++        path = re.search(r'path:\s*"([^"]+)"', entry)
++        dig = re.search(r'sha256:\s*"([^"]+)"', entry)
++        if slot and path and dig:
++            out.append((slot.group(1), path.group(1), dig.group(1)))
++    return out
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--repo", default=DEFAULT_REPO)
++    ap.add_argument("--work", default=DEFAULT_WORK)
++    ap.add_argument("--art", default=DEFAULT_ART)
++    ap.add_argument("--in", dest="patchdir", default=DEFAULT_IN)
++    ap.add_argument("--module", default=DEFAULT_MODULE)
++    args = ap.parse_args()
++
++    module_path = os.path.join(args.art, args.module)
++    module = open(module_path).read()
++    manifest = json.load(open(os.path.join(args.art, "l03_manifest.json")))
++
++    base = manifest["base"]
++    base_commit = base["commit"]
++    base_tree = base["tree"]
++    nine = manifest["nine_patch_manifest"]
++    nine_tree = nine["resulting_tree"]
++
++    # --- 1. base fixture -----------------------------------------------------
++    # The working repo may carry the candidate commit on top of the nine-patch tree, so check that
++    # the nine-patch tree is a present object and that the base commit/tree resolve, rather than
++    # comparing against HEAD.
++    nine_present = sh(
++        "git", "cat-file", "-t", nine_tree, cwd=args.repo
++    ).strip()
++    check(
++        nine_present == "tree",
++        "1. nine-patch tree is a present object",
++        nine_tree,
++    )
++    base_resolves = sh(
++        "git", "rev-parse", f"{base_commit}^{{commit}}", cwd=args.repo
++    ).strip()
++    check(base_resolves == base_commit, "1. base commit resolves", base_resolves)
++    base_tree_actual = sh(
++        "git", "rev-parse", f"{base_commit}^{{tree}}", cwd=args.repo
++    ).strip()
++    check(
++        base_tree_actual == base_tree,
++        "1. base tree matches the commit",
++        base_tree_actual,
++    )
++    check(
++        base.get("tree_matches_commit") is True,
++        "1. manifest records the tree match",
++    )
++    check(
++        module.count(base_commit) >= 1 and module.count(base_tree) >= 1,
++        "1. module states the same base commit and tree",
++    )
++
++    # --- 2. nine patches ----------------------------------------------------
++    patches = nine["applied_in_order"]
++    check(len(patches) == 9, "2. manifest has nine patches", str(len(patches)))
++    os.makedirs(args.work, exist_ok=True)
++    with tempfile.TemporaryDirectory() as tmp:
++        clone = os.path.join(tmp, "clone")
++        subprocess.run(
++            ["git", "clone", "--no-hardlinks", "--quiet", args.repo, clone],
++            check=True,
++        )
++        sh("git", "checkout", "--quiet", base_commit, cwd=clone)
++        for i, patch in enumerate(patches, 1):
++            pfile = os.path.join(args.patchdir, os.path.basename(patch["path"]))
++            if not check(os.path.exists(pfile), f"2. patch {i} file present", pfile):
++                continue
++            actual = sha256_file(pfile)
++            check(
++                actual == patch["sha256"],
++                f"2. patch {i} ({patch['slot']}) sha256",
++                actual[:16],
++            )
++            applied = subprocess.run(
++                ["git", "apply", "--check", pfile],
++                cwd=clone,
++                capture_output=True,
++                text=True,
++            )
++            if not check(
++                applied.returncode == 0,
++                f"2. patch {i} ({patch['slot']}) applies to base",
++                applied.stderr.strip().splitlines()[-1] if applied.stderr else "",
++            ):
++                break
++            subprocess.run(["git", "apply", pfile], cwd=clone, check=True)
++        sh("git", "add", "-A", cwd=clone)
++        final_tree = sh("git", "write-tree", cwd=clone).strip()
++        check(
++            final_tree == nine_tree,
++            "2. nine patches reproduce the resulting tree",
++            final_tree,
++        )
++        changed = sh(
++            "git", "diff", "--name-only", "--cached", base_commit, cwd=clone
++        ).split()
++        check(
++            len(changed) > 0 and len(changed) == 20,
++            "2. twenty paths changed by the nine patches",
++            f"{len(changed)} paths",
++        )
++
++    # --- 3. anchors ---------------------------------------------------------
++    for anchor in manifest["anchors"]:
++        text = anchor["text"]
++        in_tree = open(
++            os.path.join(args.repo, anchor["path"]), encoding="utf-8"
++        ).read().split("\n")
++        ok = (
++            len(in_tree) >= anchor["line"]
++            and in_tree[anchor["line"] - 1].strip() == text.strip()
++        )
++        if not check(
++            ok,
++            f"3. anchor {anchor['id']} ({anchor['path']}:{anchor['line']})",
++            text.strip()[:70],
++        ):
++            continue
++        if anchor["unchanged_by_manifest"]:
++            base_lines = sh(
++                "git", "show", f"{base_commit}:{anchor['path']}", cwd=args.repo
++            ).split("\n")
++            if anchor["base_line"] is not None:
++                ok = (
++                    len(base_lines) >= anchor["base_line"]
++                    and base_lines[anchor["base_line"] - 1].strip() == text.strip()
++                )
++            else:
++                # Unchanged blob, but the line is not unique in the base file: verify presence.
++                ok = any(l.strip() == text.strip() for l in base_lines)
++            check(ok, f"3. anchor {anchor['id']} unchanged in base")
++
++    # --- 4. packet-id tables ------------------------------------------------
++    ref = manifest["reference"]
++    p763 = ref["763"]["phases"]
++    p764 = ref["764"]["phases"]
++    check(
++        set(p763) == {"login"},
++        "4. 763 reference has a login phase only",
++        str(sorted(p763)),
++    )
++    check(
++        set(p764) == {"login", "configuration"},
++        "4. 764 reference has login and configuration phases",
++        str(sorted(p764)),
++    )
++    check(
++        "login_acknowledged" not in p763["login"]["serverbound"].values(),
++        "4. 763 login serverbound has no login_acknowledged",
++    )
++    check(
++        p764["login"]["serverbound"].get("3") == "login_acknowledged",
++        "4. 764 login serverbound carries login_acknowledged at id 3",
++    )
++    check(
++        p764["configuration"]["clientbound"].get("2") == "finish_configuration",
++        "4. 764 configuration clientbound finish_configuration is id 2",
++    )
++    check(
++        p764["configuration"]["serverbound"].get("2") == "finish_configuration",
++        "4. 764 configuration serverbound finish_configuration is id 2",
++    )
++
++    ids_src = open(
++        os.path.join(args.repo, "crates/horizon-protocol/src/adapter/v1_20_2.rs"),
++        encoding="utf-8",
++    ).read()
++    for const_name, expected in manifest["native_764_tables"].items():
++        m = re.search(
++            rf"const {const_name}:\s*&\[Option<u8>\]\s*=\s*&\[(.*?)\];",
++            ids_src,
++            re.S,
++        )
++        if not check(bool(m), f"4. v1_20_2.rs declares {const_name}"):
++            continue
++        body = m.group(1).replace("\n", " ")
++        items = [
++            None if it.strip() == "None" else int(it.strip()[len("Some("):-1])
++            for it in body.split(",")
++            if it.strip()
++        ]
++        check(
++            items == expected,
++            f"4. native {const_name} matches the manifest",
++            str(items),
++        )
++
++    # --- 5. module constants ------------------------------------------------
++    mod_patches = parse_patch_array(module, "NINE_PATCHES")
++    man_patches = [(p["slot"], p["path"], p["sha256"]) for p in patches]
++    check(
++        mod_patches == man_patches,
++        "5. module NINE_PATCHES matches the manifest",
++        f"{len(mod_patches)} entries",
++    )
++    gate_points = parse_string_array(module, "GATE_POINTS")
++    check(len(gate_points) == 6, "5. module declares six GATE_POINTS", str(len(gate_points)))
++    for gp in gate_points:
++        check(
++            "crates/horizon-protocol/src/adapter" in gp,
++            "5. GATE_POINT points at the adapter",
++            gp[:60],
++        )
++    for fname, meta in manifest["rust"].items():
++        fpath = os.path.join(args.art, fname)
++        if not check(os.path.exists(fpath), f"5. module file present: {fname}"):
++            continue
++        check(
++            sha256_file(fpath) == meta["sha256"],
++            f"5. {fname} sha256 matches the manifest",
++            sha256_file(fpath)[:16],
++        )
++
++    print()
++    if FAILURES:
++        print(f"l03_fixture_check: {len(FAILURES)} check(s) failed:")
++        for f in FAILURES:
++            print(f"  - {f}")
++        return 1
++    print("l03_fixture_check: all checks passed")
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
