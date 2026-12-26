@@ -15,4 +15,9 @@ PASS REG_A translation of PALETTE_NAMES is [0, 1, 9, 10, 15, 2955]
 PASS p1-style light: sky bits 1..24 (24 bits), empty sky bits 0 and 25, disjoint
 PASS empty light bitset equals 2**26 - 1
 PASS P1 light sky array size constant is 2048 :: 2048
+PASS EMPTY_763 literal is 4 bytes :: len=4
+PASS EMPTY_764 literal is 2 bytes :: len=2
+PASS EMPTY_763 read anonymously consumes 2 bytes, leaves 2 (R1 expectation TrailingBytes(2)) :: remaining=2
+PASS TWO_763_A read anonymously leaves len-2 bytes :: remaining=92 len=94
+PASS TWO_764_A read as named: name length 3072 runs past the buffer :: name_len=3072 len=92
 SUMMARY failures=0

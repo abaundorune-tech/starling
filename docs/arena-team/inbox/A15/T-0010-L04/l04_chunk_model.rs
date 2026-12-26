@@ -320,10 +320,35 @@ mod tests {
         assert_eq!(parse_heightmap_root(&EMPTY_764, false), Ok(BTreeMap::new()));
     }
 
+    // Literal lengths: the empty named root is 4 bytes (0a, 00 00 name, 00 end), the anonymous one is 2 bytes.
+    #[test]
+    fn empty_literal_lengths_match_the_layout() {
+        assert_eq!(EMPTY_763.len(), 4);
+        assert_eq!(EMPTY_764.len(), 2);
+    }
+
+    // Anonymous reader on [0a 00 00 00]: it consumes 0a (root type) and the first 00 (the name length high byte,
+    // read as TAG_End). The remaining 2 bytes (name length low byte and the real end tag) are trailing.
+    // Corrected in R1: the expectation was TrailingBytes(3).
     #[test]
     fn named_and_anonymous_are_not_interchangeable() {
         assert!(parse_heightmap_root(&EMPTY_764, true).is_err());
-        assert_eq!(parse_heightmap_root(&EMPTY_763, false), Err(L04Error::TrailingBytes(3)));
+        assert_eq!(parse_heightmap_root(&EMPTY_763, false), Err(L04Error::TrailingBytes(2)));
+    }
+
+    // Non-empty cross-form negatives (R1). Named TWO_763_A read as anonymous: the name length high byte is
+    // read as TAG_End, so everything after the first two bytes is trailing. Anonymous TWO_764_A read as named:
+    // the two bytes after the type byte form a name length (0x0c00 = 3072) that runs past the buffer.
+    #[test]
+    fn non_empty_cross_form_inputs_are_rejected() {
+        assert_eq!(
+            parse_heightmap_root(&TWO_763_A, false),
+            Err(L04Error::TrailingBytes(TWO_763_A.len() - 2))
+        );
+        assert!(matches!(
+            parse_heightmap_root(&TWO_764_A, true),
+            Err(L04Error::Eof { .. })
+        ));
     }
 
     // Two long arrays in both orders: the parsed name -> array map is the same.
