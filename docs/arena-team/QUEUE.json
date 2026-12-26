@@ -1,0 +1,358 @@
+{
+  "schema": 1,
+  "note": "sent = assignment already delivered; never repeat. Status snapshots are not proof of completion; see the task board. New assigned entries include assignment and acceptance in the referenced task file.",
+  "entries": [
+    {
+      "agent": "A1",
+      "task": "T-0006-A1",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A2",
+      "task": "T-0006-A2",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A3",
+      "task": "T-0006-A3",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A4",
+      "task": "T-0006-A4",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A5",
+      "task": "T-0006-A5",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A6",
+      "task": "T-0006-A6",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "chat-relay",
+      "patch": null
+    },
+    {
+      "agent": "A7",
+      "task": "T-0006-A7",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A7/T-0006-A7-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0006-A7.patch"
+    },
+    {
+      "agent": "A8",
+      "task": "T-0006-A8",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A8/T-0006-A8-result.md",
+      "patch": "docs/arena-team/inbox/A8/T-0006-A8.patch"
+    },
+    {
+      "agent": "A9",
+      "task": "T-0006-A9",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A9/T-0006-A9-result.md",
+      "patch": "docs/arena-team/inbox/A9/T-0006-A9.patch"
+    },
+    {
+      "agent": "A10",
+      "task": "T-0006-A10",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A10/T-0006-A10-result.md",
+      "patch": "docs/arena-team/inbox/A10/T-0006-A10.patch"
+    },
+    {
+      "agent": "A11",
+      "task": "T-0006-A11",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A11/T-0006-A11-result.md",
+      "patch": "docs/arena-team/inbox/A11/T-0006-A11.patch"
+    },
+    {
+      "agent": "A12",
+      "task": "T-0006-A12",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A12/T-0006-A12-result.md",
+      "patch": "docs/arena-team/inbox/A12/T-0006-A12.patch"
+    },
+    {
+      "agent": "A13",
+      "task": "T-0007-A13",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A13/T-0007-A13-result.md",
+      "patch": "docs/arena-team/inbox/A13/T-0007-A13.patch"
+    },
+    {
+      "agent": "A14",
+      "task": "T-0007-A14",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A14/T-0007-A14-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0007-A14.patch"
+    },
+    {
+      "agent": "A15",
+      "task": "T-0007-A15",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A15/T-0007-A15-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0007-A15.patch"
+    },
+    {
+      "agent": "A16",
+      "task": "T-0007-A16",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A16/T-0007-A16-result.md",
+      "patch": "docs/arena-team/inbox/A16/T-0007-A16.patch"
+    },
+    {
+      "agent": "A17",
+      "task": "T-0007-A17",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A17/T-0007-A17-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0007-A17.patch"
+    },
+    {
+      "agent": "A18",
+      "task": "T-0007-A18",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A18/T-0007-A18-result.md",
+      "patch": "docs/arena-team/inbox/A18/T-0007-A18.patch"
+    },
+    {
+      "agent": "A19",
+      "task": "T-0008-A19",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A19/T-0008-A19-result.md",
+      "patch": "docs/arena-team/inbox/A19/T-0008-A19.patch"
+    },
+    {
+      "agent": "A20",
+      "task": "T-0008-A20",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A20/T-0008-A20-result.md",
+      "patch": "docs/arena-team/inbox/A20/T-0008-A20.patch"
+    },
+    {
+      "agent": "A21",
+      "task": "T-0008-A21",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A21/T-0008-A21-result.md",
+      "patch": "docs/arena-team/inbox/A21/T-0008-A21.patch"
+    },
+    {
+      "agent": "A22",
+      "task": "T-0008-A22",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A22/T-0008-A22-result.md",
+      "patch": "docs/arena-team/inbox/A22/T-0008-A22.patch"
+    },
+    {
+      "agent": "A23",
+      "task": "T-0008-A23",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A23/T-0008-A23-result.md",
+      "patch": "docs/arena-team/inbox/A23/T-0008-A23.patch"
+    },
+    {
+      "agent": "A24",
+      "task": "T-0008-A24",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A24/T-0008-A24-result.md",
+      "patch": "docs/arena-team/inbox/A24/T-0008-A24.patch"
+    },
+    {
+      "agent": "A25",
+      "task": "T-0008-A25",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A25/T-0008-A25-result.md",
+      "patch": "docs/arena-team/inbox/A25/T-0008-A25.patch"
+    },
+    {
+      "agent": "A26",
+      "task": "T-0008-A26",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A26/T-0008-A26-result.md",
+      "patch": "docs/arena-team/inbox/A26/T-0008-A26.patch"
+    },
+    {
+      "agent": "A27",
+      "task": "T-0008-A27",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A27/T-0008-A27-result.md",
+      "patch": "docs/arena-team/inbox/A27/T-0008-A27.patch"
+    },
+    {
+      "agent": "A28",
+      "task": "T-0008-A28",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A28/T-0008-A28-result.md",
+      "patch": "docs/arena-team/inbox/A28/T-0008-A28.patch"
+    },
+    {
+      "agent": "A29",
+      "task": "T-0008-A29",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A29/T-0008-A29-result.md",
+      "patch": "docs/arena-team/inbox/A29/T-0008-A29.patch"
+    },
+    {
+      "agent": "A30",
+      "task": "T-0008-A30",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A30/T-0008-A30-result.md",
+      "patch": "docs/arena-team/inbox/A30/T-0008-A30.patch"
+    },
+    {
+      "agent": "A31",
+      "task": "T-0008-A31",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A31/T-0008-A31-result.md",
+      "patch": "docs/arena-team/inbox/A31/T-0008-A31.patch"
+    },
+    {
+      "agent": "A32",
+      "task": "T-0008-A32",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A32/T-0008-A32-result.md",
+      "patch": "docs/arena-team/inbox/A32/T-0008-A32.patch"
+    },
+    {
+      "agent": "A33",
+      "task": "T-0008-A33",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A33/T-0008-A33-result.md",
+      "patch": "docs/arena-team/inbox/A33/T-0008-A33.patch"
+    },
+    {
+      "agent": "A34",
+      "task": "T-0008-A34",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A34/T-0008-A34-result.md",
+      "patch": "docs/arena-team/inbox/A34/T-0008-A34.patch"
+    },
+    {
+      "agent": "A35",
+      "task": "T-0008-A35",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A35/T-0008-A35-result.md",
+      "patch": "docs/arena-team/inbox/A35/T-0008-A35.patch"
+    },
+    {
+      "agent": "A36",
+      "task": "T-0008-A36",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A36/T-0008-A36-result.md",
+      "patch": "docs/arena-team/inbox/A36/T-0008-A36.patch"
+    },
+    {
+      "agent": "A37",
+      "task": "T-0008-A37",
+      "task_file": "docs/arena-team/tasks/T-0008.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A37/T-0008-A37-result.md",
+      "patch": "docs/arena-team/inbox/A37/T-0008-A37.patch"
+    },
+    {
+      "agent": "A38",
+      "task": "T-0009-A38",
+      "task_file": "docs/arena-team/tasks/T-0009.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A38/T-0009-A38-result.md",
+      "patch": "docs/arena-team/inbox/A38/T-0009-A38.patch"
+    },
+    {
+      "agent": "A39",
+      "task": "T-0009-A39",
+      "task_file": "docs/arena-team/tasks/T-0009.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A39/T-0009-A39-result.md",
+      "patch": "docs/arena-team/inbox/A39/T-0009-A39.patch"
+    },
+    {
+      "agent": "A40",
+      "task": "T-0009-A40",
+      "task_file": "docs/arena-team/tasks/T-0009.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A40/T-0009-A40-result.md",
+      "patch": "docs/arena-team/inbox/A40/T-0009-A40.patch"
+    },
+    {
+      "agent": "A41",
+      "task": "T-0009-A41",
+      "task_file": "docs/arena-team/tasks/T-0009.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A41/T-0009-A41-result.md",
+      "patch": "docs/arena-team/inbox/A41/T-0009-A41.patch"
+    },
+    {
+      "agent": "A42",
+      "task": "T-0009-A42",
+      "task_file": "docs/arena-team/tasks/T-0009.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A42/T-0009-A42-result.md",
+      "patch": "docs/arena-team/inbox/A42/T-0009-A42.patch"
+    },
+    {
+      "agent": "A10",
+      "task": "T-0006-R1-A10",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A10/T-0006-R1-A10-result.md",
+      "patch": "docs/arena-team/inbox/A10/T-0006-R1-A10.patch"
+    },
+    {
+      "agent": "A11",
+      "task": "T-0006-R1-A11",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "state": "sent",
+      "result": "docs/arena-team/inbox/A11/T-0006-R1-A11-result.md",
+      "patch": "docs/arena-team/inbox/A11/T-0006-R1-A11.patch"
+    }
+  ]
+}
