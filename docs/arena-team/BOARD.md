@@ -95,3 +95,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 Все 5 отчётов получены (3 GitHub, 2 UI). A15: 50/50 synthetic chunk checks, A17: 31/31 isolated inventory unittest (16 новых), A14: 13/13 biome fixture checks; 64 имён подтверждены, числовые ID не доказаны независимо. A13 R1 сохраняет 35 сокращённых nested fields; A16 P1 patch malformed — оба blocked. Назначены и подтверждены Stop generating пять новых RUN: A18 L01-QA, A7 L03-QA, A15 L04-P2, A17 L05-P2, A14 L02-P3. Ни реального входа, ни Android APK пока нет.
 
 - 13:15: A18 lossless reference accepted (361 entries), A7 29 source checks but Rust pending, A15 49 fixture checks, A17 47 tests, A14 25 dynamic registry checks. New ready assignments L05 (A17), P4 (A14), L07-PREP (A11); full join and APK unverified.
+
+- Второй цикл: A14 P4 и A17 L05 действительно запущены, UI Stop generating подтверждено. A11 L07-PREP не отправлено (Send message disabled); не повторять. Rust-компилятор на Dot cloud отсутствует; реальный вход пока не подтверждён.
