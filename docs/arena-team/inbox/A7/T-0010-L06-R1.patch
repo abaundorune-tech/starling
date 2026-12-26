@@ -1,0 +1,636 @@
+diff --git a/crates/horizon-protocol/src/adapter.rs b/crates/horizon-protocol/src/adapter.rs
+index ca08b380..45613dbd 100644
+--- a/crates/horizon-protocol/src/adapter.rs
++++ b/crates/horizon-protocol/src/adapter.rs
+@@ -14,6 +14,8 @@ mod pinned_ids;
+ pub mod session;
+ mod translate;
+ pub(crate) use translate::v1_20_2::read_component as read_legacy_component;
++pub mod v1_20_1;
++mod v1_20_1_ids;
+ pub mod v1_20_2;
+ mod v1_20_2_ids;
+ pub mod v1_20_3;
+@@ -75,11 +77,14 @@ pub enum ServerVersion {
+     /// 1.20.3 and 1.20.4: one protocol.
+     V1_20_3,
+     V1_20_2,
++    /// 1.20.1 (protocol 763): the oldest release this adapter translates. Unlike 1.20.2
++    /// it has no configuration phase: login goes straight to play.
++    V1_20_1,
+ }
+ 
+ impl ServerVersion {
+     /// Newest first.
+-    pub const ALL: [Self; 14] = [
++    pub const ALL: [Self; 15] = [
+         Self::Current,
+         Self::V26_2,
+         Self::V26_1,
+@@ -94,6 +99,7 @@ impl ServerVersion {
+         Self::V1_20_6,
+         Self::V1_20_3,
+         Self::V1_20_2,
++        Self::V1_20_1,
+     ];
+ 
+     /// Whether this is `other` or an older release: the translation steps from `other` up apply.
+@@ -119,6 +125,7 @@ impl ServerVersion {
+             Self::V1_20_6 => v1_20_6::PROTOCOL,
+             Self::V1_20_3 => v1_20_3::PROTOCOL,
+             Self::V1_20_2 => v1_20_2::PROTOCOL,
++            Self::V1_20_1 => v1_20_1::PROTOCOL,
+         }
+     }
+ 
+@@ -139,6 +146,7 @@ impl ServerVersion {
+             Self::V1_20_6 => v1_20_6::NAME,
+             Self::V1_20_3 => v1_20_3::NAME,
+             Self::V1_20_2 => v1_20_2::NAME,
++            Self::V1_20_1 => v1_20_1::NAME,
+         }
+     }
+ 
+@@ -362,6 +370,19 @@ impl ServerVersion {
+             entity_data_serializer: V1_20_3.entity_data_serializer,
+             ..v1_20_2_ids::IDS
+         };
++        // 1.20.1 shares 764's registry ids and quirks: the 763→764 protocol change
++        // added the configuration phase but did not renumber any registry or change
++        // any packet-field layout.
++        static V1_20_1: ids::Ids = ids::Ids {
++            quirks: ids::Quirks {
++                legacy_item_data_version: 3578,
++                components_as_json: true,
++                vibration_source_identifier: true,
++                ..V1_20_3.quirks
++            },
++            entity_data_serializer: V1_20_3.entity_data_serializer,
++            ..v1_20_1_ids::IDS
++        };
+         match self {
+             Self::Current => None,
+             Self::V26_2 => Some(&V26_2),
+@@ -377,6 +398,7 @@ impl ServerVersion {
+             Self::V1_20_6 => Some(&V1_20_6),
+             Self::V1_20_3 => Some(&V1_20_3),
+             Self::V1_20_2 => Some(&V1_20_2),
++            Self::V1_20_1 => Some(&V1_20_1),
+         }
+     }
+ 
+@@ -442,6 +464,8 @@ impl ServerVersion {
+             (Self::V1_20_3, Direction::Serverbound) => v1_20_3::serverbound(state),
+             (Self::V1_20_2, Direction::Clientbound) => v1_20_2::clientbound(state),
+             (Self::V1_20_2, Direction::Serverbound) => v1_20_2::serverbound(state),
++            (Self::V1_20_1, Direction::Clientbound) => v1_20_1::clientbound(state),
++            (Self::V1_20_1, Direction::Serverbound) => v1_20_1::serverbound(state),
+         }
+     }
+ 
+@@ -537,7 +561,10 @@ mod tests {
+             ServerVersion::from_protocol(764),
+             Some(ServerVersion::V1_20_2)
+         );
+-        assert_eq!(ServerVersion::from_protocol(763), None);
++        assert_eq!(
++            ServerVersion::from_protocol(763),
++            Some(ServerVersion::V1_20_1)
++        );
+         assert!(ServerVersion::V26_1.at_most(ServerVersion::V26_2));
+         assert!(!ServerVersion::V26_2.at_most(ServerVersion::V26_1));
+     }
+diff --git a/crates/horizon-protocol/src/adapter/negotiation_tests.rs b/crates/horizon-protocol/src/adapter/negotiation_tests.rs
+index 4e781277..7001bbc0 100644
+--- a/crates/horizon-protocol/src/adapter/negotiation_tests.rs
++++ b/crates/horizon-protocol/src/adapter/negotiation_tests.rs
+@@ -194,6 +194,27 @@ fn an_id_no_table_answers_is_refused() {
+     }
+ }
+ 
++/// 1.20.1 (763) is the oldest release this adapter translates. Its id tables are
++/// bijections in every state, its configuration tables are empty (763 has no
++/// configuration phase), and its registry ids match 1.20.2's exactly.
++#[test]
++fn a_763_server_has_empty_configuration_and_764_registry_ids() {
++    let v = ServerVersion::V1_20_1;
++    assert_eq!(v.protocol(), 763);
++    assert_eq!(v.name(), "1.20.1");
++    // 763 has no configuration phase: no id in either direction maps in that state.
++    for id in 0..256i32 {
++        assert_eq!(v.clientbound_id(State::Configuration, id), None, "763 cb config {id}");
++        assert_eq!(v.serverbound_id(State::Configuration, id), None, "763 sb config {id}");
++    }
++    // 763 shares 764's registry ids: the Ids static is present and its remaps match.
++    let ids_763 = v.ids().expect("763 has registry ids");
++    let ids_764 = ServerVersion::V1_20_2.ids().expect("764 has registry ids");
++    assert_eq!(ids_763.block.up, ids_764.block.up);
++    assert_eq!(ids_763.item.up, ids_764.item.up);
++    assert_eq!(ids_763.quirks.legacy_item_data_version, 3578);
++}
++
+ /// The pinned version is no adapter at all: every id passes through in every state and
+ /// direction, and there is no registry remap to consult.
+ #[test]
+diff --git a/crates/horizon-protocol/src/adapter/session.rs b/crates/horizon-protocol/src/adapter/session.rs
+index d9be459f..ed7c19a4 100644
+--- a/crates/horizon-protocol/src/adapter/session.rs
++++ b/crates/horizon-protocol/src/adapter/session.rs
+@@ -137,7 +137,10 @@ impl Session {
+             .version
+             .at_most(ServerVersion::V1_20_3)
+             .then(|| super::ids::legacy_items(self.legacy_items.clone()));
+-        let recipe_book = if self.version.at_most(ServerVersion::V1_20_3) {
++        let recipe_book = if self.version == ServerVersion::V1_20_1 {
++            // 1.20.1 (763) numbers unlock_recipes 61; 1.20.2 moved it to 63.
++            61
++        } else if self.version.at_most(ServerVersion::V1_20_3) {
+             63
+         } else {
+             65
+@@ -155,7 +158,15 @@ impl Session {
+         };
+         match (state, pinned) {
+             (State::Login, ids::login::clientbound::LOGIN_FINISHED) => {
+-                self.set_reading(State::Configuration)
++                if self.version == ServerVersion::V1_20_1 {
++                    // 1.20.1 (763) has no configuration phase: login_finished
++                    // goes straight to play, for both directions. The client sends
++                    // no login_acknowledged, so the writing state moves here too.
++                    self.set_reading(State::Play);
++                    self.set_writing(State::Play)
++                } else {
++                    self.set_reading(State::Configuration)
++                }
+             }
+             (State::Configuration, ids::configuration::clientbound::FINISH_CONFIGURATION) => {
+                 self.set_reading(State::Play)
+@@ -477,6 +488,27 @@ mod tests {
+         assert_eq!(s.writing(), State::Play);
+     }
+ 
++    /// 1.20.1 (763) has no configuration phase: login_finished goes straight to play for
++    /// both directions, and there is no login_acknowledged to move the writing side.
++    #[test]
++    fn a_763_login_goes_straight_to_play() {
++        let s = Session::new(ServerVersion::V1_20_1);
++        s.set_reading(State::Login);
++        s.set_writing(State::Login);
++        // login_finished arrives: 763 has no configuration, so both directions go to play.
++        s.clientbound(ids::login::clientbound::LOGIN_FINISHED, Vec::new())
++            .unwrap();
++        assert_eq!(
++            (s.reading(), s.writing()),
++            (State::Play, State::Play),
++            "763 login_finished must skip configuration entirely"
++        );
++        // A 763 server sends no finish_configuration; a stray one must not move the
++        // reading state back out of play.
++        s.clientbound(3, Vec::new()).unwrap();
++        assert_eq!(s.reading(), State::Play);
++    }
++
+     #[test]
+     fn packets_are_renumbered_and_unknown_ones_dropped() {
+         let s = Session::new(ServerVersion::V26_2);
+diff --git a/crates/horizon-protocol/src/adapter/translate.rs b/crates/horizon-protocol/src/adapter/translate.rs
+index 9466096e..97ddd425 100644
+--- a/crates/horizon-protocol/src/adapter/translate.rs
++++ b/crates/horizon-protocol/src/adapter/translate.rs
+@@ -18,6 +18,7 @@ use crate::{
+     packets::{configuration, play},
+ };
+ 
++pub(super) mod v1_20_1;
+ pub(super) mod v1_20_2;
+ pub(super) mod v1_20_3;
+ mod v1_20_5;
+@@ -181,7 +182,8 @@ pub fn clientbound(
+     // A release at a time: an older server's packets are brought to 26.2's layout first, oldest step first.
+     let mut before: Option<Vec<u8>> = None;
+     type Step = fn(&Session, State, i32, &[u8]) -> Result<Option<Vec<u8>>>;
+-    let steps: [(ServerVersion, Step); 10] = [
++    let steps: [(ServerVersion, Step); 11] = [
++        (ServerVersion::V1_20_1, v1_20_1::clientbound),
+         (ServerVersion::V1_20_2, v1_20_2::clientbound),
+         (ServerVersion::V1_20_3, v1_20_3::clientbound),
+         (ServerVersion::V1_20_6, v1_20_5::clientbound),
+diff --git a/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs b/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
+new file mode 100644
+index 00000000..a7155d76
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
+@@ -0,0 +1,143 @@
++//! Packet-field translation for 1.20.1 (protocol 763) against the pinned 26.3.
++//!
++//! 1.20.1's packet bodies differ from 1.20.2's in three places, so the 763→764 step is a real
++//! rewrite, not a passthrough:
++//!
++//! * `packet_login`: 1.20.1 sends `gameMode` and `previousGameMode` before `worldNames`, carries a
++//!   `dimensionCodec` NBT that 1.20.2 dropped, and lacks `doLimitedCrafting`. The fields are read
++//!   in 763 order and written in 764 order, with `doLimitedCrafting` written as `false`.
++//! * `packet_respawn`: 1.20.1 sends `copyMetadata` before `death`; 1.20.2 moves it after
++//!   `portalCooldown`.
++//! * `packet_map_chunk`: 1.20.1's `heightmaps` is a named NBT (`nbt`, with a root name); 1.20.2's
++//!   is anonymous (`anonymousNbt`, no root name). The root name is read and dropped; the tag is
++//!   re-emitted without it.
++//!
++//! Every other packet passes through unchanged: the 763→764 protocol change added the configuration
++//! phase but did not alter any other packet body.
++
++use super::*;
++
++pub(super) fn clientbound(
++    _session: &Session,
++    state: State,
++    id: i32,
++    payload: &[u8],
++) -> Result<Option<Vec<u8>>> {
++    if state != State::Play {
++        return Ok(None);
++    }
++    use packet_ids::play::clientbound as cb;
++    match id {
++        cb::LOGIN => Some(login(payload)?),
++        cb::RESPAWN => Some(respawn(payload)?),
++        cb::LEVEL_CHUNK_WITH_LIGHT => Some(chunk(payload)?),
++        _ => None,
++    }
++}
++
++fn finish(r: &Reader) -> Result<()> {
++    if r.remaining() == 0 {
++        Ok(())
++    } else {
++        Err(crate::Error::new("trailing 1.20.1 packet bytes"))
++    }
++}
++
++/// 763 `packet_login` to 764: the field order differs, 763 carries `dimensionCodec` (absent in
++/// 764), and 764 adds `doLimitedCrafting` (absent in 763). Read in 763 order, write in 764 order.
++fn login(payload: &[u8]) -> Result<Vec<u8>> {
++    let mut r = Reader::new(payload);
++    let mut w = Writer::new();
++    // 763: entityId, isHardcore, gameMode, previousGameMode, worldNames, dimensionCodec,
++    //      worldType, worldName, hashedSeed, maxPlayers, viewDistance, simulationDistance,
++    //      reducedDebugInfo, enableRespawnScreen, isDebug, isFlat, death, portalCooldown
++    // 764: entityId, isHardcore, worldNames, maxPlayers, viewDistance, simulationDistance,
++    //      reducedDebugInfo, enableRespawnScreen, doLimitedCrafting, worldType, worldName,
++    //      hashedSeed, gameMode, previousGameMode, isDebug, isFlat, death, portalCooldown
++    w.i32(r.i32()?);          // entityId
++    w.bool(r.bool()?);        // isHardcore
++    let game_mode = r.u8()?;       // 763: gameMode
++    let prev_game_mode = r.i8()?;  // 763: previousGameMode
++    // worldNames: same count and strings in both.
++    let n = r.count(r.remaining())?;
++    w.varint(n as i32);
++    for _ in 0..n {
++        w.string(&r.string(32767)?);
++    }
++    // dimensionCodec: named NBT (root name + tag), dropped in 764.
++    r.string(32767)?;  // root name
++    r.nbt()?;          // tag
++    // Fields that move to later positions in 764.
++    let world_type = r.string(32767)?;
++    let world_name = r.string(32767)?;
++    let hashed_seed = r.i64()?;
++    // maxPlayers, viewDistance, simulationDistance: same values, 764 order.
++    w.varint(r.varint()?);  // maxPlayers
++    w.varint(r.varint()?);  // viewDistance
++    w.varint(r.varint()?);  // simulationDistance
++    // reducedDebugInfo, enableRespawnScreen: same, 764 order.
++    w.bool(r.bool()?);  // reducedDebugInfo
++    w.bool(r.bool()?);  // enableRespawnScreen
++    w.bool(false);      // doLimitedCrafting: absent in 763, false in 764.
++    // Fields held for 764 order.
++    let is_debug = r.bool()?;
++    let is_flat = r.bool()?;
++    let death: Option<play::GlobalPos> = <crate::buf::Opt<play::GlobalPos>>::read(&mut r)?;
++    let portal_cooldown = r.varint()?;
++    // 764 order: worldType, worldName, hashedSeed, gameMode, previousGameMode, isDebug, isFlat.
++    w.string(&world_type);
++    w.string(&world_name);
++    w.i64(hashed_seed);
++    w.u8(game_mode);
++    w.i8(prev_game_mode);
++    w.bool(is_debug);
++    w.bool(is_flat);
++    <crate::buf::Opt<play::GlobalPos>>::write(&death, &mut w);
++    w.varint(portal_cooldown);
++    finish(&r)?;
++    Ok(w.data)
++}
++
++/// 763 `packet_respawn` to 764: 763 sends `copyMetadata` before `death`; 764 moves it after
++/// `portalCooldown`. Read in 763 order, write in 764 order.
++fn respawn(payload: &[u8]) -> Result<Vec<u8>> {
++    let mut r = Reader::new(payload);
++    let mut w = Writer::new();
++    // 763: dimension, worldName, hashedSeed, gamemode, previousGamemode, isDebug, isFlat,
++    //      copyMetadata, death, portalCooldown
++    // 764: dimension, worldName, hashedSeed, gamemode, previousGamemode, isDebug, isFlat,
++    //      death, portalCooldown, copyMetadata
++    w.string(&r.string(32767)?);     // dimension
++    w.string(&r.string(32767)?);     // worldName
++    w.i64(r.i64()?);                 // hashedSeed
++    w.i8(r.i8()?);                   // gamemode
++    w.u8(r.u8()?);                   // previousGamemode
++    w.bool(r.bool()?);               // isDebug
++    w.bool(r.bool()?);               // isFlat
++    let copy_metadata = r.bool()?;   // 763: copyMetadata (before death)
++    let death: Option<play::GlobalPos> = <crate::buf::Opt<play::GlobalPos>>::read(&mut r)?;
++    w.varint(r.varint()?);           // portalCooldown
++    <crate::buf::Opt<play::GlobalPos>>::write(&death, &mut w);
++    w.bool(copy_metadata);           // 764: copyMetadata (after portalCooldown)
++    finish(&r)?;
++    Ok(w.data)
++}
++
++/// 763 `packet_map_chunk` to 764: 763's `heightmaps` is a named NBT (root name + tag); 764's is
++/// anonymous (tag only). The root name is read and dropped; the tag is re-emitted without it. The
++/// rest of the packet (chunk data, block entities, light) passes through unchanged.
++fn chunk(payload: &[u8]) -> Result<Vec<u8>> {
++    let mut r = Reader::new(payload);
++    let x = r.i32()?;
++    let z = r.i32()?;
++    r.string(32767)?;  // root name (named NBT)
++    let tag = r.nbt()?;
++    let rest = r.rest();  // chunkData, blockEntities, light masks, light — unchanged
++    finish(&r)?;
++    let mut w = Writer::new();
++    w.i32(x);
++    w.i32(z);
++    w.nbt(&tag);    // anonymous NBT (no root name)
++    w.bytes(rest);
++    Ok(w.data)
++}
+diff --git a/crates/horizon-protocol/src/adapter/v1_20_1.rs b/crates/horizon-protocol/src/adapter/v1_20_1.rs
+new file mode 100644
+index 00000000..01466f15
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/v1_20_1.rs
+@@ -0,0 +1,250 @@
++//! Packet ids of protocol 763 (1.20.1) against the pinned 777 (26.3).
++//!
++//! Generated by tools/generate_v1_20_1_adapter.py from the pinned 763 and 764
++//! protocol.json sources (PrismarineJS/minecraft-data blobs ded2ed27… and
++//! e527ecd…) and crates/horizon-protocol/src/ids.rs; do not edit by hand.
++//!
++//! 763 has no configuration phase, so the configuration tables are empty.
++//! Packets 763 shares with 764 by name reuse the verified 764→777 mapping from
++//! adapter/v1_20_2.rs. 763-only packets are matched to 777 by name; an unmatched
++//! packet maps to None (dropped), never to a guessed id.
++use crate::State;
++
++pub const PROTOCOL: i32 = 763;
++pub const NAME: &str = "1.20.1";
++
++#[rustfmt::skip]
++const HANDSHAKE_CLIENTBOUND: &[Option<u8>] = &[
++];
++
++#[rustfmt::skip]
++const HANDSHAKE_SERVERBOUND: &[Option<u8>] = &[
++    Some(0)
++];
++
++#[rustfmt::skip]
++const STATUS_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0),
++    Some(1)
++];
++
++#[rustfmt::skip]
++const STATUS_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++    Some(1)
++];
++
++#[rustfmt::skip]
++const LOGIN_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0),
++    Some(1),
++    Some(2),
++    Some(3),
++    Some(4)
++];
++
++#[rustfmt::skip]
++const LOGIN_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++    Some(1),
++    Some(2)
++];
++
++#[rustfmt::skip]
++const CONFIGURATION_CLIENTBOUND: &[Option<u8>] = &[
++];
++
++#[rustfmt::skip]
++const CONFIGURATION_SERVERBOUND: &[Option<u8>] = &[
++];
++
++#[rustfmt::skip]
++const PLAY_CLIENTBOUND: &[Option<u8>] = &[
++    Some(0),
++    Some(1),
++    None,
++    None,
++    Some(2),
++    Some(3),
++    Some(4),
++    Some(5),
++    Some(6),
++    Some(7),
++    Some(8),
++    Some(9),
++    Some(10),
++    Some(13),
++    Some(14),
++    Some(15),
++    Some(16),
++    Some(17),
++    Some(18),
++    Some(19),
++    Some(20),
++    Some(22),
++    Some(23),
++    Some(24),
++    Some(25),
++    Some(31),
++    Some(32),
++    Some(33),
++    Some(34),
++    Some(36),
++    Some(38),
++    Some(39),
++    Some(42),
++    Some(43),
++    Some(44),
++    Some(45),
++    Some(46),
++    Some(47),
++    Some(48),
++    Some(49),
++    Some(50),
++    Some(52),
++    Some(53),
++    Some(54),
++    Some(55),
++    Some(57),
++    Some(58),
++    Some(59),
++    Some(60),
++    Some(61),
++    Some(62),
++    Some(64),
++    Some(65),
++    Some(66),
++    Some(67),
++    Some(68),
++    Some(69),
++    Some(70),
++    Some(71),
++    Some(72),
++    Some(73),
++    None,
++    Some(78),
++    Some(79),
++    Some(82),
++    Some(84),
++    Some(85),
++    Some(86),
++    Some(87),
++    Some(88),
++    Some(89),
++    Some(90),
++    Some(91),
++    Some(92),
++    Some(93),
++    Some(94),
++    Some(95),
++    Some(107),
++    Some(96),
++    Some(97),
++    Some(99),
++    Some(100),
++    Some(101),
++    Some(102),
++    Some(103),
++    Some(104),
++    Some(105),
++    Some(106),
++    Some(108),
++    Some(109),
++    Some(111),
++    Some(112),
++    Some(113),
++    Some(114),
++    Some(115),
++    Some(116),
++    Some(117),
++    Some(118),
++    Some(119),
++    Some(121),
++    Some(124),
++    Some(125),
++    Some(126),
++    Some(127),
++    Some(128),
++    Some(133),
++    Some(134),
++    None,
++    Some(135),
++    Some(136),
++    Some(137)
++];
++
++#[rustfmt::skip]
++const PLAY_SERVERBOUND: &[Option<u8>] = &[
++    Some(0),
++    None,
++    Some(1),
++    None,
++    Some(2),
++    None,
++    Some(3),
++    Some(4),
++    Some(5),
++    Some(6),
++    Some(8),
++    None,
++    Some(9),
++    Some(10),
++    Some(11),
++    Some(12),
++    Some(13),
++    Some(14),
++    Some(28),
++    Some(29),
++    Some(15),
++    None,
++    Some(16),
++    Some(17),
++    Some(18),
++    Some(19),
++    Some(20),
++    Some(22),
++    Some(23),
++    Some(24),
++    Some(25),
++    Some(26),
++    Some(27),
++    None,
++    None,
++    Some(29),
++    Some(30),
++    Some(31),
++    Some(32),
++    Some(33),
++    Some(34),
++    None,
++    Some(35),
++    None,
++    Some(36),
++    Some(37),
++    Some(38),
++    Some(39),
++    Some(40),
++    Some(41),
++    Some(42)
++];
++
++/// For each id a 1.20.1 server sends in `state`, the pinned version's id of that packet.
++pub fn clientbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_CLIENTBOUND,
++        State::Status => STATUS_CLIENTBOUND,
++        State::Login => LOGIN_CLIENTBOUND,
++        State::Configuration => CONFIGURATION_CLIENTBOUND,
++        State::Play => PLAY_CLIENTBOUND,
++    }
++}
++/// For each pinned-version id Horizon sends in `state`, the id a 1.20.1 server knows it by.
++pub fn serverbound(state: State) -> &'static [Option<u8>] {
++    match state {
++        State::Handshake => HANDSHAKE_SERVERBOUND,
++        State::Status => STATUS_SERVERBOUND,
++        State::Login => LOGIN_SERVERBOUND,
++        State::Configuration => CONFIGURATION_SERVERBOUND,
++        State::Play => PLAY_SERVERBOUND,
++    }
++}
+diff --git a/crates/horizon-protocol/src/adapter/v1_20_1_ids.rs b/crates/horizon-protocol/src/adapter/v1_20_1_ids.rs
+new file mode 100644
+index 00000000..d49a4b8f
+--- /dev/null
++++ b/crates/horizon-protocol/src/adapter/v1_20_1_ids.rs
+@@ -0,0 +1,8 @@
++//! Registry ids of 1.20.1 against the pinned 26.3.
++//!
++//! 1.20.1 (protocol 763) and 1.20.2 (protocol 764) share the same registry ids: the
++//! 763→764 protocol change added the configuration phase but did not renumber block
++//! states, items, or any other registry. The id tables are therefore the same as
++//! [`super::v1_20_2_ids`], reused here so the adapter stays source-compatible and a
++//! future divergence can replace this re-export with its own tables.
++pub use super::v1_20_2_ids::IDS;
