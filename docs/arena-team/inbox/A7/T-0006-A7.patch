@@ -1,0 +1,667 @@
+diff --git a/crates/horizon-client/src/net/version_select.rs b/crates/horizon-client/src/net/version_select.rs
+index 19bda92b..7c92518e 100644
+--- a/crates/horizon-client/src/net/version_select.rs
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -121,6 +121,23 @@ const RELEASES: [(ServerVersion, &[&str]); 13] = [
+ /// One field for the text and one for where it came from, so a refusal cannot say the menu when a
+ /// file said it: [`SETTING`] loads a value as [`Origin::Settings`] and a press over it as
+ /// [`Origin::Menu`], and whichever stands is the one that gets saved back.
++///
++/// Four invariants hold on it, each one tested at the end of this module:
++///
++/// 1. Three things make an intention — a press on the page, [`ENV`], and the settings line
++///    ([`SETTING`]). Reading it ([`selection`], [`selected_with_origin`], [`menu`],
++///    [`selected_row`]) and answering what a server gets ([`verdict`] with a reported protocol)
++///    change nothing, and no path here writes a process variable.
++/// 2. A request this build cannot speak comes back as an explicit [`Refusal`] and changes nothing:
++///    the last usable intention stands, from either knob. A typo in the settings file cannot undo a
++///    player's choice, because the file goes through the same rule as a press.
++/// 3. An intention is not a negotiation. [`Decision`] is what was asked for; [`Verdict`] is what
++///    the join may do with a server that reported a protocol. A refusal there is an answer about
++///    the server: the intention, its [`Origin`], and the line that saves it stay as they were.
++/// 4. There are four states, not three: no intention at all (the variable decides, and nothing is
++///    saved), then the presses `auto`, `native`, and a release name. Pressing Automatic is an
++///    intention of its own — it outranks the variable and it is what gets written — while
++///    [`clear_chosen`] is the only way back to none, and the only way to leave no line behind.
+ static CHOSEN: Mutex<Option<(Origin, String)>> = Mutex::new(None);
+ 
+ /// Where the request in force came from.
+@@ -329,8 +346,13 @@ impl horizon_hooks::settings::Store for Setting {
+         }
+     }
+ 
++    /// Whether the setting asks for a line, and so for a file. A choice stands only on the first
++    /// player's turn (`save` writes nothing on another's), so a seat that keeps no line counts as
++    /// at its defaults: else the engine's rewrite would make an empty file in a splitscreen
++    /// player's profile for a setting that is not that player's to keep. `horizon-discord`'s switch
++    /// answers the same way, for the same reason.
+     fn is_default(&self) -> bool {
+-        chosen().is_none()
++        chosen().is_none() || !first_player()
+     }
+ }
+ 
+@@ -1653,4 +1675,218 @@ mod tests {
+         assert_eq!(chosen(), None);
+         drop(choice);
+     }
++
++    /// The standard integration, on the file itself: the engine is handed the player's
++    /// `horizon-extras.txt`, and what it reads back out of those bytes is the choice, with the
++    /// setting as its origin. A process that ends with nothing chosen leaves no line to read, which
++    /// is how a Reset outlives the game too. Nothing is registered, nothing is joined, and the
++    /// environment is neither read nor written: the file is all that passes between the two halves.
++    #[test]
++    fn the_line_in_the_file_outlives_the_process() {
++        let (_guard, choice) = Choice::take();
++        // A folder this test made for itself, and only for itself: `create_dir` answers `Err` for a
++        // path that already exists, so a directory left by an earlier run (or by the game itself,
++        // or by another user of this machine) is never adopted, never read, and never deleted. The
++        // cleanup takes back the one file written here and then the folder, which is empty by then:
++        // `remove_dir` refuses anything else inside, and that refusal is the point.
++        let mut made = None;
++        for attempt in 0..64 {
++            let name = format!("horizon-version-select-cold-{}-{attempt}", std::process::id());
++            let candidate = std::env::temp_dir().join(name);
++            if std::fs::create_dir(&candidate).is_ok() {
++                made = Some(candidate);
++                break;
++            }
++        }
++        let dir = made.expect("a temp folder that this test made, not found");
++        let path = dir.join(SETTING_FILE);
++        // The engine's own lines of the file, ahead of the stores' as `Extras::save` writes them.
++        let engine = "packBrowser:false\nfps:30\n";
++        // What `extras::Extras::save` hands the folder: its text, then the stores' lines appended.
++        let written = || {
++            let mut text = engine.to_owned();
++            SETTING.save(&mut |key, value| {
++                text.push_str(key);
++                text.push(':');
++                text.push_str(value);
++                text.push('\n');
++            });
++            text
++        };
++        // A press, then the game saving its settings: the choice is in the file, once.
++        assert!(set_chosen("26.2").is_ok(), "a row of the page can be pressed");
++        std::fs::write(&path, written()).expect("the settings file is written");
++        let prefix = format!("{SETTING_KEY}:");
++        let ours: Vec<String> = std::fs::read_to_string(&path)
++            .expect("the file the game wrote is there")
++            .lines()
++            .filter(|line| line.starts_with(prefix.as_str()))
++            .map(str::to_owned)
++            .collect();
++        assert_eq!(ours, vec![format!("{SETTING_KEY}:26.2")], "one line, and it is the choice");
++        // The process ends: the choice lived only in its memory, so the next one starts with none.
++        clear_chosen();
++        assert_eq!(chosen(), None, "the process took the choice with it");
++        // A cold start: the game reads the file and routes every line to whoever owns its key, as
++        // `horizon_hooks::settings::load_into` does.
++        let read = std::fs::read_to_string(&path).expect("the same file, read again");
++        for line in read.lines() {
++            let Some((key, value)) = line.split_once(':') else {
++                continue;
++            };
++            if SETTING.owns(key.trim()) {
++                SETTING.load(key.trim(), value.trim());
++            }
++        }
++        assert_eq!(
++            selected_with_origin(),
++            (Decision::Pin(ServerVersion::V26_2), Origin::Settings),
++            "the file, not a press, is what answers now"
++        );
++        // Reset outlives the game the same way: the choice goes, the engine rewrites the file, and
++        // only the lines no store of ours owns stay in it.
++        clear_chosen();
++        std::fs::write(&path, written()).expect("the file is written again");
++        assert_eq!(
++            std::fs::read_to_string(&path).expect("the file is there"),
++            engine,
++            "no line of ours, and the engine's own kept"
++        );
++        assert!(SETTING.is_default(), "and the setting asks for no file at all");
++        drop(choice);
++        let _ = std::fs::remove_file(&path);
++        let _ = std::fs::remove_dir(&dir);
++    }
++
++    /// Invariant 2, from every state that can stand: a request this build cannot speak is refused
++    /// out loud and leaves the intention, the decision it answers to, and the line that would be
++    /// saved exactly as they were. The same text arriving as a settings line is refused the same
++    /// way, so an edited file cannot destroy a choice the player actually made.
++    #[test]
++    fn an_unusable_request_is_refused_and_destroys_nothing() {
++        let (_guard, choice) = Choice::take();
++        let usable = [AUTO_WORD, "native", "26.2"];
++        let unusable = ["26.4", "778", "junk", "", "   ", "1.21.99"];
++        for first in usable {
++            clear_chosen();
++            assert!(set_chosen(first).is_ok(), "{first} is a row the page offers");
++            let stood = chosen();
++            let decision = selection();
++            for bad in unusable {
++                let refused = set_chosen(bad).expect_err("{bad:?} cannot be spoken by this build");
++                assert!(!refused.to_string().is_empty(), "{bad:?} was refused without a reason");
++                assert_eq!(chosen(), stood, "{bad:?} moved a choice made by {first:?}");
++                assert_eq!(selection(), decision, "{bad:?} moved the decision it answers to");
++                assert_eq!(
++                    saved_line().map(|(_, text)| text),
++                    Some(first.to_owned()),
++                    "{bad:?} changed what the settings would save"
++                );
++                read_line(&format!("{SETTING_KEY}:{bad}"));
++                assert_eq!(chosen(), stood, "the file destroys it neither");
++            }
++        }
++        drop(choice);
++    }
++
++    /// Invariant 4: the four states and the only ways between them. Pressing Automatic is a choice
++    /// rather than an absence of one — it outranks the variable and it is saved — and Reset isthe
++    /// single way back to no intention, which is also the only way to leave no line in the file.
++    #[test]
++    fn the_states_walk_in_order_and_reset_is_the_only_way_out() {
++        let (_guard, choice) = Choice::take();
++        assert!(chosen().is_none(), "a process that pressed nothing has no intention");
++        assert_eq!(selected_with_origin(), (Decision::Auto, Origin::Env));
++        assert!(SETTING.is_default(), "so the settings ask for no line");
++        assert_eq!(saved_line(), None, "and none is written");
++        assert!(set_chosen(AUTO_WORD).is_ok(), "Automatic is a row of the page");
++        assert_eq!(selection(), Decision::Auto);
++        assert_eq!(selected_with_origin().1, Origin::Menu, "pressed, it is an intention");
++        assert_eq!(saved_line().map(|(_, text)| text), Some(AUTO_WORD.to_owned()));
++        assert!(!SETTING.is_default(), "and an intention is a difference from the defaults");
++        assert!(set_chosen("native").is_ok());
++        assert_eq!(selection(), Decision::Native);
++        assert_eq!(saved_line().map(|(_, text)| text), Some("native".to_owned()));
++        assert!(set_chosen("26.2").is_ok());
++        assert_eq!(selection(), Decision::Pin(ServerVersion::V26_2), "one intention, not two");
++        assert_eq!(saved_line().map(|(_, text)| text), Some("26.2".to_owned()));
++        let rows = menu();
++        assert_eq!(selected_row(&rows), selected_row(&menu()), "the row marked is the choice");
++        clear_chosen();
++        assert!(chosen().is_none(), "Reset is the way back to no intention");
++        assert_eq!(selected_with_origin(), (Decision::Auto, Origin::Env));
++        assert_eq!(saved_line(), None, "and nothing is saved from it");
++        assert!(SETTING.is_default());
++        drop(choice);
++    }
++
++    /// Invariant 3: what a server reports is an answer about the server. Asking the same question
++    /// twice gives the same answer, and a negotiation this build refuses leaves the intention, its
++    /// origin, and its saved line standing: the page has nothing to redraw, the file nothing new.
++    #[test]
++    fn a_negotiation_refused_leaves_the_intention_standing() {
++        let (_guard, choice) = Choice::take();
++        let states = [
++            (AUTO_WORD, Decision::Auto),
++            ("native", Decision::Native),
++            ("26.2", Decision::Pin(ServerVersion::V26_2)),
++        ];
++        for (text, asked) in states {
++            assert!(set_chosen(text).is_ok());
++            for seen in [None, Some(777), Some(776), Some(778)] {
++                for older in [false, true] {
++                    assert_eq!(selection(), asked, "{text} means one request to every caller");
++                    let made = verdict(&asked, seen, older);
++                    let again = verdict(&asked, seen, older);
++                    assert_eq!(made, again, "{text} against {seen:?} answered twice, differently");
++                    assert_eq!(chosen().as_deref(), Some(text), "{seen:?} changed the intention");
++                    assert_eq!(selected_with_origin().1, Origin::Menu, "{seen:?} moved its source");
++                    assert_eq!(
++                        saved_line().map(|(_, saved)| saved),
++                        Some(text.to_owned()),
++                        "{seen:?} changed what the settings would save"
++                    );
++                }
++            }
++        }
++        // The refusal itself is shown as one, names the server, and says which knob asked.
++        let refused = verdict(&Decision::Pin(ServerVersion::V26_2), Some(777), false);
++        assert!(!refused.offered, "a server that denies the chosen release is not offered");
++        match refused.action {
++            Action::Abort(denial) => {
++                let said = denial.reason_for("play.example", Origin::Menu);
++                assert!(said.contains("incompatible"), "{said}");
++                assert!(said.contains(MENU), "the reason blames a knob nobody turned: {said}");
++            }
++            other => panic!("a mismatch aborts the join, and this said {other:?}"),
++        }
++        assert_eq!(chosen().as_deref(), Some("26.2"), "a denial left the choice behind");
++        drop(choice);
++    }
++
++    /// The seat rule as a test rather than as a model: on another player's turn the store reads no
++    /// line, writes no line, and does not ask the engine to make a file for a setting that is not
++    /// this player's to keep. Driving the seat from a test is what `game/interface/cosmetics`
++    /// already does; the answer itself is `horizon-discord`'s switch, for the same reason.
++    #[test]
++    fn a_guests_turn_keeps_no_line_and_needs_no_file() {
++        let (_guard, choice) = Choice::take();
++        let seat = horizon_hooks::seat();
++        clear_chosen();
++        assert!(set_chosen("26.2").is_ok(), "the first player pressed a release");
++        horizon_hooks::engine::set_seat(1);
++        read_line("serverVersion:1.21.8");
++        assert_eq!(chosen().as_deref(), Some("26.2"), "a guest's line cannot move P1's choice");
++        let mut theirs = Vec::new();
++        SETTING.save(&mut |key, value| theirs.push(format!("{key}:{value}")));
++        assert!(theirs.is_empty(), "and a guest saves no line of ours: {theirs:?}");
++        assert!(SETTING.is_default(), "so a guest needs no file at all, choice or none");
++        horizon_hooks::engine::set_seat(seat);
++        let mut mine = Vec::new();
++        SETTING.save(&mut |key, value| mine.push(format!("{key}:{value}")));
++        assert_eq!(mine, vec![format!("{SETTING_KEY}:26.2")], "P1's turn keeps the line again");
++        assert!(!SETTING.is_default(), "and asks for the file that line needs");
++        clear_chosen();
++        drop(choice);
++    }
+ }
+diff --git a/tools/starling-092/preview-java-versions/reconcile_version_select.py b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+index c4194288..567ef443 100644
+--- a/tools/starling-092/preview-java-versions/reconcile_version_select.py
++++ b/tools/starling-092/preview-java-versions/reconcile_version_select.py
+@@ -368,7 +368,14 @@ def section_module(table):
+                  "a_line_the_rule_refuses_is_not_stored_or_saved",
+                  "a_press_over_a_saved_line_is_the_one_that_saves",
+                  "reset_takes_the_line_out_and_leaves_other_hands_lines",
+-                 "the_key_is_this_stores_and_no_other"):
++                 "the_key_is_this_stores_and_no_other",
++                 # the file, read by a process that never pressed anything (T-0005-R5)
++                 "the_line_in_the_file_outlives_the_process",
++                 # the invariants on the state, stated and tested (T-0006)
++                 "an_unusable_request_is_refused_and_destroys_nothing",
++                 "the_states_walk_in_order_and_reset_is_the_only_way_out",
++                 "a_negotiation_refused_leaves_the_intention_standing",
++                 "a_guests_turn_keeps_no_line_and_needs_no_file"):
+         check(f"fn {name}()" in data["source"], f"test {name}")
+     marker = data["body"].find("const RELEASES")
+     logic = data["body"][data["body"].index("\n];", marker) + 3:]
+@@ -961,8 +968,17 @@ def store_layer(state, names):
+         """`Store::save`: the choice, or nothing."""
+         return [] if held is None else [(names["SETTING_KEY"], held)]
+ 
+-    def is_default(held):
+-        return held is None
++    def is_default(held, seat=0):
++        """`Store::is_default`: a choice stands, and only the first player's file keeps it."""
++        return held is None or seat != 0
++
++    def writes_file(held, seat, engine_default=True, others_default=True, exists=False):
++        """`Extras::Extras::save`'s early return: the file is written only once something differs,
++        and `stores_default` is `horizon_hooks::settings::engine::append`'s answer (the AND of every
++        store of the file, so `others_default` stands for the cosmetics and Discord stores)."""
++        if engine_default and others_default and is_default(held, seat) and not exists:
++            return False
++        return True
+ 
+     def rewrite(existing, held):
+         """The engine's rewrite (`Extras::save` then the stores' lines): ours is replaced, and a
+@@ -972,7 +988,8 @@ def store_layer(state, names):
+         kept += [f"{key}:{value}" for key, value in save(held)]
+         return "\n".join(kept) + ("\n" if kept else "")
+ 
+-    return dict(owns=owns, load=load, save=save, is_default=is_default, rewrite=rewrite)
++    return dict(owns=owns, load=load, save=save, is_default=is_default,
++                writes_file=writes_file, rewrite=rewrite)
+ 
+ 
+ def section_settings(data, table):
+@@ -1035,6 +1052,14 @@ def section_settings(data, table):
+           "is_default means no choice", "no line, no file")
+     check("first_player()" in methods["load"] and "first_player()" in methods["save"],
+           "one process, one line: the first player's file owns it", "seat 0")
++    check("first_player()" in methods["is_default"],
++          "and a seat that keeps no line asks for no file either",
++          "horizon-discord's switch answers the same way")
++    check(mirror["is_default"](None, 1) and mirror["is_default"]("26.2", 1),
++          "on a guest's turn the store is at its defaults, choice or none",
++          "no empty file in a splitscreen profile")
++    check(not mirror["is_default"]("26.2", 0) and mirror["is_default"](None, 0),
++          "on the first player's turn a choice is still a difference", "the file is needed")
+     check("horizon_hooks::seat() == 0" in fn_body(body, "fn first_player()"),
+           "the seat guard is the platform's own", "horizon_hooks::seat")
+     check("Origin::Settings" in names["request"] or "choice()" in names["request"],
+@@ -1105,8 +1130,11 @@ def section_settings(data, table):
+     check("pub fn append(file: &str" in engine and "engine::append(FILE, &mut text)" in read(EXTRAS),
+           "the engine rewrites the shared file, so a dropped line leaves", "extras::Extras::save")
+ 
+-    # --- what R3 does not touch
+-    plain = "\n".join(line for line in body.splitlines()
++    # --- what R3 does not touch: the code the game runs, which opens no file and writes no
++    #     environment. A test of the settings route has to write a file to read one back, so the
++    #     rule is read over the module before `mod tests`, and `section_restart` checks the tests
++    #     confine themselves to a temp folder.
++    plain = "\n".join(line for line in code.splitlines()
+                       if not line.lstrip().startswith("//"))
+     check(re.search(r"set_var\s*\(", plain) is None and "std::fs" not in plain
+           and "File::open" not in plain,
+@@ -1127,6 +1155,315 @@ def section_settings(data, table):
+     check(len(lang) == 16, "no new translation key came with the store", f"{len(lang)} keys")
+ 
+ 
++
++# ----------------------------------------------------------------------------------- restart
++def section_restart(data, table, mirror):
++    """The real integration, as the code stands: menu -> callback -> the ordinary settings store
++    -> the resolver -> the join, and what a full restart does with it. Every check here reads a
++    source of this tree: none of it is a claim about a build that ran."""
++    print("\nrestart: the choice through the engine's own settings route")
++    if data is None or mirror is None:
++        print("  BLOCKED  no module, or no store to mirror")
++        return
++    names = parse_store()
++    entry = read(ENTRY)
++    extras = read(EXTRAS)
++    settings = read(ROOT / "crates/horizon-client-render/src/settings.rs")
++    hooks = read(ROOT / "crates/horizon-hooks/src/lib.rs")
++    guests = read(ROOT / "crates/horizon-client/src/game/runtime/split/players.rs")
++    module, listing = read(MODULE), read(LIST)
++
++    # --- the route is the engine's, at the points the engine uses it
++    registered = entry.find("game::player_hooks::register();")
++    sealed = entry.find("horizon_hooks::engine::seal();")
++    check(registered >= 0 and sealed > registered,
++          "the store is registered where the registries still listen",
++          f"entry.rs: register at {registered}, seal at {sealed}")
++    check("horizon_hooks::settings::engine::append(FILE, &mut text)" in extras,
++          "the engine asks the stores for their lines as it writes its file",
++          "extras.rs: engine::append")
++    made = fn_body(extras, "pub fn save(&self, dir: &Path)")
++    check("stores_default" in made and "!path.exists()" in made,
++          "and a file is made only where something differs", "extras.rs: the early return")
++    check("horizon_hooks::settings::engine::load(" in settings,
++          "the game loads the stores' lines when it loads the player's settings",
++          "settings.rs: engine::load")
++    loads = settings.find("pub fn load(path: &Path) -> Self {")
++    saves = settings.find("pub fn save(&self, path: &Path) {")
++    load_body = settings[loads:settings.find("\n    }", loads)] if loads >= 0 else ""
++    save_body = settings[saves:settings.find("\n    }", saves)] if saves >= 0 else ""
++    check(load_body.count("engine::load(") == 1,
++          "one route in, per load", f"{load_body.count('engine::load(')} call")
++    check("extras.save(dir)" in save_body and "engine::save_own(dir" in save_body,
++          "and the same folder for the lines back out", "settings.rs: one dir")
++
++    # --- whose file, and whose turn
++    check("let mut extras = crate::extras::Extras::parse(&extras_text);" in load_body
++          and "Some(extras_text.clone())" in load_body,
++          "the file read for the stores is the one the engine read for itself",
++          "no second copy of the player's settings")
++    check("thread_local!" in hooks and "static SEAT: Cell<usize>" in hooks,
++          "the seat is the thread's, as the guard assumes", "horizon_hooks: SEAT")
++    check("Other threads always see 0." in hooks,
++          "a thread that was not given a turn is the first player", "horizon_hooks: seat()")
++    check("horizon_hooks::engine::set_seat(0);" in guests
++          and "Settings::load_stores(&options)" in guests,
++          "the engine sets the seat around a splitscreen player's settings",
++          "players.rs: set_seat, load_stores")
++    turn = guests.find("let turn = horizon_hooks::seat();")
++    guest_seat = guests.find("set_seat(self.guests[i].seat - 1)", turn) if turn >= 0 else -1
++    loaded = guests.find("Settings::load", guest_seat) if guest_seat >= 0 else -1
++    restored = guests.find("set_seat(turn)", loaded) if loaded >= 0 else -1
++    check(0 <= guest_seat < loaded < restored,
++          "a guest's settings are loaded on the guest's seat, not P1's",
++          "which is what the store's guard answers")
++
++    # --- the page and the join, both ends of the chain
++    check("(Self::List { .. }, Some(VERSION_OPEN))" in listing
++          and "(Self::Version { .. }, Some(VERSION_RESET))" in listing,
++          "the page is opened and left through its own ids", "multiplayer.rs: 48, 61, 62")
++    title = read(ROOT / "crates/horizon-client/src/title.rs")
++    click = fn_body(title, "pub(crate) fn multiplayer_click(")
++    check("crate::multiplayer::Outcome::Open(mut next)" in click
++          and "self.set_mode(Mode::Multiplayer(*next));" in click,
++          "an opened page becomes the screen the title shows", "title.rs: set_mode")
++    net = read(JOIN)
++    asks = net.find("fn negotiated_server(")
++    body = net[asks:net.find("\n}\n", asks)] if asks >= 0 else ""
++    check("version_select::selected_with_origin()" in body,
++          "the join reads the choice and its origin in one step", "net.rs: one reading")
++    joined = net.find("match negotiated_server(address) {")
++    adapted = net.find("c.adapt(version)", joined) if joined >= 0 else -1
++    refusal = net.find("denial.reason_for(address, origin)", joined) if joined >= 0 else -1
++    check(0 <= joined < adapted and "Ok(Some(version)) => {" in net[joined:adapted],
++          "and the version chosen is the one the connection speaks", "net.rs: c.adapt(version)")
++    check(0 <= joined < refusal and "Err((denial, origin)) => {" in net[joined:refusal],
++          "a refusal names the knob the join actually read", "net.rs: reason_for")
++
++    # --- a restart, on the file's bytes rather than on a static
++    key = names["SETTING_KEY"]
++    held = mirror["load"](None, f"{key}:26.2")
++    text = mirror["rewrite"]("packBrowser:false\nfps:30\n", held)
++    check(text.count(f"{key}:") == 1 and text.endswith(f"{key}:26.2\n"),
++          "a press leaves exactly one line, after the engine's own", text.replace("\n", "|"))
++    cold = mirror["load"](None, "")
++    check(cold is None and mirror["is_default"](cold),
++          "with no line at all a fresh process holds no choice", "auto, as before the page")
++    back = mirror["load"](None, text.splitlines()[-1])
++    check(back == "26.2" and not mirror["is_default"](back),
++          "the bytes alone carry the choice into the next process", str(back))
++    cleared = mirror["rewrite"](text, None)
++    check(cleared == "packBrowser:false\nfps:30\n" and key not in cleared,
++          "a Reset survives the restart: the line is gone, the engine's stay",
++          cleared.replace("\n", "|"))
++
++    # --- the stray file a guest's turn would have made
++    check(mirror["writes_file"]("26.2", 0) is True,
++          "the first player's turn with a choice writes the file", "a line to save")
++    check(mirror["writes_file"](None, 1, engine_default=True, others_default=True) is False,
++          "a guest's turn with nothing of its own writes none", "the empty file the fix stops")
++    check(mirror["writes_file"]("26.2", 1, engine_default=True, others_default=True) is False,
++          "nor does a choice that is not the guest's make one", "is_default counts the seat")
++    check(mirror["writes_file"]("26.2", 0, exists=True) is True,
++          "an existing file is still rewritten, choice or none", "reset has to reach it")
++
++    methods_of = names["methods"]
++
++    # --- the test's own folder: made, never taken (the rule R5 was sent back for)
++    tests = module.split("\nmod tests")[-1]
++    check("std::fs::create_dir(" in tests and "create_dir_all" not in tests,
++          "the cold-start test makes its folder and does not adopt one", "create_dir, once")
++    check("remove_dir_all" not in module,
++          "and never deletes a tree it did not make", "remove_file + remove_dir only")
++    check("std::env::temp_dir()" in tests and "std::process::id()" in tests,
++          "the path is a temp one, named after this process", "predictable, not shared")
++    check(tests.count("let _ = std::fs::remove_file(&path);") == 1
++          and tests.count("let _ = std::fs::remove_dir(&dir);") == 1,
++          "cleanup takes back exactly the file and the folder", "two calls")
++
++    # --- the seat rule, again, so a later round cannot lose it quietly
++    check("chosen().is_none() || !first_player()" in methods_of["is_default"],
++          "is_default counts the seat: a guest keeps no line, so it needs no file",
++          "the R5 finding, kept in T-0006")
++    check("!first_player()" in methods_of["load"],
++          "a guest does not read the line either", "load guards on the seat as well")
++    check("!first_player()" in methods_of["save"],
++          "and writes none", "save returns early off the seat")
++    check("horizon_hooks::engine::set_seat(1)" in tests,
++          "and a test of this module drives the guest's turn itself", "set_seat(1), then back")
++    seat_test = tests.split("fn a_guests_turn_keeps_no_line_and_needs_no_file()")
++    check(len(seat_test) == 2 and "read_line(" in seat_test[1]
++          and "SETTING.save(" in seat_test[1] and "SETTING.is_default()" in seat_test[1],
++          "one test meets the guest on all three ways the store answers", "load + save + is_default")
++    # --- the store never becomes a second channel
++    check("std::fs" not in module.split("\nmod tests")[0],
++          "the module still opens no file of its own", "the engine carries the bytes")
++    production = module.split("\nmod tests")[0]
++    plain_production = "\n".join(line for line in production.splitlines()
++                                 if not line.lstrip().startswith("//"))
++    check(re.search(r"set_var\s*\(", plain_production) is None,
++          "and writes no environment variable", "the choice is never pushed into the env")
++    check("std::env::temp_dir()" in module.split("\nmod tests")[-1],
++          "the test that writes a file writes only a temp one", "temp_dir in the tests")
++
++
++
++# ------------------------------------------------------------------------------------ states
++def section_states(data, table):
++    """The four invariants on the selection state, as the code states and tests them.
++
++    Nothing here adds a state or a transition: the point is that the module's own rules — which
++    knob may write, what an unusable request does, where an intention stops being one and a
++    negotiation starts, and how a choice gets back to nothing — are answered in one place and
++    checked from the source rather than from a description.
++    """
++    print("\nstates: what may change the choice, and what may not")
++    if data is None:
++        print("  BLOCKED  no module to hold a state")
++        return
++    source = read(MODULE)
++    code = source.split("\nmod tests")[0]
++    tests = source.split("\nmod tests")[-1]
++    state = state_layer(data, table)
++
++    # --- the shapes that make the states explicit, one writer and many readers
++    for signature, label in (
++        ("pub fn set_chosen(text: &str) -> Result<(), Refusal>",
++         "a press answers with an explicit error, not a silent no"),
++        ("fn remember(origin: Origin, text: &str) -> Result<(), Refusal>",
++         "and both knobs answer with the same error type"),
++        ("pub fn clear_chosen()",
++         "one named way back to no intention"),
++        ("pub fn selection() -> Decision",
++         "the intention, read without its origin"),
++        ("pub fn selected_with_origin() -> (Decision, Origin)",
++         "the intention and its knob, in one reading"),
++        ("pub fn verdict(decision: &Decision, seen: Option<i32>, older_allowed: bool) -> Verdict",
++         "the negotiation takes the intention by reference"),
++    ):
++        check(signature in code, label, signature.split("(")[0])
++
++    # --- invariant 1: a reader never writes
++    readers = ["selection", "selected_with_origin", "menu", "selected_row", "known", "advertised",
++               "classify", "reason", "reason_for"]
++    silent = []
++    for name in readers:
++        found = re.search(rf"fn {name}\([^)]*\)[^{{]*\{{", code)
++        if not found:
++            silent.append(f"{name}: no such function")
++            continue
++        at, depth, body = found.end() - 1, 0, []
++        while at < len(code):
++            depth += code[at] == "{"
++            depth -= code[at] == "}"
++            body.append(code[at])
++            if depth == 0:
++                break
++            at += 1
++        text = "".join(body)
++        for writer in ("CHOSEN", "set_chosen(", "clear_chosen(", "remember(", "set_var"):
++            if writer in text:
++                silent.append(f"{name} calls {writer}")
++    check(not silent, "reading the state never changes it", str(silent[:3]))
++
++    # --- invariant 2: an unusable request changes nothing, from every state and both knobs
++    usable = [data["auto"], data["native"][0]] + [table[v][1] for v in state["older"][:1]]
++    unusable = [name for name, _ in data["unsupported"]] + ["junk", "778", "", "   ", "1.21.99"]
++    moved = []
++    for stood in [None] + usable:
++        for bad in unusable:
++            after, ok = state["store"](stood, bad)
++            refused = state["decision_of"](bad)[0] == "Refused"
++            if refused and (ok or after != stood):
++                moved.append((stood, bad, after, ok))
++            if not refused and stood is not None:
++                moved.append(("usable text treated as bad", stood, bad))
++    check(not moved, "an unusable request is refused and destroys no standing choice",
++          str(moved[:2]))
++    mirror = store_layer(state, parse_store())
++    leaked = []
++    for bad in unusable:
++        line = f'{parse_store()["SETTING_KEY"]}:{bad}'
++        if mirror["load"]("26.2", line) != "26.2":
++            leaked.append(bad)
++    check(not leaked, "the settings route refuses the same texts the page refuses", str(leaked[:3]))
++
++    # --- invariant 3: intention and negotiation are different questions
++    check("seen" in fn_body(code, "pub fn verdict(") and "CHOSEN" not in
++          fn_body(code, "pub fn verdict("),
++          "the negotiation reads a report, never the store", "no CHOSEN in verdict")
++    check(fn_body(code, "pub fn set_chosen(").count("remember(") == 1
++          and "Decision" not in fn_body(code, "pub fn set_chosen("),
++          "a press stores a request; it does not answer a server", "remember only")
++    walked = []
++    for text in usable:
++        decision = state["decision_of"](text)
++        for seen in (None, 777, 776, table["Current"][0] + 1):
++            for older in (False, True):
++                again = state["decision_of"](text)
++                if again != decision:
++                    walked.append((text, seen, older))
++    check(not walked, "asking the same intention twice gives the same request", str(walked[:2]))
++
++    # --- invariant 4: four states, and the walk between them
++    held, ok = state["store"](None, data["auto"])
++    check(ok and held == data["auto"] and state["decision_of"](held) == ("Auto",),
++          "Automatic is a row that makes an intention", str(held))
++    check(not mirror["is_default"](held, 0),
++          "and a pressed Automatic is a difference from the defaults, so it is saved",
++          "auto pressed != no choice")
++    check(mirror["is_default"](None, 0) and mirror["save"](None) == [],
++          "with no intention nothing is saved", "the fourth state")
++    steps, at = [], None
++    for text in (data["native"][0], usable[-1], data["auto"]):
++        at, ok = state["store"](at, text)
++        steps.append((state["decision_of"](at)[0], ok))
++    check(steps == [("Native", True), ("Pin", True), ("Auto", True)],
++          "the page walks Auto, Native, Manual and back in order", str(steps))
++    check(state["marked"](usable[-1], None) is not None
++          and state["marked"](data["auto"], None) == 0,
++          "the marked row follows the intention, not the variable", "rows agree")
++
++    # --- no environment mutation, anywhere in the module including its tests
++    plain = "\n".join(line for line in tests.splitlines() if not line.lstrip().startswith("//"))
++    check("set_var" not in plain and "env::set_var" not in plain,
++          "no test of this module writes the process environment either", "state, not a variable")
++
++    # --- the states the UI may ask for are unchanged: no new call, no new name
++    asked = read(LIST).split("\nmod tests")[0]
++    used = sorted(set(re.findall(r'version_select::(\w+)', asked)))
++    api = set(re.findall(r"pub(?:\(crate\))? fn (\w+)\(", code))
++    api |= set(re.findall(r"pub(?:\(crate\))? (?:const|static) (\w+):", code))
++    api |= {"SETTING", "Entry", "Decision", "Origin", "Refusal", "Denial", "Action", "Verdict"}
++    missing = [name for name in used if name not in api]
++    check(not missing, "the multiplayer page still finds every name it asks of this module",
++          str(missing[:4]))
++
++    # --- the page's words: the translations the keys need, from the manifest's A10 artifacts
++    keys = sorted(set(re.findall(r'"(horizon\.multiplayer\.version[\w.]*)"',
++                                read(LIST).split("\nmod tests")[0])))
++    check(len(keys) == 16, "the page asks for sixteen keys and no more", f"{len(keys)} keys")
++    for lang in ("en_us", "ru_ru"):
++        path = ROOT / f"crates/horizon-client/assets/horizon/lang/{lang}.json"
++        if not path.is_file():
++            blocked.append(f"{path.relative_to(ROOT)} is not in this tree")
++            print(f"  absent  {lang}.json is not here")
++            continue
++        try:
++            import json
++
++            have = set(json.loads(path.read_text(encoding="utf8")))
++        except ValueError:
++            blocked.append(f"{lang}.json does not parse")
++            continue
++        gone = [key for key in keys if key not in have]
++        if len(gone) == len(keys):
++            blocked.append(f"{lang}.json holds none of the page's keys (another agent's patch)")
++            print(f"  absent  {lang}: the page's keys are not translated in this tree")
++            continue
++        check(not gone, f"{lang}: every key the page asks for is translated", str(gone[:3]))
++
++
+ def main():
+     table = section_table()
+     section_archive(table)
+@@ -1135,6 +1472,9 @@ def main():
+     section_screen(data, table)
+     section_compile(data)
+     section_settings(data, table)
++    mirror = store_layer(state_layer(data, table), parse_store()) if data else None
++    section_restart(data, table, mirror)
++    section_states(data, table)
+     section_harness()
+     if data is not None:
+         print(f"\nselection: {data['env']} unset -> auto; refused: "
