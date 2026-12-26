@@ -117,3 +117,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 17:17: A7 L06 previous response ended after partial work without export; GitHub result/patch both 404. L06 blocked; unique draft-export task prepared, no real join/APK claimed.
 
 - 17:18: A7 L06-EXPORT exact RUN delivered, UI Stop generating confirmed. Only recover already-existing draft; no repeated L06, no activation.
+
+- 26.12 17:47 UTC+5: A7 L06-EXPORT exact recovered draft downloaded, verified hash. Actual pinned schemas expose login/respawn/chunk layout differences and 763 auto/manual/menu opening. Integration not accepted; R1 bounded corrective audit/gate assigned; no real join/APK.
