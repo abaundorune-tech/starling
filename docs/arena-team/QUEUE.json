@@ -353,6 +353,24 @@
       "state": "sent",
       "result": "docs/arena-team/inbox/A11/T-0006-R1-A11-result.md",
       "patch": "docs/arena-team/inbox/A11/T-0006-R1-A11.patch"
+    },
+    {
+      "agent": "A9",
+      "task": "T-0006-R1-A9",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "section": "T-0006-R1-A9",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A9/T-0006-R1-A9-result.md",
+      "patch": "docs/arena-team/inbox/A9/T-0006-R1-A9.patch"
+    },
+    {
+      "agent": "A10",
+      "task": "T-0006-R2-A10",
+      "task_file": "docs/arena-team/tasks/T-0006.md",
+      "section": "T-0006-R2-A10",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A10/T-0006-R2-A10-result.md",
+      "patch": "docs/arena-team/inbox/A10/T-0006-R2-A10.patch"
     }
   ]
 }
