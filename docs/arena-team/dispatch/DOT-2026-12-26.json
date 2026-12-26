@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "source": "Official user-requested Dot subagents; launch confirmed 26.12 22:52 UTC+5. These are separate from Arena A1–A42, not extra Arena sessions.",
+  "base": "9ef119ab186bf094f4e661768e569f784aabb565",
+  "candidate_patch_blob": "a3e36315bdf71de3fc5ea99b3c7135333d45e8d9",
+  "entries": [
+    {
+      "agent": "D1",
+      "task": "DOT-R1-D1",
+      "title": "Rust Result и типы",
+      "related_arena_task": "T-0011-A7",
+      "state": "sent",
+      "model": "gpt-6.2-astra",
+      "reasoning": "ultra",
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D1.md"
+    },
+    {
+      "agent": "D2",
+      "task": "DOT-R1-D2",
+      "title": "Корректный named NBT",
+      "related_arena_task": "T-0011-A9",
+      "state": "sent",
+      "model": "gpt-6.2-astra",
+      "reasoning": "ultra",
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D2.md"
+    },
+    {
+      "agent": "D3",
+      "task": "DOT-R1-D3",
+      "title": "Порядок полей Respawn",
+      "related_arena_task": "T-0011-A10",
+      "state": "sent",
+      "model": "gpt-6.2-astra",
+      "reasoning": "ultra",
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D3.md"
+    },
+    {
+      "agent": "D4",
+      "task": "DOT-R1-D4",
+      "title": "Таблица serverbound ID",
+      "related_arena_task": "T-0011-A8",
+      "state": "sent",
+      "model": "gpt-6.2-astra",
+      "reasoning": "ultra",
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D4.md"
+    },
+    {
+      "agent": "D5",
+      "task": "DOT-R1-D5",
+      "title": "Запрет преждевременной активации 763",
+      "related_arena_task": "T-0011-A2",
+      "state": "sent",
+      "model": "gpt-6.2-astra",
+      "reasoning": "ultra",
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D5.md"
+    }
+  ]
+}
