@@ -1,0 +1,18 @@
+PASS EMPTY_763 literal decodes as named root with empty compound
+PASS EMPTY_764 literal decodes as anonymous root with empty compound
+PASS TWO_763_A decodes to name->array map
+PASS TWO_763_B decodes to the same map, bytes differ from A
+PASS TWO_764_A/B decode to the same map, bytes differ
+PASS P1 tops: 256 columns :: len=256
+PASS P1 packed heightmap: 37 longs :: len=37
+PASS P1 packing round-trips
+PASS P1 tops within 0..384 :: min=81 max=82
+PASS REG_A ids match P1 pinned blocks table (air 0, stone 1, grass_block 9, dirt 10, oak_planks 15, chest 2955) :: [('air', 0), ('stone', 1), ('grass_block', 9), ('dirt', 10), ('oak_planks', 15), ('chest', 2955)]
+PASS light: 26 sections :: 26
+PASS light: empty bitset value has 26 bits
+PASS REG_B translation of PALETTE_NAMES is [5035, 5028, 5021, 5014, 5007, 5000]
+PASS REG_A translation of PALETTE_NAMES is [0, 1, 9, 10, 15, 2955]
+PASS p1-style light: sky bits 1..24 (24 bits), empty sky bits 0 and 25, disjoint
+PASS empty light bitset equals 2**26 - 1
+PASS P1 light sky array size constant is 2048 :: 2048
+SUMMARY failures=0
