@@ -411,20 +411,22 @@
       "verification": "Data/test-only: L02 46/46, R1 71/71, 48,411 state pairs + 10 registries independently matched; biomes remain unverified and runtime integration/join untested."
     },
     {
-      "agent": "A16",
+      "agent": "A7",
       "task": "T-0010-L03",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L03",
-      "state": "waiting_dependency",
+      "state": "assigned",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
         "T-0010-L03-QA",
         "T-0010-L02-R1",
-        "T-0010-L02-P3"
+        "T-0010-L02-P3",
+        "T-0010-L02-P4"
       ],
-      "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
-      "patch": "docs/arena-team/inbox/A16/T-0010-L03.patch"
+      "result": "docs/arena-team/inbox/A7/T-0010-L03-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0010-L03.patch",
+      "verification": "Prerequisites verified fixture/design-only; assigned to A7, current standalone model 13/13 Rust. Candidate only, no activation."
     },
     {
       "agent": "A15",
@@ -449,7 +451,7 @@
       "task": "T-0010-L05",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L05",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -460,7 +462,7 @@
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch",
-      "verification": "All fixture prerequisites verified 13:15; isolated source candidate only. No runtime activation. Await UI dispatch.",
+      "verification": "Patch d6693823… SHA256 5d5d2f91…e8ac, applied after A17+P1+P2, 66/66 independent Python tests with pinned blobs (19 new). No Rust candidate; partial only.",
       "delivery": "26.12 second day-shift cycle: verified UI RUN and Stop generating."
     },
     {
@@ -476,7 +478,9 @@
         "T-0010-L04",
         "T-0010-L05",
         "T-0010-L02-R1",
-        "T-0010-L02-P3"
+        "T-0010-L02-P3",
+        "T-0010-L05-RUST",
+        "T-0010-L02-P5"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
@@ -632,11 +636,11 @@
       "task": "T-0010-L03-QA",
       "section": "T-0010-L03-QA",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "received",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A7/T-0010-L03-QA-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L03-QA.patch",
       "delivery": "26.12 12:48 UTC+5 RUN via Arena UI, Stop generating confirmed.",
-      "verification": "GitHub patch e8fe88fb… exact SHA/apply, raw source checker 29/29. 13 stand-alone Rust tests supplied, rustc absent and not executed; remains prerequisite blocked."
+      "verification": "Verified official Rust 1.95.0 distribution installed locally, rustc --edition=2021 --test stand-alone model, 13/13 passed; plus 29 raw-source checks. Test model only."
     },
     {
       "agent": "A15",
@@ -676,10 +680,11 @@
       "task": "T-0010-L02-P4",
       "section": "T-0010-L02-P4",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P4-result.md",
       "patch": null,
-      "delivery": "26.12 second day-shift cycle: verified UI RUN and Stop generating."
+      "delivery": "26.12 second day-shift cycle: verified UI RUN and Stop generating.",
+      "verification": "Report 694e91cf… read-only, independent GitHub base fetch verified all 30/30 exact blob SHA and line texts. Identifies missing 763 Join Game registry path, stale-map/passthrough risks. Design only."
     },
     {
       "agent": "A11",
@@ -690,6 +695,33 @@
       "result": "docs/arena-team/inbox/A11/T-0010-L07-PREP-result.md",
       "patch": null,
       "verification": "A11 existing chat composer Send message disabled after new draft filled. No RUN sent. Do not retry until confirmed usable."
+    },
+    {
+      "agent": "A17",
+      "task": "T-0010-L05-RUST",
+      "section": "T-0010-L05-RUST",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "depends_on": [
+        "T-0010-L05"
+      ],
+      "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST.patch",
+      "verification": "Partial L05 Python fixture reference independently verified; Rust port is a separate bounded follow-up."
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02-P5",
+      "section": "T-0010-L02-P5",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "depends_on": [
+        "T-0010-L02-P4",
+        "T-0010-L02-P3"
+      ],
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-P5-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-P5.patch",
+      "verification": "P3 fixtures and P4 source anchors verified."
     }
   ]
 }
