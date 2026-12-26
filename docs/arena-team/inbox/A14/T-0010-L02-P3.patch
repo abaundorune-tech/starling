@@ -1,0 +1,626 @@
+diff --git a/tools/registry-map-1-20/build_registry_p3.py b/tools/registry-map-1-20/build_registry_p3.py
+new file mode 100644
+index 0000000..7f1ed79
+--- /dev/null
++++ b/tools/registry-map-1-20/build_registry_p3.py
+@@ -0,0 +1,130 @@
++"""T-0010-L02-P3: build the synthetic dynamic-registry fixture for 763 (1.20.1) and 764 (1.20.2).
++
++Usage: python3 build_registry_p3.py <path-to-minecraft-data/data>
++
++What it does (no network):
++  1. Verifies pinned SHA-256 of pc/1.20/protocol.json and pc/1.20.2/protocol.json and dataPaths.json.
++  2. Reads only the packet/type facts needed for registry receipt timing.
++  3. Writes fixtures/registry_dynamic_p3.json with SYNTHETIC registry entries whose numeric IDs
++     are permuted on purpose. These are NOT real Minecraft biome IDs.
++"""
++import hashlib
++import json
++import os
++import sys
++
++PINNED = {
++    "pc/1.20/protocol.json": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad",
++    "pc/1.20.2/protocol.json": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc",
++    "dataPaths.json": "3f898abb57813d08ae6510053a2705d993cacd78c0fe3188a7643786a0b28663",
++}
++NPM_TARBALL_SHA512 = ("YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==")
++
++
++def sha256(path):
++    with open(path, "rb") as f:
++        return hashlib.sha256(f.read()).hexdigest()
++
++
++def packets(proto, state, direction):
++    return [k[len("packet_"):] for k in proto[state][direction]["types"] if k.startswith("packet_")]
++
++
++def field_types(proto, state, direction, packet):
++    container = proto[state][direction]["types"]["packet_" + packet]
++    out = {}
++    for f in container[1]:
++        out[f["name"]] = f["type"] if isinstance(f["type"], str) else json.dumps(f["type"])
++    return out
++
++
++def main(data_dir):
++    for rel, want in PINNED.items():
++        got = sha256(os.path.join(data_dir, rel))
++        if got != want:
++            print(f"SHA MISMATCH {rel}: {got}")
++            return 1
++    p763 = json.load(open(os.path.join(data_dir, "pc/1.20/protocol.json"), encoding="utf-8"))
++    p764 = json.load(open(os.path.join(data_dir, "pc/1.20.2/protocol.json"), encoding="utf-8"))
++
++    # 763: no configuration phase, no login_acknowledged; registry in play login as dimensionCodec(nbt)
++    assert "configuration" not in p763
++    assert "login_acknowledged" not in packets(p763, "login", "toServer")
++    f763 = field_types(p763, "play", "toClient", "login")
++    assert f763.get("dimensionCodec") == "nbt", f763.get("dimensionCodec")
++
++    # 764: login_acknowledged, configuration registry_data(anonymousNbt), finish both ways, play login without codec
++    assert "login_acknowledged" in packets(p764, "login", "toServer")
++    assert "registry_data" in packets(p764, "configuration", "toClient")
++    assert field_types(p764, "configuration", "toClient", "registry_data") == {"codec": "anonymousNbt"}
++    f764 = field_types(p764, "play", "toClient", "login")
++    assert "dimensionCodec" not in f764
++
++    # Synthetic registry: names sorted alphabetically, IDs permuted (not index order)
++    names = [f"synthetic:biome_{c}" for c in "abcdefgh"]
++    perm = [3, 0, 7, 1, 5, 2, 6, 4]          # id assigned to names[i]
++    entries = []
++    for i, name in enumerate(names):
++        entries.append({
++            "name": name,
++            "id": perm[i],
++            "element": {
++                "has_precipitation": 1,      # NBT byte
++                "temperature": 0.5,          # NBT float
++                "effects": {"sky_color": 7907327 + i},  # NBT int
++            },
++        })
++    entries.sort(key=lambda e: e["id"])      # wire order = id order
++
++    fixture = {
++        "task": "T-0010-L02-P3",
++        "synthetic": True,
++        "warning": "Synthetic registry for parser and mapping tests. Not real Minecraft IDs.",
++        "sources": {
++            "minecraft_data_npm": {"version": "3.120.0", "tarball_sha512": NPM_TARBALL_SHA512, "license": "MIT"},
++            "pc/1.20/protocol.json": {"sha256": PINNED["pc/1.20/protocol.json"]},
++            "pc/1.20.2/protocol.json": {"sha256": PINNED["pc/1.20.2/protocol.json"]},
++        },
++        "receipt": {
++            "763": {
++                "protocol_source": "pc/1.20",
++                "codec_field": {"packet": "play.toClient.login", "field": "dimensionCodec", "type": "nbt"},
++                "steps": [
++                    "login.toClient.success",
++                    "play.toClient.login(dimensionCodec)",
++                ],
++                "login_acknowledged": False,
++                "configuration_phase": False,
++            },
++            "764": {
++                "protocol_source": "pc/1.20.2",
++                "codec_field": {"packet": "configuration.toClient.registry_data", "field": "codec", "type": "anonymousNbt"},
++                "steps": [
++                    "login.toClient.success",
++                    "login.toServer.login_acknowledged",
++                    "configuration.toClient.registry_data(codec)",
++                    "configuration.toClient.finish_configuration",
++                    "configuration.toServer.finish_configuration",
++                    "play.toClient.login(no codec)",
++                ],
++                "login_acknowledged": True,
++                "configuration_phase": True,
++            },
++        },
++        "synthetic_registry": {
++            "root_key": "minecraft:worldgen/biome",
++            "entries": entries,
++        },
++        "expected_name_to_id": {e["name"]: e["id"] for e in entries},
++        "unknown_probe_names": ["synthetic:biome_z", "minecraft:plains"],
++        "unknown_probe_ids": [8, -1],
++    }
++    out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "registry_dynamic_p3.json")
++    with open(out, "w", encoding="utf-8") as f:
++        json.dump(fixture, f, ensure_ascii=False, indent=1)
++    print("written", out, os.path.getsize(out))
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main(sys.argv[1]))
+diff --git a/tools/registry-map-1-20/fixtures/registry_dynamic_p3.json b/tools/registry-map-1-20/fixtures/registry_dynamic_p3.json
+new file mode 100644
+index 0000000..9b82f3b
+--- /dev/null
++++ b/tools/registry-map-1-20/fixtures/registry_dynamic_p3.json
+@@ -0,0 +1,163 @@
++{
++ "task": "T-0010-L02-P3",
++ "synthetic": true,
++ "warning": "Synthetic registry for parser and mapping tests. Not real Minecraft IDs.",
++ "sources": {
++  "minecraft_data_npm": {
++   "version": "3.120.0",
++   "tarball_sha512": "YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==",
++   "license": "MIT"
++  },
++  "pc/1.20/protocol.json": {
++   "sha256": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad"
++  },
++  "pc/1.20.2/protocol.json": {
++   "sha256": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc"
++  }
++ },
++ "receipt": {
++  "763": {
++   "protocol_source": "pc/1.20",
++   "codec_field": {
++    "packet": "play.toClient.login",
++    "field": "dimensionCodec",
++    "type": "nbt"
++   },
++   "steps": [
++    "login.toClient.success",
++    "play.toClient.login(dimensionCodec)"
++   ],
++   "login_acknowledged": false,
++   "configuration_phase": false
++  },
++  "764": {
++   "protocol_source": "pc/1.20.2",
++   "codec_field": {
++    "packet": "configuration.toClient.registry_data",
++    "field": "codec",
++    "type": "anonymousNbt"
++   },
++   "steps": [
++    "login.toClient.success",
++    "login.toServer.login_acknowledged",
++    "configuration.toClient.registry_data(codec)",
++    "configuration.toClient.finish_configuration",
++    "configuration.toServer.finish_configuration",
++    "play.toClient.login(no codec)"
++   ],
++   "login_acknowledged": true,
++   "configuration_phase": true
++  }
++ },
++ "synthetic_registry": {
++  "root_key": "minecraft:worldgen/biome",
++  "entries": [
++   {
++    "name": "synthetic:biome_b",
++    "id": 0,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907328
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_d",
++    "id": 1,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907330
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_f",
++    "id": 2,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907332
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_a",
++    "id": 3,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907327
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_h",
++    "id": 4,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907334
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_e",
++    "id": 5,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907331
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_g",
++    "id": 6,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907333
++     }
++    }
++   },
++   {
++    "name": "synthetic:biome_c",
++    "id": 7,
++    "element": {
++     "has_precipitation": 1,
++     "temperature": 0.5,
++     "effects": {
++      "sky_color": 7907329
++     }
++    }
++   }
++  ]
++ },
++ "expected_name_to_id": {
++  "synthetic:biome_b": 0,
++  "synthetic:biome_d": 1,
++  "synthetic:biome_f": 2,
++  "synthetic:biome_a": 3,
++  "synthetic:biome_h": 4,
++  "synthetic:biome_e": 5,
++  "synthetic:biome_g": 6,
++  "synthetic:biome_c": 7
++ },
++ "unknown_probe_names": [
++  "synthetic:biome_z",
++  "minecraft:plains"
++ ],
++ "unknown_probe_ids": [
++  8,
++  -1
++ ]
++}
+\ No newline at end of file
+diff --git a/tools/registry-map-1-20/tests/test_registry_dynamic_p3.py b/tools/registry-map-1-20/tests/test_registry_dynamic_p3.py
+new file mode 100644
+index 0000000..d8bb0ee
+--- /dev/null
++++ b/tools/registry-map-1-20/tests/test_registry_dynamic_p3.py
+@@ -0,0 +1,314 @@
++"""T-0010-L02-P3 tests: dynamic registry ID<->name map, NBT root modes, receipt timing.
++
++Pure data + stdlib only. Uses SYNTHETIC registry data from fixtures/registry_dynamic_p3.json.
++Run: python3 -B tests/test_registry_dynamic_p3.py   (exit 0 = all checks pass)
++NOT proven here: real 763/764 registry IDs. This file does not claim them.
++"""
++import json
++import os
++import struct
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++FIX = os.path.join(HERE, "..", "fixtures", "registry_dynamic_p3.json")
++failures = []
++
++
++def check(cond, msg):
++    print(("OK    " if cond else "FAIL  ") + msg)
++    if not cond:
++        failures.append(msg)
++
++
++def raises(exc, fn):
++    try:
++        fn()
++    except exc:
++        return True
++    except Exception:
++        return False
++    return False
++
++
++class UnknownName(Exception):
++    pass
++
++
++class UnknownId(Exception):
++    pass
++
++
++class BadRegistry(Exception):
++    pass
++
++
++# ---------- minimal NBT subset: compound, list, string, byte, int, long, float ----------
++TAG_END, TAG_BYTE, TAG_INT, TAG_LONG, TAG_FLOAT, TAG_STRING, TAG_LIST, TAG_COMPOUND = 0, 1, 3, 4, 5, 8, 9, 10
++
++
++def _s(text):
++    raw = text.encode("utf-8")
++    return struct.pack(">H", len(raw)) + raw
++
++
++def _payload(tag, value):
++    if tag == TAG_BYTE:
++        return struct.pack(">b", value)
++    if tag == TAG_INT:
++        return struct.pack(">i", value)
++    if tag == TAG_LONG:
++        return struct.pack(">q", value)
++    if tag == TAG_FLOAT:
++        return struct.pack(">f", value)
++    if tag == TAG_STRING:
++        return _s(value)
++    if tag == TAG_COMPOUND:
++        out = b""
++        for k, v in value.items():
++            t = _tag_of(v)
++            out += bytes([t]) + _s(k) + _payload(t, v)
++        return out + bytes([TAG_END])
++    if tag == TAG_LIST:
++        item_tag, items = value
++        return bytes([item_tag]) + struct.pack(">i", len(items)) + b"".join(_payload(item_tag, x) for x in items)
++    raise ValueError(tag)
++
++
++def _tag_of(v):
++    if isinstance(v, bool):
++        raise ValueError("use int for NBT byte")
++    if isinstance(v, dict):
++        return TAG_COMPOUND
++    if isinstance(v, tuple):
++        return TAG_LIST
++    if isinstance(v, str):
++        return TAG_STRING
++    if isinstance(v, float):
++        return TAG_FLOAT
++    if isinstance(v, int):
++        return TAG_INT
++    raise ValueError(type(v))
++
++
++def encode_root(value, mode):
++    """mode 'named' (763-style root with empty name) or 'nameless' (764-style)."""
++    body = bytes([TAG_COMPOUND]) + (_s("") if mode == "named" else b"") + _payload(TAG_COMPOUND, value)
++    return body
++
++
++class _R:
++    def __init__(self, b):
++        self.b, self.p = b, 0
++
++    def take(self, n):
++        if self.p + n > len(self.b):
++            raise ValueError("truncated")
++        v = self.b[self.p:self.p + n]
++        self.p += n
++        return v
++
++
++def _read_str(r):
++    (n,) = struct.unpack(">H", r.take(2))
++    return r.take(n).decode("utf-8")
++
++
++def _read(r, tag):
++    if tag == TAG_BYTE:
++        return struct.unpack(">b", r.take(1))[0]
++    if tag == TAG_INT:
++        return struct.unpack(">i", r.take(4))[0]
++    if tag == TAG_LONG:
++        return struct.unpack(">q", r.take(8))[0]
++    if tag == TAG_FLOAT:
++        return struct.unpack(">f", r.take(4))[0]
++    if tag == TAG_STRING:
++        return _read_str(r)
++    if tag == TAG_COMPOUND:
++        out = {}
++        while True:
++            t = r.take(1)[0]
++            if t == TAG_END:
++                return out
++            name = _read_str(r)
++            out[name] = _read(r, t)
++    if tag == TAG_LIST:
++        it = r.take(1)[0]
++        (n,) = struct.unpack(">i", r.take(4))
++        return (it, [_read(r, it) for _ in range(n)])
++    raise ValueError(f"tag {tag}")
++
++
++def decode_root(b, mode):
++    r = _R(b)
++    if r.take(1)[0] != TAG_COMPOUND:
++        raise ValueError("root not compound")
++    if mode == "named":
++        _read_str(r)  # root name
++    val = _read(r, TAG_COMPOUND)
++    if r.p != len(b):
++        raise ValueError("trailing bytes")
++    return val
++
++
++def normalize(v):
++    """Lists come back as (tag, items); compare as plain values."""
++    if isinstance(v, dict):
++        return {k: normalize(x) for k, x in v.items()}
++    if isinstance(v, tuple):
++        return [normalize(x) for x in v[1]]
++    return v
++
++
++# ---------- dynamic map ----------
++def build_map(entries):
++    """entries: list of {'name','id'}; returns (name->id, id->name). Explicit errors, no fallback."""
++    n2i, i2n = {}, {}
++    for e in entries:
++        if not isinstance(e.get("id"), int) or not isinstance(e.get("name"), str):
++            raise BadRegistry(f"bad entry {e!r}")
++        if e["name"] in n2i:
++            raise BadRegistry(f"duplicate name {e['name']}")
++        if e["id"] in i2n:
++            raise BadRegistry(f"duplicate id {e['id']}")
++        n2i[e["name"]] = e["id"]
++        i2n[e["id"]] = e["name"]
++    return n2i, i2n
++
++
++def name_to_id(n2i, name):
++    if name not in n2i:
++        raise UnknownName(name)
++    return n2i[name]
++
++
++def id_to_name(i2n, i):
++    if i not in i2n:
++        raise UnknownId(i)
++    return i2n[i]
++
++
++# ---------- receipt timing ----------
++def accepts_registry(version, events):
++    """events: ordered list of packet names observed by the client. Returns True if the codec is accepted.
++
++    763: login.toClient.success -> play.toClient.login(dimensionCodec)
++    764: login.toClient.success -> login.toServer.login_acknowledged -> configuration.toClient.registry_data
++         -> configuration.toClient.finish_configuration -> configuration.toServer.finish_configuration
++         -> play.toClient.login (no codec)
++    """
++    if version == "763":
++        expected = ["login.toClient.success", "play.toClient.login(dimensionCodec)"]
++        return events == expected
++    if version == "764":
++        if "play.toClient.login(dimensionCodec)" in events:
++            return False
++        i = events.index("configuration.toClient.registry_data(codec)") if "configuration.toClient.registry_data(codec)" in events else -1
++        if i < 0:
++            return False
++        before = events[:i]
++        ok_prefix = before == ["login.toClient.success", "login.toServer.login_acknowledged"]
++        after = events[i + 1:]
++        ok_suffix = after[:3] == [
++            "configuration.toClient.finish_configuration",
++            "configuration.toServer.finish_configuration",
++            "play.toClient.login(no codec)",
++        ]
++        return ok_prefix and ok_suffix
++    raise ValueError(version)
++
++
++def main():
++    with open(FIX, encoding="utf-8") as f:
++        fx = json.load(f)
++    entries = fx["synthetic_registry"]["entries"]
++    root_key = fx["synthetic_registry"]["root_key"]
++    expected = fx["expected_name_to_id"]
++
++    # Build the wire value exactly as a registry packet would carry it (synthetic data only)
++    root_value = {root_key: {"type": root_key, "value": (TAG_COMPOUND, [
++        {"name": e["name"], "id": e["id"], "element": e["element"]} for e in entries])}}
++
++    # ---- A. NBT root modes ----
++    named_bytes = encode_root({root_key: {"type": root_key, "value": (TAG_COMPOUND, [
++        {"name": e["name"], "id": e["id"], "element": e["element"]} for e in entries])}}, "named")
++    nameless_bytes = encode_root({root_key: {"type": root_key, "value": (TAG_COMPOUND, [
++        {"name": e["name"], "id": e["id"], "element": e["element"]} for e in entries])}}, "nameless")
++    check(named_bytes[1:3] == b"\x00\x00", "A1 named root has empty root name (2-byte length 0)")
++    check(len(nameless_bytes) == len(named_bytes) - 2, "A2 nameless root is exactly 2 bytes shorter")
++
++    got_named = normalize(decode_root(named_bytes, "named"))
++    got_nameless = normalize(decode_root(nameless_bytes, "nameless"))
++    check(got_named[root_key]["value"] and len(got_named[root_key]["value"]) == len(entries),
++          f"A3 named decode yields {len(entries)} entries")
++    check(got_named == got_nameless, "A4 same value after decode in each mode")
++    def wrong_mode_differs(b, mode, good):
++        try:
++            return normalize(decode_root(b, mode)) != good
++        except Exception:
++            return True
++    check(wrong_mode_differs(nameless_bytes, "named", got_nameless),
++          "A5 nameless bytes read as named do not give the same value (or fail)")
++    check(wrong_mode_differs(named_bytes, "nameless", got_named),
++          "A6 named bytes read as nameless do not give the same value (or fail)")
++    check(raises(ValueError, lambda: decode_root(named_bytes + b"\x00", "named")),
++          "A7 trailing bytes are rejected")
++
++    # ---- B. dynamic map from parsed registry ----
++    parsed_entries = got_named[root_key]["value"]
++    n2i, i2n = build_map(parsed_entries)
++    check(n2i == expected, "B1 dynamic name->id equals the fixture's expected permutation")
++    check(len(i2n) == len(entries) and sorted(i2n) == sorted(e["id"] for e in entries),
++          "B2 ids unique and bijective with names")
++
++    # ---- C. round-trip over every entry ----
++    rt_name = sum(1 for n in n2i if id_to_name(i2n, name_to_id(n2i, n)) == n)
++    rt_id = sum(1 for i in i2n if name_to_id(n2i, id_to_name(i2n, i)) == i)
++    check(rt_name == len(n2i), f"C1 name->id->name round-trip {rt_name}/{len(n2i)}")
++    check(rt_id == len(i2n), f"C2 id->name->id round-trip {rt_id}/{len(i2n)}")
++
++    # ---- D. fixed identity is NOT assumed ----
++    naive = {n: idx for idx, n in enumerate(sorted(n2i))}      # id = index in sorted names
++    differ = [n for n in n2i if naive[n] != n2i[n]]
++    check(len(differ) > 0,
++          f"D1 fixed index identity disagrees with the received registry for {len(differ)} entries")
++    check(all(name_to_id(n2i, n) == n2i[n] for n in n2i) and naive != n2i,
++          "D2 the dynamic map is used, not the fixed identity")
++
++    # ---- E. unknown values are explicit, never a silent fallback ----
++    probes = fx["unknown_probe_names"]
++    check(all(raises(UnknownName, lambda p=p: name_to_id(n2i, p)) for p in probes),
++          f"E1 unknown names raise UnknownName: {probes}")
++    ids = fx["unknown_probe_ids"]
++    check(all(raises(UnknownId, lambda p=p: id_to_name(i2n, p)) for p in ids),
++          f"E2 unknown ids raise UnknownId: {ids}")
++    dup_id = parsed_entries + [{"name": "synthetic:dup", "id": parsed_entries[0]["id"]}]
++    check(raises(BadRegistry, lambda: build_map(dup_id)), "E3 duplicate id is rejected")
++    dup_name = parsed_entries + [{"name": parsed_entries[0]["name"], "id": 99}]
++    check(raises(BadRegistry, lambda: build_map(dup_name)), "E4 duplicate name is rejected")
++    check(raises(BadRegistry, lambda: build_map([{"name": "x"}])), "E5 entry without id is rejected")
++
++    # ---- F. receipt timing 763 vs 764 ----
++    ev763 = fx["receipt"]["763"]["steps"]
++    ev764 = fx["receipt"]["764"]["steps"]
++    check(accepts_registry("763", ev763), "F1 763 flow accepts codec in play login")
++    check(accepts_registry("764", ev764), "F2 764 flow accepts codec in configuration before play")
++    check(not accepts_registry("763", ev764), "F3 763 rejects the 764 flow")
++    check(not accepts_registry("764", ev763), "F4 764 rejects the 763 flow (no login_acknowledged)")
++    bad_764 = ["login.toClient.success", "login.toServer.login_acknowledged",
++               "play.toClient.login(no codec)", "configuration.toClient.registry_data(codec)"]
++    check(not accepts_registry("764", bad_764), "F5 764: registry after play login is rejected")
++    early_764 = ["login.toClient.success", "login.toServer.login_acknowledged",
++                 "configuration.toClient.registry_data(codec)", "play.toClient.login(no codec)",
++                 "configuration.toClient.finish_configuration"]
++    check(not accepts_registry("764", early_764), "F6 764: play login before finish_configuration is rejected")
++    check(fx["receipt"]["763"]["login_acknowledged"] is False and fx["receipt"]["764"]["login_acknowledged"] is True,
++          "F7 login_acknowledged differs between 763 (absent) and 764 (present)")
++
++    print()
++    print("RESULT:", "PASS" if not failures else f"FAIL ({len(failures)})")
++    return 1 if failures else 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
