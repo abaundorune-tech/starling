@@ -104,9 +104,10 @@
       "agent": "A13",
       "task": "T-0007-A13",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A13/T-0007-A13-result.md",
-      "patch": "docs/arena-team/inbox/A13/T-0007-A13.patch"
+      "patch": "docs/arena-team/inbox/A13/T-0007-A13.patch",
+      "verification": "UI Download patch relay; 373/373 packet entries and 10 delta sets match source blobs. Actual wire layouts/real joins unverified."
     },
     {
       "agent": "A14",
@@ -129,9 +130,10 @@
       "agent": "A16",
       "task": "T-0007-A16",
       "task_file": "docs/arena-team/tasks/T-0007.md",
-      "state": "sent",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A16/T-0007-A16-result.md",
-      "patch": "docs/arena-team/inbox/A16/T-0007-A16.patch"
+      "patch": "docs/arena-team/inbox/A16/T-0007-A16.patch",
+      "verification": "Downloaded patch applied syntactically; semantic defect: 763 lacks LoginAcknowledged, included in model. Do not accept until corrected."
     },
     {
       "agent": "A17",
@@ -519,18 +521,20 @@
       "task": "T-0007-D1-A13",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-D1-A13",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A13/T-0007-D1-A13-result.md",
-      "patch": null
+      "patch": null,
+      "verification": "Artifacts obtained from normal UI download; GitHub not pushed. No further delivery task."
     },
     {
       "agent": "A16",
       "task": "T-0007-D1-A16",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-D1-A16",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A16/T-0007-D1-A16-result.md",
-      "patch": null
+      "patch": null,
+      "verification": "Artifacts obtained from normal UI download; GitHub not pushed. Delivery only."
     }
   ]
 }
