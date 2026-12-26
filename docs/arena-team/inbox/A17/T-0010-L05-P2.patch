@@ -1,0 +1,303 @@
+diff -ruN a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-metadata-chat/README.md
+--- a/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 07:49:13.076474581 +0000
++++ b/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 07:50:05.984741771 +0000
+@@ -56,3 +56,11 @@
+ - Run: `python3 -m unittest discover -s tests -v` (31 tests) and `A17_MCD_DIR=<minecraft-data>/data/pc python3 -m unittest discover -s tests -v` (31 tests, all pass with minecraft-data 3.120.0).
+ - Negative control: changing `packet_set_slot.windowId` from i8 to u8 in a copy of minecraft-data makes the field-type test fail.
+ - No runtime, no network, no ServerVersion/UI change. Rust is not compiled or run.
++
++## T-0010-L05-P2 (A17): open_window, close_window, window_click fixtures, 763 vs 764
++- `l05_p2_fixtures.py`: strict test-only encoders. `open_window` (varint windowId, varint inventoryType, protocol string with varint length), `close_window` (u8), `window_click` (u8 windowId, varint stateId, i16 slot, i8 mouseButton, varint mode, varint-counted changedSlots of [i16 location, slot], cursor slot). Slot and NBT rules come from P1.
++- `tests/test_l05_p2.py`: literal hex for each known form (identical for open/close; click differs only by NBT root name), strict decoders, byte roundtrips, id/count/NBT preservation across 763 and 764, range and truncation rejection, optional minecraft-data field-type check.
++- Numeric meanings of inventoryType, mode and mouseButton are not interpreted; they are raw fixture values. Slot -999 and -1 are encoded as i16 without claiming semantics.
++- Run: `python3 -m unittest discover -s tests -v` (47 tests, 3 skipped without minecraft-data) and `A17_MCD_DIR=<minecraft-data>/data/pc python3 -m unittest discover -s tests -v` (47 OK with minecraft-data 3.120.0).
++- Negative control: changing `packet_window_click.mouseButton` from i8 to u8 in a copy of minecraft-data makes the field check fail.
++- No runtime, no network, no client automation. Rust is not compiled.
+diff -ruN a/tools/a17-item-nbt-metadata-chat/l05_p2_fixtures.py b/tools/a17-item-nbt-metadata-chat/l05_p2_fixtures.py
+--- a/tools/a17-item-nbt-metadata-chat/l05_p2_fixtures.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/l05_p2_fixtures.py	2026-12-26 07:49:25.092535235 +0000
+@@ -0,0 +1,58 @@
++"""T-0010-L05-P2 (A17): strict test-only encoders for open_window, close_window and window_click, 763 vs 764.
++
++Builds on l05_p1_fixtures (slot, NBT roots, varint). Stdlib only, no network, no runtime.
++Field types are the minecraft-data 3.120.0 definitions recorded in the P2 test (identical in 763 and 764):
++  clientbound open_window: varint windowId, varint inventoryType, string windowTitle
++  clientbound close_window: u8 windowId
++  serverbound close_window: u8 windowId
++  serverbound window_click: u8 windowId, varint stateId, i16 slot, i8 mouseButton, varint mode,
++                            varint-counted changedSlots [i16 location, slot item], slot cursorItem
++The only version-dependent part is the NBT root inside slots (named in 763, nameless in 764).
++Numeric meanings of inventoryType/mode/mouseButton are NOT interpreted here; they are raw fixture values.
++"""
++import struct
++
++from l05_p1_fixtures import slot, varint  # shared P1 encoders
++
++
++def wire_string(s):
++    """Protocol `string` (pstring countType varint). NBT strings use u16 instead; do not mix."""
++    raw = s.encode("utf-8")
++    return varint(len(raw)) + raw
++
++
++def _check(name, value, lo, hi):
++    if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
++        raise ValueError(f"{name} {value!r} outside {lo}..{hi}")
++
++
++def open_window(version, window_id, inventory_type, title_json):
++    """version is accepted for API symmetry; open_window has no NBT, so bytes are identical."""
++    if version not in (763, 764):
++        raise ValueError(f"unknown version {version}")
++    _check("windowId", window_id, 0, 0x7FFFFFFF)
++    _check("inventoryType", inventory_type, 0, 0x7FFFFFFF)
++    return varint(window_id) + varint(inventory_type) + wire_string(title_json)
++
++
++def close_window(version, window_id):
++    if version not in (763, 764):
++        raise ValueError(f"unknown version {version}")
++    _check("windowId", window_id, 0, 255)
++    return bytes([window_id])
++
++
++def window_click(version, window_id, state_id, slot_index, mouse_button, mode, changed, cursor):
++    """changed: list of (location, item) where item follows the P1 slot rules; cursor: item or None."""
++    if version not in (763, 764):
++        raise ValueError(f"unknown version {version}")
++    _check("windowId", window_id, 0, 255)
++    _check("slot", slot_index, -32768, 32767)
++    _check("mouseButton", mouse_button, -128, 127)
++    _check("mode", mode, 0, 0x7FFFFFFF)
++    out = bytes([window_id]) + varint(state_id) + struct.pack(">h", slot_index)
++    out += struct.pack(">b", mouse_button) + varint(mode) + varint(len(changed))
++    for location, item in changed:
++        _check("location", location, -32768, 32767)
++        out += struct.pack(">h", location) + slot(version, item)
++    return out + slot(version, cursor)
+diff -ruN a/tools/a17-item-nbt-metadata-chat/tests/test_l05_p2.py b/tools/a17-item-nbt-metadata-chat/tests/test_l05_p2.py
+--- a/tools/a17-item-nbt-metadata-chat/tests/test_l05_p2.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/tests/test_l05_p2.py	2026-12-26 07:49:59.296708017 +0000
+@@ -0,0 +1,222 @@
++"""T-0010-L05-P2 (A17) executable fixture tests: open_window, close_window, window_click, 763 vs 764.
++
++Stdlib only. No network, no client automation, no packets sent anywhere.
++Run:  cd tools/a17-item-nbt-metadata-chat && python3 -m unittest discover -s tests -v
++Optional: A17_MCD_DIR=<minecraft-data 3.120.0>/data/pc python3 -m unittest discover -s tests -v
++"""
++import json, os, struct, sys, unittest
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, ROOT)
++from l05_p1_fixtures import STONE, SWORD, TAG_INT, TAG_STRING, TAG_LIST  # noqa: E402
++from l05_p2_fixtures import open_window, close_window, window_click, wire_string  # noqa: E402
++from test_l05_p1 import Strict, read_slot  # noqa: E402  (functions only; no TestCase imported)
++
++CHEST = '{"text":"Chest"}'
++SWORD_DMG = {"Damage": (TAG_INT, 5)}
++
++# Literal known forms (printed by l05_p2_fixtures.py; the tests do not regenerate them).
++KNOWN = {
++    "open_chest_300_2": "ac0202107b2274657874223a224368657374227d",   # identical in 763 and 764
++    "open_empty_title": "000000",
++    "close_0": "00",
++    "close_255": "ff",
++    "click_a": {  # window 0, state 7, slot 36, button 0, mode 1, changed: stone x64 @36, sword(Damage 5) @9
++        763: "000700240001020024010140000009019d06010a000003000644616d616765000000050000",
++        764: "000700240001020024010140000009019d06010a03000644616d616765000000050000",
++    },
++    "click_b": {  # window 2, state 8, slot -999, button 1, mode 4, no changed slots, cursor stone x3
++        763: "0208fc1901040001010300",
++        764: "0208fc1901040001010300",
++    },
++    "click_c": {  # window 0, state 9, slot -1, button 0, mode 0, changed sword(Name "x") @9, cursor sword {}
++        763: "0009ffff0000010009019d06010a00000800044e616d6500017800019d06010a000000",
++        764: "0009ffff0000010009019d06010a0800044e616d6500017800019d06010a00",
++    },
++}
++
++
++def read_wire_string(r):
++    return r.take(r.varint()).decode("utf-8")
++
++
++def read_open_window(data):
++    r = Strict(data)
++    window_id = r.varint()
++    inventory_type = r.varint()
++    title = read_wire_string(r)
++    r.done()
++    return window_id, inventory_type, title
++
++
++def read_close_window(data):
++    r = Strict(data)
++    window_id = r.u8()
++    r.done()
++    return window_id
++
++
++def read_click_changed(r, version):
++    count = r.varint()
++    out = []
++    for _ in range(count):
++        location = r.i16()
++        out.append((location, read_slot(r, version)))
++    return out
++
++
++def read_window_click(data, version):
++    r = Strict(data)
++    window_id = r.u8()
++    state_id = r.varint()
++    slot_index = r.i16()
++    mouse_button = r.i8()
++    mode = r.varint()
++    changed = read_click_changed(r, version)
++    cursor = read_slot(r, version)
++    r.done()
++    return window_id, state_id, slot_index, mouse_button, mode, changed, cursor
++
++
++def encode_click_decoded(version, decoded):
++    window_id, state_id, slot_index, mouse_button, mode, changed, cursor = decoded
++    return window_click(version, window_id, state_id, slot_index, mouse_button, mode, changed, cursor)
++
++
++class KnownFormsEncoding(unittest.TestCase):
++    def test_open_window_literals(self):
++        self.assertEqual(open_window(763, 300, 2, CHEST).hex(), KNOWN["open_chest_300_2"])
++        self.assertEqual(open_window(764, 300, 2, CHEST).hex(), KNOWN["open_chest_300_2"])
++        self.assertEqual(open_window(763, 0, 0, "").hex(), KNOWN["open_empty_title"])
++
++    def test_close_window_literals(self):
++        self.assertEqual(close_window(763, 0).hex(), KNOWN["close_0"])
++        self.assertEqual(close_window(764, 255).hex(), KNOWN["close_255"])
++
++    def test_window_click_literals(self):
++        a = dict(window=0, state=7, slot=36, button=0, mode=1,
++                 changed=[(36, (STONE, 64, None)), (9, (SWORD, 1, SWORD_DMG))], cursor=None)
++        b = dict(window=2, state=8, slot=-999, button=1, mode=4, changed=[], cursor=(STONE, 3, None))
++        c = dict(window=0, state=9, slot=-1, button=0, mode=0,
++                 changed=[(9, (SWORD, 1, {"Name": (TAG_STRING, "x")}))], cursor=(SWORD, 1, {}))
++        for v in (763, 764):
++            for case, key in ((a, "click_a"), (b, "click_b"), (c, "click_c")):
++                got = window_click(v, case["window"], case["state"], case["slot"], case["button"],
++                                   case["mode"], case["changed"], case["cursor"])
++                self.assertEqual(got.hex(), KNOWN[key][v], f"{v} {key}")
++
++
++class DecodeAndRoundtrip(unittest.TestCase):
++    def test_open_window_decodes_and_roundtrips(self):
++        data = bytes.fromhex(KNOWN["open_chest_300_2"])
++        self.assertEqual(read_open_window(data), (300, 2, CHEST))
++        self.assertEqual(open_window(764, 300, 2, CHEST), data)
++
++    def test_wire_string_uses_varint_prefix_not_u16(self):
++        s = wire_string(CHEST)
++        self.assertEqual(s[0], len(CHEST))  # 16, one byte varint
++        self.assertEqual(len(s), 1 + len(CHEST))
++
++    def test_close_window_roundtrip_and_u8_range(self):
++        self.assertEqual(read_close_window(bytes.fromhex("ff")), 255)
++        with self.assertRaises(ValueError):
++            close_window(763, 256)
++        with self.assertRaises(ValueError):
++            read_close_window(bytes.fromhex("00ff"))  # trailing byte
++
++    def test_window_click_decodes_exact_fields(self):
++        data = bytes.fromhex(KNOWN["click_a"][763])
++        self.assertEqual(read_window_click(data, 763), (
++            0, 7, 36, 0, 1,
++            [(36, (STONE, 64, None)), (9, (SWORD, 1, SWORD_DMG))],
++            None,
++        ))
++
++    def test_window_click_roundtrip_both_versions(self):
++        for v in (763, 764):
++            for key in ("click_a", "click_b", "click_c"):
++                data = bytes.fromhex(KNOWN[key][v])
++                decoded = read_window_click(data, v)
++                self.assertEqual(encode_click_decoded(v, decoded), data, f"{v} {key}")
++
++    def test_changed_slots_keep_id_and_count_and_nbt_payload_across_versions(self):
++        a = read_window_click(bytes.fromhex(KNOWN["click_a"][763]), 763)
++        b = read_window_click(bytes.fromhex(KNOWN["click_a"][764]), 764)
++        self.assertEqual(a[5], b[5])
++        self.assertEqual(a[5][0][1][:2], (STONE, 64))
++        self.assertEqual(a[5][1][1][:2], (SWORD, 1))
++        c763 = read_window_click(bytes.fromhex(KNOWN["click_c"][763]), 763)
++        c764 = read_window_click(bytes.fromhex(KNOWN["click_c"][764]), 764)
++        self.assertEqual(c763, c764)
++        self.assertEqual(c763[5][0][1], (SWORD, 1, {"Name": (TAG_STRING, "x")}))
++        self.assertEqual(c763[6], (SWORD, 1, {}))
++
++    def test_empty_changed_list_and_empty_cursor(self):
++        data = window_click(764, 0, 1, 0, 0, 0, [], None)
++        self.assertEqual(data, bytes.fromhex("0001000000000000"))
++        self.assertEqual(read_window_click(data, 764), (0, 1, 0, 0, 0, [], None))
++
++
++class StrictRejections(unittest.TestCase):
++    def test_window_click_range_limits(self):
++        with self.assertRaises(ValueError):
++            window_click(763, 256, 0, 0, 0, 0, [], None)
++        with self.assertRaises(ValueError):
++            window_click(763, 0, 0, 32768, 0, 0, [], None)
++        with self.assertRaises(ValueError):
++            window_click(763, 0, 0, 0, 128, 0, [], None)
++        with self.assertRaises(ValueError):
++            window_click(763, 0, 0, 0, 0, -1, [], None)
++        with self.assertRaises(ValueError):
++            window_click(763, 0, 0, 0, 0, 0, [(40000, None)], None)
++
++    def test_changed_count_longer_than_data_is_rejected(self):
++        full = bytes.fromhex(KNOWN["click_a"][763])
++        with self.assertRaises(ValueError):
++            read_window_click(full[:-5], 763)  # truncated cursor/last item
++        with self.assertRaises(ValueError):
++            read_window_click(full + b"\x00", 763)  # trailing byte
++
++    def test_cursor_present_flag_must_be_boolean(self):
++        bad = bytes.fromhex(KNOWN["click_b"][764])[:-1] + b"\x02"
++        with self.assertRaises(ValueError):
++            read_window_click(bad, 764)
++
++    def test_named_bytes_not_accepted_as_nameless(self):
++        data = bytes.fromhex(KNOWN["click_c"][763])
++        try:
++            decoded = read_window_click(data, 764)
++        except ValueError:
++            return
++        self.assertNotEqual(decoded, read_window_click(data, 763))
++
++    def test_open_window_rejects_unknown_version(self):
++        with self.assertRaises(ValueError):
++            open_window(762, 1, 0, CHEST)
++
++
++class OptionalMinecraftDataFieldCheck(unittest.TestCase):
++    @unittest.skipUnless(os.environ.get("A17_MCD_DIR"), "A17_MCD_DIR not set")
++    def test_packet_fields_match_minecraft_data(self):
++        base = os.environ["A17_MCD_DIR"]
++        for folder in ["1.20", "1.20.2"]:
++            with open(os.path.join(base, folder, "protocol.json"), encoding="utf-8") as fh:
++                P = json.load(fh)
++            c = P["play"]["toClient"]["types"]
++            s = P["play"]["toServer"]["types"]
++            ow = c["packet_open_window"][1]
++            self.assertEqual([f["type"] for f in ow], ["varint", "varint", "string"], folder)
++            self.assertEqual(c["packet_close_window"][1][0]["type"], "u8", folder)
++            self.assertEqual(s["packet_close_window"][1][0]["type"], "u8", folder)
++            wc = s["packet_window_click"][1]
++            self.assertEqual([f["type"] for f in wc[:4]], ["u8", "varint", "i16", "i8"], folder)
++            self.assertEqual(wc[4]["type"], "varint", folder)
++            changed = wc[5]["type"][1]
++            self.assertEqual(changed["countType"], "varint", folder)
++            self.assertEqual(changed["type"][1][0]["type"], "i16", folder)
++            self.assertEqual(changed["type"][1][1]["type"], "slot", folder)
++            self.assertEqual(wc[6]["type"], "slot", folder)
++
++
++if __name__ == "__main__":
++    unittest.main()
