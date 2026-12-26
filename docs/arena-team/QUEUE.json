@@ -434,7 +434,7 @@
       "task": "T-0010-L04",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L04",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0010-L02",
         "T-0010-L03",
@@ -447,7 +447,7 @@
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch",
-      "verification": "Prerequisite fixture models verified; ready for standalone Rust candidate, not runtime activation.",
+      "verification": "Exact afdf6193… SHA256 eb1c0745…, apply P1/P2, 17 Python literals; Rust 22/23, empty named root consumed 2 bytes by anonymous parser leaving 2 not 3. Dispatcher test-only correction expected 2 => 23/23. Original not accepted unchanged.",
       "delivery": "26.12 14:22 UTC+5 RUN via Arena UI; matching text and Stop generating confirmed."
     },
     {
@@ -479,12 +479,11 @@
         "T-0010-L01-QA",
         "T-0010-L02",
         "T-0010-L03",
-        "T-0010-L04",
-        "T-0010-L05",
         "T-0010-L02-R1",
         "T-0010-L02-P3",
-        "T-0010-L05-RUST",
-        "T-0010-L02-P5"
+        "T-0010-L02-P5",
+        "T-0010-L04-R1",
+        "T-0010-L05-RUST-R1"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
@@ -705,13 +704,13 @@
       "task": "T-0010-L05-RUST",
       "section": "T-0010-L05-RUST",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0010-L05"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST.patch",
-      "verification": "Agent UI asked because cached branch omitted criteria; 14:21 selected exact Uncompiled Rust-порт option, continued Stop generating. Do not resend.",
+      "verification": "Exact dd78c53e… SHA256 bcdcb4bf… direct patch applied 4 predecessors, parity regenerated, real Rust 4/5; negative count fixture 01010100 is valid count=1. Dispatcher test-only correction 01010000 + positive 01010100 => 5/5. Original not accepted unchanged.",
       "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
@@ -728,6 +727,26 @@
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-P5.patch",
       "verification": "A14 exact patch dae3ea6f… SHA256 0d235511…; isolated apply and Rust 1.95.0 16/16 actual, including concurrent readers, atomic replacement and reset. Synthetic test-only.",
       "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
+    },
+    {
+      "agent": "A17",
+      "task": "T-0010-L05-RUST-R1",
+      "section": "T-0010-L05-RUST-R1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-R1-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST-R1.patch",
+      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime."
+    },
+    {
+      "agent": "A15",
+      "task": "T-0010-L04-R1",
+      "section": "T-0010-L04-R1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A15/T-0010-L04-R1-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04-R1.patch",
+      "verification": "Exact original patch compiled and one test failed; dispatcher corrected expectation in isolated copy, all passed. New task is narrow artifact correction, no runtime."
     }
   ]
 }
