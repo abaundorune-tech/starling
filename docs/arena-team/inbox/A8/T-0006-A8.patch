@@ -1,0 +1,95 @@
+diff --git a/crates/horizon-protocol/src/adapter/v26_4_data.rs b/crates/horizon-protocol/src/adapter/v26_4_data.rs
+index 7d00b907..6ba1647a 100644
+--- a/crates/horizon-protocol/src/adapter/v26_4_data.rs
++++ b/crates/horizon-protocol/src/adapter/v26_4_data.rs
+@@ -49,6 +49,8 @@ pub(crate) const MOVED: (i32, i32) = (9010, 8599);
+ pub(crate) const UNMAPPED: i32 = 8599;
+ 
+ // --- registries -------------------------------------------------------------
++// The archive states the 26.4 -> 26.3 direction only; the reverse runs below are derived
++// from those (`v26_4_data_tests` re-derives them and holds the two directions to round-trips).
+ pub(crate) const ITEM: &[(u16, u16, u16)] = &[
+     (0, 0, 12),
+     (24, 12, 401),
+@@ -65,3 +67,24 @@ pub(crate) const BLOCK_ENTITY: &[(u16, u16, u16)] = &[(0, 0, 49)];
+ pub(crate) const ENTITY: &[(u16, u16, u16)] = &[(0, 0, 57), (58, 57, 12), (71, 69, 92)];
+ pub(crate) const COMPONENT: &[(u16, u16, u16)] = &[(0, 0, 45), (46, 45, 77)];
+ pub(crate) const FALLING_BLOCK: i32 = 52;
++
++// --- the derived reverse direction ------------------------------------------
++// `[REGISTRY]_TO_26_4` is the exact inverse of the archive's `[REGISTRY]`: an adapter's
++// `Ids` needs both directions, and the archive gives one. Derived by reversing each run and
++// merging runs that become adjacent on both sides (none did), the same way
++// `tools/generate_registry_id_adapter.py` writes a registry's two tables.
++pub(crate) const ITEM_TO_26_4: &[(u16, u16, u16)] = &[
++    (0, 0, 12),
++    (12, 24, 401),
++    (413, 429, 94),
++    (507, 524, 91),
++    (598, 620, 189),
++    (787, 810, 346),
++    (1133, 1157, 193),
++    (1326, 1351, 142),
++    (1468, 1494, 103),
++    (1571, 1599, 87),
++];
++pub(crate) const BLOCK_ENTITY_TO_26_4: &[(u16, u16, u16)] = &[(0, 0, 49)];
++pub(crate) const ENTITY_TO_26_4: &[(u16, u16, u16)] = &[(0, 0, 57), (57, 58, 12), (69, 71, 92)];
++pub(crate) const COMPONENT_TO_26_4: &[(u16, u16, u16)] = &[(0, 0, 45), (45, 46, 77)];
+diff --git a/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs b/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs
+index 5817d39f..ccc08d6f 100644
+--- a/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs
++++ b/crates/horizon-protocol/src/adapter/v26_4_data_tests.rs
+@@ -193,3 +193,52 @@ fn the_26_4_data_is_not_wired_into_negotiation() {
+     assert_ne!(crate::GAME_VERSION, "26.4");
+     assert!(data::PROTOCOL > crate::PROTOCOL_VERSION);
+ }
++
++/// An `Ids` carries both directions for every registry, and the archive states one; the
++/// reverse runs are derived. This re-derives them from the archive's tables the way the
++/// generator would — reverse each run, sort by `from`, merge runs adjacent on both sides —
++/// and holds the stored constants to that result and to round-trips in both directions, so
++/// a future regeneration cannot put a wrong inverse beside the archive's forward table.
++#[test]
++fn the_derived_26_4_down_directions_are_exact_inverses() {
++    let inverse = |up: &[(u16, u16, u16)]| -> Vec<(u16, u16, u16)> {
++        let mut runs: Vec<(u16, u16, u16)> = up.iter().map(|&(f, t, l)| (t, f, l)).collect();
++        runs.sort_by_key(|&(f, _, _)| f);
++        let mut merged: Vec<(u16, u16, u16)> = Vec::new();
++        for &(from, to, length) in &runs {
++            match merged.last_mut() {
++                Some(last)
++                    if last.0 + last.2 == from && last.1 + last.2 == to =>
++                {
++                    last.2 += length;
++                }
++                _ => merged.push((from, to, length)),
++            }
++        }
++        merged
++    };
++    for (name, up, down) in [
++        ("ITEM", data::ITEM, data::ITEM_TO_26_4),
++        ("BLOCK_ENTITY", data::BLOCK_ENTITY, data::BLOCK_ENTITY_TO_26_4),
++        ("ENTITY", data::ENTITY, data::ENTITY_TO_26_4),
++        ("COMPONENT", data::COMPONENT, data::COMPONENT_TO_26_4),
++    ] {
++        assert_eq!(inverse(up).as_slice(), down, "{name}: the stored down runs are not the inverse of the archive's");
++        assert_well_formed(down);
++        assert_mutual_inverses(up, down);
++    }
++}
++
++/// The widths a future 26.4 entry of `Ids` would state: both its registries' global palettes
++/// are 16 bits (37 840 states need 16, as the pinned 35 723 do), so the section reading the
++/// width rules settle (`a_global_palette_is_read_at_the_width_the_wire_carries`) carries over
++/// unchanged — the 15-bit cases belong to releases older than the pin, not to 26.4.
++#[test]
++fn the_26_4_state_widths_match_the_pinneds() {
++    let bits = |n: usize| (usize::BITS - (n - 1).leading_zeros()) as u8;
++    assert_eq!(bits(data::SOURCE_STATES), 16);
++    assert_eq!(bits(data::TARGET_STATES), 16);
++    // The pinned width by the same maths `Ids::state_bits` uses.
++    let pinned = (u32::BITS - (super::v26_2_ids::PINNED_STATES - 1).leading_zeros()) as u8;
++    assert_eq!(bits(data::TARGET_STATES), pinned);
++}
