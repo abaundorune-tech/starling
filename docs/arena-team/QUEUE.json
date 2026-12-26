@@ -757,7 +757,7 @@
       "task": "T-0010-L06-EXPORT",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06-EXPORT",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -770,7 +770,8 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT.patch",
-      "verification": "Export existing partial L06 draft only; if ephemeral tree lost, write blocker report, no new implementation."
+      "verification": "Export existing partial L06 draft only; if ephemeral tree lost, write blocker report, no new implementation.",
+      "delivery": "26.12 17:18 UTC+5: exact unique RUN and Stop generating confirmed in existing A7 chat."
     }
   ]
 }
