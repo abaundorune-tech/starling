@@ -1,0 +1,40 @@
+{
+  "id": "legacy_chunk_layout_1_8",
+  "task": "T-0008-A36",
+  "kind": "test-only fixture",
+  "test_only": true,
+  "description": "Legacy chunk layout for 1.8.x proxy (protocol 47, nearest public proxy for 1.8.9): captured packet fields plus layout hypothesis marked for verification.",
+  "source": {
+    "repository": "https://github.com/PrismarineJS/minecraft-packets",
+    "path": "data/pc/1.8.8/from-server/map_chunk/1.json and map_chunk_bulk/1.json",
+    "proxy_version": "1.8.8 / protocol 47",
+    "capture_example": "map_chunk x=-4, z=-1, groundUp=true, bitMap=0 (no sections present), chunkData zlib buffer",
+    "note": "dedicated 1.8.9 folder not present in public proxies; treated as nearest verified proxy, not confirmed equality"
+  },
+  "packet_names": [ "map_chunk", "map_chunk_bulk" ],
+  "packet_ids": "not verified from accessible sources; intentionally omitted",
+  "map_chunk_fields_captured": [
+    { "field": "x", "type": "i32" },
+    { "field": "z", "type": "i32" },
+    { "field": "groundUp", "type": "bool" },
+    { "field": "bitMask", "type": "i16", "meaning": "16 bits, one per Y section (16 sections, y 0..255)" },
+    { "field": "chunkData", "type": "zlib buffer" }
+  ],
+  "map_chunk_bulk_fields_captured": [
+    { "field": "skyLightSent", "type": "bool" },
+    { "field": "meta", "type": "array of {x i32, z i32, bitMask i16} per chunk" },
+    { "field": "data", "type": "zlib buffer" }
+  ],
+  "decompressed_section_layout_hypothesis": [
+    { "segment": "block ids", "size_bytes": 4096, "note": "16x16x16" },
+    { "segment": "metadata nibbles (4 bits per block)", "size_bytes": 2048 },
+    { "segment": "block light", "size_bytes": 2048 },
+    { "segment": "sky light", "size_bytes": 2048 }
+  ],
+  "biomes_after_sections_hypothesis": { "size_bytes": 256, "indexing": "one biome per x,z column" },
+  "verification_required": [
+    "decompress chunkData of a captured map_chunk and confirm segment order: block ids, metadata nibbles, block light, sky light per section, then biomes",
+    "confirm bitMask bit ordering (ascending Y sections) and groundUp semantics against captured traffic",
+    "only after verification: use in round-trip codec tests; otherwise keep as hypothesis [H]"
+  ]
+}

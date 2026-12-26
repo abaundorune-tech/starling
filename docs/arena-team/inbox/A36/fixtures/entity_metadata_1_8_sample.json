@@ -1,0 +1,42 @@
+{
+  "id": "entity_metadata_1_8_sample",
+  "task": "T-0008-A36",
+  "kind": "test-only fixture",
+  "test_only": true,
+  "description": "Example entity_metadata record for 1.8.x proxy (protocol 47, nearest public proxy for 1.8.9): real public capture plus datatype table.",
+  "source": {
+    "repository": "https://github.com/PrismarineJS/minecraft-packets",
+    "path": "data/pc/1.8.8/from-server/entity_metadata/1.json",
+    "proxy_version": "1.8.8 / protocol 47",
+    "note": "dedicated 1.8.9 folder not present in public proxies; treated as nearest verified proxy, not confirmed equality"
+  },
+  "format": "entityId (i32) followed by metadata loop entries; each entry = type (3 bits) + key (5 bits) bitfield, then value switched by type; loop ends at bitfield value 127",
+  "datatypes_by_type": {
+    "0": "i8 (byte)",
+    "1": "i16 (short)",
+    "2": "i32 (int)",
+    "3": "f32 (float)",
+    "4": "string",
+    "5": "slot (blockId i16, itemCount i8, itemDamage i16, nbtData optionalNbt)",
+    "6": "block position {x i32, y i32, z i32}",
+    "7": "rotation {pitch f32, yaw f32, roll f32}"
+  },
+  "sample": {
+    "entityId": 118,
+    "metadata": [
+      { "type": 0, "key": 0, "value": 0 },
+      { "type": 1, "key": 1, "value": 300 },
+      { "type": 4, "key": 2, "value": "" },
+      { "type": 0, "key": 3, "value": 0 },
+      { "type": 0, "key": 4, "value": 0 },
+      { "type": 3, "key": 6, "value": 10 },
+      { "type": 2, "key": 7, "value": 0 },
+      { "type": 0, "key": 8, "value": 0 },
+      { "type": 0, "key": 9, "value": 0 },
+      { "type": 0, "key": 12, "value": 0 },
+      { "type": 0, "key": 15, "value": 0 }
+    ],
+    "note": "real capture; per-entity-type key semantics are not published in the accessible proxies and must not be assumed"
+  },
+  "difference_vs_modern": "no component state; metadata is indexed by per-entity-type keys; key tables are not part of this fixture and require verification before use"
+}
