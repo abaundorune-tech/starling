@@ -22,9 +22,9 @@ python rs_parse.py rust/l05_rust/src/lib.rs                                     
 - `tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs` (~920 строк, std only, без зависимостей). Содержит: byte reader (varint ≤ 5 байт), NBT (byte/int/string/list/compound, root 763 с пустым u16-именем, 764 без имени, дубликаты и неизвестные теги отвергаются), slot (count 1..127), window_click / window_items / open_window / close_window / chat (с собственным строгим JSON-валидатором для текстового компонента), metadata (serializers 0, 1, 7, 16), таблица packet id 763/764, source anchors, canonical JSON (сериализация, совпадающая с Python `json.dumps` sort_keys/ensure_ascii=False).
 - `tools/a17-item-nbt-metadata-chat/rust/l05_rust/Cargo.toml` — отдельный crate с пустым `[workspace]`, не член workspace Starling.
 - `tools/a17-item-nbt-metadata-chat/rust/l05_rust/parity_expected.txt` + `parity_expected.py` — эталон из Python для 12 литеральных кейсов (window_items, window_click A/C, open_window, close_window, metadata, system_chat; 763 и 764).
-- Тест `parity_with_python_reference` в lib.rs требует побайтного совпадения канонического вывода Rust с эталоном; также 3 теста (63/764 метаданные, точные поля click, отказы, таблица packet id) — 4 теста всего.
+- Тест `parity_with_python_reference` в lib.rs требует побайтного совпадения канонического вывода Rust с эталоном; также 4 теста (metadata 763↔764 canonical equality, точные поля click, отказы, таблица packet id) — 5 тестов всего.
 - README — раздел T-0010-L05-RUST.
-- Размеры: патч 40810 байт, sha256 `5a4d699d…`; lib.rs sha256 `6c13e7ea0b6fee9c…`.
+- Размеры: патч 40810 байт, sha256 `bcdcb4bfb67a5d37…`; lib.rs sha256 `6c13e7ea0b6fee9c…`.
 
 ## CHECK
 Фактически выполнено:
@@ -45,6 +45,6 @@ python rs_parse.py rust/l05_rust/src/lib.rs                                     
 - Runtime (horizon-protocol и другие crates) не менялся; порт не подключён ни к одному модулю.
 
 ## NEXT
-1. Проверить `cargo test` в среде с rustc (crate `l05_rust`, 4 теста) и сверить parity.
+1. Проверить `cargo test` в среде с rustc (crate `l05_rust`, 5 тестов) и сверить parity.
 2. Если компиляция выявит ошибки, исправить отдельной записью.
 3. Жду назначения.

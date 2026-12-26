@@ -1,6 +1,6 @@
 diff -ruN a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-metadata-chat/README.md
 --- a/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 09:22:17.042529561 +0000
-+++ b/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 09:24:53.255318543 +0000
++++ b/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 09:25:16.555436227 +0000
 @@ -71,3 +71,12 @@
  - Rust is not compiled (no rustc/cargo). No Rust candidate is provided by this task.
  - Run: `python3 -m unittest discover -s tests -v` (66 tests; 5 skipped without minecraft-data) and with `A17_MCD_DIR` (66 OK with minecraft-data 3.120.0).
@@ -12,7 +12,7 @@ diff -ruN a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-meta
 +- `rust/l05_rust/src/lib.rs`: port of `l05_candidate.py` (reader, NBT, slot, window_click/items, open/close, chat JSON check, metadata subset, packet table, source anchors, canonical JSON).
 +- `parity_expected.py` → `rust/l05_rust/parity_expected.txt`: Python-generated canonical outputs for 12 literal cases. The Rust test `parity_with_python_reference` must reproduce them byte-for-byte.
 +- Syntax: parsed with tree-sitter-rust (0 errors). This is a parse check only, not a type or borrow check.
-+- Run where cargo exists: `cd rust/l05_rust && cargo test`. Expected: 4 tests. Not run here.
++- Run where cargo exists: `cd rust/l05_rust && cargo test`. Expected: 5 tests. Not run here.
 +- Difference by design: the Rust JSON check is a strict JSON validator, not Python `json.loads` (no NaN/Infinity handling, no big-number checks).
 diff -ruN a/tools/a17-item-nbt-metadata-chat/parity_expected.py b/tools/a17-item-nbt-metadata-chat/parity_expected.py
 --- a/tools/a17-item-nbt-metadata-chat/parity_expected.py	1970-01-01 00:00:00.000000000 +0000
