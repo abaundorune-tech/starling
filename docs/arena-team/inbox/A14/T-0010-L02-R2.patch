@@ -1,0 +1,784 @@
+diff --git a/tools/registry-map-1-20/fixtures/biome_r2_sources.json b/tools/registry-map-1-20/fixtures/biome_r2_sources.json
+new file mode 100644
+index 0000000..3adf655
+--- /dev/null
++++ b/tools/registry-map-1-20/fixtures/biome_r2_sources.json
+@@ -0,0 +1,703 @@
++{
++ "task": "T-0010-L02-R2",
++ "scope": "biomes only (64); no state entries",
++ "sources": {
++  "minecraft_data_3.120.0": {
++   "kind": "numeric ids + names",
++   "license": "MIT",
++   "npm_tarball_sha512": "YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==",
++   "files": {
++    "1.20.1 (pc/1.20)": {
++     "sha256": "ff5c83d782c6fa8398c597ea685218304f9c138f1758f31fe30cd666ddc29b5c"
++    },
++    "1.20.2 (pc/1.20.2)": {
++     "sha256": "ff5c83d782c6fa8398c597ea685218304f9c138f1758f31fe30cd666ddc29b5c"
++    }
++   },
++   "note": "both files are byte-identical; 1.20.2 is not an independent copy"
++  },
++  "misode_mcmeta": {
++   "kind": "names only",
++   "license": "not re-checked in this session",
++   "pins": {
++    "1.20.1": "ad677da645054d09b09c031ae73be033474824ba",
++    "1.20.2": "05739feaec7978ae005afac3f66648a0355a710e"
++   },
++   "path": "worldgen/biome/data.json"
++  },
++  "picolimbo_registries_nbt": {
++   "kind": "server registry NBT (no numeric biome list)",
++   "license": "MIT",
++   "commit": "b29acb3a",
++   "path": "data_generator/data/V1_20/registries.nbt",
++   "blob_sha": "a47b800786ed",
++   "bytes": 10504,
++   "sha256": "71dc0445ecacbb71cbec782061a11d241ed4ed3f1ab7c520260b4e65f1fa42cb",
++   "same_blob_for": [
++    "V1_20_2/registries.nbt"
++   ],
++   "biome_entries": 1,
++   "biome_entry_names": [
++    "minecraft:plains"
++   ],
++   "biome_entry_ids": [
++    0
++   ],
++   "generator": "data_generator/src/convert.rs uses get_registry_data_v1_20_5() (1.20.5 provider)"
++  }
++ },
++ "minecraft_data_1_20_1": [
++  {
++   "id": 0,
++   "name": "badlands"
++  },
++  {
++   "id": 1,
++   "name": "bamboo_jungle"
++  },
++  {
++   "id": 2,
++   "name": "basalt_deltas"
++  },
++  {
++   "id": 3,
++   "name": "beach"
++  },
++  {
++   "id": 4,
++   "name": "birch_forest"
++  },
++  {
++   "id": 5,
++   "name": "cherry_grove"
++  },
++  {
++   "id": 6,
++   "name": "cold_ocean"
++  },
++  {
++   "id": 7,
++   "name": "crimson_forest"
++  },
++  {
++   "id": 8,
++   "name": "dark_forest"
++  },
++  {
++   "id": 9,
++   "name": "deep_cold_ocean"
++  },
++  {
++   "id": 10,
++   "name": "deep_dark"
++  },
++  {
++   "id": 11,
++   "name": "deep_frozen_ocean"
++  },
++  {
++   "id": 12,
++   "name": "deep_lukewarm_ocean"
++  },
++  {
++   "id": 13,
++   "name": "deep_ocean"
++  },
++  {
++   "id": 14,
++   "name": "desert"
++  },
++  {
++   "id": 15,
++   "name": "dripstone_caves"
++  },
++  {
++   "id": 16,
++   "name": "end_barrens"
++  },
++  {
++   "id": 17,
++   "name": "end_highlands"
++  },
++  {
++   "id": 18,
++   "name": "end_midlands"
++  },
++  {
++   "id": 19,
++   "name": "eroded_badlands"
++  },
++  {
++   "id": 20,
++   "name": "flower_forest"
++  },
++  {
++   "id": 21,
++   "name": "forest"
++  },
++  {
++   "id": 22,
++   "name": "frozen_ocean"
++  },
++  {
++   "id": 23,
++   "name": "frozen_peaks"
++  },
++  {
++   "id": 24,
++   "name": "frozen_river"
++  },
++  {
++   "id": 25,
++   "name": "grove"
++  },
++  {
++   "id": 26,
++   "name": "ice_spikes"
++  },
++  {
++   "id": 27,
++   "name": "jagged_peaks"
++  },
++  {
++   "id": 28,
++   "name": "jungle"
++  },
++  {
++   "id": 29,
++   "name": "lukewarm_ocean"
++  },
++  {
++   "id": 30,
++   "name": "lush_caves"
++  },
++  {
++   "id": 31,
++   "name": "mangrove_swamp"
++  },
++  {
++   "id": 32,
++   "name": "meadow"
++  },
++  {
++   "id": 33,
++   "name": "mushroom_fields"
++  },
++  {
++   "id": 34,
++   "name": "nether_wastes"
++  },
++  {
++   "id": 35,
++   "name": "ocean"
++  },
++  {
++   "id": 36,
++   "name": "old_growth_birch_forest"
++  },
++  {
++   "id": 37,
++   "name": "old_growth_pine_taiga"
++  },
++  {
++   "id": 38,
++   "name": "old_growth_spruce_taiga"
++  },
++  {
++   "id": 39,
++   "name": "plains"
++  },
++  {
++   "id": 40,
++   "name": "river"
++  },
++  {
++   "id": 41,
++   "name": "savanna"
++  },
++  {
++   "id": 42,
++   "name": "savanna_plateau"
++  },
++  {
++   "id": 43,
++   "name": "small_end_islands"
++  },
++  {
++   "id": 44,
++   "name": "snowy_beach"
++  },
++  {
++   "id": 45,
++   "name": "snowy_plains"
++  },
++  {
++   "id": 46,
++   "name": "snowy_slopes"
++  },
++  {
++   "id": 47,
++   "name": "snowy_taiga"
++  },
++  {
++   "id": 48,
++   "name": "soul_sand_valley"
++  },
++  {
++   "id": 49,
++   "name": "sparse_jungle"
++  },
++  {
++   "id": 50,
++   "name": "stony_peaks"
++  },
++  {
++   "id": 51,
++   "name": "stony_shore"
++  },
++  {
++   "id": 52,
++   "name": "sunflower_plains"
++  },
++  {
++   "id": 53,
++   "name": "swamp"
++  },
++  {
++   "id": 54,
++   "name": "taiga"
++  },
++  {
++   "id": 55,
++   "name": "the_end"
++  },
++  {
++   "id": 56,
++   "name": "the_void"
++  },
++  {
++   "id": 57,
++   "name": "warm_ocean"
++  },
++  {
++   "id": 58,
++   "name": "warped_forest"
++  },
++  {
++   "id": 59,
++   "name": "windswept_forest"
++  },
++  {
++   "id": 60,
++   "name": "windswept_gravelly_hills"
++  },
++  {
++   "id": 61,
++   "name": "windswept_hills"
++  },
++  {
++   "id": 62,
++   "name": "windswept_savanna"
++  },
++  {
++   "id": 63,
++   "name": "wooded_badlands"
++  }
++ ],
++ "minecraft_data_1_20_2": [
++  {
++   "id": 0,
++   "name": "badlands"
++  },
++  {
++   "id": 1,
++   "name": "bamboo_jungle"
++  },
++  {
++   "id": 2,
++   "name": "basalt_deltas"
++  },
++  {
++   "id": 3,
++   "name": "beach"
++  },
++  {
++   "id": 4,
++   "name": "birch_forest"
++  },
++  {
++   "id": 5,
++   "name": "cherry_grove"
++  },
++  {
++   "id": 6,
++   "name": "cold_ocean"
++  },
++  {
++   "id": 7,
++   "name": "crimson_forest"
++  },
++  {
++   "id": 8,
++   "name": "dark_forest"
++  },
++  {
++   "id": 9,
++   "name": "deep_cold_ocean"
++  },
++  {
++   "id": 10,
++   "name": "deep_dark"
++  },
++  {
++   "id": 11,
++   "name": "deep_frozen_ocean"
++  },
++  {
++   "id": 12,
++   "name": "deep_lukewarm_ocean"
++  },
++  {
++   "id": 13,
++   "name": "deep_ocean"
++  },
++  {
++   "id": 14,
++   "name": "desert"
++  },
++  {
++   "id": 15,
++   "name": "dripstone_caves"
++  },
++  {
++   "id": 16,
++   "name": "end_barrens"
++  },
++  {
++   "id": 17,
++   "name": "end_highlands"
++  },
++  {
++   "id": 18,
++   "name": "end_midlands"
++  },
++  {
++   "id": 19,
++   "name": "eroded_badlands"
++  },
++  {
++   "id": 20,
++   "name": "flower_forest"
++  },
++  {
++   "id": 21,
++   "name": "forest"
++  },
++  {
++   "id": 22,
++   "name": "frozen_ocean"
++  },
++  {
++   "id": 23,
++   "name": "frozen_peaks"
++  },
++  {
++   "id": 24,
++   "name": "frozen_river"
++  },
++  {
++   "id": 25,
++   "name": "grove"
++  },
++  {
++   "id": 26,
++   "name": "ice_spikes"
++  },
++  {
++   "id": 27,
++   "name": "jagged_peaks"
++  },
++  {
++   "id": 28,
++   "name": "jungle"
++  },
++  {
++   "id": 29,
++   "name": "lukewarm_ocean"
++  },
++  {
++   "id": 30,
++   "name": "lush_caves"
++  },
++  {
++   "id": 31,
++   "name": "mangrove_swamp"
++  },
++  {
++   "id": 32,
++   "name": "meadow"
++  },
++  {
++   "id": 33,
++   "name": "mushroom_fields"
++  },
++  {
++   "id": 34,
++   "name": "nether_wastes"
++  },
++  {
++   "id": 35,
++   "name": "ocean"
++  },
++  {
++   "id": 36,
++   "name": "old_growth_birch_forest"
++  },
++  {
++   "id": 37,
++   "name": "old_growth_pine_taiga"
++  },
++  {
++   "id": 38,
++   "name": "old_growth_spruce_taiga"
++  },
++  {
++   "id": 39,
++   "name": "plains"
++  },
++  {
++   "id": 40,
++   "name": "river"
++  },
++  {
++   "id": 41,
++   "name": "savanna"
++  },
++  {
++   "id": 42,
++   "name": "savanna_plateau"
++  },
++  {
++   "id": 43,
++   "name": "small_end_islands"
++  },
++  {
++   "id": 44,
++   "name": "snowy_beach"
++  },
++  {
++   "id": 45,
++   "name": "snowy_plains"
++  },
++  {
++   "id": 46,
++   "name": "snowy_slopes"
++  },
++  {
++   "id": 47,
++   "name": "snowy_taiga"
++  },
++  {
++   "id": 48,
++   "name": "soul_sand_valley"
++  },
++  {
++   "id": 49,
++   "name": "sparse_jungle"
++  },
++  {
++   "id": 50,
++   "name": "stony_peaks"
++  },
++  {
++   "id": 51,
++   "name": "stony_shore"
++  },
++  {
++   "id": 52,
++   "name": "sunflower_plains"
++  },
++  {
++   "id": 53,
++   "name": "swamp"
++  },
++  {
++   "id": 54,
++   "name": "taiga"
++  },
++  {
++   "id": 55,
++   "name": "the_end"
++  },
++  {
++   "id": 56,
++   "name": "the_void"
++  },
++  {
++   "id": 57,
++   "name": "warm_ocean"
++  },
++  {
++   "id": 58,
++   "name": "warped_forest"
++  },
++  {
++   "id": 59,
++   "name": "windswept_forest"
++  },
++  {
++   "id": 60,
++   "name": "windswept_gravelly_hills"
++  },
++  {
++   "id": 61,
++   "name": "windswept_hills"
++  },
++  {
++   "id": 62,
++   "name": "windswept_savanna"
++  },
++  {
++   "id": 63,
++   "name": "wooded_badlands"
++  }
++ ],
++ "misode_1_20_1_names": [
++  "badlands",
++  "bamboo_jungle",
++  "basalt_deltas",
++  "beach",
++  "birch_forest",
++  "cherry_grove",
++  "cold_ocean",
++  "crimson_forest",
++  "dark_forest",
++  "deep_cold_ocean",
++  "deep_dark",
++  "deep_frozen_ocean",
++  "deep_lukewarm_ocean",
++  "deep_ocean",
++  "desert",
++  "dripstone_caves",
++  "end_barrens",
++  "end_highlands",
++  "end_midlands",
++  "eroded_badlands",
++  "flower_forest",
++  "forest",
++  "frozen_ocean",
++  "frozen_peaks",
++  "frozen_river",
++  "grove",
++  "ice_spikes",
++  "jagged_peaks",
++  "jungle",
++  "lukewarm_ocean",
++  "lush_caves",
++  "mangrove_swamp",
++  "meadow",
++  "mushroom_fields",
++  "nether_wastes",
++  "ocean",
++  "old_growth_birch_forest",
++  "old_growth_pine_taiga",
++  "old_growth_spruce_taiga",
++  "plains",
++  "river",
++  "savanna",
++  "savanna_plateau",
++  "small_end_islands",
++  "snowy_beach",
++  "snowy_plains",
++  "snowy_slopes",
++  "snowy_taiga",
++  "soul_sand_valley",
++  "sparse_jungle",
++  "stony_peaks",
++  "stony_shore",
++  "sunflower_plains",
++  "swamp",
++  "taiga",
++  "the_end",
++  "the_void",
++  "warm_ocean",
++  "warped_forest",
++  "windswept_forest",
++  "windswept_gravelly_hills",
++  "windswept_hills",
++  "windswept_savanna",
++  "wooded_badlands"
++ ],
++ "misode_1_20_2_names": [
++  "badlands",
++  "bamboo_jungle",
++  "basalt_deltas",
++  "beach",
++  "birch_forest",
++  "cherry_grove",
++  "cold_ocean",
++  "crimson_forest",
++  "dark_forest",
++  "deep_cold_ocean",
++  "deep_dark",
++  "deep_frozen_ocean",
++  "deep_lukewarm_ocean",
++  "deep_ocean",
++  "desert",
++  "dripstone_caves",
++  "end_barrens",
++  "end_highlands",
++  "end_midlands",
++  "eroded_badlands",
++  "flower_forest",
++  "forest",
++  "frozen_ocean",
++  "frozen_peaks",
++  "frozen_river",
++  "grove",
++  "ice_spikes",
++  "jagged_peaks",
++  "jungle",
++  "lukewarm_ocean",
++  "lush_caves",
++  "mangrove_swamp",
++  "meadow",
++  "mushroom_fields",
++  "nether_wastes",
++  "ocean",
++  "old_growth_birch_forest",
++  "old_growth_pine_taiga",
++  "old_growth_spruce_taiga",
++  "plains",
++  "river",
++  "savanna",
++  "savanna_plateau",
++  "small_end_islands",
++  "snowy_beach",
++  "snowy_plains",
++  "snowy_slopes",
++  "snowy_taiga",
++  "soul_sand_valley",
++  "sparse_jungle",
++  "stony_peaks",
++  "stony_shore",
++  "sunflower_plains",
++  "swamp",
++  "taiga",
++  "the_end",
++  "the_void",
++  "warm_ocean",
++  "warped_forest",
++  "windswept_forest",
++  "windswept_gravelly_hills",
++  "windswept_hills",
++  "windswept_savanna",
++  "wooded_badlands"
++ ],
++ "unknown": [
++  "independent second source for numeric biome IDs in 1.20.1 and 1.20.2: NOT FOUND",
++  "PicoLimbo registries.nbt for 1.20/1.20.2 holds 1 biome entry (plains, id 0) and is shared by both versions: not usable as a numeric map",
++  "ViaVersion/Mappings mapping-1.20(.2).json: no biome section",
++  "1.20.2 numeric IDs are not confirmed by any official or second licensed source"
++ ]
++}
+\ No newline at end of file
+diff --git a/tools/registry-map-1-20/tests/test_biome_r2.py b/tools/registry-map-1-20/tests/test_biome_r2.py
+new file mode 100644
+index 0000000..63cab29
+--- /dev/null
++++ b/tools/registry-map-1-20/tests/test_biome_r2.py
+@@ -0,0 +1,68 @@
++"""T-0010-L02-R2: independent biome check for 763 (1.20.1) <-> 764 (1.20.2).
++
++Reads only fixtures/biome_r2_sources.json. Run: python3 <this file>.
++Executed here: consistency of the stored sources (IDs, names, round-trip).
++NOT proven here: that the numeric IDs match the official game. No independent
++second numeric source exists in the fixture; see the "unknown" list.
++"""
++import json
++import os
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++FIX = os.path.join(HERE, "..", "fixtures", "biome_r2_sources.json")
++failures = []
++
++
++def check(cond, msg):
++    print(("OK    " if cond else "FAIL  ") + msg)
++    if not cond:
++        failures.append(msg)
++
++
++with open(FIX, encoding="utf-8") as f:
++    fx = json.load(f)
++
++m1 = {b["name"]: b["id"] for b in fx["minecraft_data_1_20_1"]}
++m2 = {b["name"]: b["id"] for b in fx["minecraft_data_1_20_2"]}
++
++# A. numeric IDs (single source: minecraft-data)
++check(len(m1) == 64 and len(m2) == 64, f"A1 counts 1.20.1={len(m1)} 1.20.2={len(m2)} == 64/64")
++check(sorted(m1.values()) == list(range(64)) and sorted(m2.values()) == list(range(64)),
++      "A2 numeric IDs are exactly 0..63 in each version")
++check(set(m1) == set(m2), "A3 same 64 names in both versions")
++check(all(m1[n] == m2[n] for n in m1), "A4 every name has the same numeric ID in both versions")
++check(m1["plains"] == 39, "A5 spot check plains id=39")
++
++# B. names from a second source (misode), names only
++check(sorted(m1) == fx["misode_1_20_1_names"], "B1 misode 1.20.1 names == minecraft-data 1.20.1 names")
++check(sorted(m2) == fx["misode_1_20_2_names"], "B2 misode 1.20.2 names == minecraft-data 1.20.2 names")
++
++# C. round-trip 1.20.1 id -> name -> 1.20.2 id -> name -> 1.20.1 id, over all 64
++by_id1 = {v: k for k, v in m1.items()}
++by_id2 = {v: k for k, v in m2.items()}
++rt = 0
++for i in range(64):
++    name = by_id1[i]          # 1.20.1 id -> name
++    id2 = m2[name]            # name -> 1.20.2 id
++    name2 = by_id2[id2]       # 1.20.2 id -> name
++    if m1[name2] == i:        # name -> 1.20.1 id
++        rt += 1
++check(rt == 64, f"C1 round-trip over 64 biomes: {rt}/64")
++
++# D. PicoLimbo registries.nbt: a shared blob with one biome entry, not a full list
++pl = fx["sources"]["picolimbo_registries_nbt"]
++check(pl["biome_entries"] == 1 and pl["biome_entry_names"] == ["minecraft:plains"],
++      "D1 PicoLimbo worldgen/biome holds only plains (not 64): not a numeric source")
++check(pl["biome_entry_ids"] == [0] and m1["plains"] != 0,
++      "D2 PicoLimbo plains id 0 differs from minecraft-data 39")
++
++# E. source provenance recorded
++mcd = fx["sources"]["minecraft_data_3.120.0"]
++check(len(mcd["npm_tarball_sha512"]) > 80, "E1 npm tarball sha512 recorded")
++check(len(mcd["files"]["1.20.1 (pc/1.20)"]["sha256"]) == 64, "E2 minecraft-data 1.20.1 sha256 recorded")
++check(len(fx["unknown"]) >= 3, "E3 unknown pairs are listed explicitly")
++
++print()
++print("RESULT:", "PASS" if not failures else f"FAIL ({len(failures)})")
++sys.exit(1 if failures else 0)
