@@ -177,6 +177,16 @@ cargo test -p horizon-client --lib multiplayer::tests::tab_walks_the_version_foo
 PR/APK нет; GUI/Android прогонов не было — это статические правки + тесты, поведение на
 реальном устройстве не заявляется.
 
+### 6. Публикация (запись, дополнена после пуша)
+
+* Коммит доставки: `a1cd6ac` («A9 T-0006-R1-A9: version scrollbar press, press-to-drag test,
+  narrow layout (patch + report)») в `arena/2e8b9a17-starling`, поверх `584206c`; в коммите
+  ровно два файла — patch и этот отчёт.
+* Удалённая верификация: GitHub contents API для
+  `docs/arena-team/inbox/A9/T-0006-R1-A9-result.md` и `…/T-0006-R1-A9.patch` при
+  `ref=arena/2e8b9a17-starling` — **HTTP 200** обоих; sha256 patch-файла, прочитанного с
+  удалённой ветки, = `6afd8498…304cc3c4` — совпадает с локальным.
+
 ## [NEXT]
 
 1. Стенду с тулчейном: применить R1 поверх T6-A9 и прогнать команды из CHECK; при расхождении —
