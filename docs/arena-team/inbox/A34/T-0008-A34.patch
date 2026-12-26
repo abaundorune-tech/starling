@@ -1,0 +1,233 @@
+diff --git a/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/README.md b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/README.md
+new file mode 100644
+index 0000000..84f05ac
+--- /dev/null
++++ b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/README.md
+@@ -0,0 +1,49 @@
++# Java 1.16.5 inventory/NBT and entity-metadata fixtures (test-only, T-0008-A34)
++
++Data only. No code path, version gate, `ServerVersion` entry or UI uses these files; nothing here
++claims 1.16.5 is supported.
++
++## Files
++
++- `item_stacks.json`: five logical Slot values (empty, stone x64, diamond sword with `Damage`,
++  enchanted and named sword, and one deliberately invalid count of 65 to show the check fires).
++- `entity_metadata_wire.json`: the 19 metadata value-type ids (0-18) and eight wire samples
++  (i8, varint, f32, string, bool, rotation, position, pose varint) with their hex bytes.
++- `validate_fixtures.py`: stdlib checker. It needs the public minecraft-data files below and writes
++  nothing. Run: `MCD_DATA=<minecraft-data/data> python3 validate_fixtures.py`.
++
++## Provenance (exact)
++
++Source: npm package `minecraft-data` **3.120.0** (PrismarineJS, public npm registry).
++- tarball `https://registry.npmjs.org/minecraft-data/-/minecraft-data-3.120.0.tgz`
++- shasum (sha1) `419b01e687d9ed011c198b8286d2dd7c95b615f9`
++- integrity `sha512-YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==`
++- The package's `data/dataPaths.json` maps `1.16.5` to: items and protocol `pc/1.16.2`,
++  enchantments `pc/1.16.4`. Those are the files the checker reads:
++
++| file (in tarball) | sha256 |
++| --- | --- |
++| `data/pc/1.16.2/items.json` | `d159c2e45ac8f6238b50b4630114f860c1fad22f5a29a97588a4355a83290520` |
++| `data/pc/1.16.2/protocol.json` | `c25e99d506fa129b10a49ab9c587d33b673096517fb34fb7ad7ddd28e648782b` |
++| `data/pc/1.16.4/enchantments.json` | `745845b4cbf1de405aabbf4e3f682f7b9f2cb49a8c8634513297d819e25f3479` |
++
++No file from that package is copied into this repository; the checker reads it from the path in `MCD_DATA`.
++
++## Limits (not verified, do not read as support)
++
++- The `dataPaths` mapping is the package's own choice for 1.16.5. The 1.16.5 files themselves were
++  not checked against a 1.16.5 server or client jar. The package's `pc/1.16.2/version.json` says 751,
++  while 1.16.5 is protocol 754. Item ids and metadata type ids may differ slightly; this is why the
++  fixtures use item names and never numeric protocol ids.
++- Entity metadata: which index carries which field for which entity (zombie, horse, armor stand, ...)
++  is NOT in the public data read here (`entities.json` has no metadata indices). No index is
++  asserted. Those are unverified and need a 1.16.5-specific source.
++- NBT is written as SNBT text for readability. It is the logical content, not the binary wire form.
++- No live server, no packet capture, no game jar was used.
++
++## Plan for the unverified part
++
++1. Find a public, licensed 1.16.5 source for per-entity metadata indices (decompiled-free wiki or
++   documented protocol table with a stated version), record its exact URL and checksum here.
++2. Check each index against the same public source before adding it as a fixture.
++3. Only then decide whether a test consumes these fixtures; that is a separate task.
+diff --git a/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/entity_metadata_wire.json b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/entity_metadata_wire.json
+new file mode 100644
+index 0000000..ae4b65b
+--- /dev/null
++++ b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/entity_metadata_wire.json
+@@ -0,0 +1,23 @@
++{
++  "format": "starling-test-fixture/1",
++  "minecraft_version": "1.16.5",
++  "protocol_version": 754,
++  "scope": "Wire shapes of the entity metadata value types only. Which index carries which field of which entity is NOT stated here: it is not in the public data used and stays unverified (see README.md).",
++  "types": [
++    {"id": 0, "name": "i8"}, {"id": 1, "name": "varint"}, {"id": 2, "name": "f32"}, {"id": 3, "name": "string"},
++    {"id": 4, "name": "string"}, {"id": 5, "name": "option string"}, {"id": 6, "name": "slot"}, {"id": 7, "name": "bool"},
++    {"id": 8, "name": "rotation"}, {"id": 9, "name": "position"}, {"id": 10, "name": "option position"}, {"id": 11, "name": "varint"},
++    {"id": 12, "name": "option UUID"}, {"id": 13, "name": "varint"}, {"id": 14, "name": "nbt"}, {"id": 15, "name": "particle"},
++    {"id": 16, "name": "villager data"}, {"id": 17, "name": "option varint"}, {"id": 18, "name": "varint"}
++  ],
++  "samples": [
++    {"type_id": 0, "value": 2, "hex": "02"},
++    {"type_id": 1, "value": 300, "hex": "ac02"},
++    {"type_id": 2, "value": 1.0, "hex": "3f800000"},
++    {"type_id": 3, "value": "Starling", "hex": "08537461726c696e67"},
++    {"type_id": 7, "value": true, "hex": "01"},
++    {"type_id": 8, "value": {"pitch": 0.0, "yaw": 90.0, "roll": 0.0}, "hex": "0000000042b4000000000000"},
++    {"type_id": 9, "value": {"x": 1, "y": 64, "z": -2}, "hex": "0000007fffffe040"},
++    {"type_id": 18, "value": 0, "hex": "00"}
++  ]
++}
+diff --git a/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/item_stacks.json b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/item_stacks.json
+new file mode 100644
+index 0000000..1a89a93
+--- /dev/null
++++ b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/item_stacks.json
+@@ -0,0 +1,13 @@
++{
++  "format": "starling-test-fixture/1",
++  "minecraft_version": "1.16.5",
++  "protocol_version": 754,
++  "scope": "Logical content of Slot fields (present, item name, count, NBT) for ordinary inventory slots. Test-only; the NBT is written as SNBT text for readability, not as the binary wire form.",
++  "slots": [
++    {"slot": 0, "present": false},
++    {"slot": 1, "present": true, "itemId": "minecraft:stone", "itemCount": 64, "nbt": null},
++    {"slot": 2, "present": true, "itemId": "minecraft:diamond_sword", "itemCount": 1, "nbt": "{Damage:0}"},
++    {"slot": 3, "present": true, "itemId": "minecraft:diamond_sword", "itemCount": 1, "nbt": "{Damage:250,Enchantments:[{id:\"minecraft:sharpness\",lvl:5s}],display:{Name:'{\"text\":\"Starling test\"}'}}"},
++    {"slot": 4, "present": true, "itemId": "minecraft:stone", "itemCount": 65, "nbt": null, "expect_invalid": "count above stackSize 64"}
++  ]
++}
+diff --git a/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/validate_fixtures.py b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/validate_fixtures.py
+new file mode 100644
+index 0000000..c01c0aa
+--- /dev/null
++++ b/crates/horizon-client/tests/data/java_1_16_5_inventory_metadata/validate_fixtures.py
+@@ -0,0 +1,124 @@
++#!/usr/bin/env python3
++"""Checks the 1.16.5 inventory/NBT and entity-metadata fixtures against the public minecraft-data files.
++
++Usage: MCD_DATA=<minecraft-data/data> python3 validate_fixtures.py
++Stdlib only. Reads the public JSON files (pc/1.16.2 items and protocol, pc/1.16.4 enchantments; see README.md),
++commits none of them, and exits non-zero on the first mismatch.
++"""
++import json
++import os
++import re
++import struct
++import sys
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++DATA = Path(os.environ.get("MCD_DATA", "")) / "pc"
++if not os.environ.get("MCD_DATA"):
++    sys.exit("set MCD_DATA to minecraft-data/data")
++
++
++def fail(msg):
++    print("FAIL:", msg)
++    sys.exit(1)
++
++
++def ok(msg):
++    print("PASS:", msg)
++
++
++def load(rel):
++    return json.loads((DATA / rel).read_text(encoding="utf-8"))
++
++
++items = {x["name"]: x for x in load("1.16.2/items.json")}
++enchants = {x["name"]: x for x in load("1.16.4/enchantments.json")}
++proto = load("1.16.2/protocol.json")["types"]
++meta_switch = proto["entityMetadataItem"][1]["fields"]
++
++# 1. Item stacks.
++fx = json.loads((HERE / "item_stacks.json").read_text(encoding="utf-8"))
++for slot in fx["slots"]:
++    if not slot["present"]:
++        continue
++    name = slot["itemId"].removeprefix("minecraft:")
++    if name not in items:
++        fail(f"slot {slot['slot']}: unknown item {name}")
++    it = items[name]
++    invalid = []
++    if not 1 <= slot["itemCount"] <= it["stackSize"]:
++        invalid.append(f"count {slot['itemCount']} outside 1..{it['stackSize']}")
++    nbt = slot["nbt"] or ""
++    m = re.search(r"Damage:(\d+)", nbt)
++    if m and "maxDurability" in it and int(m.group(1)) > it["maxDurability"]:
++        invalid.append("damage above maxDurability")
++    for ench, lvl in re.findall(r'id:"minecraft:([a-z_]+)",lvl:(\d+)s', nbt):
++        if ench not in enchants:
++            invalid.append(f"unknown enchantment {ench}")
++        elif int(lvl) > enchants[ench]["maxLevel"]:
++            invalid.append(f"{ench} level {lvl} above maxLevel")
++    if "expect_invalid" in slot:
++        if not invalid:
++            fail(f"slot {slot['slot']}: expected invalid ({slot['expect_invalid']}) but passed")
++        ok(f"slot {slot['slot']}: rejected as intended ({'; '.join(invalid)})")
++    else:
++        if invalid:
++            fail(f"slot {slot['slot']}: {'; '.join(invalid)}")
++        ok(f"slot {slot['slot']}: {name} x{slot['itemCount']} valid")
++
++# 2. Entity metadata type table against protocol.json.
++PROTO_KIND = {0: "i8", 1: "varint", 2: "f32", 3: "string", 4: "string", 5: ["option", "string"], 6: "slot",
++              7: "bool", 8: "container", 9: "position", 10: ["option", "position"], 11: "varint",
++              12: ["option", "UUID"], 13: "varint", 14: "nbt", 15: "particle", 16: "container",
++              17: "optvarint", 18: "varint"}
++mf = json.loads((HERE / "entity_metadata_wire.json").read_text(encoding="utf-8"))
++for t in mf["types"]:
++    want = PROTO_KIND[t["id"]]
++    got = meta_switch[str(t["id"])]
++    if isinstance(got, list) and got[0] == "container":
++        got = "container"
++    elif isinstance(got, list) and got[0] == "option":
++        got = ["option", got[1]]
++    if got != want:
++        fail(f"type {t['id']}: protocol says {got}, expected {want}")
++ok(f"type table ids 0..{len(mf['types']) - 1} match protocol.json entityMetadataItem")
++
++
++# 3. Encode each sample and compare with its hex.
++def varint(n):
++    n &= 0xFFFFFFFF
++    out = bytearray()
++    while True:
++        b = n & 0x7F
++        n >>= 7
++        if n:
++            out.append(b | 0x80)
++        else:
++            out.append(b)
++            return bytes(out)
++
++
++def position(x, y, z):
++    v = ((x & 0x3FFFFFF) << 38) | ((z & 0x3FFFFFF) << 12) | (y & 0xFFF)
++    return v.to_bytes(8, "big")
++
++
++ENC = {
++    0: lambda v: struct.pack(">b", v),
++    1: varint,
++    2: lambda v: struct.pack(">f", v),
++    3: lambda v: varint(len(v.encode())) + v.encode(),
++    7: lambda v: b"\x01" if v else b"\x00",
++    8: lambda v: struct.pack(">fff", v["pitch"], v["yaw"], v["roll"]),
++    9: lambda v: position(v["x"], v["y"], v["z"]),
++    18: varint,
++}
++for s in mf["samples"]:
++    enc = ENC.get(s["type_id"])
++    if enc is None:
++        fail(f"no encoder for type {s['type_id']}")
++    got = enc(s["value"]).hex()
++    if got != s["hex"]:
++        fail(f"type {s['type_id']} value {s['value']}: encoded {got}, fixture {s['hex']}")
++    ok(f"type {s['type_id']} sample {s['hex']} encodes as stated")
++print("ALL CHECKS PASSED")
