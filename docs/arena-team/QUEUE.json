@@ -778,13 +778,13 @@
       "task": "T-0010-L06-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06-R1",
-      "state": "sent",
+      "state": "blocked",
       "depends_on": [
         "T-0010-L06-EXPORT"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-R1-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06-R1.patch",
-      "verification": "Correct only schema discrepancy audit and explicit default-disabled gating; no actual runtime or UI activation, no APK. Existing exact L06 draft retained as reference. No passthrough claim.",
+      "verification": "22:38 UTC+5 published exact result blob 4959c916a13dca1f4aa7e7c3024f93025f25a223, patch blob a3e36315bdf71de3fc5ea99b3c7135333d45e8d9. Static review rejects: clientbound returns Option instead of Result; named NBT decoded as VarInt string before tag; respawn emits portalCooldown before optional death; serverbound table duplicate 29 at indices 19/35; report admits manual numeric 763 pin remains. No compilation or full join; do not activate.",
       "delivery": "26.12 17:48 UTC+5 exact unique RUN and Stop generating confirmed in existing A7 chat."
     }
   ]
