@@ -103,3 +103,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 13:51: все три следующего цикла RUN доставлены, Stop generating подтверждено A7 L03, A14 P5, A17 L05-RUST.
 
 - 14:21: 21/21 Rust state tests, 16/16 Rust dynamic registry tests; A17 resumed after clarification. A15 L04 ready to assign; full runtime unverified.
+
+- 14:22: A15 L04 RUN Stop generating confirmed. A17 continues after clarification; both need compiler verification.
