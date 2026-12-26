@@ -107,3 +107,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 14:22: A15 L04 RUN Stop generating confirmed. A17 continues after clarification; both need compiler verification.
 
 - 14:49: exact A17/A15 Rust candidates compiled, 4/5 and 22/23 as delivered. Dispatcher corrected two test expectations in isolated copies, now 5/5 and 23/23. Two bounded amendment tasks prepared; real join remains unverified.
+
+- 15:19: A15 L04-R1 и A17 L05-RUST-R1 доставлены в существующие чаты, UI Stop generating подтверждено; повторно RUN не отправлять. Ждём исправленные артефакты, реальный вход пока не подтверждён.
