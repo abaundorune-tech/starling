@@ -154,7 +154,7 @@
       "agent": "A19",
       "task": "T-0008-A19",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A19/T-0008-A19-result.md",
       "patch": "docs/arena-team/inbox/A19/T-0008-A19.patch"
     },
@@ -170,7 +170,7 @@
       "agent": "A21",
       "task": "T-0008-A21",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A21/T-0008-A21-result.md",
       "patch": "docs/arena-team/inbox/A21/T-0008-A21.patch"
     },
@@ -186,7 +186,7 @@
       "agent": "A23",
       "task": "T-0008-A23",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A23/T-0008-A23-result.md",
       "patch": "docs/arena-team/inbox/A23/T-0008-A23.patch"
     },
@@ -226,7 +226,7 @@
       "agent": "A28",
       "task": "T-0008-A28",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A28/T-0008-A28-result.md",
       "patch": "docs/arena-team/inbox/A28/T-0008-A28.patch"
     },
@@ -258,7 +258,7 @@
       "agent": "A32",
       "task": "T-0008-A32",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A32/T-0008-A32-result.md",
       "patch": "docs/arena-team/inbox/A32/T-0008-A32.patch"
     },
@@ -282,7 +282,7 @@
       "agent": "A35",
       "task": "T-0008-A35",
       "task_file": "docs/arena-team/tasks/T-0008.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A35/T-0008-A35-result.md",
       "patch": "docs/arena-team/inbox/A35/T-0008-A35.patch"
     },
@@ -306,7 +306,7 @@
       "agent": "A38",
       "task": "T-0009-A38",
       "task_file": "docs/arena-team/tasks/T-0009.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A38/T-0009-A38-result.md",
       "patch": "docs/arena-team/inbox/A38/T-0009-A38.patch"
     },
@@ -314,7 +314,7 @@
       "agent": "A39",
       "task": "T-0009-A39",
       "task_file": "docs/arena-team/tasks/T-0009.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A39/T-0009-A39-result.md",
       "patch": "docs/arena-team/inbox/A39/T-0009-A39.patch"
     },
@@ -322,15 +322,16 @@
       "agent": "A40",
       "task": "T-0009-A40",
       "task_file": "docs/arena-team/tasks/T-0009.md",
-      "state": "sent",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A40/T-0009-A40-result.md",
-      "patch": "docs/arena-team/inbox/A40/T-0009-A40.patch"
+      "patch": "docs/arena-team/inbox/A40/T-0009-A40.patch",
+      "verification": "UI: AI service rejected the request; no result. Do not retry."
     },
     {
       "agent": "A41",
       "task": "T-0009-A41",
       "task_file": "docs/arena-team/tasks/T-0009.md",
-      "state": "sent",
+      "state": "received",
       "result": "docs/arena-team/inbox/A41/T-0009-A41-result.md",
       "patch": "docs/arena-team/inbox/A41/T-0009-A41.patch"
     },
@@ -338,9 +339,10 @@
       "agent": "A42",
       "task": "T-0009-A42",
       "task_file": "docs/arena-team/tasks/T-0009.md",
-      "state": "sent",
+      "state": "blocked",
       "result": "docs/arena-team/inbox/A42/T-0009-A42-result.md",
-      "patch": "docs/arena-team/inbox/A42/T-0009-A42.patch"
+      "patch": "docs/arena-team/inbox/A42/T-0009-A42.patch",
+      "verification": "UI: tool-call limit reached; no final report, no new turn sent."
     },
     {
       "agent": "A10",
@@ -396,12 +398,13 @@
       "task": "T-0010-L02",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0007-A14"
       ],
       "result": "docs/arena-team/inbox/A14/T-0010-L02-result.md",
-      "patch": "docs/arena-team/inbox/A14/T-0010-L02.patch"
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02.patch",
+      "verification": "SHA/apply 46/46 tests; independently resolved 41 blockentity IDs and full state roundtrip using ViaVersion, but artifact needs update."
     },
     {
       "agent": "A16",
@@ -412,7 +415,8 @@
       "depends_on": [
         "T-0010-L01",
         "T-0010-L02",
-        "T-0007-A16"
+        "T-0007-A16",
+        "T-0010-L02-R1"
       ],
       "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
       "patch": "docs/arena-team/inbox/A16/T-0010-L03.patch"
@@ -426,7 +430,8 @@
       "depends_on": [
         "T-0010-L02",
         "T-0010-L03",
-        "T-0007-A15"
+        "T-0007-A15",
+        "T-0010-L02-R1"
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch"
@@ -440,7 +445,8 @@
       "depends_on": [
         "T-0010-L01",
         "T-0010-L02",
-        "T-0007-A17"
+        "T-0007-A17",
+        "T-0010-L02-R1"
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch"
@@ -456,7 +462,8 @@
         "T-0010-L02",
         "T-0010-L03",
         "T-0010-L04",
-        "T-0010-L05"
+        "T-0010-L05",
+        "T-0010-L02-R1"
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
@@ -496,6 +503,33 @@
       ],
       "result": "docs/arena-team/inbox/A12/T-0010-L09-result.md",
       "patch": "docs/arena-team/inbox/A12/T-0010-L09.patch"
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02-R1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L02-R1",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-R1-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-R1.patch"
+    },
+    {
+      "agent": "A13",
+      "task": "T-0007-D1-A13",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "section": "T-0007-D1-A13",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A13/T-0007-D1-A13-result.md",
+      "patch": null
+    },
+    {
+      "agent": "A16",
+      "task": "T-0007-D1-A16",
+      "task_file": "docs/arena-team/tasks/T-0007.md",
+      "section": "T-0007-D1-A16",
+      "state": "assigned",
+      "result": "docs/arena-team/inbox/A16/T-0007-D1-A16-result.md",
+      "patch": null
     }
   ]
 }
