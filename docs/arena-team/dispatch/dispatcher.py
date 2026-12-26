@@ -17,7 +17,7 @@ ROSTER_REF = "arena-team"
 ROSTER = "docs/arena-team/dispatch/SHIFT-2026-12-26.json"
 AGENT_RE = re.compile(r"A[1-9][0-9]{0,2}\Z")
 TASK_RE = re.compile(r"[A-Z0-9][A-Z0-9-]{2,79}\Z")
-BRANCH_RE = re.compile(r"arena/[a-zA-Z0-9-]+-starling\Z")
+BRANCH_RE = re.compile(r"arena/[0-9a-f]{8}-(?:starling|a([1-9]|[1-3][0-9]|4[0-2]))\Z")
 MAX_BYTES = 950_000
 
 class DispatchError(Exception):
@@ -31,9 +31,12 @@ class APIError(DispatchError):
 def git_blob(data):
     return hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
 
-def validate_ref(ref):
-    if not isinstance(ref, str) or not BRANCH_RE.fullmatch(ref):
-        raise DispatchError("Agent ref must be an exact arena/...-starling branch")
+def validate_ref(ref, agent=None):
+    match = BRANCH_RE.fullmatch(ref) if isinstance(ref, str) else None
+    if not match:
+        raise DispatchError("Agent ref must be exact arena/<8 hex>-starling or arena/<8 hex>-a1..a42")
+    if agent and match.group(1) and agent != "A" + match.group(1):
+        raise DispatchError("Agent ref suffix does not match agent ID")
     return ref
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -122,7 +125,7 @@ def check_entry(e):
     if e.get("patch") not in (None, prefix + ".patch"):
         raise DispatchError("Patch path must be exact per-agent task path")
     if e.get("ref") is not None:
-        validate_ref(e["ref"])
+        validate_ref(e["ref"], agent)
     if not isinstance(e.get("state"), str):
         raise DispatchError("Invalid task state")
     return e
@@ -160,7 +163,7 @@ def receipts(api, e, ref):
     base = {"agent":e["agent"], "task":e["task"], "queue_state":e["state"]}
     if not ref:
         return {**base, "receipt":"branch_unknown"}
-    validate_ref(ref)
+    validate_ref(ref, e["agent"])
     report = api.read(e["result"], ref)
     if report is None:
         return {**base, "ref":ref, "receipt":"missing_or_inaccessible"}
@@ -182,7 +185,7 @@ def entry_ref(e, overrides):
     override = overrides.get(e["agent"])
     if ref and override and ref != override:
         raise DispatchError("Agent ref override differs from roster")
-    return ref or override
+    return validate_ref(ref or override, e["agent"]) if (ref or override) else None
 
 def parse_overrides(values):
     out = {}
@@ -190,12 +193,13 @@ def parse_overrides(values):
         agent, sep, ref = value.partition("=")
         if not sep or not AGENT_RE.fullmatch(agent) or agent in out:
             raise DispatchError("Use one --agent-ref AGENT=BRANCH per agent")
-        out[agent] = validate_ref(ref)
+        out[agent] = validate_ref(ref, agent)
     return out
 
 def submit(api, e, ref, report_path, patch_path):
     if not ref:
         raise DispatchError("Explicit agent branch required")
+    validate_ref(ref, e["agent"])
     report = Path(report_path).read_bytes()
     if not report_matches(report,e["task"]):
         raise DispatchError("Report first nonempty line must be '# EXACT-TASK-ID ...'")
