@@ -113,3 +113,5 @@ A13 и A16 оба завершили следующие RUN, файлы полу
 - 15:47: A15 R1 Rust 25/25 and Python 22/22, A17 R1 Rust 6/6 and parity exact, verified independent. L06 assigned (not yet sent); no actual join or APK.
 
 - 15:49: A7 L06 RUN действительно отправлен, Stop generating подтверждено. Интеграция тестового кандидата, 763 не активирован. Следующая проверка 16:15.
+
+- 17:17: A7 L06 previous response ended after partial work without export; GitHub result/patch both 404. L06 blocked; unique draft-export task prepared, no real join/APK claimed.
