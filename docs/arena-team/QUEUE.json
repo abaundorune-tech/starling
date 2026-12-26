@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "sent = assignment already delivered; never re-dispatch. Agent may execute matching freshly received RUN with assigned or sent state exactly once; task board records results. New assigned entries include assignment and acceptance in the referenced task file.",
+  "note": "sent = assignment already delivered; never re-dispatch. Agent may execute matching freshly received RUN with assigned or sent state exactly once; task board records results. New assigned entries include assignment and acceptance in the referenced task file. Entries in waiting_dependency must NOT execute; dispatcher validates prerequisites and explicitly assigns fresh RUN. No automatic wake from GitHub.",
   "entries": [
     {
       "agent": "A1",
@@ -371,6 +371,124 @@
       "state": "sent",
       "result": "docs/arena-team/inbox/A10/T-0006-R2-A10-result.md",
       "patch": "docs/arena-team/inbox/A10/T-0006-R2-A10.patch"
+    },
+    {
+      "agent": "A13",
+      "task": "T-0010-L01",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L01",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0007-A13"
+      ],
+      "result": "docs/arena-team/inbox/A13/T-0010-L01-result.md",
+      "patch": "docs/arena-team/inbox/A13/T-0010-L01.patch"
+    },
+    {
+      "agent": "A14",
+      "task": "T-0010-L02",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L02",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0007-A14"
+      ],
+      "result": "docs/arena-team/inbox/A14/T-0010-L02-result.md",
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02.patch"
+    },
+    {
+      "agent": "A16",
+      "task": "T-0010-L03",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L03",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L01",
+        "T-0010-L02",
+        "T-0007-A16"
+      ],
+      "result": "docs/arena-team/inbox/A16/T-0010-L03-result.md",
+      "patch": "docs/arena-team/inbox/A16/T-0010-L03.patch"
+    },
+    {
+      "agent": "A15",
+      "task": "T-0010-L04",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L04",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L02",
+        "T-0010-L03",
+        "T-0007-A15"
+      ],
+      "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch"
+    },
+    {
+      "agent": "A17",
+      "task": "T-0010-L05",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L05",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L01",
+        "T-0010-L02",
+        "T-0007-A17"
+      ],
+      "result": "docs/arena-team/inbox/A17/T-0010-L05-result.md",
+      "patch": "docs/arena-team/inbox/A17/T-0010-L05.patch"
+    },
+    {
+      "agent": "A7",
+      "task": "T-0010-L06",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L06",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L01",
+        "T-0010-L02",
+        "T-0010-L03",
+        "T-0010-L04",
+        "T-0010-L05"
+      ],
+      "result": "docs/arena-team/inbox/A7/T-0010-L06-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0010-L06.patch"
+    },
+    {
+      "agent": "A11",
+      "task": "T-0010-L07",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L07",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L06"
+      ],
+      "result": "docs/arena-team/inbox/A11/T-0010-L07-result.md",
+      "patch": "docs/arena-team/inbox/A11/T-0010-L07.patch"
+    },
+    {
+      "agent": "A18",
+      "task": "T-0010-L08",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L08",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L07"
+      ],
+      "result": "docs/arena-team/inbox/A18/T-0010-L08-result.md",
+      "patch": "docs/arena-team/inbox/A18/T-0010-L08.patch"
+    },
+    {
+      "agent": "A12",
+      "task": "T-0010-L09",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L09",
+      "state": "waiting_dependency",
+      "depends_on": [
+        "T-0010-L08"
+      ],
+      "result": "docs/arena-team/inbox/A12/T-0010-L09-result.md",
+      "patch": "docs/arena-team/inbox/A12/T-0010-L09.patch"
     }
   ]
 }
