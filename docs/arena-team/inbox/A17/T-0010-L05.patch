@@ -1,0 +1,525 @@
+diff -ruN a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-metadata-chat/README.md
+--- a/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 08:19:46.025199589 +0000
++++ b/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 08:20:44.945497170 +0000
+@@ -64,3 +64,10 @@
+ - Run: `python3 -m unittest discover -s tests -v` (47 tests, 3 skipped without minecraft-data) and `A17_MCD_DIR=<minecraft-data>/data/pc python3 -m unittest discover -s tests -v` (47 OK with minecraft-data 3.120.0).
+ - Negative control: changing `packet_window_click.mouseButton` from i8 to u8 in a copy of minecraft-data makes the field check fail.
+ - No runtime, no network, no client automation. Rust is not compiled.
++
++## T-0010-L05 (A17): isolated reference candidate (Python), uncompiled Rust
++- `l05_candidate.py`: Python reference model, not Rust. It maps ordinary slot/NBT (byte, int, string, list, compound), metadata serializers (byte, int, item_stack, compound_tag), chat JSON content, window_items, set_slot-independent inventory packets (open_window, close_window, window_click) and per-version packet ids. Every unsupported form raises `UnknownForm` or `UnknownPacket`; nothing is guessed. `SOURCE_ANCHORS` records the minecraft-data sha256/git blob SHA-1, patch blob SHAs and native Rust blob SHAs.
++- `tests/test_l05_candidate.py`: 66 tests. Literal fixture hex from A17/P1/P2 decoded per version with canonical equality across 763 and 764, explicit refusals, and anchor checks.
++- Rust is not compiled (no rustc/cargo). No Rust candidate is provided by this task.
++- Run: `python3 -m unittest discover -s tests -v` (66 tests; 5 skipped without minecraft-data) and with `A17_MCD_DIR` (66 OK with minecraft-data 3.120.0).
++- No runtime, no menu/activation, no auth, no network, no live packets.
+diff -ruN a/tools/a17-item-nbt-metadata-chat/l05_candidate.py b/tools/a17-item-nbt-metadata-chat/l05_candidate.py
+--- a/tools/a17-item-nbt-metadata-chat/l05_candidate.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/l05_candidate.py	2026-12-26 08:20:40.393474197 +0000
+@@ -0,0 +1,313 @@
++"""T-0010-L05 (A17): isolated reference candidate for ordinary items/NBT, metadata, chat and inventory packets.
++
++Python reference model, NOT the Rust horizon-protocol code. No rustc/cargo here, so no Rust candidate is
++compiled or provided. Stdlib only. No network, no runtime, no auth, no live packets, no menu/activation.
++
++Every decode returns a canonical value or raises UnknownForm / UnknownPacket. Nothing is guessed.
++Supported subset (explicit): slot NBT tags byte, int, string, list of int/string/compound, compound;
++metadata serializers byte(0), int(1), item_stack(7), compound_tag(16); packets system_chat, player_chat,
++profileless_chat, entity_metadata, set_slot, window_items, open_window, close_window (both directions),
++window_click. Packet ids and field types are the minecraft-data 3.120.0 values in PACKET_IDS (tests check them).
++"""
++import json
++import struct
++
++
++class Strict:
++    """Bounded byte reader (same rules as the P1 test reader, copied so this module has no test imports)."""
++
++    def __init__(self, data):
++        self.d, self.p = data, 0
++
++    def take(self, n):
++        if self.p + n > len(self.d):
++            raise UnknownForm("truncated")
++        out = self.d[self.p:self.p + n]
++        self.p += n
++        return out
++
++    def u8(self):
++        return self.take(1)[0]
++
++    def i8(self):
++        return struct.unpack(">b", self.take(1))[0]
++
++    def i16(self):
++        return struct.unpack(">h", self.take(2))[0]
++
++    def i32(self):
++        return struct.unpack(">i", self.take(4))[0]
++
++    def bool(self):
++        v = self.u8()
++        if v not in (0, 1):
++            raise UnknownForm(f"bool byte {v} is not 0/1")
++        return v == 1
++
++    def varint(self):
++        n = shift = 0
++        while True:
++            b = self.u8()
++            n |= (b & 0x7F) << shift
++            if not b & 0x80:
++                break
++            shift += 7
++            if shift > 28:
++                raise UnknownForm("varint too long")
++        return n
++
++    def done(self):
++        if self.p != len(self.d):
++            raise UnknownForm("trailing bytes")
++
++
++class UnknownForm(ValueError):
++    """Explicit refusal: a form this candidate does not map."""
++
++
++class UnknownPacket(ValueError):
++    """Explicit refusal: packet id or name is not in the supported table for this version."""
++
++
++VERSIONS = (763, 764)
++
++SOURCE_ANCHORS = {
++    "minecraft_data_3_120_0": {
++        "763_protocol_json_sha256": "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad",
++        "763_git_blob_sha1": "ded2ed27cd56818fef731b65738fbe6c7fe0893a",
++        "764_protocol_json_sha256": "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc",
++        "764_git_blob_sha1": "e527ecd721cc4c07edc5e1d961daad4c576eeea3",
++    },
++    "reference_json_sha256_prefix": "c6f182d128acb4b7",  # L01-QA extractor output for the two pinned files
++    "patch_blobs": {
++        "T-0007-A17": "53862eda3568b7c8d60a810e920f512aedf4a36d",
++        "T-0010-L05-P1": "1a46f5f9bc7ae49b1d306df5f3bf636d35f7de6d",
++        "T-0010-L05-P2": "d6ffdde082e1b74c6cd23a6f61a97221958c0b34",
++        "T-0010-L01-QA": "5a5c51f277a8626150f290f3b93fa70fd89d1e7a",
++    },
++    "native_tree_blobs": {  # git hash-object in the native base + nine-patch + A17/P1/P2 chain
++        "crates/horizon-protocol/src/buf.rs": "6c4f774367d5cd3c9f6b01761f220e303024bd0c",
++        "crates/horizon-protocol/src/item/v1_20_3.rs": "8a4e1ac5c0f5ff322a9b05292f8db0d2bbd2b8d7",
++        "crates/horizon-protocol/src/adapter/v1_20_2.rs": "b73ac2a19019fad8aadcd752d01bf13aa1715eaa",
++        "crates/horizon-core/src/nbt.rs": "cb195d932397b0decb9bee13e1192d307fef334e",
++        "crates/horizon-protocol/src/adapter.rs": "ca08b38089ad312f9b227caba4c44abcdc6475bd",
++    },
++}
++
++# Metadata serializer ids: identical in 763 and 764 per minecraft-data. Supported subset only.
++SERIALIZERS_SUPPORTED = {0: "byte", 1: "int", 7: "item_stack", 16: "compound_tag"}
++
++# (direction, name) -> packet id, from minecraft-data 3.120.0 (play state, decimal).
++PACKET_IDS = {
++    763: {
++        ("clientbound", "system_chat"): 0x64, ("clientbound", "player_chat"): 0x35,
++        ("clientbound", "profileless_chat"): 0x1B, ("clientbound", "entity_metadata"): 0x52,
++        ("clientbound", "set_slot"): 0x14, ("clientbound", "window_items"): 0x12,
++        ("clientbound", "open_window"): 0x30, ("clientbound", "close_window"): 0x11,
++        ("serverbound", "close_window"): 0x0C, ("serverbound", "window_click"): 0x0B,
++    },
++    764: {
++        ("clientbound", "system_chat"): 0x67, ("clientbound", "player_chat"): 0x37,
++        ("clientbound", "profileless_chat"): 0x1C, ("clientbound", "entity_metadata"): 0x54,
++        ("clientbound", "set_slot"): 0x15, ("clientbound", "window_items"): 0x13,
++        ("clientbound", "open_window"): 0x31, ("clientbound", "close_window"): 0x12,
++        ("serverbound", "close_window"): 0x0E, ("serverbound", "window_click"): 0x0D,
++    },
++}
++
++
++def packet_id(version, direction, name):
++    if version not in VERSIONS:
++        raise UnknownPacket(f"version {version} not in candidate")
++    try:
++        return PACKET_IDS[version][(direction, name)]
++    except KeyError:
++        raise UnknownPacket(f"{direction} {name} not mapped for {version}")
++
++
++def packet_name(version, direction, pid):
++    if version not in VERSIONS:
++        raise UnknownPacket(f"version {version} not in candidate")
++    for (d, name), value in PACKET_IDS[version].items():
++        if d == direction and value == pid:
++            return name
++    raise UnknownPacket(f"{direction} id {pid:#x} not mapped for {version}")
++
++
++# ---- NBT (canonical form: name -> (type, value); lists keep element type) ----
++
++def _read_payload(r, t):
++    if t == 1:
++        return ("byte", r.i8())
++    if t == 3:
++        return ("int", r.i32())
++    if t == 8:
++        return ("string", r.take(struct.unpack(">H", r.take(2))[0]).decode("utf-8"))
++    if t == 9:
++        et = r.u8()
++        n = r.i32()
++        if n < 0:
++            raise UnknownForm("negative list length")
++        if n and et not in (1, 3, 8, 10):
++            raise UnknownForm(f"list element tag {et} not supported")
++        items = []
++        for _ in range(n):
++            if et == 10:
++                items.append(_read_compound(r))
++            else:
++                items.append(_read_payload(r, et)[1])
++        return ("list", et, items)
++    if t == 10:
++        return ("compound", _read_compound(r))
++    raise UnknownForm(f"tag {t} not supported")
++
++
++def _read_compound(r):
++    out = {}
++    while True:
++        child = r.u8()
++        if child == 0:
++            return out
++        name = r.take(struct.unpack(">H", r.take(2))[0]).decode("utf-8")
++        if name in out:
++            raise UnknownForm("duplicate key")
++        out[name] = _read_payload(r, child)
++
++
++def read_nbt(r, version):
++    if r.u8() != 10:
++        raise UnknownForm("root is not a compound")
++    if version == 763:
++        if struct.unpack(">H", r.take(2))[0] != 0:
++            raise UnknownForm("763 root has a non-empty name")
++    elif version != 764:
++        raise UnknownForm("version not in candidate")
++    return _read_compound(r)
++
++
++def read_optional_nbt(r, version):
++    if r.d[r.p:r.p + 1] == b"\x00":
++        r.p += 1
++        return None
++    return read_nbt(r, version)
++
++
++def read_slot(r, version):
++    if not r.bool():
++        return {"present": False}
++    item_id = r.varint()
++    count = r.i8()
++    if not 1 <= count <= 127:
++        raise UnknownForm(f"count {count} outside 1..127")
++    return {"present": True, "id": item_id, "count": count, "nbt": read_optional_nbt(r, version)}
++
++
++def canonical_slot(slot):
++    """Version-neutral form: the NBT codec is gone, the NBT content is kept as sorted JSON."""
++    if not slot["present"]:
++        return {"present": False}
++    nbt = None if slot["nbt"] is None else json.dumps(slot["nbt"], sort_keys=True, ensure_ascii=False)
++    return {"present": True, "id": slot["id"], "count": slot["count"], "nbt": nbt}
++
++
++def decode_slot(data, version):
++    r = Strict(data)
++    slot = read_slot(r, version)
++    r.done()
++    return slot
++
++
++# ---- packets ----
++
++def _text_component(text):
++    try:
++        parsed = json.loads(text)
++    except ValueError:
++        raise UnknownForm("text is not JSON")
++    if not isinstance(parsed, (dict, str)):
++        raise UnknownForm("text is not a text component")
++    return text
++
++
++def decode_window_click(data, version):
++    r = Strict(data)
++    window_id = r.u8()
++    state_id = r.varint()
++    slot_index = r.i16()
++    button = r.i8()
++    mode = r.varint()
++    count = r.varint()
++    changed = []
++    for _ in range(count):
++        location = r.i16()
++        changed.append({"location": location, "item": read_slot(r, version)})
++    cursor = read_slot(r, version)
++    r.done()
++    return {"window": window_id, "state": state_id, "slot": slot_index, "button": button, "mode": mode,
++            "changed": changed, "cursor": cursor}
++
++
++def decode_window_items(data, version):
++    r = Strict(data)
++    window_id = r.u8()
++    state_id = r.varint()
++    count = r.varint()
++    items = [read_slot(r, version) for _ in range(count)]
++    carried = read_slot(r, version)
++    r.done()
++    return {"window": window_id, "state": state_id, "items": items, "carried": carried}
++
++
++def decode_open_window(data, version):
++    r = Strict(data)
++    window_id = r.varint()
++    inventory_type = r.varint()
++    title = r.take(r.varint()).decode("utf-8")
++    r.done()
++    return {"window": window_id, "inventory_type": inventory_type, "title": _text_component(title)}
++
++
++def decode_close_window(data, version):
++    r = Strict(data)
++    window_id = r.u8()
++    r.done()
++    return {"window": window_id}
++
++
++def decode_chat_content(data, version):
++    r = Strict(data)
++    content = r.take(r.varint()).decode("utf-8")
++    action_bar = r.bool()
++    r.done()
++    return {"content": _text_component(content), "action_bar": action_bar}
++
++
++def decode_metadata(data, version):
++    r = Strict(data)
++    entries = []
++    while True:
++        key = r.u8()
++        if key == 0xFF:
++            break
++        serializer = r.varint()
++        kind = SERIALIZERS_SUPPORTED.get(serializer)
++        if kind is None:
++            raise UnknownForm(f"metadata serializer {serializer} not supported")
++        if kind == "byte":
++            value = r.i8()
++        elif kind == "int":
++            value = r.varint()
++        elif kind == "item_stack":
++            value = read_slot(r, version)
++        else:  # compound_tag
++            value = read_nbt(r, version)
++        entries.append((key, kind, value))
++    r.done()
++    return entries
++
++
++def canonical_window_click(decoded):
++    out = dict(decoded)
++    out["changed"] = [{"location": c["location"], "item": canonical_slot(c["item"])} for c in decoded["changed"]]
++    out["cursor"] = canonical_slot(decoded["cursor"])
++    return out
+diff -ruN a/tools/a17-item-nbt-metadata-chat/tests/test_l05_candidate.py b/tools/a17-item-nbt-metadata-chat/tests/test_l05_candidate.py
+--- a/tools/a17-item-nbt-metadata-chat/tests/test_l05_candidate.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/tests/test_l05_candidate.py	2026-12-26 08:20:26.721405151 +0000
+@@ -0,0 +1,190 @@
++"""T-0010-L05 (A17) candidate tests: per-version decoding, canonical equality 763 vs 764, explicit unknowns,
++and source anchors. Stdlib only. No network, no runtime, no live packets.
++
++Run:  cd tools/a17-item-nbt-metadata-chat && python3 -m unittest discover -s tests -v
++Optional: A17_MCD_DIR=<minecraft-data 3.120.0>/data/pc python3 -m unittest discover -s tests -v
++"""
++import hashlib, json, os, sys, unittest
++
++ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, ROOT)
++import l05_candidate as C  # noqa: E402
++from l05_p1_fixtures import varint  # noqa: E402
++
++# Literal hex, copied from the verified A17/P1/P2 fixture outputs (not regenerated here).
++WINDOW_ITEMS = {
++    763: "0005030001010100019d06010a000003000644616d616765000000050000",
++    764: "0005030001010100019d06010a03000644616d616765000000050000",
++}
++WINDOW_CLICK_A = {
++    763: "000700240001020024010140000009019d06010a000003000644616d616765000000050000",
++    764: "000700240001020024010140000009019d06010a03000644616d616765000000050000",
++}
++WINDOW_CLICK_C = {
++    763: "0009ffff0000010009019d06010a00000800044e616d6500017800019d06010a000000",
++    764: "0009ffff0000010009019d06010a0800044e616d6500017800019d06010a00",
++}
++OPEN_CHEST = "ac0202107b2274657874223a224368657374227d"  # identical in 763 and 764
++CLOSE_255 = "ff"
++METADATA = {
++    763: "0000020107019d06010a000003000644616d616765000000050002100a00000100017801000301ac02ff",
++    764: "0000020107019d06010a03000644616d616765000000050002100a0100017801000301ac02ff",
++}
++SYSTEM_CHAT = "177b2274657874223a22d09fd180d0b8d0b2d0b5d182227d00"  # identical in 763 and 764
++
++ANCHORS = C.SOURCE_ANCHORS
++
++
++class PacketTable(unittest.TestCase):
++    def test_literal_ids(self):
++        self.assertEqual(C.packet_id(763, "clientbound", "open_window"), 0x30)
++        self.assertEqual(C.packet_id(764, "clientbound", "open_window"), 0x31)
++        self.assertEqual(C.packet_id(763, "clientbound", "close_window"), 0x11)
++        self.assertEqual(C.packet_id(764, "clientbound", "close_window"), 0x12)
++        self.assertEqual(C.packet_id(763, "serverbound", "window_click"), 0x0B)
++        self.assertEqual(C.packet_id(764, "serverbound", "window_click"), 0x0D)
++        self.assertEqual(C.packet_id(763, "clientbound", "system_chat"), 0x64)
++        self.assertEqual(C.packet_id(764, "clientbound", "system_chat"), 0x67)
++
++    def test_name_lookup_is_inverse(self):
++        for v in C.VERSIONS:
++            for (d, name), pid in C.PACKET_IDS[v].items():
++                self.assertEqual(C.packet_name(v, d, pid), name)
++
++    def test_unknown_packet_is_refused(self):
++        with self.assertRaises(C.UnknownPacket):
++            C.packet_id(763, "clientbound", "map_chunk_not_in_table")
++        with self.assertRaises(C.UnknownPacket):
++            C.packet_name(764, "clientbound", 0x7F)
++        with self.assertRaises(C.UnknownPacket):
++            C.packet_id(762, "clientbound", "system_chat")  # not a candidate version
++
++    def test_minecraft_data_cross_check(self):
++        base = os.environ.get("A17_MCD_DIR")
++        if not base:
++            self.skipTest("A17_MCD_DIR not set")
++        for folder, v in [("1.20", 763), ("1.20.2", 764)]:
++            with open(os.path.join(base, folder, "protocol.json"), encoding="utf-8") as fh:
++                P = json.load(fh)
++            for direction, key in [("clientbound", "toClient"), ("serverbound", "toServer")]:
++                mappings = next(f["type"][1]["mappings"] for f in P["play"][key]["types"]["packet"][1] if f["name"] == "name")
++                by_name = {v2: int(k, 16) if k.lower().startswith("0x") else int(k) for k, v2 in mappings.items()}
++                for (d, name), pid in C.PACKET_IDS[v].items():
++                    if d == direction:
++                        self.assertEqual(by_name[name], pid, f"{v} {d} {name}")
++
++
++class DecodeLiteralForms(unittest.TestCase):
++    def test_window_items_same_canonical_content(self):
++        a = C.decode_window_items(bytes.fromhex(WINDOW_ITEMS[763]), 763)
++        b = C.decode_window_items(bytes.fromhex(WINDOW_ITEMS[764]), 764)
++        self.assertEqual(a["window"], 0)
++        self.assertEqual(a["state"], 5)
++        self.assertEqual(len(a["items"]), 3)
++        self.assertEqual([C.canonical_slot(s) for s in a["items"]], [C.canonical_slot(s) for s in b["items"]])
++        self.assertEqual(C.canonical_slot(a["items"][2])["id"], 797)
++        self.assertEqual(C.canonical_slot(a["items"][2])["count"], 1)
++
++    def test_window_click_canonical_equal_and_exact_fields(self):
++        a = C.decode_window_click(bytes.fromhex(WINDOW_CLICK_A[763]), 763)
++        b = C.decode_window_click(bytes.fromhex(WINDOW_CLICK_A[764]), 764)
++        self.assertEqual((a["window"], a["state"], a["slot"], a["button"], a["mode"]), (0, 7, 36, 0, 1))
++        self.assertEqual(C.canonical_window_click(a), C.canonical_window_click(b))
++        self.assertEqual(a["changed"][0]["location"], 36)
++        self.assertEqual(C.canonical_slot(a["changed"][0]["item"])["count"], 64)
++
++    def test_window_click_nbt_content_survives_both_codecs(self):
++        a = C.decode_window_click(bytes.fromhex(WINDOW_CLICK_C[763]), 763)
++        b = C.decode_window_click(bytes.fromhex(WINDOW_CLICK_C[764]), 764)
++        self.assertEqual(C.canonical_window_click(a), C.canonical_window_click(b))
++        nbt = json.loads(C.canonical_slot(a["changed"][0]["item"])["nbt"])
++        self.assertEqual(nbt, {"Name": ["string", "x"]})
++
++    def test_open_and_close(self):
++        o = C.decode_open_window(bytes.fromhex(OPEN_CHEST), 763)
++        self.assertEqual((o["window"], o["inventory_type"], o["title"]), (300, 2, '{"text":"Chest"}'))
++        self.assertEqual(C.decode_open_window(bytes.fromhex(OPEN_CHEST), 764), o)
++        self.assertEqual(C.decode_close_window(bytes.fromhex(CLOSE_255), 764), {"window": 255})
++
++    def test_metadata_same_canonical_entries(self):
++        a = C.decode_metadata(bytes.fromhex(METADATA[763]), 763)
++        b = C.decode_metadata(bytes.fromhex(METADATA[764]), 764)
++        self.assertEqual([e[:2] for e in a], [(0, "byte"), (1, "item_stack"), (2, "compound_tag"), (3, "int")])
++        self.assertEqual(a[0][2], 2)
++        self.assertEqual(a[3][2], 300)
++        self.assertEqual(C.canonical_slot(a[1][2]), C.canonical_slot(b[1][2]))
++        self.assertEqual(a[2][2], b[2][2])
++
++    def test_system_chat_content(self):
++        c = C.decode_chat_content(bytes.fromhex(SYSTEM_CHAT), 763)
++        self.assertEqual(c["content"], '{"text":"Привет"}')
++        self.assertFalse(c["action_bar"])
++        self.assertEqual(C.decode_chat_content(bytes.fromhex(SYSTEM_CHAT), 764), c)
++
++
++class ExplicitUnknowns(unittest.TestCase):
++    def test_metadata_unknown_serializer_refused(self):
++        for serializer in (5, 99):  # 5 = component (not in the supported subset), 99 = absent
++            data = bytes([0]) + varint(serializer) + b"\x00" + b"\xff"
++            with self.assertRaises(C.UnknownForm):
++                C.decode_metadata(data, 764)
++
++    def test_nbt_unsupported_tag_refused(self):
++        # slot present, id 1, count 1, NBT compound containing an int-array (tag 11) child
++        body = b"\x01" + varint(1) + b"\x01" + b"\x0a" + b"\x00\x00" + b"\x0b" + b"\x00\x01a" + b"\x00\x00\x00\x00" + b"\x00"
++        with self.assertRaises(C.UnknownForm):
++            C.decode_slot(body, 763)
++
++    def test_count_zero_present_refused(self):
++        with self.assertRaises(C.UnknownForm):
++            C.decode_slot(b"\x01" + varint(1) + b"\x00" + b"\x00", 764)
++
++    def test_non_json_chat_refused(self):
++        raw = b"hello"
++        with self.assertRaises(C.UnknownForm):
++            C.decode_chat_content(varint(len(raw)) + raw + b"\x00", 764)
++
++    def test_non_component_title_refused(self):
++        raw = b"[1]"
++        with self.assertRaises(C.UnknownForm):
++            C.decode_open_window(varint(1) + varint(0) + varint(len(raw)) + raw, 763)
++
++    def test_763_named_root_must_have_empty_name(self):
++        # slot with compound root that carries the 764 (nameless) form, read as 763: name length is 0x0000 -> ok,
++        # but a non-empty name in the same position is refused explicitly.
++        body = b"\x01" + varint(1) + b"\x01" + b"\x0a" + b"\x00\x02" + b"ab" + b"\x00"
++        with self.assertRaises(C.UnknownForm):
++            C.decode_slot(body, 763)
++
++    def test_unknown_version_refused(self):
++        with self.assertRaises(C.UnknownForm):
++            C.read_nbt(C.Strict(b"\x0a\x00"), 765)
++
++
++class SourceAnchors(unittest.TestCase):
++    def test_anchor_format(self):
++        m = ANCHORS["minecraft_data_3_120_0"]
++        for key in ("763_git_blob_sha1", "764_git_blob_sha1"):
++            self.assertEqual(len(m[key]), 40)
++        for key in ("763_protocol_json_sha256", "764_protocol_json_sha256"):
++            self.assertEqual(len(m[key]), 64)
++        self.assertEqual(len(ANCHORS["reference_json_sha256_prefix"]), 16)
++        for sha in ANCHORS["patch_blobs"].values():
++            self.assertEqual(len(sha), 40)
++        for sha in ANCHORS["native_tree_blobs"].values():
++            self.assertEqual(len(sha), 40)
++
++    def test_minecraft_data_files_match_anchors(self):
++        base = os.environ.get("A17_MCD_DIR")
++        if not base:
++            self.skipTest("A17_MCD_DIR not set")
++        m = ANCHORS["minecraft_data_3_120_0"]
++        for folder, v in [("1.20", "763"), ("1.20.2", "764")]:
++            with open(os.path.join(base, folder, "protocol.json"), "rb") as fh:
++                data = fh.read()
++            self.assertEqual(hashlib.sha256(data).hexdigest(), m[f"{v}_protocol_json_sha256"], folder)
++            self.assertEqual(hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest(), m[f"{v}_git_blob_sha1"], folder)
++
++
++if __name__ == "__main__":
++    unittest.main()
