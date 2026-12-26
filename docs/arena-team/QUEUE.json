@@ -434,7 +434,7 @@
       "task": "T-0010-L04",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L04",
-      "state": "assigned",
+      "state": "sent",
       "depends_on": [
         "T-0010-L02",
         "T-0010-L03",
@@ -447,7 +447,8 @@
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
       "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch",
-      "verification": "Prerequisite fixture models verified; ready for standalone Rust candidate, not runtime activation."
+      "verification": "Prerequisite fixture models verified; ready for standalone Rust candidate, not runtime activation.",
+      "delivery": "26.12 14:22 UTC+5 RUN via Arena UI; matching text and Stop generating confirmed."
     },
     {
       "agent": "A17",
