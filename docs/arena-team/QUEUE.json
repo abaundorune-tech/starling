@@ -388,13 +388,14 @@
       "task": "T-0010-L01",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L01",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0007-A13"
       ],
       "result": "docs/arena-team/inbox/A13/T-0010-L01-result.md",
       "patch": "docs/arena-team/inbox/A13/T-0010-L01.patch",
-      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed."
+      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed.",
+      "verification": "UI Download patch relay; 361/361 login/config/play IDs, 359/359 top-level field name sequences, 940/940 scalar type fields match pinned sources. 35 complex fields collapsed to container counts; nested schemas incomplete; 9 tests are specifications, not executed. Not accepted for integration."
     },
     {
       "agent": "A14",
@@ -542,13 +543,14 @@
       "task": "T-0007-R1-A16",
       "task_file": "docs/arena-team/tasks/T-0007.md",
       "section": "T-0007-R1-A16",
-      "state": "sent",
+      "state": "blocked",
       "depends_on": [
         "T-0007-A13"
       ],
       "result": "docs/arena-team/inbox/A16/T-0007-R1-A16-result.md",
       "patch": "docs/arena-team/inbox/A16/T-0007-R1-A16.patch",
-      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed."
+      "delivery": "26.12 11:47 UTC+5: RUN delivered to existing Arena chat; Stop generating confirmed.",
+      "verification": "UI Download patch relay. 763 LoginSuccess→Play and no login ack correctly modeled, git apply --check passes, but malformed inner doc comments after outer doc comments, incorrect 764 expected vector [0,1,2,3,None], no compiled Rust test. Not accepted."
     }
   ]
 }
