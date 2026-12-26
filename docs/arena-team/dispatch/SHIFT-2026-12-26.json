@@ -89,7 +89,8 @@
       "state": "assigned",
       "ref": "arena/25848ad4-starling",
       "result": "docs/arena-team/inbox/A7/T-0011-A7-result.md",
-      "patch": "docs/arena-team/inbox/A7/T-0011-A7.patch"
+      "patch": "docs/arena-team/inbox/A7/T-0011-A7.patch",
+      "ref_evidence": "48f632e7d8a934c8720f9c22cc6b9da4faa2b4bc"
     },
     {
       "agent": "A8",
@@ -100,7 +101,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A8/T-0011-A8-result.md",
-      "patch": "docs/arena-team/inbox/A8/T-0011-A8.patch"
+      "patch": "docs/arena-team/inbox/A8/T-0011-A8.patch",
+      "ref": "arena/457a8778-starling",
+      "ref_evidence": "d6c4400b241e4ed96d2ff3bfcdd329072647580a"
     },
     {
       "agent": "A9",
@@ -111,7 +114,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A9/T-0011-A9-result.md",
-      "patch": "docs/arena-team/inbox/A9/T-0011-A9.patch"
+      "patch": "docs/arena-team/inbox/A9/T-0011-A9.patch",
+      "ref": "arena/2e8b9a17-starling",
+      "ref_evidence": "47ddea56e3200a264ca349c236264b7b66287a8d"
     },
     {
       "agent": "A10",
@@ -122,7 +127,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A10/T-0011-A10-result.md",
-      "patch": "docs/arena-team/inbox/A10/T-0011-A10.patch"
+      "patch": "docs/arena-team/inbox/A10/T-0011-A10.patch",
+      "ref": "arena/91557630-starling",
+      "ref_evidence": "fbf936b46b05c4c6dc91242c049c59666d373fd7"
     },
     {
       "agent": "A11",
@@ -133,7 +140,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A11/T-0011-A11-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/848a87c7-starling",
+      "ref_evidence": "7e21da8d2526dcac69684b6520235e9aec342e6b"
     },
     {
       "agent": "A12",
@@ -144,7 +153,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A12/T-0011-A12-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/67b10062-starling",
+      "ref_evidence": "48c6367c01767a4a256f7793b76491f269dbe54a"
     },
     {
       "agent": "A13",
@@ -167,7 +178,8 @@
       "state": "assigned",
       "ref": "arena/225ccfa1-starling",
       "result": "docs/arena-team/inbox/A14/T-0011-A14-result.md",
-      "patch": null
+      "patch": null,
+      "ref_evidence": "ab416f11dbfe6bcd8b50a349267dc4db4da9e99c"
     },
     {
       "agent": "A15",
@@ -179,7 +191,8 @@
       "state": "assigned",
       "ref": "arena/f1fa0d5d-starling",
       "result": "docs/arena-team/inbox/A15/T-0011-A15-result.md",
-      "patch": "docs/arena-team/inbox/A15/T-0011-A15.patch"
+      "patch": "docs/arena-team/inbox/A15/T-0011-A15.patch",
+      "ref_evidence": "8aa740e787c904a29e8d30e6eaca5022607c1c32"
     },
     {
       "agent": "A16",
@@ -202,7 +215,8 @@
       "state": "assigned",
       "ref": "arena/9582b5a5-starling",
       "result": "docs/arena-team/inbox/A17/T-0011-A17-result.md",
-      "patch": "docs/arena-team/inbox/A17/T-0011-A17.patch"
+      "patch": "docs/arena-team/inbox/A17/T-0011-A17.patch",
+      "ref_evidence": "a61aea56b59bbe5f6cd0ccbc3cdb9b3a2b255c5f"
     },
     {
       "agent": "A18",
@@ -214,7 +228,8 @@
       "state": "assigned",
       "ref": "arena/1c7aa801-starling",
       "result": "docs/arena-team/inbox/A18/T-0011-A18-result.md",
-      "patch": null
+      "patch": null,
+      "ref_evidence": "5515f360ef8ac027c5333111c54b994a6c6c04ba"
     },
     {
       "agent": "A19",
@@ -225,7 +240,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A19/T-0011-A19-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/7bbf5542-starling",
+      "ref_evidence": "39556540a7fb1fca9a3ffa92fb19b71cd4ccae37"
     },
     {
       "agent": "A20",
@@ -236,7 +253,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A20/T-0011-A20-result.md",
-      "patch": "docs/arena-team/inbox/A20/T-0011-A20.patch"
+      "patch": "docs/arena-team/inbox/A20/T-0011-A20.patch",
+      "ref": "arena/dce7662d-starling",
+      "ref_evidence": "113d2d03cf9c1e5023774281e4c697b3497b36eb"
     },
     {
       "agent": "A21",
@@ -247,7 +266,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A21/T-0011-A21-result.md",
-      "patch": "docs/arena-team/inbox/A21/T-0011-A21.patch"
+      "patch": "docs/arena-team/inbox/A21/T-0011-A21.patch",
+      "ref": "arena/cc6504ba-starling",
+      "ref_evidence": "f708cdaa452c8ca4893c67dbb126439e6dcc7d31"
     },
     {
       "agent": "A22",
@@ -258,7 +279,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A22/T-0011-A22-result.md",
-      "patch": "docs/arena-team/inbox/A22/T-0011-A22.patch"
+      "patch": "docs/arena-team/inbox/A22/T-0011-A22.patch",
+      "ref": "arena/1881269d-starling",
+      "ref_evidence": "08e2e951c3149f8b02a1b0a45813c07c6c990ba0"
     },
     {
       "agent": "A23",
@@ -269,7 +292,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A23/T-0011-A23-result.md",
-      "patch": "docs/arena-team/inbox/A23/T-0011-A23.patch"
+      "patch": "docs/arena-team/inbox/A23/T-0011-A23.patch",
+      "ref": "arena/4b82ca8b-starling",
+      "ref_evidence": "aefb57a932b7b8f6360e75e9b726a1652e3c2884"
     },
     {
       "agent": "A24",
@@ -280,7 +305,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A24/T-0011-A24-result.md",
-      "patch": "docs/arena-team/inbox/A24/T-0011-A24.patch"
+      "patch": "docs/arena-team/inbox/A24/T-0011-A24.patch",
+      "ref": "arena/677f71cf-starling",
+      "ref_evidence": "21b93f6e59c69a948953ffa6cbf20ac0474580cb"
     },
     {
       "agent": "A25",
@@ -291,7 +318,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A25/T-0011-A25-result.md",
-      "patch": "docs/arena-team/inbox/A25/T-0011-A25.patch"
+      "patch": "docs/arena-team/inbox/A25/T-0011-A25.patch",
+      "ref": "arena/d4fd3156-starling",
+      "ref_evidence": "9df3d5775e66da5a427058237db984a3f55ff666"
     },
     {
       "agent": "A26",
@@ -302,7 +331,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A26/T-0011-A26-result.md",
-      "patch": "docs/arena-team/inbox/A26/T-0011-A26.patch"
+      "patch": "docs/arena-team/inbox/A26/T-0011-A26.patch",
+      "ref": "arena/de1be1a4-starling",
+      "ref_evidence": "72c3a7f6ea7276b1118df36ef7367b34ef0d14a4"
     },
     {
       "agent": "A27",
@@ -313,7 +344,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A27/T-0011-A27-result.md",
-      "patch": "docs/arena-team/inbox/A27/T-0011-A27.patch"
+      "patch": "docs/arena-team/inbox/A27/T-0011-A27.patch",
+      "ref": "arena/ebc901d7-starling",
+      "ref_evidence": "3734bc9d0c9b9bed3a90edcd2c120d4c54ed2d31"
     },
     {
       "agent": "A28",
@@ -324,7 +357,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A28/T-0011-A28-result.md",
-      "patch": "docs/arena-team/inbox/A28/T-0011-A28.patch"
+      "patch": "docs/arena-team/inbox/A28/T-0011-A28.patch",
+      "ref": "arena/004cd5ab-starling",
+      "ref_evidence": "3106ddfbbfcaf1062836c88e0b7ede90e7456f79"
     },
     {
       "agent": "A29",
@@ -335,7 +370,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A29/T-0011-A29-result.md",
-      "patch": "docs/arena-team/inbox/A29/T-0011-A29.patch"
+      "patch": "docs/arena-team/inbox/A29/T-0011-A29.patch",
+      "ref": "arena/f3beb540-starling",
+      "ref_evidence": "e3d19e687f7ed2547c093640e642b7ba350bcf0e"
     },
     {
       "agent": "A30",
@@ -346,7 +383,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A30/T-0011-A30-result.md",
-      "patch": "docs/arena-team/inbox/A30/T-0011-A30.patch"
+      "patch": "docs/arena-team/inbox/A30/T-0011-A30.patch",
+      "ref": "arena/b30b5344-starling",
+      "ref_evidence": "af745e57cb2870775909c3c0a743c74fa1964e00"
     },
     {
       "agent": "A31",
@@ -357,7 +396,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A31/T-0011-A31-result.md",
-      "patch": "docs/arena-team/inbox/A31/T-0011-A31.patch"
+      "patch": "docs/arena-team/inbox/A31/T-0011-A31.patch",
+      "ref": "arena/fe41355b-starling",
+      "ref_evidence": "6c58358be147878a9dc024dd5b9828019945fde0"
     },
     {
       "agent": "A32",
@@ -368,7 +409,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A32/T-0011-A32-result.md",
-      "patch": "docs/arena-team/inbox/A32/T-0011-A32.patch"
+      "patch": "docs/arena-team/inbox/A32/T-0011-A32.patch",
+      "ref": "arena/30c2d7c9-starling",
+      "ref_evidence": "ede379744b788594b961ea3effa3cb3d6e3cc8ec"
     },
     {
       "agent": "A33",
@@ -379,7 +422,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A33/T-0011-A33-result.md",
-      "patch": "docs/arena-team/inbox/A33/T-0011-A33.patch"
+      "patch": "docs/arena-team/inbox/A33/T-0011-A33.patch",
+      "ref": "arena/bd4ce439-starling",
+      "ref_evidence": "8f0fe5a5dd02a55365d579fc4f8cc6ae34f62e2a"
     },
     {
       "agent": "A34",
@@ -390,7 +435,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A34/T-0011-A34-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/9e0e3f7e-starling",
+      "ref_evidence": "fb5541c90d7cdce30cc8b57a577f01a923e5fa85"
     },
     {
       "agent": "A35",
@@ -401,7 +448,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A35/T-0011-A35-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/7b044ddd-starling",
+      "ref_evidence": "5196cc8b06687c6cfe1fe2da9868324090a08346"
     },
     {
       "agent": "A36",
@@ -412,7 +461,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A36/T-0011-A36-result.md",
-      "patch": "docs/arena-team/inbox/A36/T-0011-A36.patch"
+      "patch": "docs/arena-team/inbox/A36/T-0011-A36.patch",
+      "ref": "arena/3926d1ee-starling",
+      "ref_evidence": "6de16c94839676710ca4665d57a53d5a4d9131cc"
     },
     {
       "agent": "A37",
@@ -423,7 +474,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A37/T-0011-A37-result.md",
-      "patch": "docs/arena-team/inbox/A37/T-0011-A37.patch"
+      "patch": "docs/arena-team/inbox/A37/T-0011-A37.patch",
+      "ref": "arena/03f99a32-starling",
+      "ref_evidence": "838784516df50efd4d060fa805c40ae7e5e9a57d"
     },
     {
       "agent": "A38",
@@ -434,7 +487,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A38/T-0011-A38-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/2711d099-starling",
+      "ref_evidence": "d6e441cbeb0dde3e4b132d810697429919be38db"
     },
     {
       "agent": "A39",
@@ -445,7 +500,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A39/T-0011-A39-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/9ef119ab-a39",
+      "ref_evidence": "67ec5bb268665d78a16d730a97dff149d391803c"
     },
     {
       "agent": "A40",
@@ -467,7 +524,9 @@
       "depends_on": [],
       "state": "assigned",
       "result": "docs/arena-team/inbox/A41/T-0011-A41-result.md",
-      "patch": null
+      "patch": null,
+      "ref": "arena/1881464b-starling",
+      "ref_evidence": "e8380b09cf66c5921b6c7a25d67c9532695b797d"
     },
     {
       "agent": "A42",
