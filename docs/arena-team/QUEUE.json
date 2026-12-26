@@ -415,7 +415,7 @@
       "task": "T-0010-L03",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L03",
-      "state": "sent",
+      "state": "verified",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -426,7 +426,7 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L03-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L03.patch",
-      "verification": "Prerequisites verified fixture/design-only; assigned to A7, current standalone model 13/13 Rust. Candidate only, no activation.",
+      "verification": "A7 exact GitHub patch 1b27c1f8… SHA256 a0ed4182…; git apply checked isolated additions; standalone Rust 1.95.0 21/21 actual. Unwired fixture-gated candidate, 764 model preservation only; no runtime.",
       "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
@@ -434,7 +434,7 @@
       "task": "T-0010-L04",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L04",
-      "state": "waiting_dependency",
+      "state": "assigned",
       "depends_on": [
         "T-0010-L02",
         "T-0010-L03",
@@ -442,10 +442,12 @@
         "T-0010-L02-R1",
         "T-0010-L04-P1",
         "T-0010-L02-P3",
-        "T-0010-L04-P2"
+        "T-0010-L04-P2",
+        "T-0010-L02-P5"
       ],
       "result": "docs/arena-team/inbox/A15/T-0010-L04-result.md",
-      "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch"
+      "patch": "docs/arena-team/inbox/A15/T-0010-L04.patch",
+      "verification": "Prerequisite fixture models verified; ready for standalone Rust candidate, not runtime activation."
     },
     {
       "agent": "A17",
@@ -708,7 +710,7 @@
       ],
       "result": "docs/arena-team/inbox/A17/T-0010-L05-RUST-result.md",
       "patch": "docs/arena-team/inbox/A17/T-0010-L05-RUST.patch",
-      "verification": "Partial L05 Python fixture reference independently verified; Rust port is a separate bounded follow-up.",
+      "verification": "Agent UI asked because cached branch omitted criteria; 14:21 selected exact Uncompiled Rust-порт option, continued Stop generating. Do not resend.",
       "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     },
     {
@@ -716,14 +718,14 @@
       "task": "T-0010-L02-P5",
       "section": "T-0010-L02-P5",
       "task_file": "docs/arena-team/tasks/T-0010.md",
-      "state": "sent",
+      "state": "verified",
       "depends_on": [
         "T-0010-L02-P4",
         "T-0010-L02-P3"
       ],
       "result": "docs/arena-team/inbox/A14/T-0010-L02-P5-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02-P5.patch",
-      "verification": "P3 fixtures and P4 source anchors verified.",
+      "verification": "A14 exact patch dae3ea6f… SHA256 0d235511…; isolated apply and Rust 1.95.0 16/16 actual, including concurrent readers, atomic replacement and reset. Synthetic test-only.",
       "delivery": "26.12 13:51 UTC+5 RUN through Arena UI; matching command and Stop generating confirmed."
     }
   ]
