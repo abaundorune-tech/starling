@@ -1,0 +1,70 @@
+diff --git a/crates/horizon-client/assets/horizon/lang/en_us.json b/crates/horizon-client/assets/horizon/lang/en_us.json
+index cef3b71..de78016 100644
+--- a/crates/horizon-client/assets/horizon/lang/en_us.json
++++ b/crates/horizon-client/assets/horizon/lang/en_us.json
+@@ -1716,22 +1716,22 @@
+   "disconnect.genericReason": "Internal Exception: %s",
+   "disconnect.loginFailedInfo": "Failed to verify username! %s",
+   "disconnect.timeout": "Connection timed out: the server did not respond within 30 seconds.",
+-  "multiplayer.status.incompatible": "Incompatible version!",
++  "multiplayer.status.incompatible": "Version mismatch; select matching version.",
+   "multiplayer.status.old": "Old version",
+   "horizon.multiplayer.version.title": "Server Version",
+-  "horizon.multiplayer.version.note": "Not tested means no proof against a vanilla server yet.",
++  "horizon.multiplayer.version.note": "Table: protocols, not verified joins.",
+   "horizon.multiplayer.version.button": "Version",
+   "horizon.multiplayer.version.reset": "Reset",
+   "horizon.multiplayer.version.current": "Current",
+   "horizon.multiplayer.version.auto": "Automatic",
+   "horizon.multiplayer.version.auto.short": "Auto",
+-  "horizon.multiplayer.version.auto.note": "Joins at the protocol the server reports; %s for older ones",
++  "horizon.multiplayer.version.auto.note": "Server protocol; %s allows older too.",
+   "horizon.multiplayer.version.native": "This build only",
+-  "horizon.multiplayer.version.native.note": "Speaks %s and refuses a server that reports another",
+-  "horizon.multiplayer.version.proven.note": "Speaks %s; tested on a vanilla server with this build",
+-  "horizon.multiplayer.version.unproven.note": "Speaks %s; not tested on a vanilla server, so joining may fail",
++  "horizon.multiplayer.version.native.note": "This build's protocol (%s) only.",
++  "horizon.multiplayer.version.proven.note": "%s; verified with this build.",
++  "horizon.multiplayer.version.unproven.note": "%s; not verified, experimental.",
+   "horizon.multiplayer.version.unknown": "Unrecognized request",
+   "horizon.multiplayer.version.refused.short": "Refused",
+-  "horizon.multiplayer.version.refused.note": "Names no release this build can speak; joining is refused",
+-  "horizon.multiplayer.version.unsupported.note": "%s is not supported by this build; joining is refused"
++  "horizon.multiplayer.version.refused.note": "No matching release; joining refused.",
++  "horizon.multiplayer.version.unsupported.note": "%s unsupported; joining refused."
+ }
+diff --git a/crates/horizon-client/assets/horizon/lang/ru_ru.json b/crates/horizon-client/assets/horizon/lang/ru_ru.json
+index ad663bc..ca8f08e 100644
+--- a/crates/horizon-client/assets/horizon/lang/ru_ru.json
++++ b/crates/horizon-client/assets/horizon/lang/ru_ru.json
+@@ -1432,22 +1432,22 @@
+   "disconnect.genericReason": "Внутреннее исключение: %s",
+   "disconnect.loginFailedInfo": "Не удалось проверить имя пользователя! %s",
+   "disconnect.timeout": "Тайм-аут соединения: сервер не отвечал в течение 30 секунд.",
+-  "multiplayer.status.incompatible": "Несовместимая версия!",
++  "multiplayer.status.incompatible": "Несоответствие версий; выберите версию.",
+   "multiplayer.status.old": "Старая версия",
+   "horizon.multiplayer.version.title": "Версия сервера",
+-  "horizon.multiplayer.version.note": "Не проверено означает, что ещё нет подтверждения работы с обычным сервером.",
++  "horizon.multiplayer.version.note": "Таблица протоколов ≠ проверенный вход.",
+   "horizon.multiplayer.version.button": "Версия",
+   "horizon.multiplayer.version.reset": "Сбросить",
+   "horizon.multiplayer.version.current": "Текущая",
+   "horizon.multiplayer.version.auto": "Автоматически",
+   "horizon.multiplayer.version.auto.short": "Авто",
+-  "horizon.multiplayer.version.auto.note": "Соединяется по протоколу, который сообщает сервер; %s для более старых.",
++  "horizon.multiplayer.version.auto.note": "Протокол сервера; %s также старые.",
+   "horizon.multiplayer.version.native": "Только эта сборка",
+-  "horizon.multiplayer.version.native.note": "Использует протокол %s и отклоняет сервер, который сообщает о другой.",
+-  "horizon.multiplayer.version.proven.note": "Использует протокол %s; проверено на обычном сервере с этой сборкой.",
+-  "horizon.multiplayer.version.unproven.note": "Использует протокол %s; не проверено на обычном сервере, подключение может не сработать.",
++  "horizon.multiplayer.version.native.note": "Протокол только этой сборки (%s).",
++  "horizon.multiplayer.version.proven.note": "%s; проверено с этой сборкой.",
++  "horizon.multiplayer.version.unproven.note": "%s; не проверено, экспериментально.",
+   "horizon.multiplayer.version.unknown": "Неизвестный запрос",
+   "horizon.multiplayer.version.refused.short": "Отказано",
+-  "horizon.multiplayer.version.refused.note": "Не называет ни один релиз, который эта сборка может поддерживать; подключение отклонено.",
+-  "horizon.multiplayer.version.unsupported.note": "%s не поддерживается этой сборкой; подключение отклонено."
++  "horizon.multiplayer.version.refused.note": "Нет подходящего релиза; вход отклонён.",
++  "horizon.multiplayer.version.unsupported.note": "%s не поддерживается; вход отклонён."
+ }
