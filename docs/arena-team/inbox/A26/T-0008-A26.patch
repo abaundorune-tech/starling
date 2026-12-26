@@ -1,0 +1,433 @@
+From 6832d83b2731966be55cf3ad1077a78f7e7d1bb3 Mon Sep 17 00:00:00 2001
+From: Arena A26 <a26@arena.invalid>
+Date: Sat, 26 Dec 2026 05:25:36 +0000
+Subject: [PATCH] T-0008-A26: 1.19.2->1.19.3 registry diff fixture
+ (blocks/items/entity, data-only)
+
+Co-authored-by: arena-ai-coding-agent[bot] <298482267+arena-ai-coding-agent[bot]@users.noreply.github.com>
+---
+ .../T-0008-A26/registry-1.19.2-to-1.19.3.json | 350 ++++++++++++++++++
+ .../arena-team/inbox/A26/T-0008-A26-result.md |  53 +++
+ 2 files changed, 403 insertions(+)
+ create mode 100644 docs/arena-team/fixtures/T-0008-A26/registry-1.19.2-to-1.19.3.json
+ create mode 100644 docs/arena-team/inbox/A26/T-0008-A26-result.md
+
+diff --git a/docs/arena-team/fixtures/T-0008-A26/registry-1.19.2-to-1.19.3.json b/docs/arena-team/fixtures/T-0008-A26/registry-1.19.2-to-1.19.3.json
+new file mode 100644
+index 00000000..9f6785dd
+--- /dev/null
++++ b/docs/arena-team/fixtures/T-0008-A26/registry-1.19.2-to-1.19.3.json
+@@ -0,0 +1,350 @@
++{
++ "fixture": "T-0008-A26 registry diff 1.19.2 -> 1.19.3 (test-only data, summary)",
++ "scope": "blocks, items, entities; data-only; no ServerVersion/UI activation",
++ "protocol": {
++  "1.19.2": 760,
++  "1.19.3": 761
++ },
++ "provenance": {
++  "package": "minecraft-data@3.120.0 (npm, MIT, PrismarineJS/node-minecraft-data)",
++  "tarball": "https://registry.npmjs.org/minecraft-data/-/minecraft-data-3.120.0.tgz",
++  "tarball_sha256": "d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c",
++  "tarball_integrity": "sha512-YIh9ph3LAbeo6LZrQPgVTI63ouN+Rh/qN7LD9GaOLMVILFX2TLUHCAZLIiPdpTV0WCRimOTTl1NvRRf2MlpyBQ==",
++  "files_sha256": {
++   "1.19.2/blocks.json": "f2fb6606b46f192c0eabcada6ed227250507e13fc2a4713f82e8f9a3f060324f",
++   "1.19.3/blocks.json": "6b6fc77ee5e927f2e184675fd6859c1cdcb32cb8c1c2446b063bd0015f8d8ca4",
++   "1.19.2/items.json": "8762a2401d42470c4c69283843e3a5c0b8cf87259c058da372c802214a44df77",
++   "1.19.3/items.json": "b2ed080d8750b167dcc0e5d9251df2fe6f7dfb9be49a1adff4b19bb35243008b",
++   "1.19.2/entities.json": "98b376150795547622390d941ecae12caef5259e6e99b4754b363abffeaf234f",
++   "1.19.3/entities.json": "9cef4b6a0781d01fbb8b8578ff21b130c2950c18a510d91d672acc4c74f4fefe"
++  },
++  "caveat": "Community-maintained derivative of Mojang data; not checked against Mojang piston-meta (host not allowed in this sandbox)."
++ },
++ "counts": {
++  "blocks.json": {
++   "1.19.2": 933,
++   "1.19.3": 972
++  },
++  "items.json": {
++   "1.19.2": 1152,
++   "1.19.3": 1186
++  },
++  "entities.json": {
++   "1.19.2": 118,
++   "1.19.3": 119
++  }
++ },
++ "raw_name_diff": {
++  "blocks.json": {
++   "added": [
++    "acacia_hanging_sign",
++    "acacia_wall_hanging_sign",
++    "bamboo_block",
++    "bamboo_button",
++    "bamboo_door",
++    "bamboo_fence",
++    "bamboo_fence_gate",
++    "bamboo_hanging_sign",
++    "bamboo_mosaic",
++    "bamboo_mosaic_slab",
++    "bamboo_mosaic_stairs",
++    "bamboo_planks",
++    "bamboo_pressure_plate",
++    "bamboo_sign",
++    "bamboo_slab",
++    "bamboo_stairs",
++    "bamboo_trapdoor",
++    "bamboo_wall_hanging_sign",
++    "bamboo_wall_sign",
++    "birch_hanging_sign",
++    "birch_wall_hanging_sign",
++    "chiseled_bookshelf",
++    "crimson_hanging_sign",
++    "crimson_wall_hanging_sign",
++    "dark_oak_hanging_sign",
++    "dark_oak_wall_hanging_sign",
++    "jungle_hanging_sign",
++    "jungle_wall_hanging_sign",
++    "mangrove_hanging_sign",
++    "mangrove_wall_hanging_sign",
++    "oak_hanging_sign",
++    "oak_wall_hanging_sign",
++    "piglin_head",
++    "piglin_wall_head",
++    "spruce_hanging_sign",
++    "spruce_wall_hanging_sign",
++    "stripped_bamboo_block",
++    "warped_hanging_sign",
++    "warped_wall_hanging_sign"
++   ],
++   "removed": []
++  },
++  "items.json": {
++   "added": [
++    "acacia_hanging_sign",
++    "bamboo_block",
++    "bamboo_button",
++    "bamboo_chest_raft",
++    "bamboo_door",
++    "bamboo_fence",
++    "bamboo_fence_gate",
++    "bamboo_hanging_sign",
++    "bamboo_mosaic",
++    "bamboo_mosaic_slab",
++    "bamboo_mosaic_stairs",
++    "bamboo_planks",
++    "bamboo_pressure_plate",
++    "bamboo_raft",
++    "bamboo_sign",
++    "bamboo_slab",
++    "bamboo_stairs",
++    "bamboo_trapdoor",
++    "birch_hanging_sign",
++    "camel_spawn_egg",
++    "chiseled_bookshelf",
++    "crimson_hanging_sign",
++    "dark_oak_hanging_sign",
++    "ender_dragon_spawn_egg",
++    "iron_golem_spawn_egg",
++    "jungle_hanging_sign",
++    "mangrove_hanging_sign",
++    "oak_hanging_sign",
++    "piglin_head",
++    "snow_golem_spawn_egg",
++    "spruce_hanging_sign",
++    "stripped_bamboo_block",
++    "warped_hanging_sign",
++    "wither_spawn_egg"
++   ],
++   "removed": []
++  },
++  "entities.json": {
++   "added": [
++    "camel"
++   ],
++   "removed": []
++  }
++ },
++ "normalized_changes": {
++  "blocks.json": {
++   "attached_pumpkin_stem": {
++    "drops": [
++     [
++      "air"
++     ],
++     [
++      "pumpkin_seeds"
++     ]
++    ]
++   },
++   "brown_mushroom_block": {
++    "drops": [
++     [
++      "air"
++     ],
++     [
++      "brown_mushroom"
++     ]
++    ]
++   },
++   "flowering_azalea_leaves": {
++    "drops": [
++     [],
++     [
++      "flowering_azalea"
++     ]
++    ]
++   },
++   "note_block": {
++    "states": [
++     [
++      {
++       "name": "instrument",
++       "type": "enum",
++       "num_values": 16,
++       "values": [
++        "harp",
++        "basedrum",
++        "snare",
++        "hat",
++        "bass",
++        "flute",
++        "bell",
++        "guitar",
++        "chime",
++        "xylophone",
++        "iron_xylophone",
++        "cow_bell",
++        "didgeridoo",
++        "bit",
++        "banjo",
++        "pling"
++       ]
++      },
++      {
++       "name": "note",
++       "type": "int",
++       "num_values": 25,
++       "values": [
++        "0",
++        "1",
++        "2",
++        "3",
++        "4",
++        "5",
++        "6",
++        "7",
++        "8",
++        "9",
++        "10",
++        "11",
++        "12",
++        "13",
++        "14",
++        "15",
++        "16",
++        "17",
++        "18",
++        "19",
++        "20",
++        "21",
++        "22",
++        "23",
++        "24"
++       ]
++      },
++      {
++       "name": "powered",
++       "type": "bool",
++       "num_values": 2
++      }
++     ],
++     [
++      {
++       "name": "instrument",
++       "type": "enum",
++       "num_values": 23,
++       "values": [
++        "harp",
++        "basedrum",
++        "snare",
++        "hat",
++        "bass",
++        "flute",
++        "bell",
++        "guitar",
++        "chime",
++        "xylophone",
++        "iron_xylophone",
++        "cow_bell",
++        "didgeridoo",
++        "bit",
++        "banjo",
++        "pling",
++        "zombie",
++        "skeleton",
++        "creeper",
++        "dragon",
++        "wither_skeleton",
++        "piglin",
++        "custom_head"
++       ]
++      },
++      {
++       "name": "note",
++       "type": "int",
++       "num_values": 25,
++       "values": [
++        "0",
++        "1",
++        "2",
++        "3",
++        "4",
++        "5",
++        "6",
++        "7",
++        "8",
++        "9",
++        "10",
++        "11",
++        "12",
++        "13",
++        "14",
++        "15",
++        "16",
++        "17",
++        "18",
++        "19",
++        "20",
++        "21",
++        "22",
++        "23",
++        "24"
++       ]
++      },
++      {
++       "name": "powered",
++       "type": "bool",
++       "num_values": 2
++      }
++     ]
++    ]
++   },
++   "spawner": {
++    "displayName": [
++     "Spawner",
++     "Monster Spawner"
++    ]
++   },
++   "spruce_leaves": {
++    "drops": [
++     [],
++     [
++      "spruce_sapling"
++     ]
++    ]
++   },
++   "twisting_vines": {
++    "drops": [
++     [],
++     [
++      "twisting_vines"
++     ]
++    ]
++   },
++   "weeping_vines_plant": {
++    "drops": [
++     [],
++     [
++      "weeping_vines"
++     ]
++    ]
++   }
++  },
++  "items.json": {
++   "spawner": {
++    "displayName": [
++     "Spawner",
++     "Monster Spawner"
++    ]
++   }
++  },
++  "entities.json": {
++   "spawner_minecart": {
++    "displayName": [
++     "Minecart with Spawner",
++     "Minecart with Monster Spawner"
++    ]
++   }
++  }
++ },
++ "note_block_instrument_added": [
++  "zombie",
++  "skeleton",
++  "creeper",
++  "dragon",
++  "wither_skeleton",
++  "piglin",
++  "custom_head"
++ ]
++}
+\ No newline at end of file
+diff --git a/docs/arena-team/inbox/A26/T-0008-A26-result.md b/docs/arena-team/inbox/A26/T-0008-A26-result.md
+new file mode 100644
+index 00000000..2fbfb3b1
+--- /dev/null
++++ b/docs/arena-team/inbox/A26/T-0008-A26-result.md
+@@ -0,0 +1,53 @@
++# T-0008-A26 — результат: 1.19.2 → 1.19.3, registry diffs (blocks / items / entity), data-only
++
++Агент: A26. Задача: 1.19.2→1.19.3, registry diffs blocks/items/entity, data-only.
++Статус: **выполнено как data/test-only fixture + сводка diff; без активации версий, без изменения ServerVersion/UI, без PR/APK.**
++
++## START
++- Прочитан публичный план T-0008 (`docs/arena-team/tasks/T-0008.md`, ветка arena-team): задача A26 = «1.19.2→1.19.3: registry diffs, blocks/items/entity, data-only».
++- База чтения: `9ef119ab186bf094f4e661768e569f784aabb565` — коммит получен через `git fetch origin <sha>` (существует).
++- Текущая ветка: `arena/de1be1a4-starling`, стартовый HEAD `65af189eb16a2de92fb3e416c3fd3a0adf6b2fa7`.
++
++## COMMANDS (фактически выполненные)
++- `git fetch origin 9ef119ab186bf094f4e661768e569f784aabb565` → OK.
++- `git grep` по базе на `1.19.2|1.19.3|T5-R5|T-0008` → найдены только `tools/datafix_worlds.py` (список версий, протокол 760/761) и `tools/datafix_scene.py` (комментарий про 1.19.3); файлов манифеста `T5-R5-A11` и `T-0008*` в базе нет.
++- `curl https://registry.npmjs.org/minecraft-data` → метаданные; `npm` в песочнице отсутствует, поэтому пакет скачан через curl (tarball `minecraft-data-3.120.0.tgz`) в `/tmp/a26` (вне репозитория).
++- Python-скрипты сравнения в `/tmp/a26/` (вне репозитория): raw diff по именам, нормализованный diff (ID → имена для `drops`/`harvestTools`, без `id/internalId/minStateId/maxStateId/defaultState`).
++
++## RESULT (реальные цифры)
++Источник: `minecraft-data@3.120.0` (npm, MIT), каталог `data/pc/1.19.2` (protocol 760) и `data/pc/1.19.3` (protocol 761).
++
++| Файл | 1.19.2 | 1.19.3 | Добавлено | Удалено | Нормализованные изменения |
++|---|---|---|---|---|---|
++| blocks.json | 933 | 972 | 39 | 0 | 8 записей |
++| items.json | 1152 | 1186 | 34 | 0 | 1 запись (`spawner`: displayName) |
++| entities.json | 118 | 119 | 1 (`camel`) | 0 | 1 запись (`spawner_minecart`: displayName) |
++
++Ключевые факты:
++- Почти все «изменившиеся ID» (blocks ~913, items ~1122, entities ~107) — это **сдвиг числовых ID** из-за вставки новых записей, а не изменение содержимого. После нормализации остаются только 10 записей с содержательными отличиями (см. fixture).
++- Добавленные блоки (39): bamboo_* (блоки/двери/сундуки/плиты и т.д.), hanging_sign’ы всех типов, `chiseled_bookshelf`, `piglin_head`/`piglin_wall_head`, `stripped_bamboo_block`.
++- Добавленные items (34): bamboo_*, hanging_sign’ы, `bamboo_raft`, `bamboo_chest_raft`, spawn-egg’ы `camel`, `ender_dragon`, `iron_golem`, `snow_golem`, `wither`, `chiseled_bookshelf`, `piglin_head`.
++- Entity: добавлен `camel`.
++- `note_block`: enum `instrument` расширен с 16 до 23 значений; добавлены `zombie, skeleton, creeper, dragon, wither_skeleton, piglin, custom_head`. Это единственное изменение состояний блоков.
++- `spawner` / `spawner_minecart`: displayName изменён: «Spawner» → «Monster Spawner», «Minecart with Spawner» → «Minecart with Monster Spawner» (отражено как данные минимально, без проверки по официальному клиенту).
++- Блоки `attached_pumpkin_stem`, `brown_mushroom_block`, `flowering_azalea_leaves`, `spruce_leaves`, `twisting_vines`, `weeping_vines_plant`: в `drops` различаются (например, `air → pumpkin_seeds`, `[] → spruce_sapling`). **Это, вероятно, представление таблиц дропа в minecraft-data, а не подтверждённое изменение игры; требует сверки с официальными loot tables.**
++
++Фактически созданный артефакт (в репозитории):
++- `docs/arena-team/fixtures/T-0008-A26/registry-1.19.2-to-1.19.3.json` — сводка: counts, raw added/removed, нормализованные изменения, provenance (SHA-256 tarball и исходных файлов), protocol 760/761, список добавленных instrument-значений.
++
++## CHECK
++- JSON fixture загружен и проверен Python (`json.load`), формат корректен, размер ~7 КБ.
++- SHA-256 tarball: `d10b24e3b66e71470f52f4c427c9936a6007dc1467007ba1ace0142832e0c85c` (совпадает с вычисленным локально); integrity sha512 из реестра записан в fixture.
++- Исходный код, конфиги, ServerVersion/UI не менялись. Ничего не запускалось из чужого кода (только чтение JSON).
++- Проверка по официальному Mojang (piston-meta) **не выполнена**: хост не входит в разрешённый список песочницы. Это слабая точка provenance — данные через minecraft-data, а не из первоисточника.
++
++## BLOCKERS / ОГРАНИЧЕНИЯ
++1. Манифест **T5-R5-A11** (упомянут в плане как база) в публичном репозитории / базе `9ef119ab` не найден; использовано только то, что доступно по плану и по базе.
++2. Файлы ветки `arena-team` не получены как git-объекты (через `git fetch` локально не видны); план прочитан по публичной странице GitHub.
++3. Официальный Mojang-источник недоступен (sandbox allowlist); использован сторонний MIT-пакет `minecraft-data` — указан с SHA-256.
++4. Работа вела себя на **текущей ветке** `arena/de1be1a4-starling` (как требует сессия), а не на новой ветке; PR не открывался, APK не собирался, main/arena-team/чужие ветки не трогались.
++5. Патч `T-0008-A26.patch` создаётся вместе с этим коммитом (см. ниже).
++
++## NEXT
++- Ждём задания от диспетчера: при необходимости — сверка drops/loot tables и displayName с официальным клиентским `1.19.3` jar (при доступе к разрешённому источнику).
++- Автономного включения версии 1.19.3 не выполнено и не планируется (по плану запрещено).
+-- 
+2.39.5
+
