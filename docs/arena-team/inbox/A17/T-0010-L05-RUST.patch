@@ -1,0 +1,1038 @@
+diff -ruN a/tools/a17-item-nbt-metadata-chat/README.md b/tools/a17-item-nbt-metadata-chat/README.md
+--- a/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 09:22:17.042529561 +0000
++++ b/tools/a17-item-nbt-metadata-chat/README.md	2026-12-26 09:24:53.255318543 +0000
+@@ -71,3 +71,12 @@
+ - Rust is not compiled (no rustc/cargo). No Rust candidate is provided by this task.
+ - Run: `python3 -m unittest discover -s tests -v` (66 tests; 5 skipped without minecraft-data) and with `A17_MCD_DIR` (66 OK with minecraft-data 3.120.0).
+ - No runtime, no menu/activation, no auth, no network, no live packets.
++
++## T-0010-L05-RUST (A17): uncompiled Rust port of the Python reference
++- Status: **UNCOMPILED**. No rustc/cargo in the sandbox; the crate has never been built or run by cargo.
++- `rust/l05_rust/`: standalone crate (own `[workspace]`, no dependencies, std only). Not a Starling workspace member, not wired into any runtime.
++- `rust/l05_rust/src/lib.rs`: port of `l05_candidate.py` (reader, NBT, slot, window_click/items, open/close, chat JSON check, metadata subset, packet table, source anchors, canonical JSON).
++- `parity_expected.py` → `rust/l05_rust/parity_expected.txt`: Python-generated canonical outputs for 12 literal cases. The Rust test `parity_with_python_reference` must reproduce them byte-for-byte.
++- Syntax: parsed with tree-sitter-rust (0 errors). This is a parse check only, not a type or borrow check.
++- Run where cargo exists: `cd rust/l05_rust && cargo test`. Expected: 4 tests. Not run here.
++- Difference by design: the Rust JSON check is a strict JSON validator, not Python `json.loads` (no NaN/Infinity handling, no big-number checks).
+diff -ruN a/tools/a17-item-nbt-metadata-chat/parity_expected.py b/tools/a17-item-nbt-metadata-chat/parity_expected.py
+--- a/tools/a17-item-nbt-metadata-chat/parity_expected.py	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/parity_expected.py	2026-12-26 09:22:17.106529882 +0000
+@@ -0,0 +1,70 @@
++"""Generates the canonical expected outputs that the Rust port must reproduce byte-for-byte.
++
++Run: python3 parity_expected.py > rust/l05_rust/parity_expected.txt
++Output: one line per case: NAME<TAB>canonical JSON (json.dumps, sort_keys=True, ensure_ascii=False).
++"""
++import json, os, sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, HERE)
++import l05_candidate as C  # noqa: E402
++
++CASES = [
++    ("window_items_763", 763, "window_items", "0005030001010100019d06010a000003000644616d616765000000050000"),
++    ("window_items_764", 764, "window_items", "0005030001010100019d06010a03000644616d616765000000050000"),
++    ("window_click_a_763", 763, "window_click", "000700240001020024010140000009019d06010a000003000644616d616765000000050000"),
++    ("window_click_a_764", 764, "window_click", "000700240001020024010140000009019d06010a03000644616d616765000000050000"),
++    ("window_click_c_763", 763, "window_click", "0009ffff0000010009019d06010a00000800044e616d6500017800019d06010a000000"),
++    ("window_click_c_764", 764, "window_click", "0009ffff0000010009019d06010a0800044e616d6500017800019d06010a00"),
++    ("open_window_chest", 763, "open_window", "ac0202107b2274657874223a224368657374227d"),
++    ("open_window_chest_764", 764, "open_window", "ac0202107b2274657874223a224368657374227d"),
++    ("close_window_255", 764, "close_window", "ff"),
++    ("metadata_763", 763, "metadata", "0000020107019d06010a000003000644616d616765000000050002100a00000100017801000301ac02ff"),
++    ("metadata_764", 764, "metadata", "0000020107019d06010a03000644616d616765000000050002100a0100017801000301ac02ff"),
++    ("system_chat", 764, "chat", "177b2274657874223a22d09fd180d0b8d0b2d0b5d182227d00"),
++]
++
++
++def canon_slot(s):
++    if not s["present"]:
++        return {"present": False}
++    nbt = None if s["nbt"] is None else json.dumps(s["nbt"], sort_keys=True, ensure_ascii=False)
++    return {"present": True, "id": s["id"], "count": s["count"], "nbt": nbt}
++
++
++def canon_entry(name, version, kind, data):
++    if kind == "window_items":
++        d = C.decode_window_items(data, version)
++        return {"window": d["window"], "state": d["state"], "items": [canon_slot(s) for s in d["items"]],
++                "carried": canon_slot(d["carried"])}
++    if kind == "window_click":
++        d = C.decode_window_click(data, version)
++        return {"window": d["window"], "state": d["state"], "slot": d["slot"], "button": d["button"],
++                "mode": d["mode"], "changed": [{"location": c["location"], "item": canon_slot(c["item"])} for c in d["changed"]],
++                "cursor": canon_slot(d["cursor"])}
++    if kind == "open_window":
++        d = C.decode_open_window(data, version)
++        return {"window": d["window"], "inventory_type": d["inventory_type"], "title": d["title"]}
++    if kind == "close_window":
++        return {"window": C.decode_close_window(data, version)["window"]}
++    if kind == "chat":
++        d = C.decode_chat_content(data, version)
++        return {"content": d["content"], "action_bar": d["action_bar"]}
++    if kind == "metadata":
++        out = []
++        for key, k, value in C.decode_metadata(data, version):
++            if k == "item_stack":
++                v = canon_slot(value)
++            elif k == "compound_tag":
++                v = json.dumps(value, sort_keys=True, ensure_ascii=False)
++            else:
++                v = value
++            out.append({"key": key, "kind": k, "value": v})
++        return out
++    raise ValueError(kind)
++
++
++if __name__ == "__main__":
++    for name, version, kind, hx in CASES:
++        out = canon_entry(name, version, kind, bytes.fromhex(hx))
++        print(name + "\t" + json.dumps(out, sort_keys=True, ensure_ascii=False))
+diff -ruN a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/Cargo.toml b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/Cargo.toml
+--- a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/Cargo.toml	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/Cargo.toml	2026-12-26 09:24:06.467082224 +0000
+@@ -0,0 +1,8 @@
++[package]
++name = "l05_rust"
++version = "0.0.0"
++edition = "2021"
++publish = false
++
++# Standalone crate. Not a member of the Starling workspace; no dependencies.
++[workspace]
+diff -ruN a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/parity_expected.txt b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/parity_expected.txt
+--- a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/parity_expected.txt	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/parity_expected.txt	2026-12-26 09:24:06.463082203 +0000
+@@ -0,0 +1,12 @@
++window_items_763	{"carried": {"present": false}, "items": [{"present": false}, {"count": 1, "id": 1, "nbt": null, "present": true}, {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}], "state": 5, "window": 0}
++window_items_764	{"carried": {"present": false}, "items": [{"present": false}, {"count": 1, "id": 1, "nbt": null, "present": true}, {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}], "state": 5, "window": 0}
++window_click_a_763	{"button": 0, "changed": [{"item": {"count": 64, "id": 1, "nbt": null, "present": true}, "location": 36}, {"item": {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}, "location": 9}], "cursor": {"present": false}, "mode": 1, "slot": 36, "state": 7, "window": 0}
++window_click_a_764	{"button": 0, "changed": [{"item": {"count": 64, "id": 1, "nbt": null, "present": true}, "location": 36}, {"item": {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}, "location": 9}], "cursor": {"present": false}, "mode": 1, "slot": 36, "state": 7, "window": 0}
++window_click_c_763	{"button": 0, "changed": [{"item": {"count": 1, "id": 797, "nbt": "{\"Name\": [\"string\", \"x\"]}", "present": true}, "location": 9}], "cursor": {"count": 1, "id": 797, "nbt": "{}", "present": true}, "mode": 0, "slot": -1, "state": 9, "window": 0}
++window_click_c_764	{"button": 0, "changed": [{"item": {"count": 1, "id": 797, "nbt": "{\"Name\": [\"string\", \"x\"]}", "present": true}, "location": 9}], "cursor": {"count": 1, "id": 797, "nbt": "{}", "present": true}, "mode": 0, "slot": -1, "state": 9, "window": 0}
++open_window_chest	{"inventory_type": 2, "title": "{\"text\":\"Chest\"}", "window": 300}
++open_window_chest_764	{"inventory_type": 2, "title": "{\"text\":\"Chest\"}", "window": 300}
++close_window_255	{"window": 255}
++metadata_763	[{"key": 0, "kind": "byte", "value": 2}, {"key": 1, "kind": "item_stack", "value": {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}}, {"key": 2, "kind": "compound_tag", "value": "{\"x\": [\"byte\", 1]}"}, {"key": 3, "kind": "int", "value": 300}]
++metadata_764	[{"key": 0, "kind": "byte", "value": 2}, {"key": 1, "kind": "item_stack", "value": {"count": 1, "id": 797, "nbt": "{\"Damage\": [\"int\", 5]}", "present": true}}, {"key": 2, "kind": "compound_tag", "value": "{\"x\": [\"byte\", 1]}"}, {"key": 3, "kind": "int", "value": 300}]
++system_chat	{"action_bar": false, "content": "{\"text\":\"Привет\"}"}
+diff -ruN a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs
+--- a/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs	1970-01-01 00:00:00.000000000 +0000
++++ b/tools/a17-item-nbt-metadata-chat/rust/l05_rust/src/lib.rs	2026-12-26 09:24:17.927140105 +0000
+@@ -0,0 +1,916 @@
++//! T-0010-L05-RUST (A17): Rust port of the Python reference `l05_candidate.py`.
++//!
++//! STATUS: UNCOMPILED. No rustc/cargo exists in this sandbox; nothing here has been built or run by cargo.
++//! Standard library only. Standalone crate, not a Starling workspace member, not wired into any runtime.
++//! Parity contract: `parity_expected.txt` (generated by Python) must match the canonical JSON produced here.
++
++use std::collections::BTreeMap;
++
++pub const VERSIONS: [u32; 2] = [763, 764];
++
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub enum Error {
++    /// Explicit refusal for a form this port does not map (mirrors Python UnknownForm / UnknownPacket).
++    Unknown(String),
++}
++
++pub type Result<T> = std::result::Result<T, Error>;
++
++fn unknown<T>(msg: &str) -> Result<T> {
++    Err(Error::Unknown(msg.to_string()))
++}
++
++// ---------------------------------------------------------------- byte reader
++
++pub struct Reader<'a> {
++    data: &'a [u8],
++    pos: usize,
++}
++
++impl<'a> Reader<'a> {
++    pub fn new(data: &'a [u8]) -> Self {
++        Reader { data, pos: 0 }
++    }
++
++    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
++        let data: &'a [u8] = self.data;
++        let end = match self.pos.checked_add(n) {
++            Some(e) if e <= data.len() => e,
++            _ => return unknown("truncated"),
++        };
++        let out = &data[self.pos..end];
++        self.pos = end;
++        Ok(out)
++    }
++
++    fn u8(&mut self) -> Result<u8> {
++        Ok(self.take(1)?[0])
++    }
++
++    fn i8(&mut self) -> Result<i8> {
++        Ok(self.u8()? as i8)
++    }
++
++    fn u16(&mut self) -> Result<u16> {
++        let b = self.take(2)?;
++        Ok(u16::from_be_bytes([b[0], b[1]]))
++    }
++
++    fn i16(&mut self) -> Result<i16> {
++        Ok(self.u16()? as i16)
++    }
++
++    fn i32(&mut self) -> Result<i32> {
++        let b = self.take(4)?;
++        Ok(i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
++    }
++
++    fn bool(&mut self) -> Result<bool> {
++        match self.u8()? {
++            0 => Ok(false),
++            1 => Ok(true),
++            v => unknown(&format!("bool byte {} is not 0/1", v)),
++        }
++    }
++
++    /// Protocol varint, at most 5 bytes (shift limit 28), as in the Python reference.
++    pub fn varint(&mut self) -> Result<u64> {
++        let mut n: u64 = 0;
++        let mut shift: u32 = 0;
++        loop {
++            let b = self.u8()?;
++            n |= ((b & 0x7F) as u64) << shift;
++            if b & 0x80 == 0 {
++                break;
++            }
++            shift += 7;
++            if shift > 28 {
++                return unknown("varint too long");
++            }
++        }
++        Ok(n)
++    }
++
++    /// NBT string: u16 big-endian length prefix.
++    fn string_u16(&mut self) -> Result<String> {
++        let n = self.u16()? as usize;
++        let b = self.take(n)?;
++        match String::from_utf8(b.to_vec()) {
++            Ok(s) => Ok(s),
++            Err(_) => unknown("invalid utf-8"),
++        }
++    }
++
++    /// Protocol string: varint length prefix (used by open_window title and chat content).
++    fn string_varint(&mut self) -> Result<String> {
++        let n = self.varint()? as usize;
++        let b = self.take(n)?;
++        match String::from_utf8(b.to_vec()) {
++            Ok(s) => Ok(s),
++            Err(_) => unknown("invalid utf-8"),
++        }
++    }
++
++    pub fn done(&self) -> Result<()> {
++        if self.pos != self.data.len() {
++            return unknown("trailing bytes");
++        }
++        Ok(())
++    }
++}
++
++// ---------------------------------------------------------------- NBT and slots
++
++pub type Compound = BTreeMap<String, Nbt>;
++
++#[derive(Debug, Clone, PartialEq)]
++pub enum Nbt {
++    Byte(i8),
++    Int(i32),
++    Str(String),
++    /// Elements: Byte/Int/Str raw values, or Compound for element tag 10.
++    List { elem: u8, items: Vec<Nbt> },
++    Compound(Compound),
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct Item {
++    pub id: u64,
++    pub count: i8,
++    pub nbt: Option<Compound>,
++}
++
++/// None = slot not present.
++pub type Slot = Option<Item>;
++
++fn read_payload(r: &mut Reader<'_>, t: u8) -> Result<Nbt> {
++    match t {
++        1 => Ok(Nbt::Byte(r.i8()?)),
++        3 => Ok(Nbt::Int(r.i32()?)),
++        8 => Ok(Nbt::Str(r.string_u16()?)),
++        9 => {
++            let et = r.u8()?;
++            let n = r.i32()?;
++            if n < 0 {
++                return unknown("negative list length");
++            }
++            let n = n as usize;
++            if n > 0 && !matches!(et, 1 | 3 | 8 | 10) {
++                return unknown("list element tag not supported");
++            }
++            let mut items = Vec::new();
++            for _ in 0..n {
++                if et == 10 {
++                    items.push(Nbt::Compound(read_compound(r)?));
++                } else {
++                    items.push(read_payload(r, et)?);
++                }
++            }
++            Ok(Nbt::List { elem: et, items })
++        }
++        10 => Ok(Nbt::Compound(read_compound(r)?)),
++        _ => unknown("tag not supported"),
++    }
++}
++
++fn read_compound(r: &mut Reader<'_>) -> Result<Compound> {
++    let mut out = Compound::new();
++    loop {
++        let child = r.u8()?;
++        if child == 0 {
++            return Ok(out);
++        }
++        let name = r.string_u16()?;
++        if out.contains_key(&name) {
++            return unknown("duplicate key");
++        }
++        let v = read_payload(r, child)?;
++        out.insert(name, v);
++    }
++}
++
++/// Root compound. 763 root has an empty u16 name; 764 root has no name. Other versions refused.
++pub fn read_nbt(r: &mut Reader<'_>, version: u32) -> Result<Compound> {
++    if r.u8()? != 10 {
++        return unknown("root is not a compound");
++    }
++    match version {
++        763 => {
++            if r.u16()? != 0 {
++                return unknown("763 root has a non-empty name");
++            }
++        }
++        764 => {}
++        _ => return unknown("version not in candidate"),
++    }
++    read_compound(r)
++}
++
++fn read_optional_nbt(r: &mut Reader<'_>, version: u32) -> Result<Option<Compound>> {
++    if r.data.get(r.pos) == Some(&0u8) {
++        r.pos += 1;
++        return Ok(None);
++    }
++    Ok(Some(read_nbt(r, version)?))
++}
++
++pub fn read_slot(r: &mut Reader<'_>, version: u32) -> Result<Slot> {
++    if !r.bool()? {
++        return Ok(None);
++    }
++    let id = r.varint()?;
++    let count = r.i8()?;
++    if !(1..=127).contains(&count) {
++        return unknown("count outside 1..127");
++    }
++    let nbt = read_optional_nbt(r, version)?;
++    Ok(Some(Item { id, count, nbt }))
++}
++
++pub fn decode_slot(data: &[u8], version: u32) -> Result<Slot> {
++    let mut r = Reader::new(data);
++    let s = read_slot(&mut r, version)?;
++    r.done()?;
++    Ok(s)
++}
++
++// ---------------------------------------------------------------- packets
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct WindowClick {
++    pub window: u8,
++    pub state: u64,
++    pub slot: i16,
++    pub button: i8,
++    pub mode: u64,
++    pub changed: Vec<(i16, Slot)>,
++    pub cursor: Slot,
++}
++
++pub fn decode_window_click(data: &[u8], version: u32) -> Result<WindowClick> {
++    let mut r = Reader::new(data);
++    let window = r.u8()?;
++    let state = r.varint()?;
++    let slot = r.i16()?;
++    let button = r.i8()?;
++    let mode = r.varint()?;
++    let count = r.varint()?;
++    let mut changed = Vec::new();
++    for _ in 0..count {
++        let location = r.i16()?;
++        let item = read_slot(&mut r, version)?;
++        changed.push((location, item));
++    }
++    let cursor = read_slot(&mut r, version)?;
++    r.done()?;
++    Ok(WindowClick { window, state, slot, button, mode, changed, cursor })
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct WindowItems {
++    pub window: u8,
++    pub state: u64,
++    pub items: Vec<Slot>,
++    pub carried: Slot,
++}
++
++pub fn decode_window_items(data: &[u8], version: u32) -> Result<WindowItems> {
++    let mut r = Reader::new(data);
++    let window = r.u8()?;
++    let state = r.varint()?;
++    let count = r.varint()?;
++    let mut items = Vec::new();
++    for _ in 0..count {
++        items.push(read_slot(&mut r, version)?);
++    }
++    let carried = read_slot(&mut r, version)?;
++    r.done()?;
++    Ok(WindowItems { window, state, items, carried })
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct OpenWindow {
++    pub window: u64,
++    pub inventory_type: u64,
++    pub title: String,
++}
++
++pub fn decode_open_window(data: &[u8], _version: u32) -> Result<OpenWindow> {
++    let mut r = Reader::new(data);
++    let window = r.varint()?;
++    let inventory_type = r.varint()?;
++    let title = r.string_varint()?;
++    r.done()?;
++    check_text_component(&title)?;
++    Ok(OpenWindow { window, inventory_type, title })
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct CloseWindow {
++    pub window: u8,
++}
++
++pub fn decode_close_window(data: &[u8], _version: u32) -> Result<CloseWindow> {
++    let mut r = Reader::new(data);
++    let window = r.u8()?;
++    r.done()?;
++    Ok(CloseWindow { window })
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct Chat {
++    pub content: String,
++    pub action_bar: bool,
++}
++
++pub fn decode_chat_content(data: &[u8], _version: u32) -> Result<Chat> {
++    let mut r = Reader::new(data);
++    let content = r.string_varint()?;
++    let action_bar = r.bool()?;
++    r.done()?;
++    check_text_component(&content)?;
++    Ok(Chat { content, action_bar })
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub enum MetaValue {
++    Byte(i8),
++    Int(u64),
++    Item(Slot),
++    Compound(Compound),
++}
++
++#[derive(Debug, Clone, PartialEq)]
++pub struct MetaEntry {
++    pub key: u8,
++    pub kind: &'static str,
++    pub value: MetaValue,
++}
++
++/// Supported serializers: 0 byte, 1 int (varint), 7 item_stack, 16 compound_tag. Others refused.
++pub fn decode_metadata(data: &[u8], version: u32) -> Result<Vec<MetaEntry>> {
++    let mut r = Reader::new(data);
++    let mut out = Vec::new();
++    loop {
++        let key = r.u8()?;
++        if key == 0xFF {
++            break;
++        }
++        let serializer = r.varint()?;
++        let (kind, value) = match serializer {
++            0 => ("byte", MetaValue::Byte(r.i8()?)),
++            1 => ("int", MetaValue::Int(r.varint()?)),
++            7 => ("item_stack", MetaValue::Item(read_slot(&mut r, version)?)),
++            16 => ("compound_tag", MetaValue::Compound(read_nbt(&mut r, version)?)),
++            _ => return unknown("metadata serializer not supported"),
++        };
++        out.push(MetaEntry { key, kind, value });
++    }
++    r.done()?;
++    Ok(out)
++}
++
++// ---------------------------------------------------------------- text component check
++
++/// Strict JSON validator (no serde, no external crates). Top level must be an object or a string.
++/// Stricter/looser edge cases versus Python json.loads (NaN/Infinity, big numbers) are not modelled.
++struct JsonCheck<'a> {
++    b: &'a [u8],
++    i: usize,
++}
++
++impl<'a> JsonCheck<'a> {
++    fn peek(&self) -> Option<u8> {
++        self.b.get(self.i).copied()
++    }
++
++    fn ws(&mut self) {
++        while let Some(c) = self.peek() {
++            if c == b' ' || c == b'\t' || c == b'\n' || c == b'\r' {
++                self.i += 1;
++            } else {
++                break;
++            }
++        }
++    }
++
++    fn expect(&mut self, c: u8) -> Result<()> {
++        if self.peek() == Some(c) {
++            self.i += 1;
++            Ok(())
++        } else {
++            unknown("bad json")
++        }
++    }
++
++    fn literal(&mut self, lit: &[u8]) -> Result<()> {
++        if self.b[self.i..].starts_with(lit) {
++            self.i += lit.len();
++            Ok(())
++        } else {
++            unknown("bad json")
++        }
++    }
++
++    fn value(&mut self, depth: u32) -> Result<()> {
++        if depth > 64 {
++            return unknown("json too deep");
++        }
++        match self.peek() {
++            Some(b'{') => self.object(depth),
++            Some(b'[') => self.array(depth),
++            Some(b'"') => self.string(),
++            Some(b't') => self.literal(b"true"),
++            Some(b'f') => self.literal(b"false"),
++            Some(b'n') => self.literal(b"null"),
++            Some(c) if c == b'-' || c.is_ascii_digit() => self.number(),
++            _ => unknown("bad json"),
++        }
++    }
++
++    fn digits(&mut self) -> bool {
++        let start = self.i;
++        while let Some(c) = self.peek() {
++            if c.is_ascii_digit() {
++                self.i += 1;
++            } else {
++                break;
++            }
++        }
++        self.i > start
++    }
++
++    fn number(&mut self) -> Result<()> {
++        if self.peek() == Some(b'-') {
++            self.i += 1;
++        }
++        match self.peek() {
++            Some(b'0') => {
++                self.i += 1;
++            }
++            Some(c) if c.is_ascii_digit() => {
++                self.digits();
++            }
++            _ => return unknown("bad json"),
++        }
++        if self.peek() == Some(b'.') {
++            self.i += 1;
++            if !self.digits() {
++                return unknown("bad json");
++            }
++        }
++        if matches!(self.peek(), Some(b'e') | Some(b'E')) {
++            self.i += 1;
++            if matches!(self.peek(), Some(b'+') | Some(b'-')) {
++                self.i += 1;
++            }
++            if !self.digits() {
++                return unknown("bad json");
++            }
++        }
++        Ok(())
++    }
++
++    fn string(&mut self) -> Result<()> {
++        self.expect(b'"')?;
++        loop {
++            match self.peek() {
++                None => return unknown("bad json"),
++                Some(b'"') => {
++                    self.i += 1;
++                    return Ok(());
++                }
++                Some(b'\\') => {
++                    self.i += 1;
++                    match self.peek() {
++                        Some(b'"') | Some(b'\\') | Some(b'/') | Some(b'b') | Some(b'f') | Some(b'n')
++                        | Some(b'r') | Some(b't') => {
++                            self.i += 1;
++                        }
++                        Some(b'u') => {
++                            self.i += 1;
++                            for _ in 0..4 {
++                                match self.peek() {
++                                    Some(h) if h.is_ascii_hexdigit() => self.i += 1,
++                                    _ => return unknown("bad json"),
++                                }
++                            }
++                        }
++                        _ => return unknown("bad json"),
++                    }
++                }
++                Some(c) if c < 0x20 => return unknown("bad json"),
++                Some(_) => self.i += 1,
++            }
++        }
++    }
++
++    fn object(&mut self, depth: u32) -> Result<()> {
++        self.expect(b'{')?;
++        self.ws();
++        if self.peek() == Some(b'}') {
++            self.i += 1;
++            return Ok(());
++        }
++        loop {
++            self.string()?;
++            self.ws();
++            self.expect(b':')?;
++            self.ws();
++            self.value(depth + 1)?;
++            self.ws();
++            match self.peek() {
++                Some(b',') => {
++                    self.i += 1;
++                    self.ws();
++                }
++                Some(b'}') => {
++                    self.i += 1;
++                    return Ok(());
++                }
++                _ => return unknown("bad json"),
++            }
++        }
++    }
++
++    fn array(&mut self, depth: u32) -> Result<()> {
++        self.expect(b'[')?;
++        self.ws();
++        if self.peek() == Some(b']') {
++            self.i += 1;
++            return Ok(());
++        }
++        loop {
++            self.value(depth + 1)?;
++            self.ws();
++            match self.peek() {
++                Some(b',') => {
++                    self.i += 1;
++                    self.ws();
++                }
++                Some(b']') => {
++                    self.i += 1;
++                    return Ok(());
++                }
++                _ => return unknown("bad json"),
++            }
++        }
++    }
++}
++
++pub fn check_text_component(s: &str) -> Result<()> {
++    let mut p = JsonCheck { b: s.as_bytes(), i: 0 };
++    p.ws();
++    match p.peek() {
++        Some(b'{') | Some(b'"') => {}
++        _ => return unknown("text is not a text component"),
++    }
++    p.value(0)?;
++    p.ws();
++    if p.i != p.b.len() {
++        return unknown("text is not JSON");
++    }
++    Ok(())
++}
++
++// ---------------------------------------------------------------- packet ids
++
++/// Packet ids from minecraft-data 3.120.0 (play state). Unknown combinations are refused.
++pub fn packet_id(version: u32, direction: &str, name: &str) -> Result<u8> {
++    let id: u8 = match (version, direction, name) {
++        (763, "clientbound", "system_chat") => 0x64,
++        (763, "clientbound", "player_chat") => 0x35,
++        (763, "clientbound", "profileless_chat") => 0x1B,
++        (763, "clientbound", "entity_metadata") => 0x52,
++        (763, "clientbound", "set_slot") => 0x14,
++        (763, "clientbound", "window_items") => 0x12,
++        (763, "clientbound", "open_window") => 0x30,
++        (763, "clientbound", "close_window") => 0x11,
++        (763, "serverbound", "close_window") => 0x0C,
++        (763, "serverbound", "window_click") => 0x0B,
++        (764, "clientbound", "system_chat") => 0x67,
++        (764, "clientbound", "player_chat") => 0x37,
++        (764, "clientbound", "profileless_chat") => 0x1C,
++        (764, "clientbound", "entity_metadata") => 0x54,
++        (764, "clientbound", "set_slot") => 0x15,
++        (764, "clientbound", "window_items") => 0x13,
++        (764, "clientbound", "open_window") => 0x31,
++        (764, "clientbound", "close_window") => 0x12,
++        (764, "serverbound", "close_window") => 0x0E,
++        (764, "serverbound", "window_click") => 0x0D,
++        _ => return unknown("packet not mapped for this version"),
++    };
++    Ok(id)
++}
++
++/// Source anchors: values computed in the sandbox (sha256sum / git hash-object), same as the Python candidate.
++pub const SOURCE_ANCHORS: &[(&str, &str)] = &[
++    ("minecraft_data_3_120_0.763.protocol_json_sha256", "3b4fb2620f5d08927f94509ae028b475f7ef3bf2e7eb987af499d3ad632765ad"),
++    ("minecraft_data_3_120_0.764.protocol_json_sha256", "e038fd10ee94a8395062034e6ad8aff6c989e7206b74906c3a04daebc7c004fc"),
++    ("minecraft_data_3_120_0.763.git_blob_sha1", "ded2ed27cd56818fef731b65738fbe6c7fe0893a"),
++    ("minecraft_data_3_120_0.764.git_blob_sha1", "e527ecd721cc4c07edc5e1d961daad4c576eeea3"),
++    ("patch_blob.T-0007-A17", "53862eda3568b7c8d60a810e920f512aedf4a36d"),
++    ("patch_blob.T-0010-L05-P1", "1a46f5f9bc7ae49b1d306df5f3bf636d35f7de6d"),
++    ("patch_blob.T-0010-L05-P2", "d6ffdde082e1b74c6cd23a6f61a97221958c0b34"),
++    ("patch_blob.T-0010-L01-QA", "5a5c51f277a8626150f290f3b93fa70fd89d1e7a"),
++    ("native_tree_blob.crates/horizon-protocol/src/buf.rs", "6c4f774367d5cd3c9f6b01761f220e303024bd0c"),
++    ("native_tree_blob.crates/horizon-protocol/src/item/v1_20_3.rs", "8a4e1ac5c0f5ff322a9b05292f8db0d2bbd2b8d7"),
++    ("native_tree_blob.crates/horizon-protocol/src/adapter/v1_20_2.rs", "b73ac2a19019fad8aadcd752d01bf13aa1715eaa"),
++    ("native_tree_blob.crates/horizon-core/src/nbt.rs", "cb195d932397b0decb9bee13e1192d307fef334e"),
++    ("native_tree_blob.crates/horizon-protocol/src/adapter.rs", "ca08b38089ad312f9b227caba4c44abcdc6475bd"),
++];
++
++// ---------------------------------------------------------------- canonical JSON (matches Python json.dumps)
++
++#[derive(Debug, Clone, PartialEq)]
++pub enum Json {
++    Null,
++    Bool(bool),
++    Int(i128),
++    Str(String),
++    Arr(Vec<Json>),
++    Obj(BTreeMap<String, Json>),
++}
++
++fn write_str(s: &str, out: &mut String) {
++    out.push('"');
++    for c in s.chars() {
++        match c {
++            '"' => out.push_str("\\\""),
++            '\\' => out.push_str("\\\\"),
++            '\n' => out.push_str("\\n"),
++            '\r' => out.push_str("\\r"),
++            '\t' => out.push_str("\\t"),
++            '\u{8}' => out.push_str("\\b"),
++            '\u{c}' => out.push_str("\\f"),
++            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
++            c => out.push(c),
++        }
++    }
++    out.push('"');
++}
++
++fn write_json(j: &Json, out: &mut String) {
++    match j {
++        Json::Null => out.push_str("null"),
++        Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
++        Json::Int(n) => out.push_str(&n.to_string()),
++        Json::Str(s) => write_str(s, out),
++        Json::Arr(items) => {
++            out.push('[');
++            for (i, it) in items.iter().enumerate() {
++                if i > 0 {
++                    out.push_str(", ");
++                }
++                write_json(it, out);
++            }
++            out.push(']');
++        }
++        Json::Obj(m) => {
++            out.push('{');
++            for (i, (k, v)) in m.iter().enumerate() {
++                if i > 0 {
++                    out.push_str(", ");
++                }
++                write_str(k, out);
++                out.push_str(": ");
++                write_json(v, out);
++            }
++            out.push('}');
++        }
++    }
++}
++
++/// Python-compatible serialization: separators ", " and ": ", sorted keys, ensure_ascii=False.
++pub fn dump(j: &Json) -> String {
++    let mut out = String::new();
++    write_json(j, &mut out);
++    out
++}
++
++fn obj(pairs: Vec<(&str, Json)>) -> Json {
++    Json::Obj(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
++}
++
++fn tagged(v: &Nbt) -> Json {
++    match v {
++        Nbt::Byte(n) => Json::Arr(vec![Json::Str("byte".to_string()), Json::Int(*n as i128)]),
++        Nbt::Int(n) => Json::Arr(vec![Json::Str("int".to_string()), Json::Int(*n as i128)]),
++        Nbt::Str(s) => Json::Arr(vec![Json::Str("string".to_string()), Json::Str(s.clone())]),
++        Nbt::List { elem, items } => Json::Arr(vec![
++            Json::Str("list".to_string()),
++            Json::Int(*elem as i128),
++            Json::Arr(items.iter().map(plain).collect()),
++        ]),
++        Nbt::Compound(m) => Json::Arr(vec![Json::Str("compound".to_string()), compound_json(m)]),
++    }
++}
++
++fn plain(v: &Nbt) -> Json {
++    match v {
++        Nbt::Byte(n) => Json::Int(*n as i128),
++        Nbt::Int(n) => Json::Int(*n as i128),
++        Nbt::Str(s) => Json::Str(s.clone()),
++        Nbt::Compound(m) => compound_json(m),
++        other => tagged(other),
++    }
++}
++
++fn compound_json(m: &Compound) -> Json {
++    Json::Obj(m.iter().map(|(k, v)| (k.clone(), tagged(v))).collect())
++}
++
++fn nbt_string(m: &Compound) -> String {
++    dump(&compound_json(m))
++}
++
++pub fn canon_slot(s: &Slot) -> Json {
++    match s {
++        None => obj(vec![("present", Json::Bool(false))]),
++        Some(it) => obj(vec![
++            ("present", Json::Bool(true)),
++            ("id", Json::Int(it.id as i128)),
++            ("count", Json::Int(it.count as i128)),
++            (
++                "nbt",
++                match &it.nbt {
++                    None => Json::Null,
++                    Some(m) => Json::Str(nbt_string(m)),
++                },
++            ),
++        ]),
++    }
++}
++
++pub fn canon_window_items(w: &WindowItems) -> Json {
++    obj(vec![
++        ("window", Json::Int(w.window as i128)),
++        ("state", Json::Int(w.state as i128)),
++        ("items", Json::Arr(w.items.iter().map(canon_slot).collect())),
++        ("carried", canon_slot(&w.carried)),
++    ])
++}
++
++pub fn canon_window_click(c: &WindowClick) -> Json {
++    obj(vec![
++        ("window", Json::Int(c.window as i128)),
++        ("state", Json::Int(c.state as i128)),
++        ("slot", Json::Int(c.slot as i128)),
++        ("button", Json::Int(c.button as i128)),
++        ("mode", Json::Int(c.mode as i128)),
++        (
++            "changed",
++            Json::Arr(
++                c.changed
++                    .iter()
++                    .map(|(loc, item)| obj(vec![("location", Json::Int(*loc as i128)), ("item", canon_slot(item))]))
++                    .collect(),
++            ),
++        ),
++        ("cursor", canon_slot(&c.cursor)),
++    ])
++}
++
++pub fn canon_open_window(o: &OpenWindow) -> Json {
++    obj(vec![
++        ("window", Json::Int(o.window as i128)),
++        ("inventory_type", Json::Int(o.inventory_type as i128)),
++        ("title", Json::Str(o.title.clone())),
++    ])
++}
++
++pub fn canon_close_window(c: &CloseWindow) -> Json {
++    obj(vec![("window", Json::Int(c.window as i128))])
++}
++
++pub fn canon_chat(c: &Chat) -> Json {
++    obj(vec![("content", Json::Str(c.content.clone())), ("action_bar", Json::Bool(c.action_bar))])
++}
++
++pub fn canon_metadata(entries: &[MetaEntry]) -> Json {
++    Json::Arr(
++        entries
++            .iter()
++            .map(|e| {
++                let value = match &e.value {
++                    MetaValue::Byte(n) => Json::Int(*n as i128),
++                    MetaValue::Int(n) => Json::Int(*n as i128),
++                    MetaValue::Item(s) => canon_slot(s),
++                    MetaValue::Compound(m) => Json::Str(nbt_string(m)),
++                };
++                obj(vec![
++                    ("key", Json::Int(e.key as i128)),
++                    ("kind", Json::Str(e.kind.to_string())),
++                    ("value", value),
++                ])
++            })
++            .collect(),
++    )
++}
++
++// ---------------------------------------------------------------- tests (run only where cargo exists)
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn hex(s: &str) -> Vec<u8> {
++        (0..s.len())
++            .step_by(2)
++            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
++            .collect()
++    }
++
++    fn run(kind: &str, version: u32, data: &[u8]) -> Result<Json> {
++        match kind {
++            "window_items" => Ok(canon_window_items(&decode_window_items(data, version)?)),
++            "window_click" => Ok(canon_window_click(&decode_window_click(data, version)?)),
++            "open_window" => Ok(canon_open_window(&decode_open_window(data, version)?)),
++            "close_window" => Ok(canon_close_window(&decode_close_window(data, version)?)),
++            "chat" => Ok(canon_chat(&decode_chat_content(data, version)?)),
++            "metadata" => Ok(canon_metadata(&decode_metadata(data, version)?)),
++            _ => unknown("unknown kind"),
++        }
++    }
++
++    // Same literal hex as the Python candidate and the P1/P2/A17 fixtures.
++    const CASES: &[(&str, u32, &str, &str)] = &[
++        ("window_items_763", 763, "window_items", "0005030001010100019d06010a000003000644616d616765000000050000"),
++        ("window_items_764", 764, "window_items", "0005030001010100019d06010a03000644616d616765000000050000"),
++        ("window_click_a_763", 763, "window_click", "000700240001020024010140000009019d06010a000003000644616d616765000000050000"),
++        ("window_click_a_764", 764, "window_click", "000700240001020024010140000009019d06010a03000644616d616765000000050000"),
++        ("window_click_c_763", 763, "window_click", "0009ffff0000010009019d06010a00000800044e616d6500017800019d06010a000000"),
++        ("window_click_c_764", 764, "window_click", "0009ffff0000010009019d06010a0800044e616d6500017800019d06010a00"),
++        ("open_window_chest", 763, "open_window", "ac0202107b2274657874223a224368657374227d"),
++        ("open_window_chest_764", 764, "open_window", "ac0202107b2274657874223a224368657374227d"),
++        ("close_window_255", 764, "close_window", "ff"),
++        ("metadata_763", 763, "metadata", "0000020107019d06010a000003000644616d616765000000050002100a00000100017801000301ac02ff"),
++        ("metadata_764", 764, "metadata", "0000020107019d06010a03000644616d616765000000050002100a0100017801000301ac02ff"),
++        ("system_chat", 764, "chat", "177b2274657874223a22d09fd180d0b8d0b2d0b5d182227d00"),
++    ];
++
++    #[test]
++    fn parity_with_python_reference() {
++        let expected = include_str!("../parity_expected.txt");
++        for &(name, version, kind, hx) in CASES {
++            let line = expected
++                .lines()
++                .find(|l| l.split('\t').next() == Some(name))
++                .expect("case present in parity_expected.txt");
++            let want = line.splitn(2, '\t').nth(1).expect("tab separated");
++            let got = dump(&run(kind, version, &hex(hx)).expect("decode"));
++            assert_eq!(got, want, "case {}", name);
++        }
++    }
++
++    #[test]
++    fn metadata_763_764_canonical_equal() {
++        let a = decode_metadata(&hex(CASES[9].3), 763).unwrap();
++        let b = decode_metadata(&hex(CASES[10].3), 764).unwrap();
++        assert_eq!(canon_metadata(&a), canon_metadata(&b));
++    }
++
++    #[test]
++    fn window_click_fields_exact() {
++        let c = decode_window_click(&hex(CASES[2].3), 763).unwrap();
++        assert_eq!((c.window, c.state, c.slot, c.button, c.mode), (0, 7, 36, 0, 1));
++        assert_eq!(c.changed[0].0, 36);
++        assert_eq!(c.changed[0].1.as_ref().unwrap().count, 64);
++    }
++
++    #[test]
++    fn unknown_forms_are_refused() {
++        // metadata serializer 5 (not in subset): key 00, serializer 05, then 0xFF end
++        assert!(decode_metadata(&hex("00050000ff"), 764).is_err());
++        // slot with NBT child tag 11 (int array, unsupported): present 01, id 01, count 01, root 0a, name 0000, child 0b
++        assert!(decode_slot(&hex("0101010a00000b0001610000000000"), 763).is_err());
++        // count 0 with present flag
++        assert!(decode_slot(&hex("01010100"), 764).is_err());
++        // 763 root with non-empty name "ab"
++        assert!(decode_slot(&hex("0101010a0002616200"), 763).is_err());
++        // unknown version 765 (root 0a, then refused before reading the name)
++        assert!(decode_slot(&hex("0101010a000000"), 765).is_err());
++        // duplicate key "a" in one compound
++        assert!(decode_slot(&hex("0101010a00000100016101010001610200"), 763).is_err());
++        // non-JSON chat "hello" (varint len 5), action_bar 0
++        assert!(decode_chat_content(&hex("0568656c6c6f00"), 764).is_err());
++        // open_window title "[1]" is not a text component: window 01, inv 00, len 03
++        assert!(decode_open_window(&hex("0100035b315d"), 763).is_err());
++        // trailing bytes after close_window
++        assert!(decode_close_window(&hex("ff00"), 764).is_err());
++        // truncated window_click
++        assert!(decode_window_click(&hex("00"), 763).is_err());
++    }
++
++    #[test]
++    fn packet_table_matches_python() {
++        assert_eq!(packet_id(763, "clientbound", "open_window"), Ok(0x30));
++        assert_eq!(packet_id(764, "clientbound", "open_window"), Ok(0x31));
++        assert_eq!(packet_id(763, "clientbound", "close_window"), Ok(0x11));
++        assert_eq!(packet_id(764, "clientbound", "close_window"), Ok(0x12));
++        assert_eq!(packet_id(763, "serverbound", "window_click"), Ok(0x0B));
++        assert_eq!(packet_id(764, "serverbound", "window_click"), Ok(0x0D));
++        assert!(packet_id(762, "clientbound", "system_chat").is_err());
++        assert!(packet_id(764, "serverbound", "open_window").is_err());
++    }
++}
