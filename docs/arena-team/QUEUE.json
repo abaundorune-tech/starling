@@ -757,7 +757,7 @@
       "task": "T-0010-L06-EXPORT",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L06-EXPORT",
-      "state": "sent",
+      "state": "received",
       "depends_on": [
         "T-0010-L01-QA",
         "T-0010-L02",
@@ -770,8 +770,21 @@
       ],
       "result": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT-result.md",
       "patch": "docs/arena-team/inbox/A7/T-0010-L06-EXPORT.patch",
-      "verification": "Export existing partial L06 draft only; if ephemeral tree lost, write blocker report, no new implementation.",
+      "verification": "26.12 17:47 independently downloaded official Arena UI patch; 576 lines, 19458 bytes, Git blob f4e03740799d39ace7c40162cd73f12367ff71b8, SHA256 8636ea67ef2a1289e0531c21ae51c928407d5575f0bcdb06877216e140b03745 exact; report and original patch match. Integration not accepted: pinned 763/764 source blobs ded2ed27cd56818fef731b65738fbe6c7fe0893a/e527ecd721cc4c07edc5e1d961daad4c576eeea3 independently show packet_login field order/dimensionCodec, respawn copyMetadata position, map_chunk named vs anonymous NBT differ. Passthrough invalid; menu/classify/auto change violates gate. Compile not run. No runtime or APK.",
       "delivery": "26.12 17:18 UTC+5: exact unique RUN and Stop generating confirmed in existing A7 chat."
+    },
+    {
+      "agent": "A7",
+      "task": "T-0010-L06-R1",
+      "task_file": "docs/arena-team/tasks/T-0010.md",
+      "section": "T-0010-L06-R1",
+      "state": "assigned",
+      "depends_on": [
+        "T-0010-L06-EXPORT"
+      ],
+      "result": "docs/arena-team/inbox/A7/T-0010-L06-R1-result.md",
+      "patch": "docs/arena-team/inbox/A7/T-0010-L06-R1.patch",
+      "verification": "Correct only schema discrepancy audit and explicit default-disabled gating; no actual runtime or UI activation, no APK. Existing exact L06 draft retained as reference. No passthrough claim."
     }
   ]
 }
