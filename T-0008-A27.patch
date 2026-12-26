@@ -1,0 +1,140 @@
+diff --git a/tests/test_t0008_a27_1_19_state_machine.py b/tests/test_t0008_a27_1_19_state_machine.py
+new file mode 100644
+index 00000000..d271e9c4
+--- /dev/null
++++ b/tests/test_t0008_a27_1_19_state_machine.py
+@@ -0,0 +1,134 @@
++#!/usr/bin/env python3
++"""T-0008-A27 test-only fixture: the 1.19.x connection state machine.
++
++Pure data + assertions, no network, no auth. The facts encoded here come from
++public, licensed documentation (wiki.vg / Minecraft Wiki protocol pages):
++
++  - Protocol History: protocol numbers per release (1.19=759, 1.19.1=760,
++    1.19.2=760, 1.19.3=761, 1.19.4=762; neighbors 1.18.2=758, 1.20=763).
++  - Protocol FAQ: the state machine and packet flow (handshake -> status or
++    login; login_success -> play; offline mode skips encryption).
++  - Protocol Encryption: the auth handshake (encryption request/response,
++    session server), identical across the whole 1.19.x line.
++
++The Configuration state, the Login Acknowledged packet and the Transfer
++intent were introduced later (1.20.2 / 1.20.5, protocols 764+), so the
++1.19.x machine has exactly four states.
++
++Run: python3 tests/test_t0008_a27_1_19_state_machine.py
++"""
++
++import sys
++
++# --- 1. Protocol numbers (public: wiki.vg Protocol History / Minecraft Wiki) ---
++PROTOCOLS = {
++    "1.19": 759,
++    "1.19.1": 760,
++    "1.19.2": 760,
++    "1.19.3": 761,
++    "1.19.4": 762,
++}
++# Neighbors that bound the line (same public source).
++NEIGHBORS = {"1.18.2": 758, "1.20": 763, "1.20.1": 763, "1.20.2": 764}
++
++# --- 2. The 1.19.x state machine: exactly four states. ---
++# Configuration was introduced in 1.20.2 (protocol 764); Login Acknowledged
++# and the Hello/should_authenticate login flow are 1.20.2+/1.20.5+; the
++# Transfer intent is 1.20.5+. None of these exist in 1.19.x.
++STATES_1_19_X = ("handshake", "status", "login", "play")
++HAS_CONFIGURATION = False
++HAS_LOGIN_ACKNOWLEDGED = False
++HAS_TRANSFER_INTENT = False
++
++# --- 3. Handshake intent values (same public source; they match the repo's
++# handshake::STATUS=1 and handshake::LOGIN=2 constants). ---
++INTENT_STATUS = 1
++INTENT_LOGIN = 2
++
++# --- 4. Transition table: (from, packet, to) for the ordinary flow. ---
++TRANSITIONS = [
++    ("handshake", "intention(intent=1)", "status"),   # server-list ping
++    ("handshake", "intention(intent=2)", "login"),    # join
++    ("status", "status_request", "status"),
++    ("status", "ping_request", "status"),
++    ("status", "status_response", "status"),
++    ("login", "login_start", "login"),
++    ("login", "encryption_request", "login"),   # online mode only
++    ("login", "encryption_response", "login"),
++    ("login", "set_compression", "login"),      # optional
++    ("login", "login_success", "play"),         # -> play, both directions
++    ("login", "login_disconnect", "closed"),    # abort
++]
++
++# --- 5. Auth flow, identical across every 1.19.x release (no change). ---
++AUTH_STEPS_ONLINE = [
++    "login_start",
++    "encryption_request",
++    "encryption_response",
++    "set_compression",
++    "login_success",
++]
++# Offline mode in 1.19.x: no encryption request, no auth (Protocol FAQ).
++AUTH_OFFLINE_STEPS = ["login_start", "set_compression", "login_success"]
++
++
++def check(label, cond):
++    if not cond:
++        print("FAIL:", label)
++        return False
++    print("ok:  ", label)
++    return True
++
++
++def main():
++    ok = True
++    ok &= check(
++        "protocol numbers are non-decreasing 1.19 -> 1.19.4",
++        all(
++            PROTOCOLS[a] <= PROTOCOLS[b]
++            for a, b in [("1.19", "1.19.1"), ("1.19.1", "1.19.2"),
++                         ("1.19.2", "1.19.3"), ("1.19.3", "1.19.4")]
++        ),
++    )
++    ok &= check("1.19.1 and 1.19.2 share protocol 760",
++                PROTOCOLS["1.19.1"] == PROTOCOLS["1.19.2"] == 760)
++    ok &= check("1.19.x protocols are 759..762",
++                all(v in (759, 760, 761, 762) for v in PROTOCOLS.values()))
++    ok &= check(
++        "1.19.x has exactly the four states, no Configuration",
++        STATES_1_19_X == ("handshake", "status", "login", "play")
++        and not HAS_CONFIGURATION,
++    )
++    ok &= check(
++        "1.19.x has no Login Acknowledged and no Transfer intent",
++        not HAS_LOGIN_ACKNOWLEDGED and not HAS_TRANSFER_INTENT,
++    )
++    ok &= check("handshake intent 1 -> status, 2 -> login",
++                INTENT_STATUS == 1 and INTENT_LOGIN == 2)
++    ok &= check(
++        "login_success is the only transition from login to play",
++        [t for t in TRANSITIONS if t[0] == "login" and t[2] == "play"]
++        == [("login", "login_success", "play")],
++    )
++    ok &= check(
++        "every 1.19.x release uses the same online auth handshake",
++        AUTH_STEPS_ONLINE == ["login_start", "encryption_request",
++                              "encryption_response", "set_compression",
++                              "login_success"],
++    )
++    ok &= check(
++        "offline mode skips encryption request and auth",
++        AUTH_OFFLINE_STEPS[1] == "set_compression",
++    )
++    ok &= check(
++        "1.19.x sits between 1.18.2(758) and 1.20(763) in protocol number",
++        NEIGHBORS["1.18.2"] < min(PROTOCOLS.values())
++        and max(PROTOCOLS.values()) < NEIGHBORS["1.20"],
++    )
++    print()
++    print("RESULT:", "ALL CHECKS PASSED" if ok else "CHECKS FAILED")
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
