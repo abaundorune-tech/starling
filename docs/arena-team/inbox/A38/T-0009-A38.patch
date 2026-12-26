@@ -1,0 +1,454 @@
+diff --git a/tests/fixtures/arena_a38_play_packet_table_1_17_1_1_18_2.json b/tests/fixtures/arena_a38_play_packet_table_1_17_1_1_18_2.json
+new file mode 100644
+index 0000000..2de22cd
+--- /dev/null
++++ b/tests/fixtures/arena_a38_play_packet_table_1_17_1_1_18_2.json
+@@ -0,0 +1,349 @@
++{
++  "_comment": "Ordinary Java Edition Play packet tables for 1.17.1 (protocol 756) and 1.18.2 (protocol 758): clientbound and serverbound packet id -> name maps, transcribed from the cited public Minecraft Wiki protocol documentation revisions. Data-only fixture for T-0009-A38; local tests only, no network, no game servers.",
++  "provenance": {
++    "source": "Minecraft Wiki (formerly wiki.vg) — Java Edition protocol/Packets",
++    "url_current": "https://minecraft.wiki/w/Java_Edition_protocol/Packets",
++    "revisions": [
++      {
++        "version_documented": "1.17.1",
++        "protocol": 756,
++        "page_revision": 2772712,
++        "revision_timestamp": "2021-09-29T22:35:18Z",
++        "url": "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=2772712"
++      },
++      {
++        "version_documented": "1.18.2",
++        "protocol": 758,
++        "page_revision": 2772770,
++        "revision_timestamp": "2022-03-10T17:10:47Z",
++        "url": "https://minecraft.wiki/w/Java_Edition_protocol/Packets?oldid=2772770"
++      }
++    ],
++    "protocol_version_history": {
++      "source": "Minecraft Wiki:Projects/wiki.vg merge/Protocol History",
++      "url": "https://minecraft.wiki/w/Minecraft_Wiki:Projects/wiki.vg_merge/Protocol_History",
++      "values": {"1.17.1": 756, "1.18": 757, "1.18.1": 757, "1.18.2": 758}
++    },
++    "license": "Minecraft Wiki protocol documentation: the 1.18.2-era revision states substantial reproductions must be attributed IAW CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/); current wiki pages carry a CC BY-SA 3.0 badge (https://creativecommons.org/licenses/by-sa/3.0/). The packet id/name facts are protocol documentation data, transcribed with attribution.",
++    "accessed": "2026-12-26"
++  },
++  "versions": {
++    "1.17.1": {
++      "protocol": 756,
++      "clientbound": [
++        {"id": "0x00", "name": "Spawn Entity"},
++        {"id": "0x01", "name": "Spawn Experience Orb"},
++        {"id": "0x02", "name": "Spawn Living Entity"},
++        {"id": "0x03", "name": "Spawn Painting"},
++        {"id": "0x04", "name": "Spawn Player"},
++        {"id": "0x05", "name": "Sculk Vibration Signal"},
++        {"id": "0x06", "name": "Entity Animation (clientbound)"},
++        {"id": "0x07", "name": "Statistics"},
++        {"id": "0x08", "name": "Acknowledge Player Digging"},
++        {"id": "0x09", "name": "Block Break Animation"},
++        {"id": "0x0A", "name": "Block Entity Data"},
++        {"id": "0x0B", "name": "Block Action"},
++        {"id": "0x0C", "name": "Block Change"},
++        {"id": "0x0D", "name": "Boss Bar"},
++        {"id": "0x0E", "name": "Server Difficulty"},
++        {"id": "0x0F", "name": "Chat Message (clientbound)"},
++        {"id": "0x10", "name": "Clear Titles"},
++        {"id": "0x11", "name": "Tab-Complete (clientbound)"},
++        {"id": "0x12", "name": "Declare Commands"},
++        {"id": "0x13", "name": "Close Window (clientbound)"},
++        {"id": "0x14", "name": "Window Items"},
++        {"id": "0x15", "name": "Window Property"},
++        {"id": "0x16", "name": "Set Slot"},
++        {"id": "0x17", "name": "Set Cooldown"},
++        {"id": "0x18", "name": "Plugin Message (clientbound)"},
++        {"id": "0x19", "name": "Named Sound Effect"},
++        {"id": "0x1A", "name": "Disconnect (play)"},
++        {"id": "0x1B", "name": "Entity Status"},
++        {"id": "0x1C", "name": "Explosion"},
++        {"id": "0x1D", "name": "Unload Chunk"},
++        {"id": "0x1E", "name": "Change Game State"},
++        {"id": "0x1F", "name": "Open Horse Window"},
++        {"id": "0x20", "name": "Initialize World Border"},
++        {"id": "0x21", "name": "Keep Alive (clientbound)"},
++        {"id": "0x22", "name": "Chunk Data"},
++        {"id": "0x23", "name": "Effect"},
++        {"id": "0x24", "name": "Particle"},
++        {"id": "0x25", "name": "Update Light"},
++        {"id": "0x26", "name": "Join Game"},
++        {"id": "0x27", "name": "Map Data"},
++        {"id": "0x28", "name": "Trade List"},
++        {"id": "0x29", "name": "Entity Position"},
++        {"id": "0x2A", "name": "Entity Position and Rotation"},
++        {"id": "0x2B", "name": "Entity Rotation"},
++        {"id": "0x2C", "name": "Vehicle Move (clientbound)"},
++        {"id": "0x2D", "name": "Open Book"},
++        {"id": "0x2E", "name": "Open Window"},
++        {"id": "0x2F", "name": "Open Sign Editor"},
++        {"id": "0x30", "name": "Ping"},
++        {"id": "0x31", "name": "Craft Recipe Response"},
++        {"id": "0x32", "name": "Player Abilities (clientbound)"},
++        {"id": "0x33", "name": "End Combat Event"},
++        {"id": "0x34", "name": "Enter Combat Event"},
++        {"id": "0x35", "name": "Death Combat Event"},
++        {"id": "0x36", "name": "Player Info"},
++        {"id": "0x37", "name": "Face Player"},
++        {"id": "0x38", "name": "Player Position And Look (clientbound)"},
++        {"id": "0x39", "name": "Unlock Recipes"},
++        {"id": "0x3A", "name": "Destroy Entities"},
++        {"id": "0x3B", "name": "Remove Entity Effect"},
++        {"id": "0x3C", "name": "Resource Pack Send"},
++        {"id": "0x3D", "name": "Respawn"},
++        {"id": "0x3E", "name": "Entity Head Look"},
++        {"id": "0x3F", "name": "Multi Block Change"},
++        {"id": "0x40", "name": "Select Advancement Tab"},
++        {"id": "0x41", "name": "Action Bar"},
++        {"id": "0x42", "name": "World Border Center"},
++        {"id": "0x43", "name": "World Border Lerp Size"},
++        {"id": "0x44", "name": "World Border Size"},
++        {"id": "0x45", "name": "World Border Warning Delay"},
++        {"id": "0x46", "name": "World Border Warning Reach"},
++        {"id": "0x47", "name": "Camera"},
++        {"id": "0x48", "name": "Held Item Change (clientbound)"},
++        {"id": "0x49", "name": "Update View Position"},
++        {"id": "0x4A", "name": "Update View Distance"},
++        {"id": "0x4B", "name": "Spawn Position"},
++        {"id": "0x4C", "name": "Display Scoreboard"},
++        {"id": "0x4D", "name": "Entity Metadata"},
++        {"id": "0x4E", "name": "Attach Entity"},
++        {"id": "0x4F", "name": "Entity Velocity"},
++        {"id": "0x50", "name": "Entity Equipment"},
++        {"id": "0x51", "name": "Set Experience"},
++        {"id": "0x52", "name": "Update Health"},
++        {"id": "0x53", "name": "Scoreboard Objective"},
++        {"id": "0x54", "name": "Set Passengers"},
++        {"id": "0x55", "name": "Teams"},
++        {"id": "0x56", "name": "Update Score"},
++        {"id": "0x57", "name": "Set Title SubTitle"},
++        {"id": "0x58", "name": "Time Update"},
++        {"id": "0x59", "name": "Set Title Text"},
++        {"id": "0x5A", "name": "Set Title Times"},
++        {"id": "0x5B", "name": "Entity Sound Effect"},
++        {"id": "0x5C", "name": "Sound Effect"},
++        {"id": "0x5D", "name": "Stop Sound"},
++        {"id": "0x5E", "name": "Player List Header And Footer"},
++        {"id": "0x5F", "name": "NBT Query Response"},
++        {"id": "0x60", "name": "Collect Item"},
++        {"id": "0x61", "name": "Entity Teleport"},
++        {"id": "0x62", "name": "Advancements"},
++        {"id": "0x63", "name": "Entity Properties"},
++        {"id": "0x64", "name": "Entity Effect"},
++        {"id": "0x65", "name": "Declare Recipes"},
++        {"id": "0x66", "name": "Tags"}
++      ],
++      "serverbound": [
++        {"id": "0x00", "name": "Teleport Confirm"},
++        {"id": "0x01", "name": "Query Block NBT"},
++        {"id": "0x02", "name": "Set Difficulty"},
++        {"id": "0x03", "name": "Chat Message (serverbound)"},
++        {"id": "0x04", "name": "Client Status"},
++        {"id": "0x05", "name": "Client Settings"},
++        {"id": "0x06", "name": "Tab-Complete (serverbound)"},
++        {"id": "0x07", "name": "Click Window Button"},
++        {"id": "0x08", "name": "Click Window"},
++        {"id": "0x09", "name": "Close Window (serverbound)"},
++        {"id": "0x0A", "name": "Plugin Message (serverbound)"},
++        {"id": "0x0B", "name": "Edit Book"},
++        {"id": "0x0C", "name": "Query Entity NBT"},
++        {"id": "0x0D", "name": "Interact Entity"},
++        {"id": "0x0E", "name": "Generate Structure"},
++        {"id": "0x0F", "name": "Keep Alive (serverbound)"},
++        {"id": "0x10", "name": "Lock Difficulty"},
++        {"id": "0x11", "name": "Player Position"},
++        {"id": "0x12", "name": "Player Position And Rotation (serverbound)"},
++        {"id": "0x13", "name": "Player Rotation"},
++        {"id": "0x14", "name": "Player Movement"},
++        {"id": "0x15", "name": "Vehicle Move (serverbound)"},
++        {"id": "0x16", "name": "Steer Boat"},
++        {"id": "0x17", "name": "Pick Item"},
++        {"id": "0x18", "name": "Craft Recipe Request"},
++        {"id": "0x19", "name": "Player Abilities (serverbound)"},
++        {"id": "0x1A", "name": "Player Digging"},
++        {"id": "0x1B", "name": "Entity Action"},
++        {"id": "0x1C", "name": "Steer Vehicle"},
++        {"id": "0x1D", "name": "Pong"},
++        {"id": "0x1E", "name": "Set Recipe Book State"},
++        {"id": "0x1F", "name": "Set Displayed Recipe"},
++        {"id": "0x20", "name": "Name Item"},
++        {"id": "0x21", "name": "Resource Pack Status"},
++        {"id": "0x22", "name": "Advancement Tab"},
++        {"id": "0x23", "name": "Select Trade"},
++        {"id": "0x24", "name": "Set Beacon Effect"},
++        {"id": "0x25", "name": "Held Item Change (serverbound)"},
++        {"id": "0x26", "name": "Update Command Block"},
++        {"id": "0x27", "name": "Update Command Block Minecart"},
++        {"id": "0x28", "name": "Creative Inventory Action"},
++        {"id": "0x29", "name": "Update Jigsaw Block"},
++        {"id": "0x2A", "name": "Update Structure Block"},
++        {"id": "0x2B", "name": "Update Sign"},
++        {"id": "0x2C", "name": "Animation (serverbound)"},
++        {"id": "0x2D", "name": "Spectate"},
++        {"id": "0x2E", "name": "Player Block Placement"},
++        {"id": "0x2F", "name": "Use Item"}
++      ]
++    },
++    "1.18.2": {
++      "protocol": 758,
++      "clientbound": [
++        {"id": "0x00", "name": "Spawn Entity"},
++        {"id": "0x01", "name": "Spawn Experience Orb"},
++        {"id": "0x02", "name": "Spawn Living Entity"},
++        {"id": "0x03", "name": "Spawn Painting"},
++        {"id": "0x04", "name": "Spawn Player"},
++        {"id": "0x05", "name": "Sculk Vibration Signal"},
++        {"id": "0x06", "name": "Entity Animation (clientbound)"},
++        {"id": "0x07", "name": "Statistics"},
++        {"id": "0x08", "name": "Acknowledge Player Digging"},
++        {"id": "0x09", "name": "Block Break Animation"},
++        {"id": "0x0A", "name": "Block Entity Data"},
++        {"id": "0x0B", "name": "Block Action"},
++        {"id": "0x0C", "name": "Block Change"},
++        {"id": "0x0D", "name": "Boss Bar"},
++        {"id": "0x0E", "name": "Server Difficulty"},
++        {"id": "0x0F", "name": "Chat Message (clientbound)"},
++        {"id": "0x10", "name": "Clear Titles"},
++        {"id": "0x11", "name": "Tab-Complete (clientbound)"},
++        {"id": "0x12", "name": "Declare Commands"},
++        {"id": "0x13", "name": "Close Window (clientbound)"},
++        {"id": "0x14", "name": "Window Items"},
++        {"id": "0x15", "name": "Window Property"},
++        {"id": "0x16", "name": "Set Slot"},
++        {"id": "0x17", "name": "Set Cooldown"},
++        {"id": "0x18", "name": "Plugin Message (clientbound)"},
++        {"id": "0x19", "name": "Named Sound Effect"},
++        {"id": "0x1A", "name": "Disconnect (play)"},
++        {"id": "0x1B", "name": "Entity Status"},
++        {"id": "0x1C", "name": "Explosion"},
++        {"id": "0x1D", "name": "Unload Chunk"},
++        {"id": "0x1E", "name": "Change Game State"},
++        {"id": "0x1F", "name": "Open Horse Window"},
++        {"id": "0x20", "name": "Initialize World Border"},
++        {"id": "0x21", "name": "Keep Alive (clientbound)"},
++        {"id": "0x22", "name": "Chunk Data And Update Light"},
++        {"id": "0x23", "name": "Effect"},
++        {"id": "0x24", "name": "Particle"},
++        {"id": "0x25", "name": "Update Light"},
++        {"id": "0x26", "name": "Join Game"},
++        {"id": "0x27", "name": "Map Data"},
++        {"id": "0x28", "name": "Trade List"},
++        {"id": "0x29", "name": "Entity Position"},
++        {"id": "0x2A", "name": "Entity Position and Rotation"},
++        {"id": "0x2B", "name": "Entity Rotation"},
++        {"id": "0x2C", "name": "Vehicle Move (clientbound)"},
++        {"id": "0x2D", "name": "Open Book"},
++        {"id": "0x2E", "name": "Open Window"},
++        {"id": "0x2F", "name": "Open Sign Editor"},
++        {"id": "0x30", "name": "Ping"},
++        {"id": "0x31", "name": "Craft Recipe Response"},
++        {"id": "0x32", "name": "Player Abilities (clientbound)"},
++        {"id": "0x33", "name": "End Combat Event"},
++        {"id": "0x34", "name": "Enter Combat Event"},
++        {"id": "0x35", "name": "Death Combat Event"},
++        {"id": "0x36", "name": "Player Info"},
++        {"id": "0x37", "name": "Face Player"},
++        {"id": "0x38", "name": "Player Position And Look (clientbound)"},
++        {"id": "0x39", "name": "Unlock Recipes"},
++        {"id": "0x3A", "name": "Destroy Entities"},
++        {"id": "0x3B", "name": "Remove Entity Effect"},
++        {"id": "0x3C", "name": "Resource Pack Send"},
++        {"id": "0x3D", "name": "Respawn"},
++        {"id": "0x3E", "name": "Entity Head Look"},
++        {"id": "0x3F", "name": "Multi Block Change"},
++        {"id": "0x40", "name": "Select Advancement Tab"},
++        {"id": "0x41", "name": "Action Bar"},
++        {"id": "0x42", "name": "World Border Center"},
++        {"id": "0x43", "name": "World Border Lerp Size"},
++        {"id": "0x44", "name": "World Border Size"},
++        {"id": "0x45", "name": "World Border Warning Delay"},
++        {"id": "0x46", "name": "World Border Warning Reach"},
++        {"id": "0x47", "name": "Camera"},
++        {"id": "0x48", "name": "Held Item Change (clientbound)"},
++        {"id": "0x49", "name": "Update View Position"},
++        {"id": "0x4A", "name": "Update View Distance"},
++        {"id": "0x4B", "name": "Spawn Position"},
++        {"id": "0x4C", "name": "Display Scoreboard"},
++        {"id": "0x4D", "name": "Entity Metadata"},
++        {"id": "0x4E", "name": "Attach Entity"},
++        {"id": "0x4F", "name": "Entity Velocity"},
++        {"id": "0x50", "name": "Entity Equipment"},
++        {"id": "0x51", "name": "Set Experience"},
++        {"id": "0x52", "name": "Update Health"},
++        {"id": "0x53", "name": "Scoreboard Objective"},
++        {"id": "0x54", "name": "Set Passengers"},
++        {"id": "0x55", "name": "Teams"},
++        {"id": "0x56", "name": "Update Score"},
++        {"id": "0x57", "name": "Update Simulation Distance"},
++        {"id": "0x58", "name": "Set Title SubTitle"},
++        {"id": "0x59", "name": "Time Update"},
++        {"id": "0x5A", "name": "Set Title Text"},
++        {"id": "0x5B", "name": "Set Title Times"},
++        {"id": "0x5C", "name": "Entity Sound Effect"},
++        {"id": "0x5D", "name": "Sound Effect"},
++        {"id": "0x5E", "name": "Stop Sound"},
++        {"id": "0x5F", "name": "Player List Header And Footer"},
++        {"id": "0x60", "name": "NBT Query Response"},
++        {"id": "0x61", "name": "Collect Item"},
++        {"id": "0x62", "name": "Entity Teleport"},
++        {"id": "0x63", "name": "Advancements"},
++        {"id": "0x64", "name": "Entity Properties"},
++        {"id": "0x65", "name": "Entity Effect"},
++        {"id": "0x66", "name": "Declare Recipes"},
++        {"id": "0x67", "name": "Tags"}
++      ],
++      "serverbound": [
++        {"id": "0x00", "name": "Teleport Confirm"},
++        {"id": "0x01", "name": "Query Block NBT"},
++        {"id": "0x02", "name": "Set Difficulty"},
++        {"id": "0x03", "name": "Chat Message (serverbound)"},
++        {"id": "0x04", "name": "Client Status"},
++        {"id": "0x05", "name": "Client Settings"},
++        {"id": "0x06", "name": "Tab-Complete (serverbound)"},
++        {"id": "0x07", "name": "Click Window Button"},
++        {"id": "0x08", "name": "Click Window"},
++        {"id": "0x09", "name": "Close Window (serverbound)"},
++        {"id": "0x0A", "name": "Plugin Message (serverbound)"},
++        {"id": "0x0B", "name": "Edit Book"},
++        {"id": "0x0C", "name": "Query Entity NBT"},
++        {"id": "0x0D", "name": "Interact Entity"},
++        {"id": "0x0E", "name": "Generate Structure"},
++        {"id": "0x0F", "name": "Keep Alive (serverbound)"},
++        {"id": "0x10", "name": "Lock Difficulty"},
++        {"id": "0x11", "name": "Player Position"},
++        {"id": "0x12", "name": "Player Position And Rotation (serverbound)"},
++        {"id": "0x13", "name": "Player Rotation"},
++        {"id": "0x14", "name": "Player Movement"},
++        {"id": "0x15", "name": "Vehicle Move (serverbound)"},
++        {"id": "0x16", "name": "Steer Boat"},
++        {"id": "0x17", "name": "Pick Item"},
++        {"id": "0x18", "name": "Craft Recipe Request"},
++        {"id": "0x19", "name": "Player Abilities (serverbound)"},
++        {"id": "0x1A", "name": "Player Digging"},
++        {"id": "0x1B", "name": "Entity Action"},
++        {"id": "0x1C", "name": "Steer Vehicle"},
++        {"id": "0x1D", "name": "Pong"},
++        {"id": "0x1E", "name": "Set Recipe Book State"},
++        {"id": "0x1F", "name": "Set Displayed Recipe"},
++        {"id": "0x20", "name": "Name Item"},
++        {"id": "0x21", "name": "Resource Pack Status"},
++        {"id": "0x22", "name": "Advancement Tab"},
++        {"id": "0x23", "name": "Select Trade"},
++        {"id": "0x24", "name": "Set Beacon Effect"},
++        {"id": "0x25", "name": "Held Item Change (serverbound)"},
++        {"id": "0x26", "name": "Update Command Block"},
++        {"id": "0x27", "name": "Update Command Block Minecart"},
++        {"id": "0x28", "name": "Creative Inventory Action"},
++        {"id": "0x29", "name": "Update Jigsaw Block"},
++        {"id": "0x2A", "name": "Update Structure Block"},
++        {"id": "0x2B", "name": "Update Sign"},
++        {"id": "0x2C", "name": "Animation (serverbound)"},
++        {"id": "0x2D", "name": "Spectate"},
++        {"id": "0x2E", "name": "Player Block Placement"},
++        {"id": "0x2F", "name": "Use Item"}
++      ]
++    }
++  }
++}
+diff --git a/tests/test_arena_a38_play_packet_table.py b/tests/test_arena_a38_play_packet_table.py
+new file mode 100644
+index 0000000..5c97bba
+--- /dev/null
++++ b/tests/test_arena_a38_play_packet_table.py
+@@ -0,0 +1,93 @@
++"""Local checks for the T-0009-A38 Play packet table fixture (1.17.1 -> 1.18.2).
++
++Data-only test: it reads tests/fixtures/arena_a38_play_packet_table_1_17_1_1_18_2.json and checks the
++ordinary protocol-table invariants (contiguous ids, unique names, the exact 1.17.1 -> 1.18.2 delta, and the
++provenance block). No network, no game server, no game code: the fixture is transcribed from the public
++Minecraft Wiki protocol documentation revisions named in the fixture itself.
++"""
++
++import json
++import pathlib
++import unittest
++
++FIXTURE = pathlib.Path(__file__).resolve().parent / "fixtures" / (
++    "arena_a38_play_packet_table_1_17_1_1_18_2.json"
++)
++
++
++def load_fixture():
++    with FIXTURE.open(encoding="utf-8") as handle:
++        return json.load(handle)
++
++
++def table_by_id(packets):
++    return {int(entry["id"], 16): entry["name"] for entry in packets}
++
++
++class PlayPacketTableFixtureTests(unittest.TestCase):
++    @classmethod
++    def setUpClass(cls):
++        cls.data = load_fixture()
++        cls.v1171 = cls.data["versions"]["1.17.1"]
++        cls.v1182 = cls.data["versions"]["1.18.2"]
++        cls.cb1171 = table_by_id(cls.v1171["clientbound"])
++        cls.cb1182 = table_by_id(cls.v1182["clientbound"])
++        cls.sb1171 = table_by_id(cls.v1171["serverbound"])
++        cls.sb1182 = table_by_id(cls.v1182["serverbound"])
++
++    def test_provenance_is_present(self):
++        provenance = self.data["provenance"]
++        self.assertEqual(provenance["source"], "Minecraft Wiki (formerly wiki.vg) — Java Edition protocol/Packets")
++        self.assertIn("license", provenance)
++        self.assertEqual(provenance["accessed"], "2026-12-26")
++        revisions = {entry["version_documented"]: entry for entry in provenance["revisions"]}
++        self.assertEqual(revisions["1.17.1"]["page_revision"], 2772712)
++        self.assertEqual(revisions["1.18.2"]["page_revision"], 2772770)
++        history = provenance["protocol_version_history"]["values"]
++        self.assertEqual(history, {"1.17.1": 756, "1.18": 757, "1.18.1": 757, "1.18.2": 758})
++
++    def test_protocol_numbers_match_history(self):
++        self.assertEqual(self.v1171["protocol"], 756)
++        self.assertEqual(self.v1182["protocol"], 758)
++        self.assertEqual(self.v1171["protocol"], self.data["provenance"]["protocol_version_history"]["values"]["1.17.1"])
++        self.assertEqual(self.v1182["protocol"], self.data["provenance"]["protocol_version_history"]["values"]["1.18.2"])
++
++    def test_clientbound_1_17_1_is_contiguous_0x00_to_0x66(self):
++        ids = sorted(self.cb1171)
++        self.assertEqual(ids, list(range(0x00, 0x67)))
++        self.assertEqual(len(self.cb1171), 103)
++
++    def test_clientbound_1_18_2_is_contiguous_0x00_to_0x67(self):
++        ids = sorted(self.cb1182)
++        self.assertEqual(ids, list(range(0x00, 0x68)))
++        self.assertEqual(len(self.cb1182), 104)
++
++    def test_names_are_unique_per_table(self):
++        for table in (self.cb1171, self.cb1182, self.sb1171, self.sb1182):
++            self.assertEqual(len(set(table.values())), len(table))
++
++    def test_serverbound_is_identical_in_both_versions(self):
++        ids = sorted(self.sb1171)
++        self.assertEqual(ids, list(range(0x00, 0x30)))
++        self.assertEqual(len(self.sb1171), 48)
++        self.assertEqual(self.sb1171, self.sb1182)
++
++    def test_clientbound_delta_is_exactly_update_simulation_distance(self):
++        # Same ids and names up to 0x56, except the documented rename of 0x22.
++        self.assertEqual(self.cb1171[0x22], "Chunk Data")
++        self.assertEqual(self.cb1182[0x22], "Chunk Data And Update Light")
++        for packet_id in range(0x00, 0x57):
++            if packet_id == 0x22:
++                continue
++            self.assertEqual(self.cb1171[packet_id], self.cb1182[packet_id], f"0x{packet_id:02X}")
++        # 1.18.2 inserts "Update Simulation Distance" at 0x57 and shifts the rest by one.
++        self.assertEqual(self.cb1182[0x57], "Update Simulation Distance")
++        self.assertNotIn("Update Simulation Distance", self.cb1171.values())
++        for packet_id in range(0x58, 0x68):
++            self.assertEqual(self.cb1182[packet_id], self.cb1171[packet_id - 1], f"0x{packet_id:02X}")
++        # The whole delta is that single insertion: one extra packet, same names otherwise.
++        self.assertEqual(len(self.cb1182) - len(self.cb1171), 1)
++
++
++if __name__ == "__main__":
++    unittest.main()
