@@ -1,0 +1,52 @@
+--- a/crates/horizon-client/src/net/version_select.rs
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -773,6 +773,49 @@
+     use super::*;
+     use horizon_hooks::settings::Store as _;
+ 
++    // Protocol 763 is an offline fixture, not a production negotiation target.
++    #[test]
++    fn d5_manual_and_persisted_763_are_refused() {
++        let (_guard, _choice) = Choice::take();
++        for raw in ["1.20", "1.20.1", "763", " 763 ", "763 (test)"] {
++            assert!(matches!(classify(raw), Decision::Refused(_)), "{raw}");
++            assert!(set_chosen(raw).is_err(), "{raw}");
++            SETTING.load(SETTING_KEY, raw);
++            assert!(chosen().is_none(), "{raw}");
++        }
++    }
++
++    #[test]
++    fn d5_no_763_in_menu_or_known_or_advertised() {
++        let (_guard, _choice) = Choice::take();
++        assert!(!menu().iter().any(|entry| entry.protocol() == Some(763)));
++        assert!(!known().iter().any(|(id, _)| *id == 763));
++        assert!(!advertised().iter().any(|(id, _)| *id == 763));
++    }
++
++    #[test]
++    fn d5_auto_never_selects_763_and_764_still_works() {
++        for allow in [false, true] {
++            let got = verdict(&Decision::Auto, Some(763), allow);
++            assert_eq!(got.action, Action::Native);
++            assert!(!got.offered);
++        }
++        let ok = verdict(&Decision::Auto, Some(764), true);
++        assert!(ok.offered);
++        assert_eq!(ok.action, Action::Translate(ServerVersion::V1_20_2));
++    }
++
++    #[test]
++    fn d5_a_recognized_candidate_cannot_be_pinned_directly() {
++        if let Some(candidate) = ServerVersion::from_protocol(763) {
++            for seen in [None, Some(763), Some(764)] {
++                let got = verdict(&Decision::Pin(candidate), seen, true);
++                assert!(!got.offered);
++                assert!(matches!(got.action, Action::Abort(_)));
++            }
++        }
++    }
++
+     /// The expected action of a row, spelled out so the table below stays readable.
+     const fn abort(denial: Denial) -> Action {
+         Action::Abort(denial)

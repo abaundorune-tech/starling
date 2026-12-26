@@ -1,0 +1,123 @@
+
+running 34 tests
+test selector::tests::a_denial_says_which_knob_asked_for_it ... ok
+test selector::tests::a_file_with_no_line_keeps_the_old_answers ... ok
+test selector::tests::a_line_the_rule_refuses_is_not_stored_or_saved ... ok
+test selector::tests::a_mismatch_names_both_sides ... ok
+test selector::tests::a_pin_translates_the_release_it_names_only ... ok
+test selector::tests::a_press_over_a_saved_line_is_the_one_that_saves ... ok
+test selector::tests::a_press_remembers_the_choice_without_the_environment ... ok
+test selector::tests::a_refusal_is_not_a_fallback ... FAILED
+test selector::tests::a_refusal_is_reported ... ok
+test selector::tests::a_release_with_no_translation_is_refused ... ok
+test selector::tests::a_saved_line_round_trips_and_names_the_setting ... ok
+test selector::tests::a_shared_protocol_selects_one_translation_whatever_it_is_named ... ok
+test selector::tests::an_auto_rule_never_stops_a_connection ... ok
+test selector::tests::an_unrecognized_request_names_nothing ... FAILED
+test selector::tests::an_unsupported_request_refuses_before_connecting ... ok
+test selector::tests::asking_for_this_build_selects_nothing ... ok
+test selector::tests::d5_a_recognized_candidate_cannot_be_pinned_directly ... FAILED
+test selector::tests::d5_auto_never_selects_763_and_764_still_works ... FAILED
+test selector::tests::d5_manual_and_persisted_763_are_refused ... FAILED
+test selector::tests::d5_no_763_in_menu_or_known_or_advertised ... FAILED
+test selector::tests::every_row_asks_for_what_it_shows ... FAILED
+test selector::tests::every_table_release_is_selected_by_name_and_number ... FAILED
+test selector::tests::native_allows_this_builds_protocol_only ... ok
+test selector::tests::only_proven_releases_are_advertised ... ok
+test selector::tests::reset_hands_the_decision_back_to_the_variable ... ok
+test selector::tests::reset_takes_the_line_out_and_leaves_other_hands_lines ... ok
+test selector::tests::the_key_is_this_stores_and_no_other ... ok
+test selector::tests::the_list_and_the_join_read_one_verdict ... ok
+test selector::tests::the_page_lists_only_releases_the_table_translates ... FAILED
+test selector::tests::the_page_refuses_to_store_a_refusal ... ok
+test selector::tests::the_page_starts_on_the_rule_this_tree_had ... ok
+test selector::tests::the_release_names_cover_the_table ... FAILED
+test selector::tests::the_stored_choice_is_the_protocol_the_join_speaks ... ok
+test selector::tests::the_verdict_table_decides_every_mode ... FAILED
+
+failures:
+
+---- selector::tests::a_refusal_is_not_a_fallback stdout ----
+
+thread 'selector::tests::a_refusal_is_not_a_fallback' (104) panicked at selector.rs:1064:13:
+assertion `left == right` failed: 763
+  left: Abort(Mismatch { selected: Some(V1_20_1), seen: 777 })
+ right: Abort(Refusal(Unknown("763")))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- selector::tests::an_unrecognized_request_names_nothing stdout ----
+
+thread 'selector::tests::an_unrecognized_request_names_nothing' (110) panicked at selector.rs:1177:17:
+763 gave Pin(V1_20_1), not an unknown refusal
+
+---- selector::tests::d5_a_recognized_candidate_cannot_be_pinned_directly stdout ----
+
+thread 'selector::tests::d5_a_recognized_candidate_cannot_be_pinned_directly' (113) panicked at selector.rs:813:17:
+assertion failed: !got.offered
+
+---- selector::tests::d5_auto_never_selects_763_and_764_still_works stdout ----
+
+thread 'selector::tests::d5_auto_never_selects_763_and_764_still_works' (114) panicked at selector.rs:800:13:
+assertion `left == right` failed
+  left: Translate(V1_20_1)
+ right: Native
+
+---- selector::tests::d5_manual_and_persisted_763_are_refused stdout ----
+
+thread 'selector::tests::d5_manual_and_persisted_763_are_refused' (115) panicked at selector.rs:781:13:
+763
+
+---- selector::tests::d5_no_763_in_menu_or_known_or_advertised stdout ----
+
+thread 'selector::tests::d5_no_763_in_menu_or_known_or_advertised' (116) panicked at selector.rs:791:9:
+assertion failed: !menu().iter().any(|entry| entry.protocol() == Some(763))
+
+---- selector::tests::every_row_asks_for_what_it_shows stdout ----
+
+thread 'selector::tests::every_row_asks_for_what_it_shows' (117) panicked at selector.rs:1426:13:
+assertion `left == right` failed: row 15 (1.20.1) means something else
+  left: Refused(Unknown("1.20.1"))
+ right: Pin(V1_20_1)
+
+---- selector::tests::every_table_release_is_selected_by_name_and_number stdout ----
+
+thread 'selector::tests::every_table_release_is_selected_by_name_and_number' (118) panicked at selector.rs:1083:13:
+assertion `left == right` failed: name 1.20.1
+  left: Refused(Unknown("1.20.1"))
+ right: Pin(V1_20_1)
+
+---- selector::tests::the_page_lists_only_releases_the_table_translates stdout ----
+
+thread 'selector::tests::the_page_lists_only_releases_the_table_translates' (125) panicked at selector.rs:1455:13:
+protocol 763 on the page
+
+---- selector::tests::the_release_names_cover_the_table stdout ----
+
+thread 'selector::tests::the_release_names_cover_the_table' (128) panicked at selector.rs:1140:9:
+assertion `left == right` failed: the sibling list is not the protocol table
+  left: [776, 775, 774, 773, 772, 771, 770, 769, 768, 767, 766, 765, 764]
+ right: [776, 775, 774, 773, 772, 771, 770, 769, 768, 767, 766, 765, 764, 763]
+
+---- selector::tests::the_verdict_table_decides_every_mode stdout ----
+
+thread 'selector::tests::the_verdict_table_decides_every_mode' (130) panicked at selector.rs:895:13:
+assertion `left == right` failed: auto with Some(763)
+  left: Translate(V1_20_1)
+ right: Native
+
+
+failures:
+    selector::tests::a_refusal_is_not_a_fallback
+    selector::tests::an_unrecognized_request_names_nothing
+    selector::tests::d5_a_recognized_candidate_cannot_be_pinned_directly
+    selector::tests::d5_auto_never_selects_763_and_764_still_works
+    selector::tests::d5_manual_and_persisted_763_are_refused
+    selector::tests::d5_no_763_in_menu_or_known_or_advertised
+    selector::tests::every_row_asks_for_what_it_shows
+    selector::tests::every_table_release_is_selected_by_name_and_number
+    selector::tests::the_page_lists_only_releases_the_table_translates
+    selector::tests::the_release_names_cover_the_table
+    selector::tests::the_verdict_table_decides_every_mode
+
+test result: FAILED. 23 passed; 11 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

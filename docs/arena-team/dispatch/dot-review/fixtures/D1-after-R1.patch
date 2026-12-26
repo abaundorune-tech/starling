@@ -1,0 +1,17 @@
+--- a/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
++++ b/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
+@@ -27,12 +27,12 @@
+         return Ok(None);
+     }
+     use packet_ids::play::clientbound as cb;
+-    match id {
++    Ok(match id {
+         cb::LOGIN => Some(login(payload)?),
+         cb::RESPAWN => Some(respawn(payload)?),
+         cb::LEVEL_CHUNK_WITH_LIGHT => Some(chunk(payload)?),
+         _ => None,
+-    }
++    })
+ }
+ 
+ fn finish(r: &Reader) -> Result<()> {

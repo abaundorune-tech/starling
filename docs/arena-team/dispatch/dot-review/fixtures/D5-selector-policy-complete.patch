@@ -1,0 +1,196 @@
+--- a/crates/horizon-client/src/net/version_select.rs
++++ b/crates/horizon-client/src/net/version_select.rs
+@@ -110,6 +110,15 @@
+     (ServerVersion::V1_20_2, &["1.20.2"]),
+ ];
+ 
++/// Stable selection allowlist. Recognized fixture adapters are not selectable.
++fn selectable_versions() -> impl Iterator<Item = ServerVersion> {
++    std::iter::once(ServerVersion::Current).chain(RELEASES.iter().map(|(v, _)| *v))
++}
++
++fn selectable_protocol(protocol: i32) -> Option<ServerVersion> {
++    selectable_versions().find(|v| v.protocol() == protocol)
++}
++
+ /// The request the game remembers, with the knob that made it, in [`ENV`]'s vocabulary, or `None`
+ /// while nothing has been asked for.
+ ///
+@@ -461,6 +470,9 @@
+                 action: Action::Native,
+             },
+         },
++        Decision::Pin(version) if selectable_protocol(version.protocol()) != Some(*version) => {
++            stop(Denial::Refusal(Refusal::Unknown(version.protocol().to_string())))
++        }
+         Decision::Pin(version) => match seen {
+             // An assertion about the server that the server denies is not a licence to translate
+             // for a protocol it does not speak.
+@@ -495,7 +507,7 @@
+     if seen == ServerVersion::Current.protocol() {
+         return unadapted(true);
+     }
+-    match ServerVersion::from_protocol(seen) {
++    match selectable_protocol(seen) {
+         Some(version) if older_allowed => Verdict {
+             offered: true,
+             action: Action::Translate(version),
+@@ -515,7 +527,7 @@
+ /// What a reported protocol is called: the release of that number, or the bare number when this
+ /// build has no variant for it.
+ fn reported(protocol: i32) -> String {
+-    match ServerVersion::from_protocol(protocol) {
++    match selectable_protocol(protocol) {
+         Some(version) => format!("{} (protocol {protocol})", version.name()),
+         None => format!("protocol {protocol}, which this build cannot translate"),
+     }
+@@ -602,8 +614,7 @@
+ pub fn menu() -> Vec<Entry> {
+     let mut rows = vec![Entry::Auto, Entry::Native];
+     rows.extend(
+-        ServerVersion::ALL
+-            .into_iter()
++        selectable_versions()
+             .filter(|version| *version != ServerVersion::Current)
+             .map(|version| Entry::Release {
+                 version,
+@@ -628,8 +639,7 @@
+ /// Derived from [`ServerVersion::ALL`], never listed here: a variant added to the table shows up
+ /// in this list, and in anything built on it, without an edit.
+ pub fn known() -> Vec<(i32, &'static str)> {
+-    ServerVersion::ALL
+-        .into_iter()
++    selectable_versions()
+         .map(|version| (version.protocol(), version.name()))
+         .collect()
+ }
+@@ -640,8 +650,7 @@
+ /// renumber packets; it does not say a vanilla server of that release accepts the login, keeps
+ /// the chunks, or confirms movement, which is what `TESTED` records.
+ pub fn advertised() -> Vec<(i32, &'static str)> {
+-    ServerVersion::ALL
+-        .into_iter()
++    selectable_versions()
+         .filter(|version| *version != ServerVersion::Current)
+         .filter(|version| TESTED.contains(&version.protocol()))
+         .map(|version| (version.protocol(), version.name()))
+@@ -682,7 +691,7 @@
+     }
+     // A protocol number is the unambiguous form; this build's own is a refusal to negotiate.
+     if let Ok(protocol) = head.parse::<i32>() {
+-        return match ServerVersion::from_protocol(protocol) {
++        return match selectable_protocol(protocol) {
+             Some(ServerVersion::Current) => Decision::Native,
+             Some(version) => Decision::Pin(version),
+             None => not_translated(protocol, word),
+@@ -772,6 +781,60 @@
+ mod tests {
+     use super::*;
+     use horizon_hooks::settings::Store as _;
++
++    #[test]
++    fn d5_selection_includes_every_base_protocol_in_original_order() {
++        let expected = (764..=777).rev().collect::<Vec<i32>>();
++        assert_eq!(selectable_versions().map(|v| v.protocol()).collect::<Vec<_>>(), expected);
++        for id in 764..777 {
++            let v = selectable_protocol(id).unwrap();
++            assert_eq!(classify(&id.to_string()), Decision::Pin(v));
++            assert_eq!(classify(v.name()), Decision::Pin(v));
++        }
++    }
++
++    // Protocol 763 is an offline fixture, not a production negotiation target.
++    #[test]
++    fn d5_manual_and_persisted_763_are_refused() {
++        let (_guard, _choice) = Choice::take();
++        for raw in ["1.20", "1.20.1", "763", " 763 ", "763 (test)"] {
++            assert!(matches!(classify(raw), Decision::Refused(_)), "{raw}");
++            assert!(set_chosen(raw).is_err(), "{raw}");
++            SETTING.load(SETTING_KEY, raw);
++            assert!(chosen().is_none(), "{raw}");
++        }
++    }
++
++    #[test]
++    fn d5_no_763_in_menu_or_known_or_advertised() {
++        let (_guard, _choice) = Choice::take();
++        assert!(!menu().iter().any(|entry| entry.protocol() == Some(763)));
++        assert!(!known().iter().any(|(id, _)| *id == 763));
++        assert!(!advertised().iter().any(|(id, _)| *id == 763));
++    }
++
++    #[test]
++    fn d5_auto_never_selects_763_and_764_still_works() {
++        for allow in [false, true] {
++            let got = verdict(&Decision::Auto, Some(763), allow);
++            assert_eq!(got.action, Action::Native);
++            assert!(!got.offered);
++        }
++        let ok = verdict(&Decision::Auto, Some(764), true);
++        assert!(ok.offered);
++        assert_eq!(ok.action, Action::Translate(ServerVersion::V1_20_2));
++    }
++
++    #[test]
++    fn d5_a_recognized_candidate_cannot_be_pinned_directly() {
++        if let Some(candidate) = ServerVersion::from_protocol(763) {
++            for seen in [None, Some(763), Some(764)] {
++                let got = verdict(&Decision::Pin(candidate), seen, true);
++                assert!(!got.offered);
++                assert!(matches!(got.action, Action::Abort(_)));
++            }
++        }
++    }
+ 
+     /// The expected action of a row, spelled out so the table below stays readable.
+     const fn abort(denial: Denial) -> Action {
+@@ -891,10 +954,10 @@
+                 match seen {
+                     Some(seen)
+                         if older_allowed
+-                            && ServerVersion::from_protocol(seen)
++                            && selectable_protocol(seen)
+                                 .is_some_and(|v| v != ServerVersion::Current) =>
+                     {
+-                        let version = ServerVersion::from_protocol(seen).unwrap();
++                        let version = selectable_protocol(seen).unwrap();
+                         assert_eq!(got.action, Action::Translate(version), "{seen}");
+                         assert!(got.offered, "{seen} is translatable and switched on");
+                     }
+@@ -1029,7 +1092,7 @@
+     /// build's own protocol is a refusal to negotiate rather than a pin.
+     #[test]
+     fn every_table_release_is_selected_by_name_and_number() {
+-        for version in ServerVersion::ALL {
++        for version in selectable_versions() {
+             let number = version.protocol().to_string();
+             let expected = if version == ServerVersion::Current {
+                 Decision::Native
+@@ -1089,8 +1152,7 @@
+             }
+             listed.push(version.protocol());
+         }
+-        let table: Vec<i32> = ServerVersion::ALL
+-            .into_iter()
++        let table: Vec<i32> = selectable_versions()
+             .filter(|version| *version != ServerVersion::Current)
+             .map(|version| version.protocol())
+             .collect();
+@@ -1111,7 +1173,7 @@
+         }
+         for (name, protocol) in UNSUPPORTED {
+             assert_eq!(
+-                ServerVersion::from_protocol(protocol),
++                selectable_protocol(protocol),
+                 None,
+                 "{name} is in the table after all"
+             );
+@@ -1405,7 +1467,7 @@
+             .collect();
+         assert_eq!(
+             releases.len(),
+-            ServerVersion::ALL.len() - 1,
++            selectable_versions().count() - 1,
+             "one row per older release"
+         );
+         for (protocol, proven) in &releases {

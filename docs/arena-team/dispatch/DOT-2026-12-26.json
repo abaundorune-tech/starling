@@ -9,50 +9,55 @@
       "task": "DOT-R1-D1",
       "title": "Rust Result и типы",
       "related_arena_task": "T-0011-A7",
-      "state": "sent",
+      "state": "verified_isolated",
       "model": "gpt-6.2-astra",
       "reasoning": "ultra",
-      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D1.md"
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D1.md",
+      "verification": "6/6 Rust"
     },
     {
       "agent": "D2",
       "task": "DOT-R1-D2",
       "title": "Корректный named NBT",
       "related_arena_task": "T-0011-A9",
-      "state": "sent",
+      "state": "verified_isolated",
       "model": "gpt-6.2-astra",
       "reasoning": "ultra",
-      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D2.md"
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D2.md",
+      "verification": "9/9 Rust"
     },
     {
       "agent": "D3",
       "task": "DOT-R1-D3",
       "title": "Порядок полей Respawn",
       "related_arena_task": "T-0011-A10",
-      "state": "sent",
+      "state": "verified_isolated",
       "model": "gpt-6.2-astra",
       "reasoning": "ultra",
-      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D3.md"
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D3.md",
+      "verification": "8/8 Rust"
     },
     {
       "agent": "D4",
       "task": "DOT-R1-D4",
       "title": "Таблица serverbound ID",
       "related_arena_task": "T-0011-A8",
-      "state": "sent",
+      "state": "verified_isolated",
       "model": "gpt-6.2-astra",
       "reasoning": "ultra",
-      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D4.md"
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D4.md",
+      "verification": "185/185 data assertions; exact apply"
     },
     {
       "agent": "D5",
       "task": "DOT-R1-D5",
       "title": "Запрет преждевременной активации 763",
       "related_arena_task": "T-0011-A2",
-      "state": "sent",
+      "state": "verified_isolated",
       "model": "gpt-6.2-astra",
       "reasoning": "ultra",
-      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D5.md"
+      "result": "docs/arena-team/dispatch/dot-review/DOT-R1-D5.md",
+      "verification": "35/35 isolated Rust; transport gate pending"
     }
   ]
 }

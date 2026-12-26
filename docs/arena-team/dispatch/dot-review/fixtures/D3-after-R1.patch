@@ -1,0 +1,18 @@
+--- a/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
++++ b/crates/horizon-protocol/src/adapter/translate/v1_20_1.rs
+@@ -114,11 +114,12 @@
+     w.u8(r.u8()?);                   // previousGamemode
+     w.bool(r.bool()?);               // isDebug
+     w.bool(r.bool()?);               // isFlat
+-    let copy_metadata = r.bool()?;   // 763: copyMetadata (before death)
++    let keep_flags = r.u8()?;         // 763 data-to-keep bitmask
+     let death: Option<play::GlobalPos> = <crate::buf::Opt<play::GlobalPos>>::read(&mut r)?;
+-    w.varint(r.varint()?);           // portalCooldown
++    let portal_cooldown = r.varint()?;
+     <crate::buf::Opt<play::GlobalPos>>::write(&death, &mut w);
+-    w.bool(copy_metadata);           // 764: copyMetadata (after portalCooldown)
++    w.varint(portal_cooldown);
++    w.u8(keep_flags);                // preserve every data-to-keep bit
+     finish(&r)?;
+     Ok(w.data)
+ }

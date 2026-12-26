@@ -1,0 +1,39 @@
+
+running 34 tests
+test selector::tests::a_denial_says_which_knob_asked_for_it ... ok
+test selector::tests::a_file_with_no_line_keeps_the_old_answers ... ok
+test selector::tests::a_line_the_rule_refuses_is_not_stored_or_saved ... ok
+test selector::tests::a_mismatch_names_both_sides ... ok
+test selector::tests::a_pin_translates_the_release_it_names_only ... ok
+test selector::tests::a_press_over_a_saved_line_is_the_one_that_saves ... ok
+test selector::tests::a_press_remembers_the_choice_without_the_environment ... ok
+test selector::tests::a_refusal_is_not_a_fallback ... ok
+test selector::tests::a_refusal_is_reported ... ok
+test selector::tests::a_release_with_no_translation_is_refused ... ok
+test selector::tests::a_saved_line_round_trips_and_names_the_setting ... ok
+test selector::tests::a_shared_protocol_selects_one_translation_whatever_it_is_named ... ok
+test selector::tests::an_auto_rule_never_stops_a_connection ... ok
+test selector::tests::an_unrecognized_request_names_nothing ... ok
+test selector::tests::an_unsupported_request_refuses_before_connecting ... ok
+test selector::tests::asking_for_this_build_selects_nothing ... ok
+test selector::tests::d5_a_recognized_candidate_cannot_be_pinned_directly ... ok
+test selector::tests::d5_auto_never_selects_763_and_764_still_works ... ok
+test selector::tests::d5_manual_and_persisted_763_are_refused ... ok
+test selector::tests::d5_no_763_in_menu_or_known_or_advertised ... ok
+test selector::tests::every_row_asks_for_what_it_shows ... ok
+test selector::tests::every_table_release_is_selected_by_name_and_number ... ok
+test selector::tests::native_allows_this_builds_protocol_only ... ok
+test selector::tests::only_proven_releases_are_advertised ... ok
+test selector::tests::reset_hands_the_decision_back_to_the_variable ... ok
+test selector::tests::reset_takes_the_line_out_and_leaves_other_hands_lines ... ok
+test selector::tests::the_key_is_this_stores_and_no_other ... ok
+test selector::tests::the_list_and_the_join_read_one_verdict ... ok
+test selector::tests::the_page_lists_only_releases_the_table_translates ... ok
+test selector::tests::the_page_refuses_to_store_a_refusal ... ok
+test selector::tests::the_page_starts_on_the_rule_this_tree_had ... ok
+test selector::tests::the_release_names_cover_the_table ... ok
+test selector::tests::the_stored_choice_is_the_protocol_the_join_speaks ... ok
+test selector::tests::the_verdict_table_decides_every_mode ... ok
+
+test result: ok. 34 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
