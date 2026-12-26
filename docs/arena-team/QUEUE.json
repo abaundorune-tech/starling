@@ -398,13 +398,13 @@
       "task": "T-0010-L02",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02",
-      "state": "received",
+      "state": "verified",
       "depends_on": [
         "T-0007-A14"
       ],
       "result": "docs/arena-team/inbox/A14/T-0010-L02-result.md",
       "patch": "docs/arena-team/inbox/A14/T-0010-L02.patch",
-      "verification": "SHA/apply 46/46 tests; independently resolved 41 blockentity IDs and full state roundtrip using ViaVersion, but artifact needs update."
+      "verification": "Data/test-only: L02 46/46, R1 71/71, 48,411 state pairs + 10 registries independently matched; biomes remain unverified and runtime integration/join untested."
     },
     {
       "agent": "A16",
@@ -509,9 +509,10 @@
       "task": "T-0010-L02-R1",
       "task_file": "docs/arena-team/tasks/T-0010.md",
       "section": "T-0010-L02-R1",
-      "state": "sent",
+      "state": "verified",
       "result": "docs/arena-team/inbox/A14/T-0010-L02-R1-result.md",
-      "patch": "docs/arena-team/inbox/A14/T-0010-L02-R1.patch"
+      "patch": "docs/arena-team/inbox/A14/T-0010-L02-R1.patch",
+      "verification": "Data/test-only: L02 46/46, R1 71/71, 48,411 state pairs + 10 registries independently matched; biomes remain unverified and runtime integration/join untested."
     },
     {
       "agent": "A13",
