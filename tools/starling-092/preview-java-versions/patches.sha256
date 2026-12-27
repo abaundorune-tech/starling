@@ -1,2 +1,4 @@
 54d9df265586358a94d33932cfa60a8fb88110b0a75e27e42e3e664cd00f5770  11-java-versions.patch
 2da5cf6d4bf9292abfccbd097565b7b0a27e17c0198fe4cb86feea8c73a3d83a  12-visual-registry-compat.patch
+32d790fe58ed63b46a9e429f7e7654790d50914b16eed4035fa96fad4308e9cb  13-entity-metadata.patch
+29b18e826fbd4434ccbcd3db53ede3456de1c8e3e6f8e4480479597398fd4b51  14-java-772.patch
