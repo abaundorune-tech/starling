@@ -1,0 +1,2010 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+index 92375f7..bee075b 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -775,12 +775,15 @@ impl ClientGame<'_> {
+         let [ax, ay, aw, ah] = layout.area;
+         open.scroll.clamp(ay, ay + ah, layout.content);
+         #[cfg(target_os = "android")]
+-        let material = open.local && clone_ink::supported(&open.dialog, w, h);
++        let dashboard = open.local && clone_ink::supported(&open.dialog, w, h);
+         #[cfg(not(target_os = "android"))]
+-        let material = false;
++        let dashboard = false;
+         use ui::material as m;
++        let material = dashboard && m::enabled();
++        // Local dashboard layout, camera, status, focus and keyboard behaviour are
++        // functional, not theme effects. Only its paint is switched.
+         #[cfg(target_os = "android")]
+-        if material {
++        if dashboard {
+             let focused = open.focus.map(|input| (layout.area, input));
+             if focused != open.field_viewport {
+                 open.field_viewport = focused;
+@@ -789,7 +792,7 @@ impl ClientGame<'_> {
+                     open.scroll.clamp(ay, ay + ah, layout.content);
+                 }
+             }
+-            clone_ink::chrome(batch, atlas, &open.dialog, &layout);
++            clone_ink::chrome(batch, atlas, &open.dialog, &layout, material);
+         }
+         #[cfg(target_os = "android")]
+         if let Some([x, top, width, height]) = _camera_rect
+@@ -798,8 +801,13 @@ impl ClientGame<'_> {
+         {
+             let y = ay + top - open.scroll.amount;
+             let start = batch.vertices.len();
+-            m::ink::shape(batch, atlas, [x - 3.0, y - 3.0, width + 6.0, height + 6.0], 7.0, m::color(m::ink::OUTLINE));
+-            m::ink::shape(batch, atlas, [x, y, width, height], 5.0, m::color(m::ink::ROW));
++            if material {
++                m::ink::shape(batch, atlas, [x - 3.0, y - 3.0, width + 6.0, height + 6.0], 7.0, m::color(m::ink::OUTLINE));
++                m::ink::shape(batch, atlas, [x, y, width, height], 5.0, m::color(m::ink::ROW));
++            } else {
++                batch.fill(atlas, x - 1.0, y - 1.0, width + 2.0, height + 2.0, rgba(128, 128, 128, 255));
++                batch.fill(atlas, x, y, width, height, rgba(0, 0, 0, 255));
++            }
+             let camera = self.client.multiaccount.camera.as_ref().filter(|(key, _)|
+                 self.client.multiaccount.dashboard_key.as_deref() == Some(key.as_str()));
+             if let Some((_, picture)) = camera {
+@@ -809,12 +817,14 @@ impl ClientGame<'_> {
+                 let key = if failed { "starling.multiaccount.camera_failed" } else { "starling.multiaccount.camera_waiting" };
+                 let label = Text::translate(key, &[]);
+                 ui::centered_text(batch, atlas, &label, x + 6.0, y + height / 2.0 - 4.0, width - 12.0,
+-                    m::color(if failed { m::ink::DANGER } else { m::ink::MUTED }));
++                    if material { m::color(if failed { m::ink::DANGER } else { m::ink::MUTED }) } else { u32::MAX });
++            }
++            // The live picture is the very same draw call in either theme.
++            if material {
++                let signal = if camera.is_some() { m::ink::MINT } else { m::ink::MUTED };
++                m::ink::shape(batch, atlas, [x + 5.0, y + 5.0, 16.0, 10.0], 5.0, m::color(m::ink::ROW));
++                m::ink::shape(batch, atlas, [x + 10.0, y + 7.0, 6.0, 6.0], 3.0, m::color(signal));
+             }
+-            // Frame the feed without extra render passes or obscuring its centre.
+-            let signal = if camera.is_some() { m::ink::MINT } else { m::ink::MUTED };
+-            m::ink::shape(batch, atlas, [x + 5.0, y + 5.0, 16.0, 10.0], 5.0, m::color(m::ink::ROW));
+-            m::ink::shape(batch, atlas, [x + 10.0, y + 7.0, 6.0, 6.0], 3.0, m::color(signal));
+             batch.clip_since(start, ax, ay, ax + aw, ay + ah);
+         }
+         // DialogScreen: titled by its dialog; a new dialog is a new screen.
+@@ -822,7 +832,7 @@ impl ClientGame<'_> {
+             let title = open.dialog.title.plain();
+             ScreenInfo::new(format!("dialog:{title}"), title)
+         });
+-        if !material {
++        if !dashboard {
+             batch.text_styled(atlas, &open.dialog.title, layout.title.0, layout.title.1, u32::MAX, true);
+         }
+         let [wx, wy, ww, wh] = layout.warning;
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+index 564f372..5db2862 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -288,7 +288,7 @@ pub(super) fn reveal_field(layout: &Layout, focus: usize, scroll: f32) -> f32 {
+     scroll
+ }
+ 
+-pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, layout: &Layout) {
++pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, layout: &Layout, material: bool) {
+     let Some(actions) = actions_of(dialog) else { return; };
+     let [x, y, w, h] = layout.area;
+     let rail = rail_width(batch.width > batch.height, w, actions);
+@@ -296,11 +296,19 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+     let cy = done_top + item_h * 0.5;
+     let top = (done_top - 5.0).max(SAFE_TOP - 2.0);
+     let shell_h = (y + h + 6.0).min(batch.height) - top;
+-    ink::shape(batch, atlas, [x, top, w, shell_h], 22.0, m::color(ink::OUTLINE));
+-    ink::shape(batch, atlas, [x + 1.0, top + 1.0, w - 2.0, shell_h - 2.0], 21.0, m::color(ink::SURFACE));
+-    batch.fill(atlas, x + 10.0, y - 2.0, w - 20.0, 1.0, m::color(ink::OUTLINE));
++    let edge_color = if material { m::color(ink::OUTLINE) } else { super::rgba(128, 128, 128, 255) };
++    if material {
++        ink::shape(batch, atlas, [x, top, w, shell_h], 22.0, edge_color);
++        ink::shape(batch, atlas, [x + 1.0, top + 1.0, w - 2.0, shell_h - 2.0], 21.0, m::color(ink::SURFACE));
++    } else {
++        // Vanilla-style textured rectangle follows the same touch-safe geometry.
++        // Its pinned controls and camera do not disappear with Material styling.
++        batch.fill(atlas, x, top, w, shell_h, edge_color);
++        ui::menu_background(batch, atlas, x + 1.0, top + 1.0, w - 2.0, shell_h - 2.0, true);
++    }
++    batch.fill(atlas, x + 10.0, y - 2.0, w - 20.0, 1.0, edge_color);
+     if rail > 0.0 {
+-        batch.fill(atlas, x + rail + 2.0, y + 6.0, 1.0, h - 12.0, m::color(ink::OUTLINE));
++        batch.fill(atlas, x + rail + 2.0, y + 6.0, 1.0, h - 12.0, edge_color);
+     }
+     let (tx, ty) = layout.title;
+     let edge = layout.footer.iter().fold(*done_x, |edge, part| match part {
+@@ -308,6 +316,10 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+         _ => edge,
+     }) - 6.0;
+     let line = |batch: &mut HudBatch, text: &Text, tx: f32, ty: f32, max_scale: f32, color: u32| {
++        if !material {
++            ui::centered_text(batch, atlas, text, tx, ty, (edge - tx).max(0.0), u32::MAX);
++            return;
++        }
+         let tw = atlas.font.width_text(text);
+         if tw > edge - tx {
+             ui::centered_text(batch, atlas, text, tx, ty, edge - tx, m::color(color));
+@@ -319,8 +331,10 @@ pub(super) fn chrome(batch: &mut HudBatch, atlas: &HudAtlas, dialog: &Dialog, la
+     line(batch, &dialog.title, tx, ty, 1.55, ink::TEXT);
+     if let Some((_, status)) = subtitle(dialog).filter(|_| *item_h >= 34.0) {
+         let color = status_color(status);
+-        ink::shape(batch, atlas, [tx, cy + 10.0, 6.0, 6.0], 3.0, m::color(color));
+-        line(batch, status, tx + 10.0, cy + 8.0, 1.12, color);
++        if material {
++            ink::shape(batch, atlas, [tx, cy + 10.0, 6.0, 6.0], 3.0, m::color(color));
++        }
++        line(batch, status, tx + if material { 10.0 } else { 0.0 }, cy + 8.0, 1.12, color);
+     }
+ }
+ 
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens.rs b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+index 62109ee..13d16e9 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens.rs
+@@ -380,10 +380,12 @@ impl crate::game::ClientGame<'_> {
+         let friends = self.friends_shown();
+         let atlas = &self.client.gui.atlas;
+         let (w, h) = (batch.width, batch.height);
+-        #[cfg(not(target_os = "android"))]
+-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+-        #[cfg(target_os = "android")]
+-        batch.fill(atlas, 0.0, 0.0, w, h, rgba(8, 10, 22, 143));
++        let material = cfg!(target_os = "android") && ui::material::enabled();
++        if material {
++            batch.fill(atlas, 0.0, 0.0, w, h, rgba(8, 10, 22, 143));
++        } else {
++            ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
++        }
+         self.draw_screen_phase(batch, sunrise_client::screen_draw::RenderPhase::Background);
+         #[cfg(not(target_os = "android"))]
+         let title = Text::translate("menu.game", &[]);
+@@ -417,12 +419,19 @@ impl crate::game::ClientGame<'_> {
+         let side = layout.target_height();
+         #[cfg(target_os = "android")]
+         {
+-            let [x, y, width, height] = layout.ink.paint(batch, atlas);
+-            let scale = (height / 29.0).min(width / tw.max(1.0)).min(1.7);
+-            ui::text_scaled(
+-                batch, atlas, &title, x, y + height * 0.5 - scale * 4.0, scale,
+-                ui::material::color(ui::material::ink::TEXT),
+-            );
++            // The mobile layout stays immutable across appearance changes: touch,
++            // controller focus and recorded widgets still use its same rectangles.
++            let [x, y, width, height] = layout.ink.paint(batch, atlas, material);
++            if material {
++                let scale = (height / 29.0).min(width / tw.max(1.0)).min(1.7);
++                ui::text_scaled(
++                    batch, atlas, &title, x, y + height * 0.5 - scale * 4.0, scale,
++                    ui::material::color(ui::material::ink::TEXT),
++                );
++            } else {
++                ui::centered_text(batch, atlas, &title, x, y + (height - 9.0) * 0.5,
++                    width, u32::MAX);
++            }
+         }
+         let mut tooltip = None;
+         let draw_pause_button =
+@@ -443,7 +452,7 @@ impl crate::game::ClientGame<'_> {
+                     batch, atlas, [x, y, bw, side], &label,
+                     ui::ButtonVisualState { active, hovered: pointer, focused: is_focused },
+                     ui::ButtonStyle {
+-                        material: Some(PauseInk::role(id)),
++                        material: material.then(|| PauseInk::role(id)),
+                         glyph_scale: PauseInk::glyph_scale(side, bw, atlas.font.width_text(&label)),
+                         ..ui::ButtonStyle::default()
+                     },
+@@ -501,7 +510,7 @@ impl crate::game::ClientGame<'_> {
+                         sprite, size: if cfg!(target_os = "android") { side * 0.47 } else { 15.0 },
+                     }),
+                     #[cfg(target_os = "android")]
+-                    material: Some(ui::material::Button::InkTonal),
++                    material: material.then_some(ui::material::Button::InkTonal),
+                     ..ui::ButtonStyle::default()
+                 },
+                 |r| {
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+index 3549001..dea2806 100644
+--- a/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/screens/starling.rs
+@@ -145,7 +145,9 @@ impl PauseInk {
+         self,
+         batch: &mut HudBatch,
+         atlas: &sunrise_client::hud::HudAtlas,
++        material: bool,
+     ) -> [f32; 4] {
++        if !material { return self.heading; }
+         use ui::material::{color, ink, ink::shape};
+         let [x, y, width, height] = self.panel;
+         let side = self.side;
+diff --git a/crates/sunrise-client-render/src/options_ui.rs b/crates/sunrise-client-render/src/options_ui.rs
+index 4ae72d1..3decdd5 100644
+--- a/crates/sunrise-client-render/src/options_ui.rs
++++ b/crates/sunrise-client-render/src/options_ui.rs
+@@ -1869,6 +1869,7 @@ pub(crate) enum Act {
+     /// Accessibility's "Accessibility Help" link
+     /// (`AccessibilityOptionsScreen.addFooter`'s openLinkButton).
+     AccessibilityHelp,
++    ToggleMaterial3,
+     /// Credits & Attribution's Credits button (WinScreen without the poem).
+     Credits,
+     CopyAgentDetails,
+@@ -2181,6 +2182,8 @@ pub struct OptionsUi {
+     data_pack_stamp: (Vec<(String, Option<std::time::SystemTime>)>, Instant),
+     /// A reload failure, dismissed before returning to the current page.
+     pub resource_error: Option<String>,
++    /// A failed appearance write leaves the setting unchanged; show a local warning.
++    appearance_failed: bool,
+     /// When the pack screen's search box took the focus (its cursor blink).
+     pack_focus: Instant,
+     /// The selection carried over from a pack screen made again over a changed pack list
+@@ -2327,6 +2330,7 @@ impl Default for OptionsUi {
+             additional_data_pack_infos: Vec::new(),
+             data_pack_stamp: (Vec::new(), Instant::now()),
+             resource_error: None,
++            appearance_failed: false,
+             pack_focus: Instant::now(),
+             pack_reselected: false,
+             in_world: false,
+@@ -2518,6 +2522,7 @@ fn tooltip_text(s: &Settings, wd: &Widget) -> Option<Text> {
+         Act::Cycle(opt) => Some(opt.tooltip_key(s)),
+         Act::Push(Page::Language) => Some("options.language.tooltip".into()),
+         Act::Push(Page::Accessibility) => Some("options.accessibility.tooltip".into()),
++        Act::ToggleMaterial3 => Some("starling.appearance.md3.description".into()),
+         // A toggle, choice or colour shows its tooltip as a range's slider does.
+         Act::NativeSetting(i, j) => s
+             .mods
+@@ -3842,7 +3847,16 @@ impl OptionsUi {
+                 Opt::SaveChatDrafts,
+             ]),
+             Page::Accessibility => {
+-                let mut rows = vec![Row::Buttons(
++                let mut rows = Vec::new();
++                if ON_A_PHONE {
++                    rows.push(appearance_switch());
++                    if self.appearance_failed {
++                        rows.push(Row::Warning(lang::get_or(
++                            "starling.launcher.prefs.failed", "Not saved. Previous setting kept.",
++                        )));
++                    }
++                }
++                rows.push(Row::Buttons(
+                     option_widget(s, Opt::Narrator, 0.0, 0.0, 150.0),
+                     Some(button(
+                         0.0,
+@@ -3851,7 +3865,7 @@ impl OptionsUi {
+                         tr("options.controls"),
+                         Act::Push(Page::Controls),
+                     )),
+-                )];
++                ));
+                 rows.extend(pairs(&ACCESSIBILITY_OPTIONS[1..]));
+                 rows
+             }
+@@ -4837,6 +4851,7 @@ impl OptionsUi {
+                             let on = !s.extras.bedrock_inventory();
+                             s.extras.set_bedrock_inventory(on);
+                         }
++                        Act::ToggleMaterial3 => self.toggle_material3(),
+                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
+                         Act::Credits => events.push(Event::Credits),
+                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
+@@ -6263,6 +6278,7 @@ impl OptionsUi {
+                         }
+                         Act::NativeGame(act) => events.push(Event::NativeGame(act)),
+                         Act::OpenCatalog(shelf) => events.push(Event::OpenCatalog(shelf)),
++                        Act::ToggleMaterial3 => self.toggle_material3(),
+                         Act::AccessibilityHelp => events.push(Event::AccessibilityHelp),
+                         Act::Credits => events.push(Event::Credits),
+                         Act::CopyAgentDetails => events.push(Event::CopyAgentDetails),
+diff --git a/crates/sunrise-client-render/src/options_ui/ink.rs b/crates/sunrise-client-render/src/options_ui/ink.rs
+index ad0cbd2..3ca3ead 100644
+--- a/crates/sunrise-client-render/src/options_ui/ink.rs
++++ b/crates/sunrise-client-render/src/options_ui/ink.rs
+@@ -5,7 +5,7 @@ use ui::material::{self, Button, color, ink as tone, ink::shape};
+ use ui::ButtonVisualState;
+ 
+ pub(super) fn enabled(in_world: bool, page: Page) -> bool {
+-    ON_A_PHONE && in_world
++    material::enabled() && ON_A_PHONE && in_world
+         && matches!(
+             page,
+             Page::Main | Page::Video | Page::Sound | Page::Controls | Page::Touch
+diff --git a/crates/sunrise-client-render/src/options_ui/starling.rs b/crates/sunrise-client-render/src/options_ui/starling.rs
+index a3cc6e1..5caef88 100644
+--- a/crates/sunrise-client-render/src/options_ui/starling.rs
++++ b/crates/sunrise-client-render/src/options_ui/starling.rs
+@@ -47,6 +47,33 @@ pub(super) fn with_diagnostics(
+     all
+ }
+ 
++/// The same standard, focusable toggle in the game's Options > Accessibility.
++/// Kept in the scrollable row list so even a compact classic screen has a hit target.
++pub(super) fn appearance_switch() -> Row {
++    let label = Text::translate_with_fallback(
++        "options.generic_value", "%s: %s", &[
++            Text::translate_with_fallback(
++                "starling.appearance.md3", "Material 3 style", &[],
++            ),
++            on_off(ui::material::enabled()),
++        ],
++    );
++    Row::Buttons(button(0.0, 0.0, 310.0, label, Act::ToggleMaterial3), None)
++}
++
++impl OptionsUi {
++    pub(super) fn toggle_material3(&mut self) {
++        self.appearance_failed = match ui::material::toggle_restored() {
++            Ok(()) => false,
++            Err(error) => {
++                log::warn!("Game appearance setting not saved: {error}");
++                true
++            }
++        };
++        self.relayout();
++    }
++}
++
+ /// The catalog's shelf for a page with a footer that has a Catalog button. The Resource Packs page
+ /// draws its own (`pack_screen`).
+ pub(super) fn catalog_shelf(page: Page) -> Option<CatalogShelf> {
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+index 2bf520e..324a668 100644
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -639,6 +639,13 @@ fn scrolling_text_with_offset(
+     placement: LabelPlacement,
+     now_ms: i64,
+     color: u32,
++) {
++    scrolling_text_ink(batch, atlas, text, placement, now_ms, color, true);
++}
++
++fn scrolling_text_ink(
++    batch: &mut HudBatch, atlas: &HudAtlas, text: &Text, placement: LabelPlacement,
++    now_ms: i64, color: u32, shadow: bool,
+ ) {
+     let LabelPlacement {
+         center_x,
+@@ -661,7 +668,7 @@ fn scrolling_text_with_offset(
+         None => [x, y],
+     };
+     let start = batch.vertices.len();
+-    batch.text_styled(atlas, &text, x, y, color, true);
++    batch.text_styled(atlas, &text, x, y, color, shadow);
+     if !fits {
+         // Scissored to the widget: what does not fit is read as the label slides.
+         batch.clip_since(start, left, top, right, bottom);
+@@ -931,9 +938,16 @@ pub struct ButtonLabelLayout {
+ pub fn button_label_at(
+     batch: &mut HudBatch,
+     atlas: &HudAtlas,
+-    [x, y, w, h]: [f32; 4],
++    rect: [f32; 4],
+     label: &Text,
+     layout: ButtonLabelLayout,
++) {
++    button_label_skinned(batch, atlas, rect, label, layout, true);
++}
++
++fn button_label_skinned(
++    batch: &mut HudBatch, atlas: &HudAtlas, [x,y,w,h]: [f32; 4],
++    label: &Text, layout: ButtonLabelLayout, shadow: bool,
+ ) {
+     let left = x + 2.0;
+     let (center_x, right) = match layout.trailing_width {
+@@ -947,7 +961,7 @@ pub fn button_label_at(
+     };
+     let clip = [left + layout.room, y, right, y + h];
+     if (layout.glyph_scale - 1.0).abs() <= f32::EPSILON {
+-        scrolling_text_with_offset(
++        scrolling_text_ink(
+             batch,
+             atlas,
+             label,
+@@ -958,6 +972,7 @@ pub fn button_label_at(
+             },
+             layout.now_ms,
+             layout.color,
++            shadow,
+         );
+         return;
+     }
+@@ -971,8 +986,12 @@ pub fn button_label_at(
+     batch.clip_since(start, clip[0], clip[1], clip[2], clip[3]);
+ }
+ 
++#[path = "ui/appearance.rs"]
++mod appearance;
++
+ /// Material 3 color roles and shape adapted to the game's batched renderer.
+ pub mod material {
++    pub use super::appearance::{enabled, persist, restore, toggle_restored};
+     use super::{HudAtlas, HudBatch, rgba};
+     // Legacy title, standalone options and mod controls share the in-world Ink roles.
+     pub const SURFACE: u32 = ink::SURFACE;
+@@ -1054,107 +1073,112 @@ pub mod material {
+         rgba((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8, 255)
+     }
+ 
+-    /// One centre and six pairs of edge strips; no extra texture, pass or blur.
+-    pub fn shape(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], radius: f32, ink: u32) {
+-        let [x, y, w, h] = rect;
+-        if w <= 0.0 || h <= 0.0 { return; }
+-        let r = radius.min(w * 0.5).min(h * 0.5).max(0.0);
+-        if r < 1.0 {
+-            batch.fill(atlas, x, y, w, h, ink);
+-            return;
+-        }
+-        let n = 6;
+-        let dy = r / n as f32;
+-        for i in 0..n {
+-            let fy = (i as f32 + 0.5) / n as f32;
+-            let inset = r * (1.0 - (1.0 - (1.0 - fy).powi(2)).sqrt());
+-            let top = i as f32 * dy;
+-            batch.fill(atlas, x + inset, y + top, w - inset * 2.0, dy, ink);
+-            batch.fill(atlas, x + inset, y + h - top - dy, w - inset * 2.0, dy, ink);
+-        }
+-        if h > r * 2.0 { batch.fill(atlas, x, y + r, w, h - r * 2.0, ink); }
++    /// One shared chord mesh for cards and controls; no per-row sqrt or extra render pass.
++    pub fn shape(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4], radius: f32, tint: u32) {
++        ink::shape(batch, atlas, rect, radius, tint);
+     }
+ 
++    /// The palette is shared by compact buttons and in-game Ink rows. Only geometry differs.
++    /// The second colour is the matching "on" role, not a global white label.
+     fn colors(kind: Button, active: bool, hover: bool) -> (u32, u32) {
+-        if !active {
+-            return match kind {
+-                Button::InkPrimary | Button::InkTonal | Button::InkSoft |
+-                Button::InkError | Button::InkSwitch(_) => (0x202236, 0x9494AA),
+-                _ => (CONTAINER, OUTLINE),
+-            };
+-        }
++        use Button::*;
++        if !active { return (CONTAINER, MUTED); }
+         match kind {
+-            Button::Filled => (if hover { 0xDED2FF } else { PRIMARY }, ON_PRIMARY),
+-            Button::Tonal | Button::Switch(_) => (if hover { TINT } else { HIGH }, ON_SURFACE),
+-            Button::Outlined => (if hover { HIGH } else { SURFACE }, MUTED),
+-            Button::Error => (if hover { 0x80504B } else { ERROR_CONTAINER }, ON_ERROR),
+-            Button::InkPrimary => (if hover { 0xDED2FF } else { ink::PRIMARY }, ink::ON_PRIMARY),
+-            Button::InkTonal | Button::InkSwitch(_) => (
+-                if hover { 0x3B3957 } else { ink::ROW }, ink::TEXT),
+-            Button::InkSoft => (if hover { 0x463C6A } else { 0x342E51 }, 0xE2D9FF),
+-            Button::InkError => (if hover { 0x5D3445 } else { 0x362634 }, ink::DANGER),
++            Filled | InkPrimary => (if hover { 0xDDD3FF } else { PRIMARY }, ON_PRIMARY),
++            Tonal | Switch(_) | InkTonal | InkSwitch(_) =>
++                (if hover { TINT } else { HIGH }, ON_SURFACE),
++            Outlined => (if hover { HIGH } else { SURFACE }, ON_SURFACE),
++            InkSoft => (if hover { 0x4B416E } else { 0x37304F }, 0xE8DFFF),
++            Error | InkError => (if hover { 0x744548 } else { ERROR_CONTAINER }, ON_ERROR),
+         }
+     }
+ 
++    // Pointer feedback has a bounded lifetime and constant memory. It only changes colour:
++    // hit targets, icon position, text, layout and scroll extents are unchanged. Focus is instant.
++    // No animation loop: only reuse frames the game is already drawing.
++    #[derive(Clone, Copy, Default)]
++    struct HoverLayer { current: Option<([u32; 4], Button, i64, i64)> }
++
++    impl HoverLayer {
++        fn strength(&mut self, key: [u32; 4], kind: Button, over: bool, now: i64) -> u8 {
++            let old = self.current.filter(|(k, role, _, _)| *k == key && *role == kind);
++            if !over {
++                if old.is_some() { self.current = None; }
++                return 0;
++            }
++            let since = old.filter(|(_, _, _, last)| now.saturating_sub(*last) <= 250)
++                .map_or(now, |(_, _, start, _)| start);
++            self.current = Some((key, kind, since, now));
++            // Be visibly responsive even on first frame; finish after 90 ms.
++            let elapsed = now.saturating_sub(since).clamp(0, 90);
++            (64 + 191 * elapsed / 90) as u8
++        }
++    }
++
++    fn mix(base: u32, layer: u32, weight: u8) -> u32 {
++        let t = u32::from(weight);
++        let part = |n: u32| {
++            let a = (base >> n) & 255;
++            let b = (layer >> n) & 255;
++            ((a * (255 - t) + b * t + 127) / 255) << n
++        };
++        part(16) | part(8) | part(0)
++    }
++
++    pub(super) fn resolved_role(explicit: Option<Button>, android: bool, enabled: bool) -> Option<Button> {
++        if enabled { explicit.or(android.then_some(Button::Tonal)) } else { None }
++    }
++
+     pub(crate) fn button(batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
+                          kind: Button, state: super::ButtonVisualState, alpha: f32) -> u32 {
+-        let (bg, label) = colors(kind, state.active, state.hovered || state.focused);
++        use std::cell::Cell;
++        thread_local! { static HOVER: Cell<HoverLayer> = const { Cell::new(HoverLayer { current: None }) }; }
++        let (base, label) = colors(kind, state.active, false);
+         let [x, y, w, h] = rect;
++        let key = rect.map(f32::to_bits);
++        let weight = HOVER.with(|slot| {
++            let mut layer = slot.get();
++            let over = state.active && state.hovered && !state.focused;
++            let t = layer.strength(key, kind, over, if over { crate::hud_overlays::now_ms() } else { 0 });
++            slot.set(layer);
++            if state.active && state.focused { 255 } else { t }
++        });
++        let bg = if weight == 0 { base } else { mix(base, colors(kind, state.active, true).0, weight) };
+         let fade = |rgb| crate::widgets::scale_abgr_alpha(color(rgb), alpha);
+-        if matches!(kind, Button::InkPrimary | Button::InkTonal | Button::InkSoft |
+-                          Button::InkError | Button::InkSwitch(_)) {
+-            use ink::shape;
+-            let r = (h * 0.31).min(18.0);
+-            if state.focused && state.active && w > 6.0 && h > 6.0 {
+-                // Inset rings never enlarge or shift the target on focus.
+-                let a = (h / 24.0).clamp(1.0, 2.0);
+-                shape(batch, atlas, rect, r, fade(ink::SECONDARY));
+-                shape(batch, atlas, [x+a, y+a, w-2.0*a, h-2.0*a], r-a, fade(ink::SURFACE));
+-                shape(batch, atlas, [x+2.0*a, y+2.0*a, w-4.0*a, h-4.0*a], r-2.0*a, fade(bg));
+-            } else {
+-                shape(batch, atlas, rect, r, fade(bg));
+-            }
+-            if let Button::InkSwitch(on) = kind
+-                && let Some((tw, th, margin)) = ink_track(w, h)
+-            {
+-                let tx = x + w - margin - tw;
+-                let ty = y + (h - th) * 0.5;
+-                let bright = on && state.active;
+-                let rim = if bright { ink::SECONDARY } else { 0xA6A6BD };
+-                let base = if bright { 0x293D63 } else { ink::SURFACE };
+-                let k = (th / 12.0).clamp(1.0, 2.0);
+-                shape(batch, atlas, [tx, ty, tw, th], th * 0.5, fade(rim));
+-                shape(batch, atlas, [tx+k, ty+k, tw-2.0*k, th-2.0*k], th*0.5-k, fade(base));
+-                let diameter = (th * if on { 0.66 } else { 0.5 }).floor();
+-                let pad = (th - diameter) * 0.5;
+-                let dx = if on { tw - pad - diameter } else { pad };
+-                shape(batch, atlas, [tx+dx, ty+pad, diameter, diameter], diameter*0.5, fade(rim));
+-            }
+-            return label;
+-        }
+-        if state.focused || kind == Button::Outlined {
+-            shape(batch, atlas, rect, h * 0.5,
+-                  fade(if state.focused { PRIMARY } else { OUTLINE }));
+-            shape(batch, atlas, [x+1.0,y+1.0,w-2.0,h-2.0], h*0.5-1.0, fade(bg));
++        let r = match kind {
++            Button::Filled | Button::Outlined | Button::Error => h * 0.5,
++            _ => (h * 0.32).clamp(0.0, 18.0),
++        };
++        if state.focused && state.active && w >= 6.0 && h >= 6.0 {
++            // Blue focus ring, dark separator: both bright and dark buttons have a visible boundary.
++            let a = (h / 24.0).clamp(1.0, 2.0);
++            shape(batch, atlas, rect, r, fade(ink::SECONDARY));
++            shape(batch, atlas, [x+a,y+a,w-2.0*a,h-2.0*a], r-a, fade(SURFACE));
++            shape(batch, atlas, [x+2.0*a,y+2.0*a,w-4.0*a,h-4.0*a], r-2.0*a, fade(bg));
++        } else if kind == Button::Outlined && w > 2.0 && h > 2.0 {
++            shape(batch, atlas, rect, r, fade(OUTLINE));
++            shape(batch, atlas, [x+1.0,y+1.0,w-2.0,h-2.0], r-1.0, fade(bg));
+         } else {
+-            shape(batch, atlas, rect, h * 0.5, fade(bg));
++            shape(batch, atlas, rect, r, fade(bg));
+         }
+-        if let Button::Switch(on) = kind {
+-            let tw = (w * 0.38).min(26.0);
+-            let th = (h - 4.0).clamp(0.0, 14.0);
+-            if tw >= 14.0 && th >= 8.0 {
+-                let tx = x + w - tw - 5.0;
+-                let ty = y + (h - th) * 0.5;
+-                shape(batch, atlas, [tx, ty, tw, th], th * 0.5,
+-                      fade(if on && state.active { PRIMARY } else { OUTLINE }));
+-                if !on || !state.active {
+-                    shape(batch, atlas, [tx+1.0,ty+1.0,tw-2.0,th-2.0], th*0.5-1.0, fade(SURFACE));
+-                }
+-                let thumb = if on { th - 4.0 } else { th - 6.0 };
+-                let kx = if on { tx + tw - thumb - 2.0 } else { tx + 3.0 };
+-                shape(batch, atlas, [kx, y+(h-thumb)*0.5, thumb, thumb], thumb*0.5,
+-                      fade(if on && state.active { ON_PRIMARY } else { OUTLINE }));
++        if let Button::Switch(on) | Button::InkSwitch(on) = kind
++            && let Some((tw, th, margin)) = ink_track(w, h)
++        {
++            let tx = x + w - margin - tw;
++            let ty = y + (h - th) * 0.5;
++            let selected = on && state.active;
++            let rim = if selected { PRIMARY } else { OUTLINE };
++            let track = if selected { PRIMARY } else { SURFACE };
++            let thumb = if selected { ON_PRIMARY } else { OUTLINE };
++            let k = (th / 12.0).clamp(1.0, 2.0);
++            shape(batch, atlas, [tx,ty,tw,th], th*0.5, fade(rim));
++            if !selected {
++                shape(batch, atlas, [tx+k,ty+k,tw-2.0*k,th-2.0*k], th*0.5-k, fade(track));
+             }
++            let size = (th * if on { 0.68 } else { 0.5 }).floor();
++            let pad = (th - size) * 0.5;
++            let dx = if on { tw - pad - size } else { pad };
++            shape(batch, atlas, [tx+dx,ty+pad,size,size], size*0.5, fade(thumb));
+         }
+         label
+     }
+@@ -1170,6 +1194,32 @@ pub mod material {
+             0.2126*c(16) + 0.7152*c(8) + 0.0722*c(0)
+         }
+ 
++        #[test]
++        fn disabled_mode_rejects_explicit_and_implicit_material_buttons() {
++            for android in [true, false] {
++                for explicit in [None, Some(Button::Tonal), Some(Button::InkSwitch(true))] {
++                    assert_eq!(resolved_role(explicit, android, false), None);
++                    assert_eq!(resolved_role(explicit, android, true), explicit.or(android.then_some(Button::Tonal)));
++                }
++            }
++        }
++
++        #[test]
++        fn hover_state_is_bounded_and_restarts_only_when_needed() {
++            let mut hover = HoverLayer::default();
++            let a = [0u32;4]; let b = [1u32;4];
++            assert_eq!(hover.strength(a, Button::Tonal, true, 100), 64);
++            assert_eq!(hover.strength(b, Button::Tonal, false, 0), 0);
++            assert!(hover.strength(a, Button::Tonal, true, 145) > 64);
++            assert_eq!(hover.strength(a, Button::Tonal, true, 190), 255);
++            assert_eq!(hover.strength(a, Button::Tonal, true, 900), 64);
++            assert_eq!(hover.strength(a, Button::Tonal, false, 0), 0);
++            assert_eq!(hover.strength(a, Button::Tonal, true, 920), 64);
++            assert_eq!(hover.strength(b, Button::Tonal, true, 940), 64);
++            assert_eq!(mix(0x553311, 0xabcdef, 0), 0x553311);
++            assert_eq!(mix(0x553311, 0xabcdef, 255), 0xabcdef);
++        }
++
+         #[test]
+         fn material_button_roles_keep_text_contrast() {
+             for kind in [Button::Filled, Button::Tonal, Button::Outlined, Button::Error,
+@@ -1177,9 +1227,14 @@ pub mod material {
+                 Button::InkPrimary, Button::InkTonal, Button::InkSoft, Button::InkError,
+                 Button::InkSwitch(false), Button::InkSwitch(true)] {
+                 for hover in [false, true] {
+-                    let (bg, fg) = colors(kind, true, hover);
+-                    let (a,b) = (lum(bg),lum(fg));
+-                    assert!((a.max(b)+0.05)/(a.min(b)+0.05) >= 4.5, "{kind:?} {hover}");
++                    for active in [false, true] {
++                        let (base, fg) = colors(kind, active, false);
++                        let (layer, _) = colors(kind, active, hover);
++                        for t in [0, 64, 128, 192, 255] {
++                            let (a,b) = (lum(mix(base,layer,t)),lum(fg));
++                            assert!((a.max(b)+0.05)/(a.min(b)+0.05) >= 4.5, "{kind:?} {active} {hover} {t}");
++                        }
++                    }
+                 }
+             }
+         }
+@@ -1355,7 +1410,7 @@ pub(crate) fn button_core_ext(
+     match resolved {
+         crate::widgets::ResolvedEngineWidget::Skip => {}
+         crate::widgets::ResolvedEngineWidget::Unchanged => {
+-            if let Some(paint) = paint {
++            if let Some(paint) = paint.filter(|_| material::enabled()) {
+                 let plain = label.plain();
+                 crate::widgets::record(&plain, rect, state.active);
+                 if state.active && plain.trim().is_empty() {
+@@ -1465,9 +1520,7 @@ fn button_draw_resolved(
+             })
+     });
+     let mut material_label = None;
+-    let material = style.material.or(if cfg!(target_os = "android") {
+-        Some(material::Button::Tonal)
+-    } else { None });
++    let material = material::resolved_role(style.material, cfg!(target_os = "android"), material::enabled());
+     if let Some(sprite) = custom {
+         batch.rect_uv(x, y, w, h, sprite, sprite_tint);
+     } else if let Some(kind) = material {
+@@ -1512,12 +1565,9 @@ fn button_draw_resolved(
+     }
+     let trailing_width = match style.icon {
+         Some(ButtonIcon::Trailing { size, .. }) => Some(size),
+-        _ if custom.is_none() && matches!(material, Some(material::Button::InkSwitch(_))) => {
++        _ if custom.is_none() && matches!(material, Some(material::Button::InkSwitch(_) | material::Button::Switch(_))) => {
+             material::ink_track(w, h).map(|(tw, _, margin)| tw + margin + 2.0)
+         }
+-        _ if custom.is_none() && matches!(material, Some(material::Button::Switch(_))) => {
+-            Some((w * 0.38).min(26.0) + 5.0)
+-        }
+         _ => None,
+     };
+     // Centre the label (keeping it out from under a glyph), then apply the mod's offset.
+@@ -1526,7 +1576,7 @@ fn button_draw_resolved(
+         .map(|sprites| sprites.label_offset)
+         .filter(|offset| offset.iter().all(|coord| coord.is_finite()));
+     if (color >> 24) != 0 {
+-        button_label_at(
++        button_label_skinned(
+             batch,
+             atlas,
+             [x, y, w, h],
+@@ -1539,6 +1589,7 @@ fn button_draw_resolved(
+                 color,
+                 glyph_scale: style.glyph_scale,
+             },
++            material_label.is_none(),
+         );
+     }
+     if let Some(ButtonIcon::Trailing { sprite, size }) = style.icon {
+@@ -1664,7 +1715,8 @@ pub(crate) fn slider_rect_ext(
+         // A controller's D-pad can focus it (Sunrise's controller support).
+         crate::widgets::target_as([x, y, w, h], kind);
+     }
+-    if ink && w >= 48.0 && h >= 40.0 {
++    let md3 = material::enabled();
++    if md3 && ink && w >= 48.0 && h >= 40.0 {
+         crate::options_ui::ink::slider(
+             batch, atlas, [x, y, w, h], &label.plain(), value,
+             ButtonVisualState { active, hovered: hover, focused },
+@@ -1672,7 +1724,7 @@ pub(crate) fn slider_rect_ext(
+         );
+         return;
+     }
+-    if cfg!(target_os = "android") && w >= 22.0 && h >= 16.0 {
++    if md3 && cfg!(target_os = "android") && w >= 22.0 && h >= 16.0 {
+         let color = |rgb| crate::widgets::scale_abgr_alpha(material::color(rgb), alpha);
+         let edge = if active && focused && !can_change_value && !dragging {
+             material::PRIMARY
+@@ -2924,7 +2976,7 @@ impl EditBox {
+             n
+         });
+         let sprite_tint = crate::widgets::white_abgr_alpha(alpha);
+-        if self.bordered && matches!(skin, Some(FieldSkin::SettingsSearch)) {
++        if self.bordered && matches!(skin, Some(FieldSkin::SettingsSearch)) && material::enabled() {
+             crate::options_ui::ink::search_plate(batch, atlas, self, self.focused && active, alpha);
+         } else if self.bordered {
+             let sprite = match skin {
+diff --git a/crates/sunrise-client-render/src/ui/appearance.rs b/crates/sunrise-client-render/src/ui/appearance.rs
+new file mode 100644
+index 0000000..e8ca19c
+--- /dev/null
++++ b/crates/sunrise-client-render/src/ui/appearance.rs
+@@ -0,0 +1,134 @@
++//! The same app-wide appearance in the launcher and its separate game process.
++//! Read once on native startup. Draw calls only read a single atomic flag.
++use std::fs::{self, File, OpenOptions};
++use std::io::{self, Read, Write};
++use std::path::{Path, PathBuf};
++use std::sync::Mutex;
++use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
++
++const NAME: &str = "starling-material3";
++const DEFAULT: bool = true;
++static CURRENT: AtomicBool = AtomicBool::new(DEFAULT);
++// Android's base launcher folder, not the selected profile's working directory.
++// Never consult a profile-local path when toggling in the game process.
++static HOME: Mutex<Option<PathBuf>> = Mutex::new(None);
++static TEMP_ID: AtomicU32 = AtomicU32::new(0);
++
++pub fn enabled() -> bool {
++    CURRENT.load(Ordering::Relaxed)
++}
++
++fn read_mode(home: &Path) -> bool {
++    let Ok(file) = File::open(home.join(NAME)) else { return DEFAULT };
++    // A corrupt or future format must not change the appearance of an old Preview.
++    let mut bytes = Vec::with_capacity(5);
++    file.take(5).read_to_end(&mut bytes).is_err() || bytes != b"off\n"
++}
++
++pub fn restore(home: &Path) {
++    if let Ok(mut root) = HOME.lock() {
++        *root = Some(home.to_path_buf());
++        CURRENT.store(read_mode(home), Ordering::Relaxed);
++    }
++}
++
++/// Apply the same app-wide preference from the game's Options screen.
++pub fn toggle_restored() -> io::Result<()> {
++    let root = HOME.lock().map_err(|_| io::Error::other("Appearance home unavailable"))?;
++    let home = root.as_ref().ok_or_else(|| io::Error::other("Appearance home not initialized"))?;
++    persist(home, !enabled())
++}
++
++fn commit_to(home: &Path, value: bool, current: &AtomicBool) -> io::Result<()> {
++    // Do not rewrite or migrate profile, protocol, theme or account records.
++    // Keep the temp on the same filesystem and never replace the working setting on failure.
++    fs::create_dir_all(home)?;
++    let tmp = home.join(format!(".{NAME}.{}.{}", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
++    let mut file = OpenOptions::new().create_new(true).write(true).open(&tmp)?;
++    let result = (|| {
++        file.write_all(if value { b"on\n" } else { b"off\n" })?;
++        file.sync_all()?;
++        drop(file);
++        fs::rename(&tmp, home.join(NAME))
++    })();
++    if result.is_err() {
++        let _ = fs::remove_file(&tmp);
++    }
++    result?;
++    current.store(value, Ordering::Relaxed);
++    Ok(())
++}
++
++/// A failed save leaves the live renderer and the previously saved file unchanged.
++pub fn persist(home: &Path, value: bool) -> io::Result<()> {
++    commit_to(home, value, &CURRENT)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    struct Home(std::path::PathBuf);
++    impl Home {
++        fn new() -> Self {
++            let h = std::env::temp_dir().join(format!("starling-appearance-test-{}-{}", std::process::id(), TEMP_ID.fetch_add(1, Ordering::Relaxed)));
++            fs::create_dir(&h).unwrap();
++            Self(h)
++        }
++    }
++    impl Drop for Home {
++        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
++    }
++
++    #[test]
++    fn old_preview_and_malformed_preferences_keep_previous_appearance() {
++        let h = Home::new();
++        assert!(read_mode(&h.0));
++        for bad in [&b""[..], &b"OFF\n"[..], &b"off\ntrailing"[..], &b"1"[..]] {
++            fs::write(h.0.join(NAME), bad).unwrap();
++            assert!(read_mode(&h.0));
++        }
++    }
++
++    #[test]
++    fn real_store_roundtrips_both_modes_without_touching_other_data() {
++        let h = Home::new();
++        let unrelated = h.0.join("android-launcher.json");
++        fs::write(&unrelated, b"preserve exact contents").unwrap();
++        let current = AtomicBool::new(DEFAULT);
++        for next in [false, true, false] {
++            commit_to(&h.0, next, &current).unwrap();
++            assert_eq!(current.load(Ordering::Relaxed), next);
++            assert_eq!(read_mode(&h.0), next);
++            assert_eq!(fs::read(&unrelated).unwrap(), b"preserve exact contents");
++        }
++    }
++
++    #[test]
++    fn game_toggle_uses_restored_launcher_root_not_selected_profile() {
++        let home = Home::new();
++        let profile = home.0.join("profiles/profile-1");
++        fs::create_dir_all(&profile).unwrap();
++        fs::write(profile.join(NAME), b"on\n").unwrap();
++        restore(&home.0);
++        assert!(enabled());
++        toggle_restored().unwrap();
++        assert!(!enabled());
++        assert_eq!(fs::read(home.0.join(NAME)).unwrap(), b"off\n");
++        assert_eq!(fs::read(profile.join(NAME)).unwrap(), b"on\n");
++        restore(&home.0);
++        assert!(!enabled());
++        toggle_restored().unwrap();
++        assert!(enabled());
++        assert!(read_mode(&home.0));
++    }
++
++    #[test]
++    fn failed_write_keeps_visible_mode_and_cleans_temporary_file() {
++        let h = Home::new();
++        let current = AtomicBool::new(false);
++        fs::create_dir(h.0.join(NAME)).unwrap(); // rename(file, directory) must fail
++        assert!(commit_to(&h.0, true, &current).is_err());
++        assert!(!current.load(Ordering::Relaxed));
++        assert_eq!(fs::read_dir(&h.0).unwrap().count(), 1);
++    }
++}
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+index ffeff00..a685bc9 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -30,6 +30,8 @@
+   "Standard Vulkan terrain path.": "Standard Vulkan terrain path.",
+   "starling.launcher.prefs.video": "Video",
+   "starling.launcher.prefs.launcher": "Launcher",
++  "starling.appearance.md3": "Material 3 style",
++  "starling.appearance.md3.description": "Off: classic interface",
+   "starling.launcher.prefs.theme": "Theme",
+   "starling.launcher.prefs.controls": "Controls",
+   "starling.launcher.prefs.experiment": "Experimental",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+index e4ffdec..61c7c84 100644
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -30,6 +30,8 @@
+   "Standard Vulkan terrain path.": "Обычная отрисовка мира в Vulkan.",
+   "starling.launcher.prefs.video": "Графика",
+   "starling.launcher.prefs.launcher": "Лаунчер",
++  "starling.appearance.md3": "Стиль Material 3",
++  "starling.appearance.md3.description": "Выкл. — классика",
+   "starling.launcher.prefs.theme": "Тема",
+   "starling.launcher.prefs.controls": "Управление",
+   "starling.launcher.prefs.experiment": "Эксперименты",
+diff --git a/crates/sunrise-client/src/android_control_theme.rs b/crates/sunrise-client/src/android_control_theme.rs
+index b23a578..5db5ccc 100644
+--- a/crates/sunrise-client/src/android_control_theme.rs
++++ b/crates/sunrise-client/src/android_control_theme.rs
+@@ -770,6 +770,8 @@ pub struct Ui<'a> {
+     // per vertex or once for each nested scissor. Game surfaces default to 0.
+     origin_px: [f32; 2],
+     canvas_px: Option<[f32; 2]>,
++    // Frame-local: other Ui users (HUD editor, control overlays) keep their own style.
++    classic_launcher: bool,
+     clip: Option<[f32; 4]>,
+ }
+ impl<'a> Ui<'a> {
+@@ -787,10 +789,28 @@ impl<'a> Ui<'a> {
+             scale,
+             origin_px: [0.0; 2],
+             canvas_px: None,
++            classic_launcher: false,
+             clip: None,
+             batch,
+         }
+     }
++    /// Opt in only for launcher pages. Re-read the preference on each new frame,
++    /// so switching style does not recreate the activity or lose its scroll state.
++    pub fn set_launcher_material(&mut self, enabled: bool) {
++        self.classic_launcher = !enabled;
++    }
++    pub fn classic_launcher(&self) -> bool {
++        self.classic_launcher
++    }
++    fn surface_radius(&self, w: f32, h: f32, radius: f32) -> f32 {
++        // Preserve glyph strokes, small status dots and slider thumbs. Flatten
++        // actual cards and controls equally for fills, borders and focus rings.
++        if self.classic_launcher && w.max(h) >= 36.0 && w.min(h) >= 18.0 {
++            0.0
++        } else {
++            radius
++        }
++    }
+     /// Native phone DPI-adaptive launcher density; game HUD scale is untouched.
+     pub fn mobile(atlas: &'a HudAtlas, batch: &'a mut HudBatch, cursor: (f32, f32)) -> Self {
+         let mut ui = Self::new(atlas, batch, cursor);
+@@ -1037,7 +1057,7 @@ impl<'a> Ui<'a> {
+             self.px_x(x + w),
+             self.px_y(y + h),
+         );
+-        let r = (radius * self.density)
++        let r = (self.surface_radius(w, h, radius) * self.density)
+             .round()
+             .min(((x1 - x0) / 2.0).floor())
+             .min(((y1 - y0) / 2.0).floor())
+@@ -1062,7 +1082,7 @@ impl<'a> Ui<'a> {
+             self.px_x(x + w),
+             self.px_y(y + h),
+         );
+-        let r = (radius * self.density)
++        let r = (self.surface_radius(w, h, radius) * self.density)
+             .round()
+             .min(((x1 - x0) / 2.0).floor())
+             .min(((y1 - y0) / 2.0).floor())
+@@ -1508,7 +1528,7 @@ impl<'a> Ui<'a> {
+             return;
+         }
+         let t = (stroke_w * self.density).round().clamp(1.0, 24.0);
+-        let r = (radius * self.density)
++        let r = (self.surface_radius(w, h, radius) * self.density)
+             .round()
+             .min(((x1 - x0) / 2.0).floor())
+             .min(((y1 - y0) / 2.0).floor())
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+index 00aebb4..09f36b2 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_pages.rs
+@@ -330,6 +330,7 @@ pub(super) enum Action {
+     ToggleBackgroundSession,
+     MinimizeTask,
+     ToggleLauncherAnimations,
++    ToggleMaterial3,
+     ToggleGameAnimations,
+     CloseDiagnosticsSummary,
+     OpenReportsFolder,
+@@ -532,31 +533,42 @@ pub(super) fn motion_focus_control(
+ pub(super) fn draw_settings_switch(ui: &mut Ui, [x, y, w, h]: [f32; 4], on: bool) {
+     let track_x = x + w - 52.0;
+     let track_y = y + (h - 32.0) * 0.5;
+-    let accent = my3_accent();
+-    ui.rounded(
+-        track_x,
+-        track_y,
+-        52.0,
+-        32.0,
+-        16.0,
+-        if on { accent } else { my3_track() },
+-    );
+-    if !on {
+-        ui.stroke_rounded(track_x, track_y, 52.0, 32.0, 16.0, 1.5, my3_muted());
+-    }
+-    let thumb = if on { 24.0 } else { 16.0 };
+-    let thumb_x = track_x + if on { 24.0 } else { 8.0 };
+-    let thumb_y = track_y + (32.0 - thumb) * 0.5;
+-    ui.rounded(
+-        thumb_x,
+-        thumb_y,
+-        thumb,
+-        thumb,
+-        thumb * 0.5,
+-        if on { my3_on_accent() } else { my3_muted() },
+-    );
+-    if on {
+-        ui.icon(Icon::Check, thumb_x + 5.0, thumb_y + 5.0, 14.0, accent);
++    if ui.classic_launcher() {
++        // The label below stays visible in both modes. Checked state does not
++        // depend on hue or on interpreting which way a thumb points.
++        let side = 22.0;
++        let bx = x + w - 26.0 - side * 0.5;
++        let by = y + (h - side) * 0.5;
++        ui.fill(bx, by, side, side, if on { my3_accent() } else { my3_track() });
++        ui.border(bx, by, side, side, 0.0, my3_muted());
++        if on { ui.icon(Icon::Check, bx + 3.0, by + 3.0, 16.0, my3_on_accent()); }
++    } else {
++        let accent = my3_accent();
++        ui.rounded(
++            track_x,
++            track_y,
++            52.0,
++            32.0,
++            16.0,
++            if on { accent } else { my3_track() },
++        );
++        if !on {
++            ui.stroke_rounded(track_x, track_y, 52.0, 32.0, 16.0, 1.5, my3_muted());
++        }
++        let thumb = if on { 24.0 } else { 16.0 };
++        let thumb_x = track_x + if on { 24.0 } else { 8.0 };
++        let thumb_y = track_y + (32.0 - thumb) * 0.5;
++        ui.rounded(
++            thumb_x,
++            thumb_y,
++            thumb,
++            thumb,
++            thumb * 0.5,
++            if on { my3_on_accent() } else { my3_muted() },
++        );
++        if on {
++            ui.icon(Icon::Check, thumb_x + 5.0, thumb_y + 5.0, 14.0, accent);
++        }
+     }
+     if w <= 60.0 {
+         return;
+@@ -1330,6 +1342,8 @@ impl Launcher {
+ 
+         let mut b = HudBatch::scratch([r.config.width, r.config.height]);
+         let mut ui = Ui::mobile(&gui.atlas, &mut b, (0.0, 0.0));
++        let material = sunrise_client_render::ui::material::enabled();
++        ui.set_launcher_material(material);
+         let Some(viewport) = Viewport::new(
+             [r.config.width, r.config.height], crate::android::safe_insets(), ui.density,
+         ) else { return Ok(()) };
+@@ -1360,8 +1374,12 @@ impl Launcher {
+         };
+         let [cx, _, _, _] = shell.control;
+         let [ax, _, aw, _] = shell.account;
+-        ui.fill(0.0, 0.0, w, 56.0, active_th.header_bg);
+-        ui.fill(12.0, 55.0, w - 24.0, 1.0, active_th.border);
++        if !material {
++            ui.fill(0.0, 0.0, w, 56.0, active_th.header_bg);
++            ui.fill(12.0, 55.0, w - 24.0, 1.0, active_th.border);
++        }
++        // R6's two-line lockup and outlined profile pill, with Preview's
++        // inset-aware 48dp hit boxes and narrow-screen truncation.
+         // Keep the brand small and let each page supply its own title.
+         let mark_x = 14.0;
+         ui.rounded(mark_x, 15.0, 26.0, 26.0, 7.0, active_th.surface_selected);
+@@ -1372,18 +1390,27 @@ impl Launcher {
+         ] {
+             ui.rounded(mark_x + dx, 15.0 + dy, sx, sy, 1.1, active_th.accent);
+         }
+-        let brand_w = ui.text_clipped(Face::SemiBold, 17.0, 50.0, 15.0, (cx - 58.0).min(124.0),
+-            active_th.text_primary, "Starling");
+-        if cx >= 220.0 {
+-            let version_x = 50.0 + brand_w + 11.0;
+-            ui.text_clipped(Face::Medium, 11.0, version_x, 21.0, cx - version_x - 8.0,
+-                active_th.text_muted, &self.app_version);
++        if material {
++            let room = (cx - 58.0).clamp(0.0, 200.0);
++            ui.text_clipped(Face::SemiBold, 17.0, 50.0, 6.0, room, active_th.text_primary, "Starling");
++            ui.text_clipped(Face::Regular, 11.0, 50.0, 30.0, room, active_th.text_muted, &self.app_version);
++        } else {
++            let brand_w = ui.text_clipped(Face::SemiBold, 17.0, 50.0, 15.0, (cx - 58.0).min(124.0),
++                active_th.text_primary, "Starling");
++            if cx >= 220.0 {
++                let version_x = 50.0 + brand_w + 11.0;
++                ui.text_clipped(Face::Medium, 11.0, version_x, 21.0, cx - version_x - 8.0,
++                    active_th.text_muted, &self.app_version);
++            }
+         }
+-
+-        ui.rounded(cx + 4.0, 9.0, 40.0, 40.0, 12.0, active_th.surface);
+-        ui.icon(Icon::Gamepad, cx + 12.0, 17.0, 24.0, active_th.text_primary);
++        let cr = if material { 20.0 } else { 0.0 };
++        ui.rounded(cx + 4.0, 9.0, 40.0, 40.0, cr, active_th.surface);
++        if material { ui.border(cx + 4.0, 9.0, 40.0, 40.0, cr, active_th.border); }
++        ui.icon(Icon::Gamepad, cx + 12.0, 17.0, 24.0,
++            if material { active_th.accent } else { active_th.text_primary });
+         self.targets.push((shell.control, Action::OpenControlEditor));
+-        ui.rounded(ax, 9.0, aw, 40.0, 12.0, active_th.surface);
++        ui.rounded(ax, 9.0, aw, 40.0, cr, active_th.surface);
++        if material { ui.border(ax, 9.0, aw, 40.0, cr, active_th.border); }
+         let avatar = ax + if aw < 66.0 { 10.0 } else { 6.0 };
+         ui.avatar_head_2d(avatar, 15.0, 28.0, account_name);
+         if self.login.signed_in {
+@@ -1426,20 +1453,30 @@ impl Launcher {
+         );
+ 
+         let [rx, ry, rw, rh] = shell.track;
+-        if shell.dock {
++        if material {
++            // A floating tonal rail or an edge-to-edge bottom surface. Nothing
++            // is painted over the body (including when a keyboard is open).
++            if shell.dock {
++                ui.fill(0.0, ry - 4.0, w, rh + 10.0, active_th.sidebar_bg);
++            } else {
++                ui.rounded(rx - 3.0, ry - 3.0, rw + 6.0, rh + 6.0, 24.0, active_th.sidebar_bg);
++            }
++        } else if shell.dock {
+             ui.fill(0.0, ry - 4.0, w, rh + 10.0, active_th.sidebar_bg);
+             ui.fill(rx, ry - 4.0, rw, 1.0, active_th.border);
+         } else {
+             ui.fill(rx + rw + 5.0, ry, 1.0, rh, active_th.border);
+         }
+-        let [ix, iy, iw, ih] = shell.destination(self.anim.nav_index);
+         let vertical_label = !shell.dock && rw >= 100.0;
+-        let inset_y = if shell.dock { 1.0 } else { 3.0 };
+-        let marker_h = (ih - 2.0 * inset_y).max(0.0);
+-        ui.rounded(
+-            ix + 2.0, iy + inset_y, iw - 4.0, marker_h, (marker_h * 0.5).min(20.0),
+-            active_th.surface_selected,
++        let [mx, my, mw, mh] = launcher_shell::nav_mark(
++            shell.destination(if material { self.anim.nav_index } else { target_nav_index }),
++            shell.dock, vertical_label, material,
+         );
++        if material {
++            ui.rounded(mx, my, mw, mh, mh * 0.5, active_th.surface_selected);
++        } else {
++            ui.fill(mx, my, mw, mh, active_th.accent);
++        }
+ 
+         for (i, &destination) in Page::ALL.iter().enumerate() {
+             let rect = shell.destination(i as f32);
+@@ -2283,7 +2320,7 @@ impl Launcher {
+         let [hx, hy, hw, hh] = absolute(deck.hero);
+         let [px, py, pw, ph] = absolute(deck.play);
+         if deck.play != deck.hero {
+-            ui.rounded(hx, hy, hw, hh, 18.0, th.surface);
++            ui.rounded(hx, hy, hw, hh, 24.0, th.surface);
+             let tx = hx + 12.0;
+             let tw = hw - 24.0;
+             let status = if failed {
+@@ -2312,7 +2349,7 @@ impl Launcher {
+ 
+         let foreground = if launching { th.text_muted } else { th.on_accent };
+         let primary = if launching { th.surface_bright } else { th.accent };
+-        ui.rounded(px, py, pw, ph, 14.0, primary);
++        ui.rounded(px, py, pw, ph, ph * 0.5, primary);
+         let face = Face::SemiBold;
+         let size = if pw >= 160.0 { 15.0 } else { 13.0 };
+         let label_w = ui.measure(face, size, &cta);
+@@ -4049,6 +4086,9 @@ impl Launcher {
+ 
+             // These shortcuts need neither options.txt nor the touch preset.
+             let quick = [
++                (pref("starling.appearance.md3", "Material 3 style"),
++                 pref("starling.appearance.md3.description", "Off: classic interface"),
++                 SettingControl::Toggle(crate::ui::material::enabled(), Action::ToggleMaterial3)),
+                 (pref("starling.launcher.prefs.session", "Background"),
+                  pref("starling.launcher.prefs.session_hint", "Uses a notification"),
+                  SettingControl::Toggle(self.background_session_enabled, Action::ToggleBackgroundSession)),
+@@ -4082,7 +4122,7 @@ impl Launcher {
+             let card_h = if card_w < 250.0 && cols < 3 { 74.0 } else if cols == 3 { 61.0 } else { 66.0 };
+             let rows = cards.len().div_ceil(cols);
+             let (quick_rects, grid_inset) = launcher_shell::quick_rows(
+-                content_w, gap, |idx, width| quick[idx].2.row_height(width),
++                &quick, content_w, gap, |row, width| row.2.row_height(width),
+             );
+             let max_scroll =
+                 (grid_inset + rows as f32 * (card_h + gap) - gap - (grid_bottom - grid_top)).max(0.0);
+@@ -6481,6 +6521,18 @@ impl Launcher {
+                 self.exit_confirmation = false;
+                 crate::android::minimize_game_task();
+             }
++            Some(Action::ToggleMaterial3) => {
++                use crate::ui::material;
++                match material::persist(&self.home, !material::enabled()) {
++                    Ok(()) => self.catalog.status.clear(),
++                    Err(error) => {
++                        log::warn!("Launcher appearance setting not saved: {error}");
++                        self.catalog.status = sunrise_client::lang::get_or(
++                            "starling.launcher.prefs.failed", "Not saved. Previous setting kept.",
++                        );
++                    }
++                }
++            }
+             Some(Action::ToggleLauncherAnimations) => {
+                 use sunrise_client::lang::get_or;
+                 // Config::save uses .partial + rename. Never advertise or apply a failed write.
+diff --git a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+index 318c687..93a5d75 100644
+--- a/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
++++ b/crates/sunrise-client/src/ha_launcher/launcher_shell.rs
+@@ -55,25 +55,30 @@ impl Viewport {
+     }
+ }
+ 
+-/// Measure the quick switches and menu-music button separately. The button
+-/// stacks at 390 dp, but switches only stack below 286 dp.
+-pub(crate) fn quick_rows(
++/// Measure every shortcut independently. The returned array always has the same
++/// length as the controls, so adding another row cannot silently hide an action.
++pub(crate) fn quick_rows<T, const N: usize>(
++    items: &[T; N],
+     width: f32,
+     gap: f32,
+-    row_height: impl Fn(usize, f32) -> f32,
+-) -> ([[f32; 4]; 3], f32) {
+-    let pair = width >= 580.0;
+-    let sw = if pair { (width - gap) * 0.5 } else { width };
+-    let first = row_height(0, sw);
+-    let second = row_height(1, sw);
+-    let (x, y) = if pair { (sw + gap, 0.0) } else { (0.0, first + gap) };
+-    let button_y = first.max(y + second) + gap;
+-    let button_h = row_height(2, width);
+-    ([
+-        [0.0, 0.0, sw, first],
+-        [x, y, sw, second],
+-        [0.0, button_y, width, button_h],
+-    ], button_y + button_h + gap)
++    row_height: impl Fn(&T, f32) -> f32,
++) -> ([[f32; 4]; N], f32) {
++    let columns = if width >= 580.0 { 2 } else { 1 };
++    let cell = (width - gap * (columns - 1) as f32) / columns as f32;
++    let mut rects = [[0.0; 4]; N];
++    let mut top = 0.0;
++    for (row, group) in items.chunks(columns).enumerate() {
++        // An unpaired last item gets the full width.
++        let w = if group.len() == 1 { width } else { cell };
++        let mut max_h = 0.0_f32;
++        for (col, item) in group.iter().enumerate() {
++            let h = row_height(item, w).max(48.0);
++            rects[row * columns + col] = [(w + gap) * col as f32, top, w, h];
++            max_h = max_h.max(h);
++        }
++        top += max_h + gap;
++    }
++    (rects, top)
+ }
+ 
+ /// Both file-manager strips have eight commands. Wrap to two rows on
+@@ -166,10 +171,48 @@ impl Shell {
+     }
+ }
+ 
++/// Painted selection, never a touch target. On a compact dock the tonal pill
++/// sits behind the icon, keeping the label on the navigation surface. On a
++/// roomy side rail the icon and label share one pill. Classic uses an edge.
++pub(crate) fn nav_mark(rect: [f32; 4], horizontal: bool, labels_beside: bool, material: bool) -> [f32; 4] {
++    let [x, y, w, h] = rect;
++    if !material {
++        return if horizontal {
++            [x + 2.0, y + h - 3.0, (w - 4.0).max(0.0), 3.0]
++        } else {
++            [x, y + 4.0, 3.0, (h - 8.0).max(0.0)]
++        };
++    }
++    let width = if labels_beside { (w - 4.0).max(0.0) } else { (w - 4.0).clamp(0.0, 64.0) };
++    let height = (h - 4.0).clamp(0.0, if labels_beside { 48.0 } else { 28.0 });
++    let shift = if !labels_beside && h >= 44.0 { 9.0 } else { 0.0 };
++    [x + (w - width) * 0.5, y + ((h - height) * 0.5 - shift).max(0.0), width, height]
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn material_and_classic_share_hit_rects_on_rail_and_dock() {
++        for &(w, h) in &[(340., 700.), (412., 820.), (680., 410.), (900., 550.)] {
++            let shell = Shell::new(w, h, 7, 150.);
++            for index in [0., 1.5, 3., 6.] {
++                let rect @ [x, y, width, height] = shell.destination(index);
++                let beside = !shell.dock && width >= 100.;
++                for material in [true, false] {
++                    let [mx, my, mw, mh] = nav_mark(rect, shell.dock, beside, material);
++                    assert!(mx >= x && my >= y && mw > 0. && mh > 0.);
++                    assert!(mx + mw <= x + width + 0.01 && my + mh <= y + height + 0.01);
++                    if material && !beside {
++                        assert!(mw <= 64. && mh <= 28.);
++                    }
++                    if !material { assert!(mw == 3. || mh == 3.); }
++                }
++            }
++        }
++    }
++
+     #[test]
+     fn cutout_and_gesture_insets_keep_a16_navigation_hittable_at_every_scale() {
+         for (size, insets) in [
+@@ -238,12 +281,18 @@ mod tests {
+     fn settings_quick_rows_and_file_strips_fit_between_rail_and_footer() {
+         for width in 320..=1100 {
+             let w = width as f32;
+-            let (rows, end) = quick_rows(w, 8., |i, a| {
+-                if a < (if i == 2 { 390. } else { 286. }) { 110. } else { 58. }
++            let (rows, end) = quick_rows(&[false, false, false, true], w, 8., |button, a| {
++                if a < (if *button { 390. } else { 286. }) { 110. } else { 58. }
+             });
+-            assert!(rows[2][3] >= if w < 390. { 110. } else { 58. });
+-            assert!(rows[2][1] >= rows[1][1] + rows[1][3] + 8.);
+-            assert_eq!(rows[2][1] + rows[2][3] + 8., end);
++            assert_eq!(rows.len(), 4);
++            for (i, &[x, y, width, height]) in rows.iter().enumerate() {
++                assert!(x >= 0. && x + width <= w + 0.01 && height >= 48.);
++                assert!(y >= 0. && y + height + 8. <= end + 0.01);
++                for &[u, v, s, t] in &rows[..i] {
++                    assert!(x >= u + s || u >= x + width || y >= v + t || v >= y + height);
++                }
++            }
++            assert_eq!(rows.iter().map(|r| r[1] + r[3] + 8.).fold(0.0_f32, f32::max), end);
+             let (a, y) = file_strip(w, 128., 8);
+             let (b, z) = file_strip(w, y, 8);
+             assert!(z <= 264.);
+diff --git a/crates/sunrise-client/src/ha_launcher/mod.rs b/crates/sunrise-client/src/ha_launcher/mod.rs
+index 4762bbd..88281cf 100644
+--- a/crates/sunrise-client/src/ha_launcher/mod.rs
++++ b/crates/sunrise-client/src/ha_launcher/mod.rs
+@@ -261,6 +261,8 @@ pub enum Start {
+ /// Choose the native route. An internal, one-shot handoff is required, not just
+ /// an installed game or a leftover marker from an interrupted restart.
+ pub fn start(private: &Path, home: &Path, handoff: bool) -> Start {
++    // Both launcher and game processes pass through here before drawing their first frame.
++    crate::ui::material::restore(home);
+     let play = launch_route::take_play(private, handoff);
+     let config = catalog::Config::load(home);
+     display::migrate_preferences(&config, home);
+diff --git a/crates/sunrise-client/src/multiplayer.rs b/crates/sunrise-client/src/multiplayer.rs
+index 9953388..68935f9 100644
+--- a/crates/sunrise-client/src/multiplayer.rs
++++ b/crates/sunrise-client/src/multiplayer.rs
+@@ -463,12 +463,17 @@ enum Row {
+     LanHeader,
+     Lan(usize),
+ }
++// Keep the row, ping tooltip, hit testing and scrollbar on the same mobile geometry.
++fn row_width(w: f32) -> f32 {
++    if crate::title::material_layout::active() { (w.ceil() - 28.0).clamp(1.0, ROW_WIDTH) }
++    else { ROW_WIDTH }
++}
+ /// The list's top and bottom and its rows' left edge (`getRowLeft`).
+ fn list_area(w: f32, h: f32) -> (f32, f32, f32) {
+     (
+         HEADER,
+         h - FOOTER,
+-        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
++        (w / 2.0).floor() - (row_width(w) / 2.0).floor(),
+     )
+ }
+ /// `NetworkServerEntry.getServerNarration`: "LAN World" and the MOTD.
+@@ -497,7 +502,7 @@ fn row_at(
+     scroll: f32,
+ ) -> Option<Row> {
+     let (top, bottom, left) = list_area(size.0, size.1);
+-    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
++    if y < top || y >= bottom || x < left || x >= left + row_width(size.0) {
+         return None;
+     }
+     let index = ((y - top - 2.0 + scroll.trunc()) / ROW_HEIGHT).floor();
+@@ -557,7 +562,7 @@ fn ping_tooltip(
+         return None;
+     };
+     let (top, _, left) = list_area(size.0, size.1);
+-    let x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
++    let x = left + 2.0 + row_width(size.0) - 4.0 - 15.0;
+     let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+     if cursor.0 < x || cursor.0 >= x + 10.0 || cursor.1 < y || cursor.1 >= y + 8.0 {
+         return None;
+@@ -608,7 +613,7 @@ fn player_list_tooltip(
+         _ => return None,
+     };
+     let (top, _, left) = list_area(size.0, size.1);
+-    let icon_x = left + 2.0 + ROW_WIDTH - 4.0 - 15.0;
++    let icon_x = left + 2.0 + row_width(size.0) - 4.0 - 15.0;
+     let y = top + 4.0 - scroll.trunc() + i as f32 * ROW_HEIGHT;
+     let w = width(&status).ceil();
+     let x = icon_x - w - 5.0;
+@@ -671,6 +676,26 @@ impl Screen {
+             held: None,
+         }
+     }
++    pub(crate) fn material_role(&self, id: u8, _h: f32) -> crate::ui::material::Button {
++        use crate::ui::material::Button::{Filled, Outlined, Tonal};
++        #[cfg(feature = "protocol-778-dev")]
++        if let Self::JavaVersion { page, .. } = self {
++            let versions = crate::net::java_versions();
++            let (page, rows, _) = java_page(_h, *page, versions.len());
++            if (JAVA_FIRST_ROW..JAVA_FIRST_ROW + rows as u8).contains(&id) &&
++                versions.get(page * rows + (id - JAVA_FIRST_ROW) as usize)
++                    .is_some_and(|&(protocol, _)| protocol == crate::net::selected_java_version()) {
++                return Filled;
++            }
++            return if id == JAVA_BACK { Outlined } else { Tonal };
++        }
++        match (self, id) {
++            (Self::List { .. }, 40) => Filled,
++            (Self::List { .. }, 46) => Outlined,
++            _ => Tonal,
++        }
++    }
++
+     #[sunrise_mod_api_macros::replaceable]
+     pub fn buttons(&self, w: f32, h: f32) -> Vec<ButtonSpec> {
+         let b = |x: f32, y: f32, bw: f32, label: &str, enabled: bool, id: u8| {
+@@ -758,7 +783,15 @@ impl Screen {
+                     buttons.push(b(x, h - 76.0, 308.0, &value, true, JAVA_VERSION_BUTTON));
+                     buttons
+                 };
+-                buttons
++                if crate::title::material_layout::active() {
++                    let mut buttons = buttons;
++                    for button in &mut buttons {
++                        if let Some((left, width)) = crate::title::material_layout::footer_slot(w, button.5) {
++                            (button.0, button.2) = (left, width);
++                        }
++                    }
++                    buttons
++                } else { buttons }
+             }
+             #[cfg(feature = "protocol-778-dev")]
+             Self::JavaVersion { page, .. } => {
+@@ -1103,23 +1136,30 @@ impl Screen {
+                 let title = crate::lang::get_or("multiplayer.title", "Play Multiplayer");
+                 // The header's StringWidget, centred in its 33 pixels.
+                 let tw = HudBatch::text_width(atlas, &title);
++                use crate::ui::material as m;
++                let material = crate::title::material_layout::active();
+                 let tx = ((w - tw.ceil()) / 2.0).floor();
+-                batch.text(
+-                    atlas,
+-                    &title,
+-                    tx,
+-                    ((HEADER - 9.0) / 2.0).floor(),
+-                    u32::MAX,
+-                    true,
+-                );
++                if material {
++                    m::shape(batch, atlas, [5.0, 3.0, (w-10.0).max(0.0), HEADER-6.0],
++                             12.0, m::color(m::CONTAINER));
++                    m::shape(batch, atlas, [5.0, (h-FOOTER).max(0.0)+1.0, (w-10.0).max(0.0), FOOTER-4.0],
++                             12.0, m::color(m::CONTAINER));
++                }
++                batch.text(atlas, &title, tx, ((HEADER - 9.0) / 2.0).floor(),
++                    if material { m::color(m::ON_SURFACE) } else { u32::MAX }, !material);
+                 let games = lan.games();
+                 let (top, bottom, left) = list_area(w, h);
++                let rw = row_width(w);
+                 let content = content_height(servers.len(), games.len());
+                 let mut scroll = *scroll;
+                 scroll.clamp(top, bottom, content);
+                 // AbstractSelectionList.extractWidgetRenderState: background,
+                 // the rows clipped to the list, separators, scrollbar.
+-                crate::ui::list_background(batch, atlas, top, bottom, false);
++                if material {
++                    batch.fill(atlas, 0.0, top, w, (bottom-top).max(0.0), m::color(m::SURFACE));
++                } else {
++                    crate::ui::list_background(batch, atlas, top, bottom, false);
++                }
+                 let first = batch.vertices.len();
+                 let pings = pings.lock().unwrap();
+                 let icons = icons.lock().unwrap();
+@@ -1183,7 +1223,7 @@ impl Screen {
+                         && y + ROW_HEIGHT / 2.0 > top
+                         && y + ROW_HEIGHT / 2.0 < bottom
+                     {
+-                        let rect = [left, y, ROW_WIDTH, ROW_HEIGHT];
++                        let rect = [left, y, rw, ROW_HEIGHT];
+                         // The control socket's widget tree names the row.
+                         let name = match row {
+                             Row::Server(k) => servers[k].name.as_str(),
+@@ -1196,15 +1236,20 @@ impl Screen {
+                     // extractSelection: a white outline round black (the list
+                     // has focus once a row is clicked).
+                     if index.is_some() && *selected == index {
+-                        batch.fill(atlas, left, y, ROW_WIDTH, ROW_HEIGHT, u32::MAX);
+-                        batch.fill(
+-                            atlas,
+-                            left + 1.0,
+-                            y + 1.0,
+-                            ROW_WIDTH - 2.0,
+-                            ROW_HEIGHT - 2.0,
+-                            rgba(0, 0, 0, 255),
+-                        );
++                        if material {
++                            m::shape(batch, atlas, [left, y, rw, ROW_HEIGHT], 7.0, m::color(m::HIGH));
++                            m::shape(batch, atlas, [left, y+6.0, 2.0, ROW_HEIGHT-12.0], 1.0, m::color(m::PRIMARY));
++                        } else {
++                            batch.fill(atlas, left, y, rw, ROW_HEIGHT, u32::MAX);
++                            batch.fill(
++                                atlas,
++                                left + 1.0,
++                                y + 1.0,
++                                rw - 2.0,
++                                ROW_HEIGHT - 2.0,
++                                rgba(0, 0, 0, 255),
++                            );
++                        }
+                     }
+                     // Entry content: 2 pixels in from the row.
+                     let (cx, cy) = (left + 2.0, y + 2.0);
+@@ -1258,7 +1303,7 @@ impl Screen {
+                             };
+                             for (n, line) in atlas
+                                 .font
+-                                .split(&motd, ROW_WIDTH - 4.0 - 32.0 - 2.0)
++                                .split(&motd, rw - 4.0 - 32.0 - 2.0)
+                                 .iter()
+                                 .take(2)
+                                 .enumerate()
+@@ -1272,7 +1317,7 @@ impl Screen {
+                                     true,
+                                 );
+                             }
+-                            let icon_x = cx + ROW_WIDTH - 4.0 - 15.0;
++                            let icon_x = cx + rw - 4.0 - 15.0;
+                             batch.sprite_scaled(atlas, &sprite, icon_x, cy, 10.0, 8.0, u32::MAX);
+                             let sw = atlas.font.width_text(&status).ceil();
+                             batch.text_styled(
+@@ -1316,7 +1361,7 @@ impl Screen {
+                                 "lanServer.scanning",
+                                 "Scanning for games on your local network",
+                             );
+-                            let middle = cx + ((ROW_WIDTH - 4.0) / 2.0).floor();
++                            let middle = cx + ((rw - 4.0) / 2.0).floor();
+                             let lw = HudBatch::text_width(atlas, &label).ceil();
+                             let lx = middle - (lw / 2.0).floor();
+                             let centre = lx + (lw / 2.0).floor();
+@@ -1352,11 +1397,11 @@ impl Screen {
+                     }
+                 }
+                 batch.clip_since(first, 0.0, top, w, bottom);
+-                crate::ui::separators(batch, atlas, top, bottom, false);
++                if !material { crate::ui::separators(batch, atlas, top, bottom, false); }
+                 crate::ui::scrollbar(
+                     batch,
+                     atlas,
+-                    left + ROW_WIDTH + 8.0,
++                    left + rw + 8.0,
+                     top,
+                     bottom,
+                     content,
+@@ -1459,12 +1504,17 @@ impl Screen {
+                 let (page, _, pages) = java_page(h, *page, crate::net::java_versions().len());
+                 let title =
+                     crate::lang::get_or("sunrise.multiplayer.java_version.title", "Server version");
+-                centered(
+-                    batch,
+-                    &format!("{title} · {}/{pages}", page + 1),
+-                    13.0,
+-                    u32::MAX,
+-                );
++                let text = format!("{title} · {}/{pages}", page + 1);
++                use crate::ui::material as m;
++                if crate::title::material_layout::active() {
++                    let width = (w-8.0).clamp(1.0, 228.0);
++                    let x = (w-width)*0.5;
++                    m::shape(batch, atlas, [x, 3.0, width, (h-6.0).max(0.0)], 12.0, m::color(m::CONTAINER));
++                    let tw = HudBatch::text_width(atlas, &text);
++                    batch.text(atlas, &text, centered_x(w, tw), 13.0, m::color(m::ON_SURFACE), false);
++                } else {
++                    centered(batch, &text, 13.0, u32::MAX);
++                }
+             }
+             Self::Page(form) => form.draw(atlas, batch, caret, focused_at),
+             Self::Friend {
+@@ -1703,7 +1753,7 @@ impl Screen {
+                 let games = lan.games().len();
+                 let (top, bottom, left) = list_area(w, h);
+                 let content = content_height(servers.len(), games);
+-                if scroll.press((x, y), left + ROW_WIDTH + 8.0, top, bottom, content) {
++                if scroll.press((x, y), left + row_width(w) + 8.0, top, bottom, content) {
+                     return Outcome::None;
+                 }
+                 let row = row_at(servers.len(), games, (x, y), (w, h), scroll.amount);
+diff --git a/crates/sunrise-client/src/title.rs b/crates/sunrise-client/src/title.rs
+index a809ebd..99935d5 100644
+--- a/crates/sunrise-client/src/title.rs
++++ b/crates/sunrise-client/src/title.rs
+@@ -32,6 +32,7 @@ mod draw;
+ mod edit_world;
+ mod experiments;
+ mod flat;
++pub(crate) mod material_layout;
+ mod missing_biome_regions;
+ mod missing_mods;
+ mod onboarding;
+diff --git a/crates/sunrise-client/src/title/draw.rs b/crates/sunrise-client/src/title/draw.rs
+index 6af6713..3072d9f 100644
+--- a/crates/sunrise-client/src/title/draw.rs
++++ b/crates/sunrise-client/src/title/draw.rs
+@@ -96,24 +96,30 @@ impl Title {
+         {
+             crate::widgets::begin_screen(|| info);
+         }
++        let mut title_controls = None;
+         match &self.mode {
+             Mode::Main => {
+                 phases(crate::screen_draw::RenderPhase::Background, batch);
+-                #[cfg(target_os = "android")]
+-                {
+-                    use crate::ui::material as m;
+-                    batch.fill(atlas, 0.0, 0.0, w, h, rgba(6, 14, 10, 112));
+-                    // Keep the panorama; a single tonal plate makes the action group legible.
+-                    let buttons = self.buttons(w,h);
+-                    if let (Some(first), Some(last)) = (buttons.first(), buttons.last()) {
+-                        let x = (first.x - 8.0).max(0.0);
+-                        let y = (first.y - 8.0).max(0.0);
+-                        m::shape(batch, atlas, [x, y, (first.w+16.0).min(w-x),
+-                            (last.y+28.0-y).max(0.0).min(h-y)], 14.0, m::color(m::CONTAINER));
+-                    }
++                use crate::ui::material as m;
++                let deck = if material_layout::active() {
++                    let controls = self.buttons(w, h);
++                    // The account badge is outside the action group. The first icon marks
++                    // the end of the primary actions, including any mod-registered rows.
++                    let primary = controls.iter().position(|b| b.id == 5).filter(|&n| n >= 3);
++                    title_controls = Some(controls);
++                    primary.map(|n| material_layout::Deck::new(w, h, n))
++                } else { None };
++                if let Some(d) = deck {
++                    batch.fill(atlas, 0.0, 0.0, w, h, rgba(10, 10, 18, 104));
++                    m::shape(batch, atlas, [d.left - 5.0, d.top - 4.0, d.width + 10.0, d.height + 8.0],
++                             12.0, m::color(m::CONTAINER));
+                 }
++                let logo_start = batch.vertices.len();
+                 draw_logo(atlas, batch, w);
+-                if !hide_splash && let Some(splash) = self.splash.as_deref() {
++                // The optional vanilla splash extends past the logo. Suppress it in a split/
++                // compact header rather than letting it obscure a target or credit line.
++                if !hide_splash && deck.is_none_or(|d| !d.split && w >= 392.0 && d.top >= 92.0)
++                    && let Some(splash) = self.splash.as_deref() {
+                     let tw = HudBatch::text_width(atlas, splash);
+                     let start = batch.vertices.len();
+                     batch.text(
+@@ -140,6 +146,13 @@ impl Title {
+                         ];
+                     }
+                 }
++                if let Some(d) = deck {
++                    let (cx, y, scale) = d.brand(w, h);
++                    for vertex in &mut batch.vertices[logo_start..] {
++                        let [x0,y0] = vertex.pos;
++                        vertex.pos = [cx + (x0 - (w*0.5).floor())*scale, y + (y0-30.0)*scale];
++                    }
++                }
+                 let version = format!("Sunrise {} (Rust)", sunrise_core::VANILLA_VERSION);
+                 batch.text(atlas, &version, 2.0, h - 10.0, u32::MAX, true);
+                 // A nightly names its build in the top-left corner, the one spot no button reaches at any GUI
+@@ -936,7 +949,7 @@ impl Title {
+             crate::ui::WidgetTooltipPositioner,
+             bool,
+         )> = None;
+-        for b in self.buttons(w, h) {
++        for b in title_controls.unwrap_or_else(|| self.buttons(w, h)) {
+             let rect = [b.x, b.y, b.w, 20.0];
+             let inside = crate::ui::hovered(cursor, b.x, b.y, b.w, 20.0);
+             let focused = self.focused_button == Some(b.id)
+@@ -975,11 +988,12 @@ impl Title {
+                 },
+                 crate::ui::ButtonStyle {
+                     icon,
+-                    material: cfg!(target_os = "android").then(|| match b.id {
+-                            1 if matches!(self.mode, Mode::Main) => crate::ui::material::Button::Filled,
+-                            2 | 3 if matches!(self.mode, Mode::Main) => crate::ui::material::Button::Outlined,
+-                            _ => crate::ui::material::Button::Tonal,
+-                        }),
++                    material: material_layout::active().then(|| match (&self.mode, b.id) {
++                        (Mode::Main, 1) => crate::ui::material::Button::Filled,
++                        (Mode::Main, 2 | 3) => crate::ui::material::Button::Outlined,
++                        (Mode::Multiplayer(screen), id) => screen.material_role(id, h),
++                        _ => crate::ui::material::Button::Tonal,
++                    }),
+                     ..crate::ui::ButtonStyle::default()
+                 },
+                 |_| self.button_narration(&b),
+diff --git a/crates/sunrise-client/src/title/material_layout.rs b/crates/sunrise-client/src/title/material_layout.rs
+new file mode 100644
+index 0000000..22ac35d
+--- /dev/null
++++ b/crates/sunrise-client/src/title/material_layout.rs
+@@ -0,0 +1,128 @@
++//! Preview menu geometry in GUI units (the renderer scales these to device pixels).
++//! Pure functions: tapping, keyboard navigation and drawing consume the same button list.
++
++/// The Preview mobile style is opt-in by platform; desktop keeps its vanilla layout.
++#[inline]
++pub(crate) fn active() -> bool {
++    cfg!(target_os = "android") && crate::ui::material::enabled()
++}
++
++/// Coordinates of an evenly split integral-pixel row. Ends line up even at odd widths.
++pub(crate) fn cell(left: f32, width: f32, columns: usize, index: usize) -> (f32, f32) {
++    debug_assert!(columns > 0 && index < columns);
++    let gaps = columns - 1;
++    let gap = if width >= (columns * 16) as f32 { 4.0 } else { 0.0 };
++    let available = (width - gap * gaps as f32).max(0.0);
++    let edge = |i: usize| (available * i as f32 / columns as f32).floor();
++    (left + edge(index) + gap * index as f32, edge(index+1) - edge(index))
++}
++
++/// Shared by the deck under the buttons and by the touch/keyboard targets. On short,
++/// wide phones the artwork sits beside the deck, rather than stealing a row of actions.
++#[derive(Clone, Copy)]
++pub(super) struct Deck {
++    pub left: f32, pub top: f32, pub width: f32, pub height: f32,
++    pub split: bool, grid: bool, primary: usize,
++}
++impl Deck {
++    pub fn new(w: f32, h: f32, primary: usize) -> Self {
++        debug_assert!(primary >= 3);
++        let split = w >= 312.0 && w >= h * 1.5 && h < 224.0;
++        let room = if split { (w * 0.62).floor() } else { w };
++        let width = (room - 24.0).clamp(1.0, 244.0);
++        let left = if split { w - room } else { 0.0 } + ((room-width)*0.5).floor();
++        let grid = h < 172.0 && width >= 136.0;
++        let primary_rows = if grid { primary.div_ceil(2) } else { primary };
++        let height = (primary_rows + 2) as f32 * 24.0 - 4.0;
++        let top = if split {
++            ((h-14.0-height)*0.5).floor()
++        } else {
++            (h * 0.28 + 24.0).floor().min(h-height-20.0)
++        }.max(4.0);
++        Self { left, top, width, height, split, grid, primary }
++    }
++
++    // Registration order: primary actions (including mod-provided rows), three shortcuts,
++    // Options and Quit. The account badge isn't a deck member.
++    pub fn item(&self, index: usize) -> (f32, f32, f32) {
++        let rows = if self.grid { self.primary.div_ceil(2) } else { self.primary };
++        let (row, columns, column) = if index < self.primary {
++            if self.grid && !(index + 1 == self.primary && index % 2 == 0) {
++                (index/2, 2, index%2)
++            } else {
++                (if self.grid { index/2 } else { index }, 1, 0)
++            }
++        } else if index < self.primary+3 {
++            (rows, 3, index-self.primary)
++        } else {
++            (rows+1, 2, index-self.primary-3)
++        };
++        let (x, width) = cell(self.left, self.width, columns, column);
++        (x, self.top + 24.0*row as f32, width)
++    }
++
++    /// Destination for the original 256 x 51 logo, clear of the optional account badge.
++    pub fn brand(&self, w: f32, h: f32) -> (f32, f32, f32) {
++        let (cx, room, top, bottom) = if self.split {
++            (self.left*0.5, self.left-20.0, 27.0, h-17.0)
++        } else {
++            (w*0.5, w-24.0, 27.0, self.top-7.0)
++        };
++        let scale = (room/256.0).min((bottom-top)/51.0).clamp(0.0, 1.0);
++        (cx.floor(), ((top+bottom-51.0*scale)*0.5).floor(), scale)
++    }
++}
++
++/// Positions for the existing three join actions, four utility actions and the protocol chooser.
++pub(crate) fn footer_slot(w: f32, id: u8) -> Option<(f32, f32)> {
++    let width = (w.ceil()-20.0).clamp(1.0, 332.0);
++    let left = ((w.ceil()-width)*0.5).floor();
++    Some(match id {
++        40..=42 => cell(left, width, 3, (id-40) as usize),
++        43..=46 => cell(left, width, 4, (id-43) as usize),
++        48 => (left, width),
++        _ => return None,
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn md3_actions_fit_without_touch_collisions() {
++        for (w,h,extra) in [(360., 160., 0), (320., 180., 0), (240., 320., 3),
++                              (182., 280., 2), (853., 393., 5), (490., 114., 0)] {
++            let count = 3+extra;
++            let deck = Deck::new(w, h, count);
++            for i in 0..count+5 {
++                let (x,y,width) = deck.item(i);
++                assert!(y+20. <= deck.top+deck.height);
++                assert!(x >= 0. && x+width <= w && y >= 0. && y+20. <= h-10.);
++                for j in 0..i {
++                    let (x2,y2,width2) = deck.item(j);
++                    assert!(y+20. <= y2 || y2+20. <= y || x+width <= x2 || x2+width2 <= x);
++                }
++            }
++            let (cx,top,s) = deck.brand(w,h);
++            assert!(s >= 0. && cx-128.*s >= 0. && cx+128.*s <= w);
++            if deck.split { assert!(cx + 128.*s < deck.left); }
++            else if s > 0. { assert!(top+51.*s <= deck.top-6.); }
++        }
++    }
++    #[test]
++    fn md3_footer_uses_existing_columns_at_every_width() {
++        for w in [182., 241., 308., 319., 854.] {
++            let (left,width) = footer_slot(w,48).unwrap();
++            for group in [40..=42,43..=46] {
++                let mut end = left;
++                for id in group {
++                    let (x,cw) = footer_slot(w,id).unwrap();
++                    assert!(x >= end && cw > 0. && x+cw <= w);
++                    end = x+cw;
++                }
++                assert_eq!(end,left+width);
++            }
++            assert!(footer_slot(w,47).is_none());
++        }
++    }
++}
+diff --git a/crates/sunrise-client/src/title/preset_buttons.rs b/crates/sunrise-client/src/title/preset_buttons.rs
+index e194333..0320fa7 100644
+--- a/crates/sunrise-client/src/title/preset_buttons.rs
++++ b/crates/sunrise-client/src/title/preset_buttons.rs
+@@ -185,6 +185,12 @@ impl Title {
+             true,
+             2,
+         ));
++        if material_layout::active() {
++            let layout = material_layout::Deck::new(w, h, buttons.len() - 5);
++            for (index, b) in buttons.iter_mut().enumerate() {
++                (b.x, b.y, b.w) = layout.item(index);
++            }
++        }
+         buttons
+     }
+     pub(super) fn buttons(&self, w: f32, h: f32) -> Vec<Button> {
+diff --git a/packaging/android/build_apk.py b/packaging/android/build_apk.py
+index 34163f1..0cd0ee8 100644
+--- a/packaging/android/build_apk.py
++++ b/packaging/android/build_apk.py
+@@ -44,7 +44,7 @@ LABEL = "Starling"
+ DEV_SUFFIX = ".dev"
+ VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+ VERSION_NAME = "0.9.2"
+-VERSION_CODE = 41
++VERSION_CODE = 42
+ MIN_SDK = 26  # AAudio (cpal)
+ TARGET_SDK = 35
+ PLATFORM = 36
+diff --git a/tools/qa/check_md3_accessibility.py b/tools/qa/check_md3_accessibility.py
+new file mode 100644
+index 0000000..4efef61
+--- /dev/null
++++ b/tools/qa/check_md3_accessibility.py
+@@ -0,0 +1,130 @@
++#!/usr/bin/env python3
++"""Host regression for the *prepared* ARM64 launcher sources (python3, fontTools, host rustc).
++    python3 tools/qa/check_md3_accessibility.py path/to/prepared
++Exercises real palette resolution and viewport geometry; does not emulate Android or TalkBack.
++"""
++import argparse
++import json
++import os
++import re
++import subprocess
++import tempfile
++from pathlib import Path
++
++from fontTools.ttLib import TTFont
++
++
++def item(src, needle):
++    """One unmodified Rust function with nested blocks."""
++    start = src.index(needle)
++    brace = src.index("{", start)
++    depth = 0
++    for i in range(brace, len(src)):
++        depth += (src[i] == "{") - (src[i] == "}")
++        if not depth:
++            return src[start:i+1]
++    raise ValueError(needle)
++
++
++KEYS = ("starling.appearance.md3", "starling.appearance.md3.description",
++        "starling.launcher.deck.on", "starling.launcher.deck.off")
++# Tightest non-stacked 286dp card: minus 12dp padding each side, 108dp switch and 10dp gap.
++# Text next to switch artwork: 108 - 60 = 48dp. No Latin fallback for missing Cyrillic glyphs.
++FACES = ("SemiBold", "Regular", "Medium", "Medium")
++SIZES = (15., 12., 11.5, 11.5)
++ROOM = (144., 144., 48., 48.)
++
++
++def verify_labels(root, launcher):
++    for key in KEYS:
++        assert f'"{key}"' in launcher, f"Unwired locale key: {key}"
++    for locale in ("ru_ru", "en_us"):
++        f = root / f"crates/sunrise-client/assets/sunrise/lang/{locale}.json"
++        pairs = json.loads(f.read_text(encoding="utf-8"), object_pairs_hook=list)
++        catalog = dict(pairs)
++        for k, face, size, room in zip(KEYS, FACES, SIZES, ROOM):
++            assert sum(1 for key, _ in pairs if key == k) == 1, f"{locale}: missing/duplicate {k}"
++            text = catalog[k].strip()
++            assert text and text != k and not re.search(r"[{}%\n]", text)
++            with TTFont(root / f"crates/sunrise-theme/fonts/Geist-{face}.ttf") as font:
++                glyphmap = font.getBestCmap()
++                assert all(ord(c) in glyphmap for c in text), f"Missing {face} glyph: {text}"
++                glyphs = [glyphmap[ord(c)] for c in text]
++                units = sum(font["hmtx"][g][0] for g in glyphs)
++                # ab_glyph uses legacy kern pairs, when present (not GPOS).
++                if "kern" in font:
++                    kern = next(t for t in font["kern"].kernTables if t.coverage == 1)
++                    units += sum(kern.kernTable.get(p, 0) for p in zip(glyphs, glyphs[1:]))
++                # Include a conservative +2% budget for the rasterizer's quarter-pixel rounding.
++                width = units / font["head"].unitsPerEm * size * 1.02
++                assert width <= room, f"{locale} clipped: {text} ({width:.1f} > {room})"
++                print(f"{locale}: {text} <= {width:.1f}/{room:.0f} logical px", flush=True)
++        assert catalog[KEYS[2]] != catalog[KEYS[3]], "Switch states must not be colour only"
++
++
++PALETTE_TEST = r"""
++fn rgb(hud: u32) -> u32 { let [r,g,b,_] = hud.to_le_bytes(); (r as u32)<<16 | (g as u32)<<8 | b as u32 }
++fn main() {
++    let mut checks = 0;
++    let mut worst = 21_f32;
++    for preset in ThemePreset::ALL {
++        for mode in [ThemeAppearance::Light, ThemeAppearance::Dark] {
++            let mut cfg = LauncherThemeConfig::default(); cfg.apply_preset(preset);
++            cfg.appearance = mode;
++            for &(accent,_,_) in &THEME_ACCENT_SWATCHES {
++                cfg.custom_accent_hex = format_hex_color(accent);
++                let p = cfg.resolve();
++                // Use both ends of the compositing range, not just nominal opaque card RGB.
++                for card in [p.surface_dim, p.surface_bright] {
++                    for behind in [0, 0xffffff] {
++                        let bg = blend_rgb(behind, rgb(card), ((card >> 24) as f32)/255.);
++                        for fg in [p.text_primary, p.text_muted] {
++                            let c = sunrise_theme::contrast(rgb(fg), bg);
++                            assert!(c >= 4.5, "{preset:?}/{mode:?}: {c}: {fg:x} on {bg:x}");
++                            worst = worst.min(c); checks += 1;
++                        }
++                    }
++                }
++                let c = sunrise_theme::contrast(rgb(p.accent), rgb(p.on_accent));
++                assert!(c>=4.5, "{preset:?}/{mode:?} accent glyph {c}"); worst = worst.min(c);
++                checks += 1;
++            }
++        }
++    }
++    println!("{checks} built-in palette comparisons; minimum {worst:.2}:1");
++}
++"""
++
++
++def run(root):
++    launcher_dir = root / "crates/sunrise-client/src/ha_launcher"
++    launcher = (launcher_dir / "launcher_pages.rs").read_text()
++    verify_labels(root, launcher)
++    # Build the unmodified Android palette computation without the unrelated Vulkan/JNI target.
++    # Drop only serde serialization derives/attributes; use the project's actual contrast function
++    # and RGB -> HUD packing/alpha methods, rather than translating the colour algorithm to Python.
++    src = (root / "crates/sunrise-client/src/android_control_theme.rs").read_text()
++    start = src.rindex("#[derive(", 0, src.index("pub enum ThemePreset"))
++    palette = src[start:src.index("static ACTIVE_THEME:", start)]
++    palette = palette.replace(", serde::Serialize, serde::Deserialize", "")
++    palette = re.sub(r"(?m)^\s*#\[serde\([^\n]+\)\]\n", "", palette)
++    color = "mod color {\n"+item(src, "pub const fn hex(")+"\n"+item(src, "pub fn with_alpha(")+"\n}"
++    theme = (root / "crates/sunrise-theme/src/lib.rs").read_text()
++    contrast = "mod sunrise_theme {\n"+item(theme, "pub fn contrast(")+"\n}"
++    rustc = os.environ.get("RUSTC", "rustc")
++    with tempfile.TemporaryDirectory() as tmp:
++        tmp = Path(tmp)
++        code = tmp / "palette.rs"
++        code.write_text(contrast+"\n"+color+"\n"+palette+PALETTE_TEST)
++        subprocess.run([rustc, "--edition=2024", str(code), "-o", str(tmp/"palette")], check=True)
++        subprocess.run([str(tmp/"palette")], check=True)
++        # Includes the real switch-row layout, density transform, cutout and navigation tests.
++        subprocess.run([rustc, "--edition=2024", "--test", str(launcher_dir/"launcher_shell.rs"),
++                        "-o", str(tmp/"shell")], check=True)
++        subprocess.run([str(tmp/"shell")], check=True)
++
++
++if __name__ == "__main__":
++    ap = argparse.ArgumentParser(description=__doc__)
++    ap.add_argument("prepared", type=Path)
++    run(ap.parse_args().prepared.resolve())

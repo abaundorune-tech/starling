@@ -1,0 +1,85 @@
+{
+  "fork": "42b679736c1b73468c1a4b816e1286f566c2803a",
+  "protected": {
+    "Cargo.lock": [
+      1,
+      "e89bdbdf2d9420abd61bea30eda8690f6a1d42e141afba3341660787b0388776"
+    ],
+    "Cargo.toml": [
+      1,
+      "af08e2e240c4541ac8fe4fe7b5accf97345f85eb316485250223fe37d8a0e38d"
+    ],
+    "crates/sunrise-protocol": [
+      112,
+      "cd522470939aac047d73ecc9e6f90c57cb7210f18410a1d8e8e7c81ba542f616"
+    ],
+    "crates/sunrise-sim/src/raw_payloads": [
+      23,
+      "f3f11886c6524a3449d38f6362883274d85f2c449dea6a79f70f0c3890b56e16"
+    ],
+    "crates/sunrise-client-gameplay/src/game/network": [
+      104,
+      "cbd6bb32f6f5df372ebe181764a1cb50b3b0b6f69e4d19e7172468a8b5a330ce"
+    ],
+    "crates/sunrise-client/src/net": [
+      7,
+      "e29d14cb165e8e7fca1b35652169300adebb36a36c92d35330c1ea88e2602178"
+    ],
+    "crates/sunrise-client/src/net.rs": [
+      1,
+      "f8d55f410b49530a2740841dbc5440e4fca4cf825aba8dc803277a31196da100"
+    ],
+    "crates/sunrise-client/src/multiplayer.rs": [
+      1,
+      "9c8fa78bc17db021a7131b3e72f8edeabaf6ed40f175be1fed8600bee08539d1"
+    ],
+    "crates/sunrise-client/src/accounts.rs": [
+      1,
+      "d690e85314fa3aa5e5adabddec1bd2924db86e456261e52ddf75607f978ce9a7"
+    ],
+    "crates/sunrise-client/src/multiaccount_authorize.rs": [
+      1,
+      "eb1468c07393744c10c0c35c8929d80a568f608c21536d5f0f7bde612cf87846"
+    ],
+    "crates/sunrise-client/src/ha_launcher/catalog.rs": [
+      1,
+      "32effacbbcd1884fe62a704269a2a9b5582b1218b6843ede333115dd49540493"
+    ],
+    "crates/sunrise-client/src/ha_launcher/login.rs": [
+      1,
+      "487336b35c11138c830b51be1e96946d68803e92c06ca25d06693e58af4cc39b"
+    ],
+    "crates/sunrise-client/src/ha_launcher/launch_route.rs": [
+      1,
+      "b9a59e46c32ebb827f264b6e9450efd8318b188998583f747b141da46da5e35d"
+    ],
+    "crates/sunrise-client/src/ha_launcher/document_store.rs": [
+      1,
+      "f824a7a0368f1a264c14e8915b0f3f93e17563685665923a14017bd959c6a922"
+    ],
+    "crates/sunrise-client/src/ha_launcher/display.rs": [
+      1,
+      "a53a3a2525f3ac5352413d416d23ea145c95caf26e25e65c947109500734408d"
+    ],
+    "crates/sunrise-client/src/ha_launcher/proxy.rs": [
+      1,
+      "85d01669141d49f90c2c3c415f4b6d58e3b7a34f1eef4d2d123e50ac89057a05"
+    ],
+    "crates/sunrise-client/src/ha_launcher/port_net.rs": [
+      1,
+      "27f0ca58f1ee1999a82b30edd57045135333f6b1fd4e695c64f1087ad60d036f"
+    ],
+    "packaging/android/AndroidManifest.xml": [
+      1,
+      "a61e2f159eb43fff95ca7426add916a59b3a7207fb3c0ace3259909e3114fb72"
+    ],
+    "packaging/android/java": [
+      18,
+      "32785d5b0948c8b50b62d904e4d5e1d240f3d92d9ab0c2d75ef8fc67ae9acf19"
+    ],
+    "packaging/android/build_apk.py": [
+      1,
+      "f48a8f3cfd97a00e6b8581fb58ab3cd2dc19d2f54f1e487d651bde9a0fb9dade"
+    ]
+  }
+}
