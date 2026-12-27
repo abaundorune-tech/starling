@@ -41,10 +41,10 @@ LABEL = "Starling"
 # another key cannot install over), with its own folder (StarlingActivity.sharedFolder: StarlingDev,
 # StarlingPreview) and its own sign-in and game files. Preview is what starling-client/starling's
 # CI builds, signed with that repository's test key: the release key stays out of it.
-DEV_SUFFIX = ".dev"
-VARIANTS = {"dev": (DEV_SUFFIX, " Dev"), "preview": (".preview", " Preview")}
+DEV_SUFFIX = ".r6.dev"
+VARIANTS = {"dev": (DEV_SUFFIX, " R6 Test"), "preview": (".preview", " Preview")}
 VERSION_NAME = "0.9.0"
-VERSION_CODE = 14
+VERSION_CODE = 43
 MIN_SDK = 26  # AAudio (cpal)
 TARGET_SDK = 35
 PLATFORM = 36
@@ -306,6 +306,17 @@ def assets(out, abi=None):
     folder = out / "assets"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir()
+    notices = folder / "notices"
+    notices.mkdir()
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+        shutil.copyfile(ROOT / name, notices / name)
+    shutil.copytree(ROOT / "LICENSES", notices / "LICENSES")
+    commit = os.environ.get("GITHUB_SHA", "")
+    if re.fullmatch(r"[0-9a-f]{40}", commit):
+        (notices / "SOURCE.txt").write_text(
+            f"Starling source and build workflow: https://github.com/abaundorune-tech/starling/tree/{commit}\n",
+            encoding="utf-8",
+        )
     fonts = folder / "diagnostic-fonts"
     fonts.mkdir()
     for name in ("Geist-Regular.ttf", "Geist-SemiBold.ttf"):
@@ -362,7 +373,7 @@ def version_name(variant):
     return f"{VERSION_NAME}-{variant}" + (f".{commit}" if commit else "")
 
 
-def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
+def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI, unsigned_only=False):
     """The manifest, the launcher icon, the themes and `assets`, compiled and linked into
     `out/base.apk`; `variant` is None (the release's app) or a key of VARIANTS."""
     manifest = (HERE / "AndroidManifest.xml").read_text(encoding="utf-8")
@@ -403,7 +414,7 @@ def link_resources(aapt2, android_jar, out, assets, variant, abi=ABI):
     run(aapt2, "compile", "--dir", res, "-o", compiled)
     (out / "generated").mkdir(exist_ok=True)
     # Debuggable (adb's run-as reaches the app's own files) except when signed for a release.
-    debug = [] if os.environ.get("HORIZON_ANDROID_KEYSTORE") else ["--debug-mode"]
+    debug = [] if unsigned_only or os.environ.get("HORIZON_ANDROID_KEYSTORE") else ["--debug-mode"]
     run(
         aapt2, "link", "-o", out / "base.apk",
         "--manifest", out / "AndroidManifest.xml",
@@ -501,6 +512,7 @@ def main():
         "--profile", default="quick",
         help="Cargo profile (default: quick, for iteration; fast or release to measure and ship)",
     )
+    parser.add_argument("--unsigned-only", action="store_true", help="produce aligned non-debuggable APK for isolated signing")
     parser.add_argument("--no-build", action="store_true", help="package the library built last")
     parser.add_argument("--install", action="store_true", help="adb install the APK")
     parser.add_argument(
@@ -561,7 +573,7 @@ def main():
 
     variant = "dev" if args.dev else "preview" if args.preview else None
     link_resources(
-        tool(build_tools, "aapt2"), android_jar, out, assets(out, args.abi), variant, args.abi
+        tool(build_tools, "aapt2"), android_jar, out, assets(out, args.abi), variant, args.abi, args.unsigned_only
     )
     dex = compile_java(build_tools, android_jar, out)
     libraries = build_launchers(ndk, out, args.abi)
@@ -576,6 +588,9 @@ def main():
     add_code(out / "base.apk", libraries, dex, out / "unsigned.apk", args.abi)
     aligned = out / "aligned.apk"
     run(tool(build_tools, "zipalign"), "-P", "16", "-f", "4", out / "unsigned.apk", aligned)
+    if args.unsigned_only:
+        print(aligned)
+        return
     apk = out / f"starling{'-' + variant if variant else ''}-{VERSION_NAME}-{args.abi}.apk"
     sign(build_tools, aligned, apk, out)
     print(apk)

@@ -791,7 +791,7 @@ fn serve_connection(
         }
         handshake::LOGIN | handshake::TRANSFER => {
             if let Some(version) = older_client(&shared, intention.protocol) {
-                c.serve_older(version);
+                c.serve_older(version).map_err(e)?;
             } else if intention.protocol != PROTOCOL_VERSION {
                 let key = if intention.protocol < 754 {
                     "multiplayer.disconnect.outdated_client"
@@ -2447,6 +2447,7 @@ impl KeepAliveWatch {
 #[cfg(test)]
 mod tests {
     include!("profession_join_tests.rs");
+    include!("negotiation_window_tests.rs");
 
     /// Bodies shared between players reach each of them as the same bytes, in the order
     /// they were sent among the player's own.

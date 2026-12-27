@@ -1,0 +1,131 @@
+name: Starling R6 isolated ARM64 APK
+on:
+  push:
+    branches: [starling-r6-test-apk]
+    paths:
+      - '.github/workflows/starling-r6-apk.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: starling-r6-test-apk
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/starling-r6-test-apk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      HORIZON_TELEMETRY_URL: 'off'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+          overwrite-settings: false
+      - name: Install pinned toolchains
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          bash tools/ci/rustup_install.sh --profile minimal --component rust-src --target aarch64-linux-android
+          cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Test protocol and fail-closed selector
+        run: |
+          set -euo pipefail
+          cargo test --locked -p horizon-protocol --lib adapter
+          python3 -m unittest discover -s tools/starling-092/preview-java-versions -p test_reconcile_version_select.py
+      - name: Build aligned ARM64 test APK without signing secrets
+        run: |
+          set -euo pipefail
+          python3 packaging/android/build_apk.py --dev --abi arm64-v8a --profile quick --unsigned-only
+          out="$RUNNER_TEMP/r6-unsigned"
+          mkdir "$out"
+          install -m 0644 target/android/aligned.apk "$out/aligned.apk"
+          (cd "$out" && sha256sum aligned.apk > sha256.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unsigned-r6-test-arm64
+          path: ${{ runner.temp }}/r6-unsigned/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: build
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/starling-r6-test-apk'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Install signing tools
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "build-tools;35.0.0"
+      - name: Download and verify this run's unsigned artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=unsigned-r6-test-arm64" --jq '.artifacts | map(select(.expired == false)) | if length == 1 then .[0].id else error("expected one artifact") end')
+          mkdir "$RUNNER_TEMP/r6-unsigned"
+          cd "$RUNNER_TEMP/r6-unsigned"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > source.zip
+          diff -u <(printf '%s\n' aligned.apk sha256.txt) <(unzip -Z1 source.zip | sort)
+          unzip -q source.zip
+          grep -Ex '[0-9a-f]{64}  aligned.apk' sha256.txt
+          sha256sum -c sha256.txt
+          unzip -tq aligned.apk
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/zipalign" -c -P 16 4 aligned.apk
+          "$sdk/aapt2" dump badging aligned.apk > badging.txt
+          grep -F "package: name='io.github.juanluci.starling.r6.dev' versionCode='43' versionName='0.9.0-dev." badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          if grep -Fxq application-debuggable badging.txt; then exit 1; fi
+          unzip -Z1 aligned.apk | grep -Fx 'lib/arm64-v8a/libhorizon_android.so'
+          unzip -Z1 aligned.apk | grep -Fx 'assets/notices/LICENSE'
+          unzip -p aligned.apk assets/notices/SOURCE.txt | grep -Fx "Starling source and build workflow: https://github.com/abaundorune-tech/starling/tree/$GITHUB_SHA"
+      - name: Sign verified test APK with existing Preview certificate
+        env:
+          PREVIEW_KEY: ${{ secrets.STARLING_PREVIEW_KEYSTORE_B64 }}
+          PREVIEW_PASSWORD: ${{ secrets.STARLING_PREVIEW_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PREVIEW_KEY" && test -n "$PREVIEW_PASSWORD"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/r6-signing.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$PREVIEW_KEY" | base64 --decode > "$key"
+          unset PREVIEW_KEY
+          out="$RUNNER_TEMP/r6-signed"
+          mkdir "$out"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$key" --ks-key-alias starling-preview --ks-pass env:PREVIEW_PASSWORD --key-pass env:PREVIEW_PASSWORD --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out "$out/starling-r6-test-arm64.apk" "$RUNNER_TEMP/r6-unsigned/aligned.apk"
+      - name: Verify installed-package identity, signing and integrity
+        working-directory: ${{ runner.temp }}/r6-signed
+        run: |
+          set -euo pipefail
+          apk=starling-r6-test-arm64.apk
+          sdk="$ANDROID_HOME/build-tools/35.0.0"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" > certificates.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 6355c0a028ce176db4749e36b7bf70186aaefc93106039ce842a823ebafd834a' certificates.txt
+          grep -Fx 'Number of signers: 1' certificates.txt
+          grep -E '^Verified using v2 scheme.*: true$' certificates.txt
+          grep -E '^Verified using v3 scheme.*: true$' certificates.txt
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          unzip -tq "$apk"
+          "$sdk/aapt2" dump badging "$apk" > badging.txt
+          grep -F "package: name='io.github.juanluci.starling.r6.dev' versionCode='43' versionName='0.9.0-dev." badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          sha256sum "$apk" > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Starling-R6-Test-ARM64-signed
+          path: ${{ runner.temp }}/r6-signed/*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7

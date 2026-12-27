@@ -24,6 +24,11 @@ pub(crate) fn register() {
     if let Err(e) = super::cosmetics::register() {
         log::error!("Cosmetics: their hooks came too late: {e}");
     }
+    // The Server Version page's choice, saved as one line of `horizon-extras.txt` (no hooks, no
+    // settings rows: the choice is read and written through the net module it belongs to).
+    if let Err(e) = horizon_hooks::settings::register(&crate::net::VERSION_SETTING) {
+        log::error!("Server Version: its settings line came too late: {e}");
+    }
 }
 
 /// The models of the world a window shows: its own first, then the other players and mannequins.

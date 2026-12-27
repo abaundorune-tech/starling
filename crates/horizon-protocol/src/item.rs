@@ -413,7 +413,52 @@ impl Component {
             return Ok(Self::Raw(bytes));
         }
         use component::*;
-        Ok(match kind {
+        // Decode nested values outside the large flat-component dispatch. Keeping that
+        // frame off the recursive path reduces stack use without changing the nesting
+        // budget or any component's wire format.
+        match kind {
+            CHARGED_PROJECTILES | BUNDLE_CONTENTS => {
+                let n = r.trace_field("count", "VarInt", |r| r.count(1024))?;
+                Ok(Self::Stacks(
+                    (0..n)
+                        .map(|_| r.trace_field("element", "Template", |r| Template::read(r)))
+                        .collect::<Result<_>>()?,
+                ))
+            }
+            POTION_CONTENTS => {
+                let potion = if r.bool()? { Some(r.varint()?) } else { None };
+                let color = if r.bool()? { Some(r.i32()?) } else { None };
+                let start = r.position();
+                skip::potion_effects_and_name(r)?;
+                // No custom effects and no name: an empty tail.
+                let rest = match r.since(start) {
+                    [0, 0] => Vec::new(),
+                    bytes => bytes.to_vec(),
+                };
+                Ok(Self::Potion {
+                    potion,
+                    color,
+                    rest,
+                })
+            }
+            _ => match Self::read_flat(kind, r)? {
+                Some(value) => Ok(value),
+                None => {
+                    let start = r.position();
+                    skip::component(kind, r)?;
+                    Ok(Self::Raw(r.since(start).to_vec()))
+                }
+            },
+        }
+    }
+
+    /// Components with a typed flat value; `None` delegates to the existing raw codec.
+    /// Keep this frame separate even in optimized builds: raw codecs can read nested
+    /// stacks or predicates and must not keep the flat decoder's locals alive.
+    #[inline(never)]
+    fn read_flat(kind: i32, r: &mut Reader) -> Result<Option<Self>> {
+        use component::*;
+        Ok(Some(match kind {
             MAX_STACK_SIZE
             | MAX_DAMAGE
             | DAMAGE
@@ -450,14 +495,6 @@ impl Component {
                     pages_filtered,
                     resolved: r.bool()?,
                 })
-            }
-            CHARGED_PROJECTILES | BUNDLE_CONTENTS => {
-                let n = r.trace_field("count", "VarInt", |r| r.count(1024))?;
-                Self::Stacks(
-                    (0..n)
-                        .map(|_| r.trace_field("element", "Template", |r| Template::read(r)))
-                        .collect::<Result<_>>()?,
-                )
             }
             DYED_COLOR => Self::Int(r.trace_field("color", "Int", |r| r.i32())?),
             UNBREAKABLE | CREATIVE_SLOT_LOCK => Self::Unit,
@@ -499,22 +536,6 @@ impl Component {
                         })
                         .collect::<Result<_>>()?,
                 )
-            }
-            POTION_CONTENTS => {
-                let potion = if r.bool()? { Some(r.varint()?) } else { None };
-                let color = if r.bool()? { Some(r.i32()?) } else { None };
-                let start = r.position();
-                skip::potion_effects_and_name(r)?;
-                // No custom effects and no name: an empty tail.
-                let rest = match r.since(start) {
-                    [0, 0] => Vec::new(),
-                    bytes => bytes.to_vec(),
-                };
-                Self::Potion {
-                    potion,
-                    color,
-                    rest,
-                }
             }
             ATTACK_RANGE => {
                 let mut values = [0.0f32; 6];
@@ -561,12 +582,12 @@ impl Component {
             }
             CUSTOM_MODEL_DATA => {
                 if ids::quirks().integer_custom_model_data {
-                    return Ok(Self::CustomModelData {
+                    return Ok(Some(Self::CustomModelData {
                         floats: vec![r.varint()? as f32],
                         flags: Vec::new(),
                         strings: Vec::new(),
                         colors: Vec::new(),
-                    });
+                    }));
                 }
                 let n = r.count(r.remaining())?;
                 let floats = (0..n).map(|_| r.f32()).collect::<Result<_>>()?;
@@ -666,12 +687,8 @@ impl Component {
                 }
             }
             other if custom::contains(other) => Self::Nbt(r.nbt()?),
-            other => {
-                let start = r.position();
-                skip::component(other, r)?;
-                Self::Raw(r.since(start).to_vec())
-            }
-        })
+            _ => return Ok(None),
+        }))
     }
     /// The layers of encoded `BannerPatternLayers` whose patterns are all
     /// registry references (`None` when one is direct).

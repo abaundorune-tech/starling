@@ -10,6 +10,7 @@ use crate::auth::AuthSession;
 mod connection_cancel;
 pub mod ingress;
 mod known_packs;
+mod post_login;
 pub mod verification_nbt;
 pub mod verification_nbt_browser;
 pub mod verification_nbt_fields;
@@ -17,6 +18,9 @@ pub mod verification_packet;
 pub mod verification_policy;
 pub mod verification_queue;
 pub mod verification_trace;
+pub(crate) mod version_select;
+// The gameplay wrapper registers the persisted choice, not the private selector API.
+pub use version_select::SETTING as VERSION_SETTING;
 use known_packs::{fill_known_entries, select_known_packs};
 #[cfg(test)]
 #[path = "net/mod_packet_tests.rs"]
@@ -1030,16 +1034,42 @@ pub fn older_servers_enabled() -> bool {
     std::env::var_os("HORIZON_OLDER_SERVERS").is_some_and(|v| v == "1")
 }
 
-/// The older release a server speaks, by its status ping, when Horizon can translate it; `None` for the
-/// pinned version, an unknown one, a failed ping, or with the feature off.
-fn older_server(address: &str) -> Option<horizon_protocol::adapter::ServerVersion> {
-    use horizon_protocol::adapter::ServerVersion;
-    if !older_servers_enabled() {
-        return None;
-    }
+/// What a server's status ping says it speaks, when it answers at all.
+fn reported_protocol(address: &str) -> Option<i32> {
     let (json, _) = ping(address, Duration::from_secs(5)).ok()?;
-    let protocol = i32::try_from(json["version"]["protocol"].as_i64()?).ok()?;
-    ServerVersion::from_protocol(protocol).filter(|v| *v != ServerVersion::Current)
+    i32::try_from(json["version"]["protocol"].as_i64()?).ok()
+}
+
+/// The older release to speak to a server, or the reason not to connect at all and where the
+/// request that produced it came from (the multiplayer menu's page or `HORIZON_SERVER_VERSION`,
+/// which is what the reason has to name).
+///
+/// The server list and this join path ask the same function of the same inputs
+/// ([`version_select::verdict`]), so a server cannot be offered as joinable and then refused, nor
+/// refused and then joined on a protocol nobody selected. The automatic rule asks the ping only
+/// when it may use the answer, as before; a selection asks too, because an assertion about a
+/// server has to be checked rather than trusted, and stands on its own when the ping is silent.
+fn negotiated_server(
+    address: &str,
+) -> Result<
+    Option<horizon_protocol::adapter::ServerVersion>,
+    (version_select::Denial, version_select::Origin),
+> {
+    // One reading of the request, so the reason shown cannot blame a choice the join did not make.
+    let (decision, origin) = version_select::selected_with_origin();
+    let older_allowed = older_servers_enabled();
+    let ask = match decision {
+        // Nothing usable was named: stop before a packet goes out, without asking why.
+        version_select::Decision::Refused(_) => false,
+        version_select::Decision::Auto => older_allowed,
+        _ => true,
+    };
+    let seen = if ask { reported_protocol(address) } else { None };
+    match version_select::verdict(&decision, seen, older_allowed).action {
+        version_select::Action::Native => Ok(None),
+        version_select::Action::Translate(version) => Ok(Some(version)),
+        version_select::Action::Abort(denial) => Err((denial, origin)),
+    }
 }
 
 /// `Connection.exceptionCaught`: a read that timed out ends with
@@ -1118,14 +1148,29 @@ fn run(
                 .write_raw(&token)
                 .map_err(|e| Reason::plain(e.to_string()))?;
         }
-        if !address.starts_with(FRIEND)
-            && let Some(version) = older_server(address)
-        {
-            log::info!("Joining {address} as a {} server", version.name());
-            c.adapt(version);
+        if !address.starts_with(FRIEND) {
+            match negotiated_server(address) {
+                Ok(Some(version)) => {
+                    log::info!("Joining {address} as a {} server", version.name());
+                    c.adapt(version).map_err(|e| Reason::plain(e.to_string()))?;
+                }
+                Ok(None) => {}
+                // As with an unparsable address: a refusal that retrying cannot fix, shown rather
+                // than translated around, and naming the knob the player has to turn.
+                // `reconnect::allowed` never retries an "incompatible".
+                Err((denial, origin)) => {
+                    let reason = denial.reason_for(address, origin);
+                    log::error!("{reason}");
+                    return Err(Reason::plain(reason));
+                }
+            }
         }
         (host, port, c)
     };
+    let flow = post_login::Flow::for_protocol(c.writer.server_version().protocol());
+    if !flow.admitted() {
+        return Err(Reason::plain("legacy direct-play candidate is not admitted"));
+    }
     *shared_counters.lock().unwrap() = Some(c.reader.counters.clone());
     // Before the queued writer exists, the network thread owns the socket and
     // can wait for a local decision without stalling the render thread. A
@@ -1139,6 +1184,7 @@ fn run(
             let state = match phase.load(Ordering::Acquire) {
                 0 => horizon_protocol::State::Handshake,
                 1 => horizon_protocol::State::Login,
+                3 => horizon_protocol::State::Play,
                 _ => horizon_protocol::State::Configuration,
             };
             control.inspect_early(state, id, body, None)
@@ -1151,6 +1197,7 @@ fn run(
                 let state = match phase.load(Ordering::Acquire) {
                     0 => horizon_protocol::State::Handshake,
                     1 => horizon_protocol::State::Login,
+                3 => horizon_protocol::State::Play,
                     _ => horizon_protocol::State::Configuration,
                 };
                 control.inspect_early(state, id, body, Some(version))
@@ -1186,11 +1233,7 @@ fn run(
         let (id, payload) = c.recv().map_err(e)?;
         match login::Clientbound::decode(id, &payload).map_err(e)? {
             login::Clientbound::Compression(p) => c.set_compression(p.threshold),
-            login::Clientbound::LoginFinished(p) => {
-                c.send(&login::Serverbound::LoginAcknowledged(Empty).encode())
-                    .map_err(e)?;
-                break p.profile;
-            }
+            login::Clientbound::LoginFinished(p) => break p.profile,
             login::Clientbound::Disconnect(p) => {
                 return Ok(Reason::component(&p.reason_json, lang));
             }
@@ -1267,49 +1310,38 @@ fn run(
             login::Clientbound::Unknown(..) => {}
         }
     };
-    early_phase.store(2, Ordering::Release);
-    status(send, &tr(lang, "connect.joining"));
-    // ClientHandshakePacketListenerImpl.handleLoginFinished: the brand, then
-    // the client information.
-    c.send(
-        &cfg::Serverbound::CustomPayload(cfg::CustomPayload {
-            channel: "minecraft:brand".into(),
-            data: brand(),
-        })
-        .try_encode()
-        .map_err(e)?,
-    )
-    .map_err(e)?;
-    c.send(&cfg::Serverbound::ClientInformation(info).encode())
-        .map_err(e)?;
+    let intro = match post_login::begin(flow, &mut ClientIntro {
+        connection: &mut c,
+        early_phase: &early_phase,
+        send,
+        lang,
+        info: Some(info),
+    }) {
+        Ok(intro) => intro,
+        Err(exit) => return exit.finish(),
+    };
     if verification.is_some() {
         c.clear_outbound_interceptor();
         c.writer.clear_adapter_extra_interceptor();
     }
     let (mut reader, writer) = c.split();
-    *shared_writer.lock().unwrap() = Some(
-        QueuedWriter::new_with_verification(writer, verification)
-            .map_err(|error| Reason::plain(error.to_string()))?,
-    );
-    let registries = match configure(
-        &mut reader,
+    let first = match post_login::admit(intro, &mut ClientAdmission {
+        reader: &mut reader,
+        writer: Some(writer),
         shared_writer,
+        verification,
         configuring,
         lang,
         send,
         cookies,
         resources,
         payloads,
-    )? {
-        Ok(registries) => registries,
-        Err(kicked) => return Ok(kicked),
+        profile: &profile,
+    }) {
+        Ok(first) => first,
+        Err(exit) => return exit.finish(),
     };
-    let _ = send.send(Event::Joined {
-        registries: Arc::new(registries),
-        uuid: profile.uuid,
-        name: profile.name,
-    });
-    receive_play(
+    receive_play_with_first(
         &mut reader,
         shared_writer,
         configuring,
@@ -1320,9 +1352,197 @@ fn run(
         resources,
         recorder,
         payloads,
+        first,
     )
 }
 
+// Typed adapter for the post-login driver. LegacyDirect remains unreachable from
+// the production selector and protocol gates; its contracts are fixture-only.
+enum InitialExit {
+    Failed(Reason),
+    Kicked(Reason),
+}
+impl From<Reason> for InitialExit {
+    fn from(reason: Reason) -> Self {
+        Self::Failed(reason)
+    }
+}
+impl InitialExit {
+    fn network(error: horizon_protocol::Error, lang: &Language) -> Self {
+        Self::Failed(Reason::plain(connection_lost(error, lang)))
+    }
+    fn finish(self) -> Result<Reason, Reason> {
+        match self {
+            Self::Failed(reason) => Err(reason),
+            Self::Kicked(reason) => Ok(reason),
+        }
+    }
+}
+
+struct LegacyJoin {
+    // All RegistryData entries are retained from this exact play LOGIN.
+    // D2: validated one-shot adapter snapshot, never defaulted on a decode error.
+    snapshot: Vec<cfg::RegistryData>,
+    dimension_type: i32,
+    packet: (i32, Vec<u8>),
+}
+
+struct ClientIntro<'a> {
+    connection: &'a mut Connection,
+    early_phase: &'a std::sync::atomic::AtomicU8,
+    send: &'a ingress::Producer<Event>,
+    lang: &'a Language,
+    info: Option<cfg::ClientInformation>,
+}
+
+impl post_login::IntroIo for ClientIntro<'_> {
+    type Error = InitialExit;
+    type LegacyJoin = LegacyJoin;
+    fn acknowledge(&mut self) -> Result<(), Self::Error> {
+        self.connection
+            .send(&login::Serverbound::LoginAcknowledged(Empty).encode())
+            .map_err(|error| InitialExit::network(error, self.lang))
+    }
+    fn phase(&mut self, phase: post_login::IntroPhase) {
+        use post_login::IntroPhase;
+        self.early_phase.store(
+            match phase {
+                IntroPhase::Configuration => 2,
+                IntroPhase::Play => 3,
+            },
+            Ordering::Release,
+        );
+        status(self.send, &tr(self.lang, "connect.joining"));
+    }
+    fn read_legacy_join(&mut self) -> Result<Self::LegacyJoin, Self::Error> {
+        let (id, body) = self.connection.recv()
+            .map_err(|error| InitialExit::network(error, self.lang))?;
+        let decoded = play::Clientbound::decode(id, &body)
+            .map_err(|error| InitialExit::network(error, self.lang))?;
+        let login = match decoded {
+            play::Clientbound::Login(login) => login,
+            play::Clientbound::Disconnect(disconnect) => {
+                return Err(InitialExit::Kicked(Reason::tag(&disconnect.reason, self.lang)));
+            }
+            _ => {
+                return Err(Reason::plain("legacy server did not start play with Login").into());
+            }
+        };
+        let snapshot = self.connection.reader.take_legacy_login_registries()
+            .map_err(|error| InitialExit::network(error, self.lang))?;
+        Ok(LegacyJoin {
+            snapshot,
+            dimension_type: login.spawn.dimension_type,
+            packet: (id, body),
+        })
+    }
+    fn brand(&mut self, phase: post_login::IntroPhase) -> Result<(), Self::Error> {
+        use post_login::IntroPhase;
+        let payload = cfg::CustomPayload {
+            channel: "minecraft:brand".into(),
+            data: brand(),
+        };
+        let body = match phase {
+            IntroPhase::Configuration => cfg::Serverbound::CustomPayload(payload).try_encode(),
+            IntroPhase::Play => play::Serverbound::CustomPayload(payload).try_encode(),
+        }.map_err(|error| InitialExit::network(error, self.lang))?;
+        self.connection.send(&body)
+            .map_err(|error| InitialExit::network(error, self.lang))
+    }
+    fn information(&mut self, phase: post_login::IntroPhase) -> Result<(), Self::Error> {
+        use post_login::IntroPhase;
+        let info = self.info.take()
+            .ok_or_else(|| Reason::plain("client information already sent"))?;
+        let body = match phase {
+            IntroPhase::Configuration => cfg::Serverbound::ClientInformation(info).encode(),
+            IntroPhase::Play => play::Serverbound::ClientInformation(info).encode(),
+        };
+        self.connection.send(&body)
+            .map_err(|error| InitialExit::network(error, self.lang))
+    }
+}
+
+struct ClientAdmission<'a> {
+    reader: &'a mut ConnReader,
+    writer: Option<horizon_protocol::connection::ConnWriter>,
+    shared_writer: &'a Arc<Mutex<Option<QueuedWriter>>>,
+    verification: Option<Arc<verification_queue::VerificationControl>>,
+    configuring: &'a Arc<AtomicBool>,
+    lang: &'a Language,
+    send: &'a ingress::Producer<Event>,
+    cookies: &'a Cookies,
+    resources: &'a ItemData,
+    payloads: &'a Arc<crate::raw_payloads::Transport>,
+    profile: &'a login::GameProfile,
+}
+impl post_login::AdmissionIo<LegacyJoin> for ClientAdmission<'_> {
+    type Error = InitialExit;
+    type Registries = Dynamic;
+    type Packet = (i32, Vec<u8>);
+    fn install_writer(&mut self, phase: post_login::IntroPhase) -> Result<(), Self::Error> {
+        use horizon_protocol::payload_negotiation::Phase;
+        use post_login::IntroPhase;
+        let phase = match phase {
+            IntroPhase::Configuration => Phase::Configuration,
+            IntroPhase::Play => Phase::Play,
+        };
+        let writer = self.writer.take()
+            .ok_or_else(|| Reason::plain("writer already installed"))?;
+        *self.shared_writer.lock().unwrap() = Some(
+            QueuedWriter::new_with_verification_phase(writer, self.verification.take(), phase)
+                .map_err(|error| Reason::plain(error.to_string()))?,
+        );
+        Ok(())
+    }
+    fn configure(&mut self) -> Result<Dynamic, Self::Error> {
+        configure(self.reader, self.shared_writer, self.configuring, self.lang,
+            self.send, self.cookies, self.resources, self.payloads)?
+            .map_err(InitialExit::Kicked)
+    }
+    fn finish_direct_play(&mut self, first: LegacyJoin)
+        -> Result<(Dynamic, Self::Packet), Self::Error> {
+        // A missing or duplicate registry cannot be silently replaced with a current-version
+        // default, and the initial login must not escape before its exact dimension is known.
+        let mut registries = Dynamic::default();
+        for packet in first.snapshot {
+            if registries.registries.contains_key(&packet.registry) {
+                return Err(Reason::plain("duplicate initial registry").into());
+            }
+            registries.add(packet);
+        }
+        if registries.data("minecraft:dimension_type", first.dimension_type).is_none()
+            || registries.len("minecraft:worldgen/biome") == 0
+        {
+            return Err(Reason::plain("missing initial legacy dimension or biome registry").into());
+        }
+        self.payloads.begin_configuration();
+        crate::datapack_net::clear_received();
+        // Direct-play servers cannot negotiate configuration application extensions.
+        // Keep the existing required/optional declaration checks; do not pretend
+        // there was a peer offer or transmit a nonexistent FinishConfiguration.
+        let mut negotiation = horizon_protocol::payload_negotiation::Negotiation::new(
+            self.payloads.local.manifest.clone(),
+        );
+        negotiation.finish_without_offer()
+            .map_err(|error| Reason::plain(error.to_string()))?;
+        let accepted = negotiation.accepted()
+            .ok_or_else(|| Reason::plain("legacy negotiation did not freeze"))?;
+        self.payloads.accept(accepted).map_err(Reason::plain)?;
+        crate::datapack_net::finish_transfer().map_err(Reason::plain)?;
+        self.payloads.finish_configuration().map_err(Reason::plain)?;
+        self.configuring.store(false, Ordering::Release);
+        Ok((registries, first.packet))
+    }
+    fn joined(&mut self, registries: Dynamic) -> Result<(), Self::Error> {
+        self.send.send(Event::Joined {
+            registries: Arc::new(registries),
+            uuid: self.profile.uuid,
+            name: self.profile.name.clone(),
+        }).map_err(|error| Reason::plain(error.to_string()).into())
+    }
+}
+
+#[cfg(test)]
 fn receive_play(
     reader: &mut ConnReader,
     shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
@@ -1335,10 +1555,28 @@ fn receive_play(
     recorder: &RecorderSlot,
     payloads: &Arc<crate::raw_payloads::Transport>,
 ) -> Result<Reason, Reason> {
+    receive_play_with_first(reader, shared_writer, configuring, lang, send, cookies,
+        far, resources, recorder, payloads, None)
+}
+
+fn receive_play_with_first(
+    reader: &mut ConnReader,
+    shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
+    configuring: &Arc<AtomicBool>,
+    lang: &Language,
+    send: &ingress::Producer<Event>,
+    cookies: &Cookies,
+    far: &crate::lod_net::Inbox,
+    resources: &ItemData,
+    recorder: &RecorderSlot,
+    payloads: &Arc<crate::raw_payloads::Transport>,
+    mut first: Option<(i32, Vec<u8>)>,
+) -> Result<Reason, Reason> {
     loop {
-        let (id, payload) = reader
-            .recv()
-            .map_err(|e| Reason::plain(connection_lost(e, lang)))?;
+        let (id, payload) = match first.take() {
+            Some(packet) => packet,
+            None => reader.recv().map_err(|e| Reason::plain(connection_lost(e, lang)))?,
+        };
         let packet = match play::Clientbound::decode_with_payload_codecs(
             id,
             &payload,

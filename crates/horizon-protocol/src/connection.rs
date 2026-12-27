@@ -334,19 +334,27 @@ impl Connection {
     }
     /// Speak to a server of `version` from now on (before the handshake): packets are renumbered both
     /// ways (crate::adapter). The pinned version needs nothing.
-    pub fn adapt(&mut self, version: crate::adapter::ServerVersion) {
-        let session = (version != crate::adapter::ServerVersion::Current)
-            .then(|| Arc::new(crate::adapter::Session::new(version)));
+    pub fn adapt(&mut self, version: crate::adapter::ServerVersion) -> Result<()> {
+        let session = if version == crate::adapter::ServerVersion::Current {
+            None
+        } else {
+            Some(Arc::new(crate::adapter::Session::try_new(version)?))
+        };
         self.reader.adapter = session.clone();
         self.writer.adapter = session;
+        Ok(())
     }
     /// Serve a client of `version` from now on (after its handshake): packets are renumbered both ways
     /// (crate::adapter::ClientSession). The pinned version needs nothing.
-    pub fn serve_older(&mut self, version: crate::adapter::ServerVersion) {
-        let session = (version != crate::adapter::ServerVersion::Current)
-            .then(|| Arc::new(crate::adapter::ClientSession::new(version)));
+    pub fn serve_older(&mut self, version: crate::adapter::ServerVersion) -> Result<()> {
+        let session = if version == crate::adapter::ServerVersion::Current {
+            None
+        } else {
+            Some(Arc::new(crate::adapter::ClientSession::try_new(version)?))
+        };
         self.reader.older_client = session.clone();
         self.writer.older_client = session;
+        Ok(())
     }
     /// The older release this connection's client is on ([`Self::serve_older`]), `None` for the pinned one.
     pub fn older_client(&self) -> Option<crate::adapter::ServerVersion> {
@@ -436,6 +444,13 @@ impl ConnReader {
         let mut out = vec![0u8; len];
         self.stream.read_exact(&mut out)?;
         Ok(out)
+    }
+    /// One-shot initial 763 registry snapshot. The adapter only publishes it
+    /// after a fully validated Play LOGIN; no fallback or live enablement.
+    pub fn take_legacy_login_registries(&self) -> Result<Vec<crate::packets::configuration::RegistryData>> {
+        self.adapter.as_ref()
+            .ok_or_else(|| Error::new("legacy registry snapshot requires an adapter"))?
+            .take_legacy_login_registries()
     }
     /// Block until a whole packet arrives: (id, payload).
     pub fn recv(&mut self) -> Result<(i32, Vec<u8>)> {
@@ -857,6 +872,52 @@ mod tests {
     use super::*;
     use std::net::TcpListener;
     use std::sync::Mutex;
+
+    #[test]
+    fn all_previous_protocols_keep_transport_admission() {
+        use crate::adapter::ServerVersion;
+        let (a, _b) = Pipe::pair();
+        let mut c = Connection::local(a);
+        let admitted: Vec<_> = ServerVersion::ALL.into_iter()
+            .filter(|v| v.transport_admitted()).map(|v| v.protocol()).collect();
+        assert_eq!(admitted, (764..=777).rev().collect::<Vec<_>>());
+        for v in ServerVersion::ALL.into_iter().filter(|v| v.transport_admitted()) {
+            c.adapt(v).unwrap();
+            c.serve_older(v).unwrap();
+            let expected = (v != ServerVersion::Current).then_some(v);
+            assert_eq!(c.reader.adapter.as_ref().map(|s| s.version), expected);
+            assert_eq!(c.writer.adapter.as_ref().map(|s| s.version), expected);
+            assert_eq!(c.older_client(), expected);
+            assert_eq!(c.writer.older_client.as_ref().map(|s| s.version), expected);
+        }
+    }
+
+    #[test]
+    fn disabled_763_cannot_install_either_transport_adapter() {
+        use crate::adapter::ServerVersion;
+        let v = ServerVersion::V1_20_1;
+        assert_eq!(ServerVersion::from_protocol(763), Some(v)); // recognized, not admitted
+        assert!(!v.transport_admitted());
+        let (a, _b) = Pipe::pair();
+        let mut c = Connection::local(a);
+        assert!(c.adapt(v).is_err());
+        assert!(c.serve_older(v).is_err());
+        assert!(c.reader.adapter.is_none() && c.writer.adapter.is_none());
+        assert!(c.reader.older_client.is_none() && c.writer.older_client.is_none());
+        c.adapt(ServerVersion::V1_20_2).unwrap();
+        c.serve_older(ServerVersion::V1_20_2).unwrap();
+        let outbound = c.reader.adapter.clone().unwrap();
+        let inbound = c.reader.older_client.clone().unwrap();
+        assert!(c.adapt(v).is_err());
+        assert!(c.serve_older(v).is_err());
+        // A refused retarget leaves both installed halves, and counters, unchanged.
+        assert!(Arc::ptr_eq(&outbound, c.reader.adapter.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(&outbound, c.writer.adapter.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(&inbound, c.reader.older_client.as_ref().unwrap()));
+        assert!(Arc::ptr_eq(&inbound, c.writer.older_client.as_ref().unwrap()));
+        assert_eq!(c.reader.counters.sent.load(Ordering::Relaxed), 0);
+        assert_eq!(c.reader.counters.received.load(Ordering::Relaxed), 0);
+    }
 
     #[test]
     fn ipv4_first_keeps_each_familys_order() {

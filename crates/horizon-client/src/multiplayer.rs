@@ -122,6 +122,14 @@ pub enum Screen {
     Direct {
         address: String,
     },
+    /// Which protocol to speak to a server, chosen from the server list: the rows of
+    /// `version_select::menu` (Automatic, this build's own release, the older releases this build
+    /// can translate). A press applies at once and the page stays open, so the player watches the
+    /// mark move; leaving rebuilds the list, which pings every server against the new request.
+    /// The choice is stored in `version_select`, never in the environment.
+    Version {
+        scroll: crate::ui::Scroll,
+    },
     /// ConfirmScreen for Delete: the list it returns to, the server's name
     /// and how many lines the warning took when last drawn.
     ConfirmDelete {
@@ -183,7 +191,7 @@ pub fn button_action(id: u8) -> Option<crate::widgets::Action> {
     use crate::widgets::Action;
     match id {
         46 => Some(Action::Back),
-        50 => Some(Action::Done),
+        50 | 61 => Some(Action::Done),
         51 | 53 | 57 | 59 => Some(Action::Cancel),
         _ => None,
     }
@@ -199,6 +207,7 @@ impl Screen {
             Self::Edit { index: None, .. } => "add_server",
             Self::Edit { index: Some(_), .. } => "edit_server",
             Self::Direct { .. } => "direct_connect",
+            Self::Version { .. } => "server_version",
             Self::ConfirmDelete { .. } => "server_delete",
             Self::Friend { .. } => "friends_join",
             Self::Page(form) => form.id(),
@@ -315,15 +324,20 @@ fn ping_all(servers: &[ServerEntry], pings: &Pings, icons: &Icons, file: &Path) 
                                 save_icon(&file, &address, icon);
                             }
                         }
-                        // OnlineServerEntry: SUCCESSFUL only for this game's protocol.
-                        let joinable = protocol == i64::from(horizon_protocol::PROTOCOL_VERSION)
-                            || (crate::net::older_servers_enabled()
-                                && i32::try_from(protocol)
-                                    .ok()
-                                    .and_then(
-                                        horizon_protocol::adapter::ServerVersion::from_protocol,
-                                    )
-                                    .is_some());
+                        // OnlineServerEntry: SUCCESSFUL only when the verdict the join also
+                        // consults offers the server: this build's protocol, the automatic rule,
+                        // or the release `HORIZON_SERVER_VERSION` selected. A server the selection
+                        // contradicts is not offered, and joining it by hand stops with its own
+                        // reason instead of falling back to something nobody asked for.
+                        let joinable = i32::try_from(protocol).is_ok_and(|number| {
+                            let decision = crate::net::version_select::selection();
+                            crate::net::version_select::verdict(
+                                &decision,
+                                Some(number),
+                                crate::net::older_servers_enabled(),
+                            )
+                            .offered
+                        });
                         if joinable {
                             Ping::Ok {
                                 motd,
@@ -476,6 +490,136 @@ fn row_at(
     }
     rows(servers, lan).nth(index as usize)
 }
+/// A row of the Server Version page: one line of label and one of note, in GUI pixels.
+const VERSION_ROW_HEIGHT: f32 = 24.0;
+/// The button that leaves the Server Version page, and the one that forgets the choice.
+const VERSION_DONE: u8 = 61;
+const VERSION_RESET: u8 = 62;
+/// The footer button that opens the page from the server list.
+const VERSION_OPEN: u8 = 48;
+
+/// The version page's list area: the server list's, moved below its note line.
+fn version_area(w: f32, h: f32) -> (f32, f32, f32) {
+    (
+        HEADER + 12.0,
+        h - FOOTER,
+        (w / 2.0).floor() - (ROW_WIDTH / 2.0).floor(),
+    )
+}
+
+/// `contentHeight` of the version page.
+fn version_content(rows: usize) -> f32 {
+    rows as f32 * VERSION_ROW_HEIGHT + 4.0
+}
+
+/// The row of the version page under `(x, y)`, scrolled by `scroll`. Rows that cannot be pressed
+/// are still returned: the caller asks the row whether it acts.
+fn version_row_at(
+    rows: usize,
+    (x, y): (f32, f32),
+    size: (f32, f32),
+    scroll: f32,
+) -> Option<usize> {
+    let (top, bottom, left) = version_area(size.0, size.1);
+    if y < top || y >= bottom || x < left || x >= left + ROW_WIDTH {
+        return None;
+    }
+    let index = ((y - top - 2.0 + scroll.trunc()) / VERSION_ROW_HEIGHT).floor();
+    if index < 0.0 {
+        return None;
+    }
+    let at = index as usize;
+    (at < rows).then_some(at)
+}
+
+/// The release or rule a row asks for, in the player's words: the table's name for a release, a
+/// translation key for the two rules, and the missing release named for a refusal.
+fn version_label(row: &crate::net::version_select::Entry) -> String {
+    use crate::net::version_select::Entry;
+    let get = crate::lang::get_or;
+    match row {
+        Entry::Auto => get("horizon.multiplayer.version.auto", "Automatic"),
+        Entry::Native => get("horizon.multiplayer.version.native", "This build only"),
+        Entry::Release { version, .. } => version.name().to_owned(),
+        Entry::Refused(crate::net::version_select::Refusal::Unsupported { name, .. }) => {
+            format!("Java {name}")
+        }
+        Entry::Refused(_) => get("horizon.multiplayer.version.unknown", "Unrecognized request"),
+    }
+}
+
+/// What a row means for the join: which protocol, and whether this build has proved it on a
+/// vanilla server. Unproven releases are marked, not hidden, and no row promises a join.
+fn version_note(row: &crate::net::version_select::Entry) -> String {
+    use crate::net::version_select::Entry;
+    let get = crate::lang::get_or;
+    let translation = |key: &str, english: &str, value: String| {
+        format_translation(
+            &get(key, english),
+            &[Text::literal(value)],
+        )
+        .plain()
+    };
+    match row {
+        Entry::Auto => translation(
+            "horizon.multiplayer.version.auto.note",
+            "Joins at the protocol the server reports; %s for older ones",
+            "HORIZON_OLDER_SERVERS".to_owned(),
+        ),
+        Entry::Native => translation(
+            "horizon.multiplayer.version.native.note",
+            "Speaks %s and refuses a server that reports another",
+            horizon_protocol::adapter::ServerVersion::Current
+                .protocol()
+                .to_string(),
+        ),
+        // One arm each, so a key and the English it falls back to stay together in the source
+        // (the reconciliation script reads that pairing to report the strings A10 has to add).
+        Entry::Release { version, proven: true } => translation(
+            "horizon.multiplayer.version.proven.note",
+            "Speaks %s; tested on a vanilla server with this build",
+            format!("{} (protocol {})", version.name(), version.protocol()),
+        ),
+        Entry::Release { version, proven: false } => translation(
+            "horizon.multiplayer.version.unproven.note",
+            "Speaks %s; not tested on a vanilla server, so joining may fail",
+            format!("{} (protocol {})", version.name(), version.protocol()),
+        ),
+        Entry::Refused(crate::net::version_select::Refusal::Unsupported { protocol, .. }) => {
+            translation(
+                "horizon.multiplayer.version.unsupported.note",
+                "%s is not supported by this build; joining is refused",
+                protocol.to_string(),
+            )
+        }
+        Entry::Refused(_) => get(
+            "horizon.multiplayer.version.refused.note",
+            "Names no release this build can speak; joining is refused",
+        ),
+    }
+}
+
+/// The current request, as the server list's button shows it.
+fn version_button_label() -> String {
+    let decision = crate::net::version_select::selection();
+    let word = match &decision {
+        crate::net::version_select::Decision::Auto => {
+            crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto")
+        }
+        crate::net::version_select::Decision::Native => {
+            horizon_protocol::adapter::ServerVersion::Current.name().to_owned()
+        }
+        crate::net::version_select::Decision::Pin(version) => version.name().to_owned(),
+        crate::net::version_select::Decision::Refused(_) => {
+            crate::lang::get_or("horizon.multiplayer.version.refused.short", "Refused")
+        }
+    };
+    format!(
+        "{}: {word}",
+        crate::lang::get_or("horizon.multiplayer.version.button", "Version")
+    )
+}
+
 /// SelectableEntry's hover areas over the 32-pixel icon, relative to it.
 fn over_right_half(x: f32, y: f32) -> bool {
     (16.0..32.0).contains(&x) && (0.0..32.0).contains(&y)
@@ -652,30 +796,42 @@ impl Screen {
                 let x = ((w - 308.0) / 2.0).floor();
                 let saved = selected.is_some_and(|i| i < servers.len());
                 let label = |key: &str, fallback: &str| crate::lang::get_or(key, fallback);
+                // Horizon's Server Version button takes the fourth place of the first row, which
+                // is why its three vanilla buttons share the second row's 74-pixel grid: the
+                // footer stays one 308-pixel block, centred on whole pixels, and a label that no
+                // longer fits scrolls, as every button label here does.
                 vec![
                     b(
                         x,
                         h - 52.0,
-                        100.0,
+                        74.0,
                         &label("selectServer.select", "Join Server"),
                         selected.is_some(),
                         40,
                     ),
                     b(
-                        x + 104.0,
+                        x + 78.0,
                         h - 52.0,
-                        100.0,
+                        74.0,
                         &label("selectServer.direct", "Direct Connection"),
                         true,
                         41,
                     ),
                     b(
-                        x + 208.0,
+                        x + 156.0,
                         h - 52.0,
-                        100.0,
+                        74.0,
                         &label("selectServer.add", "Add Server"),
                         true,
                         42,
+                    ),
+                    b(
+                        x + 234.0,
+                        h - 52.0,
+                        74.0,
+                        &version_button_label(),
+                        true,
+                        VERSION_OPEN,
                     ),
                     b(
                         x,
@@ -779,6 +935,30 @@ impl Screen {
                     53,
                 ),
             ],
+            // Server Version page: its rows apply themselves, so the footer only leaves it. Reset
+            // is enabled while the page holds a choice of its own to forget.
+            Self::Version { .. } => {
+                let (w, h) = (w.ceil(), h.ceil());
+                let x = ((w - 204.0) / 2.0).floor();
+                vec![
+                    b(
+                        x,
+                        h - 28.0,
+                        100.0,
+                        &crate::lang::get_or("gui.done", "Done"),
+                        true,
+                        VERSION_DONE,
+                    ),
+                    b(
+                        x + 104.0,
+                        h - 28.0,
+                        100.0,
+                        &crate::lang::get_or("horizon.multiplayer.version.reset", "Reset"),
+                        crate::net::version_select::chosen().is_some(),
+                        VERSION_RESET,
+                    ),
+                ]
+            }
             Self::Page(form) => form.buttons(w, h),
             Self::Friend { code, .. } => vec![
                 b(
@@ -879,6 +1059,10 @@ impl Screen {
             Self::Direct { .. } => ScreenInfo::new(
                 "multiplayer/direct",
                 get("selectServer.direct", "Direct Connection"),
+            ),
+            Self::Version { .. } => ScreenInfo::new(
+                "multiplayer/version",
+                get("horizon.multiplayer.version.title", "Server Version"),
             ),
             // ConfirmScreen: its title and its message.
             Self::ConfirmDelete { name, .. } => {
@@ -1268,6 +1452,125 @@ impl Screen {
                     scroll.amount,
                 );
             }
+            Self::Version { scroll } => {
+                let (w, h) = (w.ceil(), h.ceil());
+                let rows = crate::net::version_select::menu();
+                let (top, bottom, left) = version_area(w, h);
+                let content = version_content(rows.len());
+                let mut scroll = *scroll;
+                scroll.clamp(top, bottom, content);
+                let get = crate::lang::get_or;
+                centered(
+                    batch,
+                    &get("horizon.multiplayer.version.title", "Server Version"),
+                    ((HEADER - 9.0) / 2.0).floor(),
+                    u32::MAX,
+                );
+                // What the page does not promise: a row says this build can translate the
+                // protocol, not that a join was proved against a real server.
+                centered(
+                    batch,
+                    &get(
+                        "horizon.multiplayer.version.note",
+                        "Not tested means no proof against a vanilla server yet.",
+                    ),
+                    HEADER + 1.0,
+                    rgba(128, 128, 128, 255),
+                );
+                crate::ui::list_background(batch, atlas, top, bottom, false);
+                let first = batch.vertices.len();
+                // `HudBatch::text` takes 0xRRGGBBAA, so the greys are built as the list's are.
+                let gray = rgba(128, 128, 128, 255);
+                let red = rgba(255, 85, 85, 255);
+                // The row the request in force selects, and the one under the pointer.
+                let marked = crate::net::version_select::selected_row(&rows);
+                let hovered = version_row_at(rows.len(), cursor, (w, h), scroll.amount);
+                crate::widgets::narratable(|| {
+                    use crate::widgets::{ListKind, Narratable, Row as Narrated};
+                    let narrate = |i: usize| {
+                        Narrated::new(
+                            i,
+                            format!(
+                                "{}. {}",
+                                version_label(&rows[i]),
+                                version_note(&rows[i])
+                            ),
+                        )
+                    };
+                    Narratable::list(
+                        ListKind::Object,
+                        rows.len(),
+                        hovered.map(narrate),
+                        marked.map(narrate),
+                        [0.0, top, w, bottom - top],
+                    )
+                    .key(crate::widgets::key_of(&"multiplayer/version"))
+                });
+                for (i, row) in rows.iter().enumerate() {
+                    let y = top + 2.0 - scroll.amount.trunc() + i as f32 * VERSION_ROW_HEIGHT;
+                    if y + VERSION_ROW_HEIGHT < top || y > bottom {
+                        continue;
+                    }
+                    let label = version_label(row);
+                    let rect = [left, y, ROW_WIDTH, VERSION_ROW_HEIGHT];
+                    crate::widgets::record_as(
+                        &label,
+                        rect,
+                        row.selectable(),
+                        crate::widgets::Kind::Row,
+                    );
+                    crate::widgets::target_as(rect, crate::widgets::Kind::Row);
+                    if marked == Some(i) {
+                        // `ServerSelectionList`'s selection: a white outline round black.
+                        batch.fill(atlas, left, y, ROW_WIDTH, VERSION_ROW_HEIGHT, u32::MAX);
+                        batch.fill(
+                            atlas,
+                            left + 1.0,
+                            y + 1.0,
+                            ROW_WIDTH - 2.0,
+                            VERSION_ROW_HEIGHT - 2.0,
+                            rgba(0, 0, 0, 255),
+                        );
+                    } else if hovered == Some(i) && row.selectable() {
+                        batch.fill(
+                            atlas,
+                            left,
+                            y,
+                            ROW_WIDTH,
+                            VERSION_ROW_HEIGHT,
+                            rgba(255, 255, 255, 48),
+                        );
+                    }
+                    let (cx, cy) = (left + 4.0, y + 3.0);
+                    // A refusal is shown as what it is: red, and not something to press.
+                    let colour = if row.selectable() { u32::MAX } else { red };
+                    batch.text(atlas, &label, cx, cy, colour, true);
+                    batch.text(atlas, &version_note(row), cx, cy + 11.0, gray, true);
+                    if marked == Some(i) {
+                        let word = get("horizon.multiplayer.version.current", "Current");
+                        let wide = HudBatch::text_width(atlas, &word);
+                        batch.text(
+                            atlas,
+                            &word,
+                            left + ROW_WIDTH - wide - 4.0,
+                            cy,
+                            rgba(160, 160, 160, 255),
+                            true,
+                        );
+                    }
+                }
+                batch.clip_since(first, 0.0, top, w, bottom);
+                crate::ui::separators(batch, atlas, top, bottom, false);
+                crate::ui::scrollbar(
+                    batch,
+                    atlas,
+                    left + ROW_WIDTH + 8.0,
+                    top,
+                    bottom,
+                    content,
+                    scroll.amount,
+                );
+            }
             Self::Edit {
                 index,
                 name,
@@ -1419,6 +1722,55 @@ impl Screen {
             }
         }
     }
+    /// Up or Down on the Server Version page: the neighbouring row that can be pressed, applied
+    /// at once as a click applies it, and scrolled into view. Whether there was one.
+    fn version_step(&mut self, up: bool, size: (f32, f32)) -> bool {
+        let Self::Version { scroll } = self else {
+            return false;
+        };
+        let rows = crate::net::version_select::menu();
+        let picks: Vec<usize> = (0..rows.len()).filter(|i| rows[*i].selectable()).collect();
+        let last = picks.len().wrapping_sub(1);
+        if picks.is_empty() {
+            return false;
+        }
+        let marked = crate::net::version_select::selected_row(&rows);
+        // Where to go: the neighbour of the marked row, or an end when nothing is marked (a
+        // refusal the page shows but does not hold a place for).
+        let at = match marked.and_then(|m| picks.iter().position(|i| *i == m)) {
+            Some(k) if picks.len() > 1 => {
+                if up {
+                    k.wrapping_sub(1) % picks.len()
+                } else {
+                    (k + 1) % picks.len()
+                }
+            }
+            Some(_) => return false,
+            None => usize::from(up) * last,
+        };
+        let to = picks[at];
+        let Some(text) = rows[to].request() else {
+            return false;
+        };
+        // Keep the row in view, as `AbstractSelectionList` does for its selection.
+        let (w, h) = (size.0.ceil(), size.1.ceil());
+        let (top, bottom, _) = version_area(w, h);
+        let content = version_content(rows.len());
+        let mut shown = *scroll;
+        shown.clamp(top, bottom, content);
+        let row_top = top + 2.0 + to as f32 * VERSION_ROW_HEIGHT;
+        let height = bottom - top;
+        if row_top < shown.amount + top {
+            shown.amount = (row_top - top).max(0.0);
+        } else if row_top + VERSION_ROW_HEIGHT > shown.amount + top + height {
+            shown.amount = (row_top + VERSION_ROW_HEIGHT - top - height)
+                .max(0.0)
+                .min((content - height).max(0.0));
+        }
+        shown.clamp(top, bottom, content);
+        *scroll = shown;
+        crate::net::version_select::set_chosen(text).is_ok()
+    }
     /// `DirectJoinServerScreen.keyPressed`: Enter joins the typed address
     /// while the Join Server button is active. On the server list it is
     /// `ServerSelectionList.OnlineServerEntry.keyPressed`: Enter joins the
@@ -1441,6 +1793,16 @@ impl Screen {
                 Some((address, lan)) => Outcome::Connect { address, lan },
                 None => Outcome::None,
             },
+            // `OnlineServerEntry.keyPressed` on this page: Enter presses the row that is marked.
+            Self::Version { .. } => {
+                let rows = crate::net::version_select::menu();
+                if let Some(at) = crate::net::version_select::selected_row(&rows)
+                    && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
+                {
+                    let _ = crate::net::version_select::set_chosen(text);
+                }
+                Outcome::None
+            }
             _ => Outcome::None,
         }
     }
@@ -1499,6 +1861,16 @@ impl Screen {
                 }));
             }
             (Self::List { .. }, Some(47)) => return Outcome::Open(Box::new(Self::friend(false))),
+            (Self::List { .. }, Some(VERSION_OPEN)) => {
+                return Outcome::Open(Box::new(Self::version()));
+            }
+            (Self::Version { .. }, Some(VERSION_DONE)) => {
+                return Outcome::Open(Box::new(Self::list(saves)));
+            }
+            (Self::Version { .. }, Some(VERSION_RESET)) => {
+                crate::net::version_select::clear_chosen();
+                return Outcome::Open(Box::new(Self::list(saves)));
+            }
             (Self::List { .. }, Some(42)) => {
                 return Outcome::Open(Box::new(Self::Edit {
                     index: None,
@@ -1635,6 +2007,19 @@ impl Screen {
                     }
                 }
             }
+            // A row of the version page asks for its request and stays open, so the mark moves
+            // under the pointer. A refusal row has no request and does nothing: pressing it cannot
+            // deny every join.
+            (Self::Version { scroll }, None) => {
+                let rows = crate::net::version_select::menu();
+                if let Some(at) = version_row_at(rows.len(), (x, y), size, scroll.amount)
+                    && let Some(text) = rows[at].request().filter(|_| rows[at].selectable())
+                    && let Err(refusal) = crate::net::version_select::set_chosen(text)
+                {
+                    // Reachable only if a row outlived the table it came from.
+                    log::warn!("Server Version: {text} is not selectable: {refusal}");
+                }
+            }
             // CycleButton: Enabled, Disabled, Prompt, and round again.
             (Self::Edit { packs, .. }, Some(60)) => {
                 *packs = match *packs {
@@ -1739,6 +2124,9 @@ impl Screen {
     /// (`OnlineServerEntry.keyPressed`) and stays selected. False when the screen
     /// is not the list or has no entries.
     pub fn arrow(&mut self, up: bool, shift: bool, size: (f32, f32), saves: &Path) -> bool {
+        if matches!(self, Self::Version { .. }) {
+            return self.version_step(up, size);
+        }
         let Self::List {
             servers,
             selected,
@@ -1800,12 +2188,26 @@ impl Screen {
                 let content = content_height(servers.len(), lan.games().len());
                 scroll.wheel(delta, ROW_HEIGHT / 2.0, top, bottom, content);
             }
+        } else if let Self::Version { scroll } = self {
+            let (w, h) = (size.0.ceil(), size.1.ceil());
+            let (top, bottom, _) = version_area(w, h);
+            if cursor.1 >= top && cursor.1 < bottom {
+                let content = version_content(crate::net::version_select::menu().len());
+                scroll.wheel(delta, VERSION_ROW_HEIGHT / 2.0, top, bottom, content);
+            }
         }
     }
     /// The pointer moved: a held scrollbar follows it, and a held server
     /// moves to the saved server's row under the pointer, the others closing
     /// up behind it; it stays selected.
     pub fn drag(&mut self, y: f32, size: (f32, f32)) {
+        if let Self::Version { scroll } = self {
+            let (w, h) = (size.0.ceil(), size.1.ceil());
+            let (top, bottom, _) = version_area(w, h);
+            let content = version_content(crate::net::version_select::menu().len());
+            scroll.drag(y, top, bottom, content);
+            return;
+        }
         if let Self::List {
             servers,
             selected,
@@ -1837,6 +2239,10 @@ impl Screen {
     /// The button was released: a server that was dragged somewhere else is
     /// saved there.
     pub fn release(&mut self, saves: &Path) {
+        if let Self::Version { scroll } = self {
+            scroll.release();
+            return;
+        }
         if let Self::List {
             servers,
             scroll,
@@ -1896,6 +2302,12 @@ impl Screen {
             self,
             Self::Edit { .. } | Self::Friend { .. } | Self::Page(_)
         )
+    }
+    /// The Server Version page, opened from the server list's fourth footer button.
+    pub fn version() -> Self {
+        Self::Version {
+            scroll: crate::ui::Scroll::default(),
+        }
     }
     /// Join a friend, with the relay the player set before.
     pub fn friend(from_title: bool) -> Self {
@@ -2850,5 +3262,262 @@ mod tests {
         click(&mut screen, Some(42), 0.0, 0.0, size, &saves);
         assert_eq!(cycle(&screen).unwrap().3, "Server Resource Packs: Prompt");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The version page and `version_select`'s own tests share one process-wide choice, so they
+    /// take it in turn and hand it back empty.
+    struct VersionChoice;
+
+    impl VersionChoice {
+        fn take() -> (std::sync::MutexGuard<'static, ()>, Self) {
+            (crate::net::version_select::lock_store(), Self)
+        }
+    }
+
+    impl Drop for VersionChoice {
+        fn drop(&mut self) {
+            crate::net::version_select::clear_chosen();
+        }
+    }
+
+    /// A point left of the version page's column, where no row is.
+    fn left_of_list(size: (f32, f32)) -> f32 {
+        let (_top, _bottom, left) = version_area(size.0, size.1);
+        left - 2.0
+    }
+
+    /// The y of the version page's row `at`, at its middle, and its x at the left of the list.
+    fn version_point(at: usize, size: (f32, f32), scroll: f32) -> (f32, f32) {
+        let (top, _bottom, left) = version_area(size.0, size.1);
+        (
+            left + 20.0,
+            top + 2.0 - scroll + at as f32 * VERSION_ROW_HEIGHT + VERSION_ROW_HEIGHT / 2.0,
+        )
+    }
+
+    /// The page is a screen of its own with a whole-pixel footer: Done always, Reset only while
+    /// the page holds a choice to forget.
+    #[test]
+    fn the_version_page_leaves_and_forgives() {
+        let (_guard, choice) = VersionChoice::take();
+        let saves = Path::new("/tmp/horizon-version-page/saves");
+        let size = (427.0, 240.0);
+        let page = Screen::version();
+        assert_eq!(page.id(), "server_version");
+        assert!(!page.has_fields(), "the page has no text field");
+        let grid: Vec<(u8, f32, f32, f32, bool)> = page
+            .buttons(size.0, size.1)
+            .iter()
+            .map(|b| (b.5, b.0, b.1, b.2, b.4))
+            .collect();
+        assert_eq!(
+            grid,
+            [
+                (61, 111.0, 212.0, 100.0, true),
+                (62, 215.0, 212.0, 100.0, false),
+            ],
+            "Reset waits for a choice to undo"
+        );
+        assert!(crate::net::version_select::set_chosen("26.2").is_ok());
+        let reset = Screen::version()
+            .buttons(size.0, size.1)
+            .into_iter()
+            .find(|b| b.5 == 62)
+            .map(|b| b.4);
+        assert_eq!(reset, Some(true), "a stored choice enables Reset");
+        // Escape returns to the list, and so does Done; the choice stands through both, because
+        // leaving the page is not a way to undo it.
+        match Screen::version().escape(saves) {
+            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+            Outcome::Back => panic!("escape from the version page went to the title"),
+            Outcome::None | Outcome::Connect { .. } => panic!("escape did not open the list"),
+        }
+        let mut screen = Screen::version();
+        match screen.click(Some(61), 0.0, 0.0, size, saves) {
+            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+            Outcome::Back => panic!("Done went to the title"),
+            Outcome::None | Outcome::Connect { .. } => panic!("Done did not open the list"),
+        }
+        assert_eq!(
+            crate::net::version_select::chosen().as_deref(),
+            Some("26.2"),
+            "Done is not a reset"
+        );
+        // Reset leaves too, and takes the choice with it: the variable decides again.
+        let mut screen = Screen::version();
+        match screen.click(Some(62), 0.0, 0.0, size, saves) {
+            Outcome::Open(next) => assert_eq!(next.id(), "multiplayer"),
+            _ => panic!("reset did not open the list"),
+        }
+        assert_eq!(crate::net::version_select::chosen(), None, "reset stored nothing");
+        // Enter is not a way out: it presses the marked row, which is already pressed.
+        assert!(crate::net::version_select::set_chosen("1.21.8").is_ok());
+        let page = Screen::version();
+        assert!(matches!(page.confirm(), Outcome::None));
+        assert_eq!(
+            crate::net::version_select::chosen().as_deref(),
+            Some("1.21.8"),
+            "Enter kept the request the page already holds"
+        );
+        drop(choice);
+    }
+
+    /// A row of the page asks for its release and the page stays open, so the player watches the
+    /// mark move; the request is the one the list and the join read.
+    #[test]
+    fn a_press_of_a_version_row_selects_that_protocol() {
+        use crate::net::version_select::{Decision, Entry};
+        use horizon_protocol::adapter::ServerVersion;
+        let (_guard, choice) = VersionChoice::take();
+        let saves = Path::new("/tmp/horizon-version-press/saves");
+        let size = (427.0, 240.0);
+        let rows = crate::net::version_select::menu();
+        let at = rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    Entry::Release {
+                        version: ServerVersion::V26_2,
+                        ..
+                    }
+                )
+            })
+            .expect("26.2 is a row of the page");
+        let mut page = Screen::version();
+        let (x, y) = version_point(at, size, 0.0);
+        assert!(
+            matches!(page.click(None, x, y, size, saves), Outcome::None),
+            "a press of a row left the page"
+        );
+        assert_eq!(page.id(), "server_version", "a press stays on the page");
+        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
+        assert_eq!(
+            crate::net::version_select::selection(),
+            Decision::Pin(ServerVersion::V26_2)
+        );
+        // The marked row moved with the choice.
+        let rows = crate::net::version_select::menu();
+        assert_eq!(crate::net::version_select::selected_row(&rows), Some(at));
+        // Pressing the same row again is not a way to undo it.
+        let (x, y) = version_point(at, size, 0.0);
+        page.click(None, x, y, size, saves);
+        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("26.2"));
+        // A press in the note band, in the footer, or beside the list changes nothing.
+        for (x, y) in [
+            (200.0, HEADER + 4.0),
+            (200.0, size.1 - 10.0),
+            (left_of_list(size), version_point(at, size, 0.0).1),
+        ] {
+            page.click(None, x, y, size, saves);
+            assert_eq!(
+                crate::net::version_select::chosen().as_deref(),
+                Some("26.2"),
+                "({x}, {y}) moved the choice"
+            );
+        }
+        drop(choice);
+    }
+
+    /// Up and Down walk the rows and apply them, as they walk the server list, and keep the row in
+    /// view. A refusal row is skipped: nothing presses it.
+    #[test]
+    fn the_pads_arrows_walk_the_version_rows() {
+        let (_guard, choice) = VersionChoice::take();
+        let saves = Path::new("/tmp/horizon-version-arrows/saves");
+        let size = (427.0, 240.0);
+        let mut page = Screen::version();
+        assert!(page.arrow(false, false, size, saves));
+        assert_eq!(
+            crate::net::version_select::chosen().as_deref(),
+            Some("native"),
+            "Down from the automatic rule is this build's own protocol"
+        );
+        assert!(page.arrow(false, false, size, saves));
+        assert_eq!(
+            crate::net::version_select::chosen().as_deref(),
+            Some("26.2"),
+            "the next row is the older release"
+        );
+        assert!(page.arrow(true, false, size, saves));
+        assert_eq!(crate::net::version_select::chosen().as_deref(), Some("native"));
+        // The wheel and a drag of the bar move the page, and a release lets go of it.
+        let rows = crate::net::version_select::menu();
+        let content = version_content(rows.len());
+        assert!(content > size.1 - FOOTER - (HEADER + 12.0), "the page needs to scroll: {content}");
+        page.wheel(-4.0, (200.0, 100.0), size);
+        page.drag(120.0, size);
+        page.release(saves);
+        drop(choice);
+    }
+
+    /// The rows line up on whole pixels under the note, and only rows are pressable: this is the
+    /// geometry the drawing and the clicks share.
+    #[test]
+    fn the_version_rows_line_up() {
+        let size = (427.0, 240.0);
+        let (top, bottom, left) = version_area(size.0, size.1);
+        assert_eq!((top, bottom, left), (45.0, 180.0, 61.0), "the page keeps the list's column");
+        assert_eq!(version_content(15), 15.0 * VERSION_ROW_HEIGHT + 4.0);
+        assert_eq!(version_row_at(15, (left - 1.0, top + 3.0), size, 0.0), None);
+        assert_eq!(
+            version_row_at(15, (left + ROW_WIDTH + 9.0, top + 3.0), size, 0.0),
+            None,
+            "the scroll bar is not a row"
+        );
+        assert_eq!(version_row_at(15, (left + 2.0, top - 1.0), size, 0.0), None);
+        assert_eq!(version_row_at(15, (left + 2.0, bottom), size, 0.0), None);
+        assert_eq!(
+            version_row_at(1, (left + 2.0, top + 2.0 + 3.0 * VERSION_ROW_HEIGHT), size, 0.0),
+            None,
+            "past the last row"
+        );
+        let visible = ((bottom - top) / VERSION_ROW_HEIGHT) as usize;
+        for at in 0..visible {
+            let (x, y) = version_point(at, size, 0.0);
+            assert_eq!(version_row_at(15, (x, y), size, 0.0), Some(at), "row {at}");
+        }
+        // Scrolled by a row, the row under the same point is the next one.
+        let (x, y) = version_point(0, size, VERSION_ROW_HEIGHT);
+        assert_eq!(version_row_at(15, (x, y), size, VERSION_ROW_HEIGHT), Some(1));
+    }
+
+    /// The server list's footer holds one more button of its own grid, named for the request in
+    /// force, and it opens the page. Nothing set anywhere reads as the rule this tree already had.
+    #[test]
+    fn the_server_list_opens_the_version_page_on_its_default() {
+        let (_guard, choice) = VersionChoice::take();
+        let saves = Path::new("/tmp/horizon-version-entry/saves");
+        let size = (427.0, 240.0);
+        let mut list = Screen::list(saves);
+        let footer: Vec<(u8, f32, f32, f32, String)> = list
+            .buttons(size.0, size.1)
+            .iter()
+            .map(|b| (b.5, b.0, b.1, b.2, b.3.clone()))
+            .collect();
+        let first_row: Vec<(u8, f32, f32)> = footer
+            .iter()
+            .filter(|b| b.2 == 212.0)
+            .map(|b| (b.0, b.2, b.1))
+            .collect();
+        assert_eq!(
+            first_row,
+            [(40, 212.0, 59.0), (41, 212.0, 137.0), (42, 212.0, 215.0), (48, 212.0, 293.0)],
+            "the first footer row is four buttons of the second row's grid"
+        );
+        let version = footer.iter().find(|b| b.0 == 48).expect("the version button");
+        assert_eq!(
+            version.4,
+            format!(
+                "Version: {}",
+                crate::lang::get_or("horizon.multiplayer.version.auto.short", "Auto")
+            )
+        );
+        // The fourth button is the only new one, and it opens the page.
+        match list.click(Some(48), 0.0, 0.0, size, saves) {
+            Outcome::Open(next) => assert_eq!(next.id(), "server_version"),
+            _ => panic!("the version button did not open the page"),
+        }
+        drop(choice);
     }
 }

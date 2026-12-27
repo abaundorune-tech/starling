@@ -37,7 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         args.remove(at);
         Some(
             horizon_protocol::adapter::ServerVersion::from_protocol(protocol)
-                .ok_or("unsupported server protocol")?,
+                .filter(|v| v.transport_admitted())
+                .ok_or("unsupported or not admitted server protocol")?,
         )
     } else {
         None
@@ -52,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut c = Connection::connect(&host, port, Duration::from_secs(5))?;
     c.reader.set_read_timeout(Some(Duration::from_secs(10)))?;
     if let Some(version) = version {
-        c.adapt(version);
+        c.adapt(version)?;
     }
     c.send(
         &handshake::Serverbound::Intention(handshake::Intention {

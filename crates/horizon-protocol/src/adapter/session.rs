@@ -16,7 +16,7 @@ use std::{
 use super::{ServerVersion, translate};
 use crate::{
     Result, State,
-    buf::{Reader, Writer},
+    buf::{Codec, Reader, Writer},
     ids,
     packets::handshake,
 };
@@ -43,6 +43,9 @@ fn from_u8(v: u8) -> State {
 /// Shared by a connection's reader and writer.
 pub struct Session {
     pub version: ServerVersion,
+    // The test exception is private, not a feature or a runtime setting.
+    #[cfg(test)]
+    fixture_763: bool,
     /// Dimension of the last play login or respawn, for older packets with only a local block position.
     pub(super) dimension: Mutex<String>,
     /// Local entity id and last shift input, for pre-1.21.6 crouch commands.
@@ -53,6 +56,8 @@ pub struct Session {
     pub(super) legacy_recipes: Mutex<translate::v1_21_1::recipes::Recipes>,
     pub(super) legacy_boats: Mutex<HashMap<i32, translate::v1_21_1::boats::Boat>>,
     pub(super) legacy_registries: Mutex<Arc<super::ids::LegacyRegistries>>,
+    legacy_login_registries: Mutex<Option<Vec<crate::packets::configuration::RegistryData>>>,
+    legacy_login_seen: AtomicBool,
     pub(super) legacy_metadata: Mutex<translate::v1_20_3::Metadata>,
     pub(super) legacy_items: Arc<Mutex<crate::item::v1_20_3::Cache>>,
     pub(super) legacy_resource_packs: Mutex<translate::v1_20_2::ResourcePacks>,
@@ -72,9 +77,20 @@ pub struct Session {
 }
 
 impl Session {
+    /// Checked constructor for a live transport; reject before allocating a session.
+    pub fn try_new(version: ServerVersion) -> Result<Self> {
+        version.require_transport_admitted()?;
+        Ok(Self::new(version))
+    }
+
+    /// Allocate translation state for existing callers and diagnostics.
+    /// Public packet entry points still refuse a version not admitted to transport.
+    /// For an immediate refusal use [`Self::try_new`].
     pub fn new(version: ServerVersion) -> Self {
         Self {
             version,
+            #[cfg(test)]
+            fixture_763: false,
             dimension: Mutex::new("minecraft:overworld".into()),
             local_player: Mutex::new(None),
             chat_index: std::sync::atomic::AtomicI32::new(0),
@@ -83,6 +99,8 @@ impl Session {
             legacy_recipes: Mutex::new(translate::v1_21_1::recipes::Recipes::default()),
             legacy_boats: Mutex::new(HashMap::new()),
             legacy_registries: Mutex::new(Arc::new(super::legacy::registries(version))),
+            legacy_login_registries: Mutex::new(None),
+            legacy_login_seen: AtomicBool::new(false),
             legacy_metadata: Mutex::new(Default::default()),
             legacy_items: Arc::new(Mutex::new(Default::default())),
             legacy_resource_packs: Mutex::new(Default::default()),
@@ -96,6 +114,23 @@ impl Session {
             outgoing: Mutex::new(Vec::new()),
         }
     }
+    /// Only unit fixtures inside this crate can exercise the candidate's packet layer.
+    #[cfg(test)]
+    pub(crate) fn fixture_763() -> Self {
+        let mut session = Self::new(ServerVersion::V1_20_1);
+        session.fixture_763 = true;
+        session
+    }
+
+    fn require_wire_version(&self) -> Result<()> {
+        #[cfg(test)]
+        if self.fixture_763 && self.version == ServerVersion::V1_20_1 {
+            return Ok(());
+        }
+        // Check at use as well as construction: version is a public field.
+        self.version.require_transport_admitted()
+    }
+
     pub fn reading(&self) -> State {
         from_u8(self.reading.load(Ordering::Acquire))
     }
@@ -128,6 +163,7 @@ impl Session {
     /// A packet the server sent, as the pinned version numbers and lays it out. `None` drops it: Horizon
     /// knows no such packet.
     pub fn clientbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>> {
+        self.require_wire_version()?;
         let state = self.reading();
         let _legacy = self
             .version
@@ -137,7 +173,10 @@ impl Session {
             .version
             .at_most(ServerVersion::V1_20_3)
             .then(|| super::ids::legacy_items(self.legacy_items.clone()));
-        let recipe_book = if self.version.at_most(ServerVersion::V1_20_3) {
+        let recipe_book = if self.version == ServerVersion::V1_20_1 {
+            // 1.20.1 (763) numbers unlock_recipes 61; 1.20.2 moved it to 63.
+            61
+        } else if self.version.at_most(ServerVersion::V1_20_3) {
             63
         } else {
             65
@@ -153,9 +192,39 @@ impl Session {
         let Some(pinned) = self.version.clientbound_id(state, id) else {
             return Ok(None);
         };
+        // Build trial names and retain full elements before converting a 763
+        // Play Login. The outer guard above still holds the old Arc snapshot.
+        let legacy_login = if self.version == ServerVersion::V1_20_1
+            && state == State::Play && pinned == ids::play::clientbound::LOGIN
+        {
+            if self.legacy_login_seen.load(Ordering::Acquire) {
+                return Err(crate::Error::new("duplicate 763 play login"));
+            }
+            let (packets, dim_id) = super::legacy::prepare_v763_login(&payload)?;
+            let mut names = self.legacy_registries.lock().unwrap().as_ref().clone();
+            for reg in &packets {
+                names.insert(reg.registry.clone(), crate::registry::Ids::from_names(
+                    reg.entries.iter().map(|e| e.id.clone()).collect(),
+                ));
+            }
+            Some((packets, Arc::new(names), dim_id))
+        } else {
+            None
+        };
+        let _login_names = legacy_login.as_ref().map(|(_, names, _)| {
+            super::ids::legacy_registries(names.clone())
+        });
         match (state, pinned) {
             (State::Login, ids::login::clientbound::LOGIN_FINISHED) => {
-                self.set_reading(State::Configuration)
+                if self.version == ServerVersion::V1_20_1 {
+                    // 1.20.1 (763) has no configuration phase: login_finished
+                    // goes straight to play, for both directions. The client sends
+                    // no login_acknowledged, so the writing state moves here too.
+                    self.set_reading(State::Play);
+                    self.set_writing(State::Play)
+                } else {
+                    self.set_reading(State::Configuration)
+                }
             }
             (State::Configuration, ids::configuration::clientbound::FINISH_CONFIGURATION) => {
                 self.set_reading(State::Play)
@@ -175,6 +244,14 @@ impl Session {
             Ok(Some((id, Some(translated)))) => Some((id, translated)),
             Ok(Some((id, None))) => Some((id, payload)),
             Ok(None) => None,
+            Err(e) if legacy_login.is_some()
+                || (self.version == ServerVersion::V1_20_1
+                    && state == State::Play
+                    && matches!(pinned, ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT
+                        | ids::play::clientbound::BLOCK_ENTITY_DATA)) =>
+            {
+                return Err(e);
+            }
             Err(e) => {
                 log::warn!(
                     "Horizon: could not translate {} packet {pinned} ({state:?}): {e}",
@@ -183,6 +260,27 @@ impl Session {
                 Some((pinned, payload))
             }
         };
+        if let Some((packets, names, expected_dim)) = legacy_login {
+            let Some((id, body)) = &translated else {
+                return Err(crate::Error::new("missing translated 763 play login"));
+            };
+            if *id != ids::play::clientbound::LOGIN {
+                return Err(crate::Error::new("wrong translated 763 play login packet"));
+            }
+            let mut reader = Reader::new(body);
+            let login = crate::packets::play::Login::read(&mut reader)?;
+            if reader.remaining() != 0 || login.spawn.dimension_type != expected_dim {
+                return Err(crate::Error::new("inconsistent translated 763 dimension type"));
+            }
+            // Commit only after the native decoder accepts the complete packet.
+            // Registry definitions remain old-format data; later semantic
+            // conversion and static mappings are separate activation gates.
+            translate::remember_v763_registry_effects(self, &packets)?;
+            *self.legacy_registries.lock().unwrap() = names;
+            *self.legacy_items.lock().unwrap() = Default::default();
+            *self.legacy_login_registries.lock().unwrap() = Some(packets);
+            self.legacy_login_seen.store(true, Ordering::Release);
+        }
         if state == State::Login
             && let Some((id, payload)) = &translated
             && let Ok(crate::packets::login::Clientbound::Hello(hello)) =
@@ -203,6 +301,7 @@ impl Session {
     /// A packet body (VarInt id + payload) Horizon sends, as this server numbers and lays it out. `None`:
     /// the server has no such packet, so nothing is sent.
     pub fn serverbound(&self, body: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.require_wire_version()?;
         let state = self.writing();
         let _legacy = self
             .version
@@ -237,6 +336,19 @@ impl Session {
         w.varint(mapped);
         w.bytes(&payload);
         Ok(Some(w.data))
+    }
+
+    /// One-shot side-channel: the valid translated 763 Play Login has supplied
+    /// its dynamic registries. A direct legacy client path must consume them
+    /// before Joined, not synthesize nonexistent wire configuration packets.
+    pub(crate) fn take_legacy_login_registries(
+        &self,
+    ) -> Result<Vec<crate::packets::configuration::RegistryData>> {
+        if self.version != ServerVersion::V1_20_1 {
+            return Err(crate::Error::new("legacy registry snapshot is only for 763"));
+        }
+        self.legacy_login_registries.lock().unwrap().take()
+            .ok_or_else(|| crate::Error::new("763 registry snapshot missing or already consumed"))
     }
 
     /// A packet the translation made that Horizon reads next, already in the pinned version's numbering.
@@ -475,6 +587,44 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(s.writing(), State::Play);
+    }
+
+    /// 1.20.1 (763) has no configuration phase: login_finished goes straight to play for
+    /// both directions, and there is no login_acknowledged to move the writing side.
+    #[test]
+    fn a_763_login_goes_straight_to_play() {
+        let s = Session::fixture_763();
+        s.set_reading(State::Login);
+        s.set_writing(State::Login);
+        // login_finished arrives: 763 has no configuration, so both directions go to play.
+        s.clientbound(ids::login::clientbound::LOGIN_FINISHED, Vec::new())
+            .unwrap();
+        assert_eq!(
+            (s.reading(), s.writing()),
+            (State::Play, State::Play),
+            "763 login_finished must skip configuration entirely"
+        );
+        // A 763 server sends no finish_configuration; a stray one must not move the
+        // reading state back out of play.
+        s.clientbound(3, Vec::new()).unwrap();
+        assert_eq!(s.reading(), State::Play);
+    }
+
+    #[test]
+    fn unadmitted_763_session_is_inert_even_if_directly_constructed_or_retargeted() {
+        let v = ServerVersion::V1_20_1;
+        let err = v.require_transport_admitted().unwrap_err();
+        assert!(Session::try_new(v).is_err());
+        let mut changed = Session::try_new(ServerVersion::V1_20_2).unwrap();
+        changed.version = v;
+        for session in [Session::new(v), changed] {
+            assert_eq!(session.serverbound(&[]), Err(err.clone()));
+            assert_eq!(session.clientbound(0, vec![]), Err(err.clone()));
+            assert_eq!((session.reading(), session.writing()),
+                       (State::Handshake, State::Handshake));
+            assert!(session.next_incoming().is_none());
+            assert!(session.take_outgoing().is_empty());
+        }
     }
 
     #[test]

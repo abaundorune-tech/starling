@@ -163,7 +163,14 @@ pub(super) fn write_in_client_ids(write: impl FnOnce(&mut Writer)) -> Vec<u8> {
 }
 
 impl ClientSession {
+    /// Checked constructor for a live transport.
+    pub fn try_new(version: ServerVersion) -> Result<Self> {
+        version.require_transport_admitted()?;
+        Ok(Self::new(version))
+    }
+
     /// A client whose login handshake stated `version`'s protocol: both directions are in login.
+    /// Public packet entry points refuse releases not admitted to transport.
     pub fn new(version: ServerVersion) -> Self {
         Self {
             version,
@@ -223,6 +230,7 @@ impl ClientSession {
     /// A packet the client sent, with the id the pinned version knows it by. `None` drops it: the pinned
     /// version has no such packet.
     pub fn serverbound(&self, id: i32, payload: Vec<u8>) -> Result<Option<(i32, Vec<u8>)>> {
+        self.version.require_transport_admitted()?;
         let state = self.reading();
         // 26.3's punch took over the older swing of the main hand; an off-hand swing has no packet there.
         if state == State::Play && id == swing_id(self.version) {
@@ -295,6 +303,7 @@ impl ClientSession {
     /// A packet body (VarInt id + payload) the server sends, as the client numbers it. `None`: the client
     /// has no such packet, or nothing it could show for what the packet names, so nothing is sent.
     pub fn clientbound(&self, body: &[u8]) -> Result<Option<Vec<u8>>> {
+        self.version.require_transport_admitted()?;
         let state = self.writing();
         let mut r = Reader::new(body);
         let id = r.varint()?;
@@ -1132,7 +1141,7 @@ mod tests {
         })
         .encode();
         // Every older client is sent it (1.21.8 and older used to fail on reading it back).
-        for v in ServerVersion::ALL {
+        for v in ServerVersion::ALL.into_iter().filter(|v| v.transport_admitted()) {
             let t = ClientSession::new(v);
             t.writing.store(to_u8(State::Play), Ordering::Release);
             assert!(t.clientbound(&body).unwrap().is_some(), "{v:?}");
@@ -1146,6 +1155,20 @@ mod tests {
         );
         // 1.21.1's strength, after the centre: 26.3's radius, not a guess.
         assert_eq!(r.f32().unwrap(), 6.5);
+    }
+
+    #[test]
+    fn unadmitted_763_client_is_inert_even_if_directly_constructed_or_retargeted() {
+        let v = ServerVersion::V1_20_1;
+        let err = v.require_transport_admitted().unwrap_err();
+        assert!(ClientSession::try_new(v).is_err());
+        let mut changed = ClientSession::try_new(ServerVersion::V1_20_2).unwrap();
+        changed.version = v;
+        for session in [ClientSession::new(v), changed] {
+            assert_eq!(session.clientbound(&[]), Err(err.clone()));
+            assert_eq!(session.serverbound(0, vec![]), Err(err.clone()));
+            assert_eq!((session.reading(), session.writing()), (State::Login, State::Login));
+        }
     }
 
     #[test]

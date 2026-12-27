@@ -14,6 +14,8 @@ mod pinned_ids;
 pub mod session;
 mod translate;
 pub(crate) use translate::v1_20_2::read_component as read_legacy_component;
+pub mod v1_20_1;
+mod v1_20_1_ids;
 pub mod v1_20_2;
 mod v1_20_2_ids;
 pub mod v1_20_3;
@@ -75,11 +77,14 @@ pub enum ServerVersion {
     /// 1.20.3 and 1.20.4: one protocol.
     V1_20_3,
     V1_20_2,
+    /// 1.20.1 (protocol 763): the oldest release this adapter translates. Unlike 1.20.2
+    /// it has no configuration phase: login goes straight to play.
+    V1_20_1,
 }
 
 impl ServerVersion {
     /// Newest first.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::Current,
         Self::V26_2,
         Self::V26_1,
@@ -94,6 +99,7 @@ impl ServerVersion {
         Self::V1_20_6,
         Self::V1_20_3,
         Self::V1_20_2,
+        Self::V1_20_1,
     ];
 
     /// Whether this is `other` or an older release: the translation steps from `other` up apply.
@@ -119,6 +125,7 @@ impl ServerVersion {
             Self::V1_20_6 => v1_20_6::PROTOCOL,
             Self::V1_20_3 => v1_20_3::PROTOCOL,
             Self::V1_20_2 => v1_20_2::PROTOCOL,
+            Self::V1_20_1 => v1_20_1::PROTOCOL,
         }
     }
 
@@ -139,6 +146,32 @@ impl ServerVersion {
             Self::V1_20_6 => v1_20_6::NAME,
             Self::V1_20_3 => v1_20_3::NAME,
             Self::V1_20_2 => v1_20_2::NAME,
+            Self::V1_20_1 => v1_20_1::NAME,
+        }
+    }
+
+    /// Whether this release is admitted to normal transport. Recognition and
+    /// translation tables alone do not enable a release for live connections.
+    /// Keep candidates out until their independent compatibility checks pass.
+    pub const fn transport_admitted(self) -> bool {
+        match self {
+            Self::Current | Self::V26_2 | Self::V26_1
+            | Self::V1_21_11 | Self::V1_21_10 | Self::V1_21_8
+            | Self::V1_21_6 | Self::V1_21_5 | Self::V1_21_4
+            | Self::V1_21_3 | Self::V1_21_1 | Self::V1_20_6
+            | Self::V1_20_3 | Self::V1_20_2 => true,
+            Self::V1_20_1 => false,
+        }
+    }
+
+    pub(crate) fn require_transport_admitted(self) -> Result<()> {
+        if self.transport_admitted() {
+            Ok(())
+        } else {
+            Err(crate::Error::new(format!(
+                "incompatible protocol {} ({}) is not admitted for live transport",
+                self.protocol(), self.name()
+            )))
         }
     }
 
@@ -362,6 +395,18 @@ impl ServerVersion {
             entity_data_serializer: V1_20_3.entity_data_serializer,
             ..v1_20_2_ids::IDS
         };
+        // The 763 candidate has independent block-state and sound runs. Other
+        // fixed registry maps and serializer order remain unverified and closed.
+        // Legacy layout flags below are provisional fixture settings, not proof.
+        static V1_20_1: ids::Ids = ids::Ids {
+            quirks: ids::Quirks {
+                legacy_item_data_version: v1_20_1_ids::DATA_VERSION,
+                components_as_json: true,
+                vibration_source_identifier: true,
+                ..V1_20_3.quirks
+            },
+            ..v1_20_1_ids::IDS
+        };
         match self {
             Self::Current => None,
             Self::V26_2 => Some(&V26_2),
@@ -377,6 +422,7 @@ impl ServerVersion {
             Self::V1_20_6 => Some(&V1_20_6),
             Self::V1_20_3 => Some(&V1_20_3),
             Self::V1_20_2 => Some(&V1_20_2),
+            Self::V1_20_1 => Some(&V1_20_1),
         }
     }
 
@@ -442,6 +488,8 @@ impl ServerVersion {
             (Self::V1_20_3, Direction::Serverbound) => v1_20_3::serverbound(state),
             (Self::V1_20_2, Direction::Clientbound) => v1_20_2::clientbound(state),
             (Self::V1_20_2, Direction::Serverbound) => v1_20_2::serverbound(state),
+            (Self::V1_20_1, Direction::Clientbound) => v1_20_1::clientbound(state),
+            (Self::V1_20_1, Direction::Serverbound) => v1_20_1::serverbound(state),
         }
     }
 
@@ -463,6 +511,13 @@ impl ServerVersion {
         Ok(Some(out))
     }
 }
+
+/// Data for a future 26.4 adapter, ported from the public archive and checked by the tests
+/// beside it: never wired into negotiation (no `ServerVersion` variant, no login path).
+#[cfg(test)]
+mod v26_4_data;
+#[cfg(test)]
+mod v26_4_data_tests;
 
 #[cfg(test)]
 mod tests {
@@ -530,7 +585,10 @@ mod tests {
             ServerVersion::from_protocol(764),
             Some(ServerVersion::V1_20_2)
         );
-        assert_eq!(ServerVersion::from_protocol(763), None);
+        assert_eq!(
+            ServerVersion::from_protocol(763),
+            Some(ServerVersion::V1_20_1)
+        );
         assert!(ServerVersion::V26_1.at_most(ServerVersion::V26_2));
         assert!(!ServerVersion::V26_2.at_most(ServerVersion::V26_1));
     }
@@ -614,3 +672,8 @@ mod tests {
         );
     }
 }
+
+/// Negotiation and per-release adapter-table regression tests (T-0005): the id tables, the
+/// serializer remaps, the server-list names and the handshake intent, for every release.
+#[cfg(test)]
+mod negotiation_tests;

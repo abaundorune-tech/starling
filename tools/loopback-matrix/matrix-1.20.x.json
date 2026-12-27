@@ -1,0 +1,10 @@
+{
+  "_note": "Owner-supplied vanilla JAR per exact label; duplicate protocol numbers intentional. Strict evidence checks require the matching release and the ordinary probe output. No case for gated protocol 763.",
+  "cases": [
+    {"label": "1.20.2", "protocol": 764, "strict_release_evidence": true},
+    {"label": "1.20.3", "protocol": 765, "strict_release_evidence": true},
+    {"label": "1.20.4", "protocol": 765, "strict_release_evidence": true},
+    {"label": "1.20.5", "protocol": 766, "strict_release_evidence": true},
+    {"label": "1.20.6", "protocol": 766, "strict_release_evidence": true}
+  ]
+}

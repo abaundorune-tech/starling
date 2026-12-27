@@ -2822,6 +2822,7 @@ fn the_multiplayer_screens_have_their_own_ids() {
         .id(),
         "direct_connect"
     );
+    assert_eq!(M::version().id(), "server_version");
     assert_eq!(
         M::Edit {
             index: None,

@@ -180,6 +180,59 @@ HORIZON_OLDER_SERVERS=1 cargo run --profile fast -p horizon-game -- --server 127
 In PowerShell, set `$env:HORIZON_OLDER_SERVERS = '1'`, then run the same Cargo
 command without the environment assignment at its start.
 
+To name the release instead of trusting a status ping, set `HORIZON_SERVER_VERSION`
+to a release (`26.2`, `1.21.8`) or a protocol number (`776`); `native` speaks this
+build's protocol and forbids negotiating, `auto` (or no setting) keeps the rule
+above. Naming a release is consent to translate for it, so it works without
+`HORIZON_OLDER_SERVERS`, which only gates the automatic rule.
+
+The same request is in the game: the fourth button of the server list's footer,
+**Version**, opens the **Server Version** page. Its rows are **Automatic** (the rule
+above, and the default), **This build only** (26.3 and no negotiating), and every older
+release the protocol table can translate, newest first. A press stores the request in the
+client's own state (`version_select::set_chosen` behind a lock); the environment is never
+written, because a click happens on the render thread while the server list pings in its
+own threads. While the page's choice stands it outranks `HORIZON_SERVER_VERSION`, and
+**Reset** hands the decision back to it, so a value set before starting the game comes
+into force again.
+
+The choice is saved, and saved as a setting rather than as an environment variable: one line
+`serverVersion:<text>` of `horizon-extras.txt`, the file Horizon's settings share with
+`discordPresence` and the cosmetics switches. The game reads and writes it as it loads and saves
+the player's settings (`horizon_hooks::settings`), on that thread and not the one that took the
+click, which is why the client can remember a request while several threads are reading it. A
+restart therefore keeps the row that was pressed, and **Reset** takes the line out of the file with
+it. A line this build would refuse — `26.4` written by a newer one, or an edited value — is dropped
+as unreadable instead of stored, so the game answers exactly as it does when the file has no such
+line.
+
+The page promises nothing. A release this build has not proved against an official
+vanilla server is labelled *not tested on a vanilla server, so joining may fail* and
+stays listed rather than hidden; Java 26.4 (protocol 778) is no row at all, and a request
+that ends in a refusal cannot be stored, so no button can put the client into a state
+where every join is denied. A refusal already in force (from
+`HORIZON_SERVER_VERSION=26.4`, say) is shown as its own row, drawn in red and not
+pressable, so what stops a join is visible from where it was chosen. Leaving the
+page rebuilds the list, which pings every entry again, so an offer and the protocol the
+join speaks stay one answer (`verdict`), and a denial names the knob to turn: the page in
+one wording, the variable in another.
+
+The server list and the join consult one verdict
+(`crates/horizon-client/src/net/version_select.rs`), so a server is never offered as
+joinable that the join then refuses. A request that cannot be honoured ends the
+connection with an `incompatible` reason that says what to change, instead of quietly
+speaking something else: a release this build has no translation for (that list is Java
+26.4, protocol 778, which **this build does not support**), or a release the server's
+answer contradicts — a `26.2` selection against a 26.3 server, or `native` against
+anything but 26.3. Such a refusal is not retried automatically. With the variable
+unset, the behaviour is unchanged. Which releases may be advertised to a user is a narrower list than the ones
+the protocol table knows: only releases proven against an official vanilla server by
+this build, and recognizing a protocol number is not such a proof.
+
+```sh
+HORIZON_SERVER_VERSION=26.2 cargo run --profile fast -p horizon-game -- --server 127.0.0.1:25565
+```
+
 This does not load Fabric JARs or emulate every older version's movement and
 combat. Older item components still have gaps; a recognized protocol is not a
 promise of complete compatibility. The 1.21.6 and 1.21.7/1.21.8 adapters use vanilla

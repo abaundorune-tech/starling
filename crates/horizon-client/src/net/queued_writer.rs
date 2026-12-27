@@ -232,8 +232,15 @@ impl QueuedWriter {
         Self::new_with_verification(writer, None)
     }
     pub(crate) fn new_with_verification(
+        writer: ConnWriter,
+        verification: Option<Arc<super::verification_queue::VerificationControl>>,
+    ) -> Result<Self> {
+        Self::new_with_verification_phase(writer, verification, Phase::Configuration)
+    }
+    pub(crate) fn new_with_verification_phase(
         mut writer: ConnWriter,
         verification: Option<Arc<super::verification_queue::VerificationControl>>,
+        initial_phase: Phase,
     ) -> Result<Self> {
         let framing = writer.framing();
         let inspect_prepared = writer.has_outbound_interceptor() || verification.is_some();
@@ -256,7 +263,7 @@ impl QueuedWriter {
                 let verification = worker_verification;
                 // The phase marker travels in the same FIFO as writes. Reading
                 // the producer-side phase here would mislabel queued packets.
-                let mut worker_phase = (0, Phase::Configuration);
+                let mut worker_phase = (0, initial_phase);
                 while let Ok(job) = receiver.recv() {
                     let disconnect = matches!(&job, WriteJob::Disconnect(_));
                     #[cfg(any(test, feature = "test-payload-probe"))]
@@ -449,7 +456,7 @@ impl QueuedWriter {
             alive,
             version,
             secure_chat,
-            phase: Mutex::new((0, Phase::Configuration)),
+            phase: Mutex::new((0, initial_phase)),
         })))
     }
     /// Stop acceptance, cancel unpublished reservations and drain published writes.
