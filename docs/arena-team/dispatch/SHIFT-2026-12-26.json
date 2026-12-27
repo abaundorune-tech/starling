@@ -10,7 +10,8 @@
     "If still handling previous work, finish it first. Do not retry rejected/limited jobs; wait for normal provider availability.",
     "Use exact pinned repository/reference data. Write only designated result/patch to your existing own branch, not arena-team/main; no real server connections or new accounts; no anti-cheat/auth changes, no activation of protocol 763 until full proof; no APK/release. Do not use shared secrets, do not claim tests not run.",
     "Report header must contain exact task ID and agent; include your branch ref, status, exact source hashes, actual commands/test outcomes, remaining blockers. If no approved compiler/environment, report that. Patch is isolated, not active code; no PR.",
-    "GitHub is the official mailbox; use the built-in GitHub integration or official GitHub Contents API only. No automated Arena website/session access. Dispatcher checks receipts, not live session state."
+    "GitHub is the official mailbox; use the built-in GitHub integration or official GitHub Contents API only. No automated Arena website/session access. Dispatcher checks receipts, not live session state.",
+    "27.12 update from project owner: continue the existing assignment once after manual RUN. The goal is ordinary client interoperability down to 1.8.9, with evidence per release. Do not mark support merely because a protocol number appears in the selector. For A38: include 1.19.1/2 and 1.19 if time permits; A39: include 1.19.2→1.19.3; A40: separate 1.18.2/1.18.1 boundaries; A41: include 1.15.2→1.16.5 and 1.14.4→1.15.2 read-only compatibility gaps; A42: include 1.13.2→1.12.2→1.8.9 read-only compatibility roadmap. Keep original task ID, assigned output and existing branch, do not overwrite already completed reports or start a duplicate run. Keep unsupported versions gated. Ordinary local client compatibility only; report exact source refs and test evidence. No Arena automation or external-server tests."
   ],
   "entries": [
     {
