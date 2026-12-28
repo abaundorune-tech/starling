@@ -1,0 +1,142 @@
+name: Starling clone settings GUI Android check
+on:
+  push:
+    branches: [preview-quarry-multiaccount-gui]
+    paths:
+      - '.github/workflows/starling-preview-multiaccount-gui.yml'
+      - 'tools/starling-092/preview-multiaccount-gui/**'
+      - 'tools/starling-092/preview-multiaccount-settings/**'
+      - 'tools/starling-092/preview-multiaccount/**'
+      - 'tools/starling-092/preview-java-versions/**'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: preview-quarry-multiaccount-gui
+  cancel-in-progress: true
+jobs:
+  build:
+    if: github.repository == 'abaundorune-tech/starling' && github.ref == 'refs/heads/preview-quarry-multiaccount-gui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    env:
+      CARGO_BUILD_JOBS: '2'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      SUNRISE_TELEMETRY_URL: 'off'
+      STARLING_EXPERIMENTAL_BACKGROUND_TICKS: '0'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          java-version: '25'
+          distribution: temurin
+          overwrite-settings: false
+      - name: Install Android SDK and pinned Rust
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install             "build-tools;35.0.0" "platforms;android-36" "ndk;28.2.13676358"
+          printf '%s\n' "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+          printf '%s\n' 'RUSTUP_TOOLCHAIN=1.99.1' >> "$GITHUB_ENV"
+          rustup toolchain install 1.99.1 --profile minimal --component rust-src --target aarch64-linux-android
+          cargo +1.99.1 install cargo-ndk --version 3.5.4 --locked
+      - name: Prepare the Preview baseline and apply the reviewed port
+        run: |
+          set -euo pipefail
+          tools=tools/starling-092
+          src="$RUNNER_TEMP/preview-source"
+          bash "$tools/prepare.sh" "$src"
+          python3 "$tools/resource-export/apply.py" "$src"
+          bash "$tools/feature-port/apply-foundation.sh" "$src"
+          python3 "$tools/earshot/apply.py" "$src" "$tools/earshot/earshot.smod"
+          for layer in material-ui sound-web clone-chorus quick-ui studio-ui clone-ai launcher-studio launcher-soundpad live-performance launcher-redesign; do
+            bash "$tools/$layer/apply.sh" "$src"
+          done
+          port="$PWD/$tools/preview-render"
+          (cd "$port" && sha256sum -c patches.sha256)
+          (cd "$src" && sha256sum -c "$port/preserved.sha256")
+          for patch in "$port"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          (cd "$src" && sha256sum -c "$port/preserved.sha256")
+          grep -qx 'VERSION_CODE = 32' "$src/packaging/android/build_apk.py"
+          polish="$PWD/$tools/preview-polish"
+          (cd "$polish" && sha256sum -c patches.sha256)
+          # Retain exact old source for the protected storage and launcher checks.
+          cp -a "$src" "$RUNNER_TEMP/preview-32-reference"
+          for patch in "$polish"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          python3 "$polish/verify-source.py" "$RUNNER_TEMP/preview-32-reference" "$src"
+          quality="$PWD/$tools/preview-quality"
+          (cd "$quality" && sha256sum -c patches.sha256)
+          cp -a "$src" "$RUNNER_TEMP/preview-33-reference"
+          for patch in "$quality"/*.patch; do
+            git -C "$src" apply --check --whitespace=nowarn "$patch"
+            git -C "$src" apply --whitespace=nowarn "$patch"
+          done
+          python3 "$quality/verify-source.py" "$RUNNER_TEMP/preview-33-reference" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 34
+          motion="$PWD/$tools/preview-motion"
+          bash "$motion/apply.sh" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 35
+          bash "$tools/preview-quarry/apply.sh" "$src"
+          python3 "$tools/launcher-redesign/check_launcher.py" "$src" --version 36
+          java="$PWD/$tools/preview-java-264"
+          (cd "$java" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$java/10-java-26-4.patch"
+          git -C "$src" apply --whitespace=nowarn "$java/10-java-26-4.patch"
+          grep -qx 'VERSION_CODE = 37' "$src/packaging/android/build_apk.py"
+          legacy="$PWD/$tools/preview-java-versions"
+          (cd "$legacy" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/11-java-versions.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/11-java-versions.patch"
+          grep -qx 'VERSION_CODE = 38' "$src/packaging/android/build_apk.py"
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/12-visual-registry-compat.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/12-visual-registry-compat.patch"
+          grep -qx 'VERSION_CODE = 39' "$src/packaging/android/build_apk.py"
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/13-entity-metadata.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/13-entity-metadata.patch"
+          grep -qx 'VERSION_CODE = 40' "$src/packaging/android/build_apk.py"
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/14-java-772.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/14-java-772.patch"
+          grep -qx 'VERSION_CODE = 41' "$src/packaging/android/build_apk.py"
+          git -C "$src" apply --check --whitespace=nowarn "$legacy/15-md3-toggle.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy/15-md3-toggle.patch"
+          grep -qx 'VERSION_CODE = 42' "$src/packaging/android/build_apk.py"
+
+          legacy43="$PWD/$tools/preview-legacy43"
+          (cd "$legacy43" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$legacy43/16-java-771.patch"
+          git -C "$src" apply --whitespace=nowarn "$legacy43/16-java-771.patch"
+          multi="$PWD/$tools/preview-multiaccount"
+          (cd "$multi" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$multi/17-multiaccount-manual.patch"
+          git -C "$src" apply --whitespace=nowarn "$multi/17-multiaccount-manual.patch"
+          more="$PWD/$tools/preview-multiaccount-settings"
+          (cd "$more" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$more/18-clone-settings-navigation.patch"
+          git -C "$src" apply --whitespace=nowarn "$more/18-clone-settings-navigation.patch"
+          gui="$PWD/$tools/preview-multiaccount-gui"
+          (cd "$gui" && sha256sum --strict -c patches.sha256)
+          git -C "$src" apply --check --whitespace=nowarn "$gui/19-clone-settings-gui.patch"
+          git -C "$src" apply --whitespace=nowarn "$gui/19-clone-settings-gui.patch"
+          printf '#[path="%s"]\nmod settings_geometry;\n' "$src/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs" > "$RUNNER_TEMP/test_geometry.rs"
+          rustc --edition=2024 --test "$RUNNER_TEMP/test_geometry.rs" -o "$RUNNER_TEMP/test-geometry"
+          "$RUNNER_TEMP/test-geometry"
+          for module in visual view_epoch; do
+            rustc --edition=2024 --test "$src/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_${module}.rs" -o "$RUNNER_TEMP/test-${module}"
+            "$RUNNER_TEMP/test-${module}"
+          done
+          python3 -m json.tool "$src/crates/sunrise-client/assets/sunrise/lang/ru_ru.json" >/dev/null
+          python3 -m json.tool "$src/crates/sunrise-client/assets/sunrise/lang/en_us.json" >/dev/null
+      - name: Type-check Android ARM64 gameplay and launcher (no APK)
+        working-directory: ${{ runner.temp }}/preview-source
+        run: |
+          set -euo pipefail
+          python3 packaging/android/build_apk.py --preview --abi arm64-v8a --profile fast --check --protocol-778-dev
