@@ -1,0 +1,752 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -780,6 +780,10 @@
+         let dashboard = false;
+         use ui::material as m;
+         let material = dashboard && m::enabled();
++        #[cfg(target_os = "android")]
++        let settings_sheet = dashboard && clone_ink::settings_sheet(&open.dialog);
++        #[cfg(not(target_os = "android"))]
++        let settings_sheet = false;
+         // Local dashboard layout, camera, status, focus and keyboard behaviour are
+         // functional, not theme effects. Only its paint is switched.
+         #[cfg(target_os = "android")]
+@@ -1045,6 +1049,12 @@
+                                 widgets::Narratable::checkbox(label.plain(), on, rect, true)
+                                     .hovered(hover)
+                             });
++                            #[cfg(target_os = "android")]
++                            if material && settings_sheet {
++                                clone_ink::paint_setting_check(batch, atlas, rect, label, on, true, hover);
++                                continue;
++                            }
++                            let y = if settings_sheet { y + (ch - BOX) * 0.5 } else { y };
+                             batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+                             batch.text_styled(
+                                 atlas,
+@@ -1103,6 +1113,13 @@
+                                     .unwrap_or_else(|| rgba(224, 224, 224, 255)),
+                                 props.alpha,
+                             );
++                            #[cfg(target_os = "android")]
++                            if material && settings_sheet {
++                                clone_ink::paint_setting_check(batch, atlas, [rx, ry, rw, rh],
++                                    draw_label, on, props_active, props_hovered);
++                                continue;
++                            }
++                            let ry = if settings_sheet { ry + (rh - BOX) * 0.5 } else { ry };
+                             batch.sprite_scaled(atlas, sprite, rx, ry, BOX, BOX, tint);
+                             batch.text_styled(
+                                 atlas,
+@@ -1160,6 +1177,10 @@
+                     };
+                     let held = open.dragging == Some(input);
+                     widgets::with_native_action((6 << 32) | (input as u64), || {
++                        if settings_sheet {
++                            ui::local_dialog_slider(batch, atlas, rect, &label, position, hover || held, held);
++                            return;
++                        }
+                         ui::slider(
+                             batch,
+                             atlas,
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -4,6 +4,9 @@
+ use sunrise_client::hud::HudAtlas;
+ use sunrise_sim::dialog::Button;
+ use ui::material::{self as m, ink};
++
++#[path = "settings_geometry.rs"]
++mod settings_geometry;
+ 
+ const ROW: f32 = 48.0;
+ const GAP: f32 = 6.0;
+@@ -46,12 +49,23 @@
+ 
+ /// A dashboard is already permission-filtered by the local account manager.
+ /// Never synthesize a control based on a snapshot, an account label or a status string.
++fn settings_actions(actions: &[Button]) -> bool {
++    actions.iter().any(|b| matches!(id(b), Some(
++        "starling:multiaccount_settings_group" | "starling:multiaccount_settings_save"
++        | "starling:multiaccount_visual_reset" | "starling:multiaccount_navigation_stop"
++    )) || b.label.translation_key() == Some("starling.multiaccount.navigation_refresh"))
++}
++
++pub(super) fn settings_sheet(dialog: &Dialog) -> bool {
++    matches!(&dialog.kind, Kind::MultiAction { actions, exit: Some(_), .. } if settings_actions(actions))
++}
++
+ fn actions_of(dialog: &Dialog) -> Option<&[Button]> {
+     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None };
+     let account = actions.iter().any(|b| matches!(id(b), Some("starling:multiaccount_select" | ADD)));
+     let task = actions.iter().any(|b| id(b) == Some(AI_SETTINGS))
+         && dialog.inputs.iter().all(|i| matches!(&i.control, Control::Text { multiline: None, .. }));
+-    (account || task).then_some(actions.as_slice())
++    (account || task || settings_actions(actions)).then_some(actions.as_slice())
+ }
+ 
+ pub(super) fn supported(dialog: &Dialog, w: f32, h: f32) -> bool {
+@@ -59,7 +73,7 @@
+ }
+ 
+ fn rail_width(landscape: bool, panel: f32, actions: &[Button]) -> f32 {
+-    if landscape && panel >= 430.0 - 2.0 * PANEL_PAD && actions.iter().any(selector) {
++    if !settings_actions(actions) && landscape && panel >= 430.0 - 2.0 * PANEL_PAD && actions.iter().any(selector) {
+         (panel * 0.30).clamp(145.0, 204.0)
+     } else {
+         0.0
+@@ -86,6 +100,58 @@
+     }
+ }
+ 
++/// Separate, non-rebuilding profile settings sheet: a single column on phones,
++/// wide balanced sheet on tablets. Preserve control/action indices and avoid
++/// overlapping the Android utility rail, IME, or fixed close/apply buttons.
++fn settings_layout(
++    dialog: &Dialog, font: &Font, size: (f32, f32), phone: Phone,
++    actions: &[Button],
++) -> (Layout, Option<[f32; 4]>) {
++    let (w, h, safe_top) = phone.bounds(size.0, size.1);
++    let apply = actions.iter().position(|b| id(b) == Some("starling:multiaccount_settings_save"));
++    let geometry = settings_geometry::geometry(w, h, safe_top, phone.scale, apply.is_some());
++    let settings_geometry::Sheet { panel, x, left, width, row, top, header, available,
++        done, apply: apply_rect } = geometry;
++    let mut footer = vec![Part::Button { index: actions.len(), rect: done }];
++    // Pin Apply only where the header has enough room; otherwise it scrolls.
++    let pinned = apply.zip(apply_rect).map(|(index, rect)| {
++        footer.push(Part::Button { index, rect });
++        index
++    });
++    let mut body = Vec::new();
++    let mut y = 5.0;
++    for item in &dialog.body {
++        if let Body::Message { contents, .. } = item {
++            for (line, _) in font.split_lines(contents, width - 8.0) {
++                body.push(Part::Line(line, left + 4.0, y)); y += 11.0;
++            }
++            y += 8.0;
++        }
++    }
++    for (input, field) in dialog.inputs.iter().enumerate() {
++        let rect = [left, y, width, row];
++        match &field.control {
++            Control::Boolean { .. } => body.push(Part::Check { input, rect }),
++            Control::NumberRange { .. } => body.push(Part::Slider { input, rect }),
++            Control::SingleOption { .. } => body.push(Part::Cycle { input, rect }),
++            // Settings sheets only create Boolean/Range/SingleOption inputs.
++            Control::Text { .. } => body.push(Part::Field { input, rect }),
++        }
++        y += row + if input % 2 == 1 { 12.0 } else { 3.0 };
++    }
++    for (index, _) in actions.iter().enumerate() {
++        if Some(index) == pinned { continue; }
++        body.push(Part::Button { index, rect: [left, y, width, row] });
++        y += row + GAP;
++    }
++    (Layout {
++        title: (left + 2.0, top + row * 0.5 - 7.0),
++        warning: [0.0; 4],
++        area: [x, header, panel, available],
++        content: y + 4.0, body, footer,
++    }, None)
++}
++
+ /// A single grid and the original Dialog::buttons indices drive mouse, touch and D-pad.
+ /// Keep the exit target outside scrolling; the account manager appends it after all actions.
+ pub(super) fn layout(
+@@ -93,6 +159,7 @@
+ ) -> Option<(Layout, Option<[f32; 4]>)> {
+     if !supported(dialog, w, h) { return None; }
+     let actions = actions_of(dialog)?;
++    if settings_actions(actions) { return Some(settings_layout(dialog, font, (w, h), phone, actions)); }
+     let task = actions.iter().any(|b| id(b) == Some(AI_SETTINGS));
+     let card = actions.iter().any(|b| id(b) == Some("starling:multiaccount_select"));
+     let landscape = w > h;
+@@ -344,7 +411,9 @@
+     let role = match id(b) {
+         None if key == Some("gui.done") => InkPrimary,
+         Some(AI_SETTINGS | "starling:multiaccount_ai_retry") => InkSoft,
+-        Some(AI_STOP | "starling:multiaccount_ai_start_break") => InkError,
++        Some(AI_STOP | "starling:multiaccount_ai_start_break" | "starling:multiaccount_navigation_stop") => InkError,
++        Some("starling:multiaccount_settings_save") => InkPrimary,
++        Some("starling:multiaccount_settings_group" | "starling:multiaccount_navigation") => InkSoft,
+         Some("starling:multiaccount_ai_custom" | "starling:multiaccount_ai_start"
+             | "starling:multiaccount_ai_review") => InkPrimary,
+         Some("starling:multiaccount_start" | "starling:multiaccount_view"
+@@ -377,3 +446,29 @@
+     };
+     ui::ButtonStyle { material: Some(role), glyph_scale, ..ui::ButtonStyle::default() }
+ }
++
++
++/// A Material switch painted inside the very same checkbox target used by
++/// the normal dialog event and accessibility paths. No extra tappable region.
++pub(super) fn paint_setting_check(
++    batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
++    label: &Text, on: bool, active: bool, hovered: bool,
++) {
++    let [x, y, w, h] = rect;
++    let track_w = (h * 1.15).clamp(26.0, 50.0).min(w * 0.32);
++    let track_h = (h * 0.60).clamp(14.0, 30.0).min(h - 2.0);
++    let left = x + w - track_w - 6.0;
++    let top = y + (h - track_h) * 0.5;
++    let row_color = if hovered { ink::OUTLINE } else { ink::ROW };
++    ink::shape(batch, atlas, rect, 9.0, m::color(row_color));
++    ink::shape(batch, atlas, [left, top, track_w, track_h], track_h * 0.5,
++        m::color(if on && active { ink::PRIMARY } else { ink::OUTLINE }));
++    let thumb = (track_h - 4.0).max(6.0);
++    let thumb_x = if on { left + track_w - thumb - 2.0 } else { left + 2.0 };
++    ink::shape(batch, atlas, [thumb_x, top + (track_h - thumb) * 0.5, thumb, thumb], thumb * 0.5,
++        m::color(if active { ink::TEXT } else { ink::MUTED }));
++    let label_w = (left - x - 14.0).max(1.0);
++    let scale = (label_w / atlas.font.width_text(label).max(1.0)).min(1.12);
++    ui::text_scaled(batch, atlas, label, x + 8.0, y + (h - 9.0 * scale) * 0.5, scale,
++        m::color(if active { ink::TEXT } else { ink::MUTED }));
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -281,6 +281,42 @@
+             payload: Some(payload(serial, key, page)),
+         })),
+     }
++}
++
++fn section_label(section: super::multiaccount_visual::Section) -> &'static str {
++    use super::multiaccount_visual::Section;
++    match section {
++        Section::Camera => "starling.multiaccount.form_camera",
++        Section::Controls => "starling.multiaccount.form_controls",
++        Section::Hud => "starling.multiaccount.form_hud",
++    }
++}
++
++fn section_payload(serial: u64, key: &str, page: usize, section: super::multiaccount_visual::Section) -> Tag {
++    Tag::compound(vec![
++        ("session", Tag::String(serial.to_string().as_str().into())),
++        ("page", Tag::String(page.to_string().as_str().into())),
++        ("account", Tag::String(key.into())),
++        ("section", Tag::String(section.id().into())),
++    ])
++}
++
++fn form_value(payload: Option<&Tag>, input: super::multiaccount_visual::Field)
++    -> Option<(bool, super::multiaccount_visual::FormValue)> {
++    use super::multiaccount_visual::{FormValue, Kind};
++    let payload = payload?;
++    let inherit_key = format!("inherit_{}", input.id());
++    let inherit = match payload.get(inherit_key.as_str())? {
++        Tag::Byte(0) => false, Tag::Byte(1) => true, _ => return None,
++    };
++    let value = match (input.kind(), payload.get(input.id())?) {
++        (Kind::Range { .. }, Tag::Float(bits)) => FormValue::Number(f32::from_bits(*bits)),
++        (Kind::Toggle { .. }, Tag::Byte(0)) => FormValue::Toggle(false),
++        (Kind::Toggle { .. }, Tag::Byte(1)) => FormValue::Toggle(true),
++        (Kind::Indicator, Tag::String(value)) => FormValue::Indicator(value.to_string().ok()?.parse().ok()?),
++        _ => return None,
++    };
++    Some((inherit, value))
+ }
+ 
+ fn view_button(label: Text, action: &str, leader: u64, key: &str, page: usize, target: u64) -> Button {
+@@ -748,38 +784,22 @@
+         let prefs = super::multiaccount_session::account_options(key).ok()
+             .and_then(|file| visual::load(&file).ok());
+         let mut body = vec![Body::Message {
+-            contents: text("starling.multiaccount.visual_help"), width: 240,
++            contents: text("starling.multiaccount.form_overview"), width: 240,
+         }];
+         let mut actions = Vec::new();
+         if let Some(prefs) = prefs {
+-            let inherit = || text("starling.multiaccount.visual_inherit");
+-            let fov = prefs.fov.map_or_else(inherit, |v| Text::literal(format!("{v}°")));
+-            let sensitivity = prefs.sensitivity.map_or_else(inherit, |v| Text::literal(format!("{v}%")));
+-            let yes_no = |value: Option<bool>| value.map_or_else(inherit, |v|
+-                text(if v {"options.on"} else {"options.off"}));
+-            let percent = |value: Option<u16>| value.map_or_else(inherit, |v| Text::literal(format!("{v}%")));
+-            let indicator = prefs.attack_indicator.map_or_else(inherit, |v| text(match v {
+-                1 => "starling.multiaccount.indicator_crosshair",
+-                2 => "starling.multiaccount.indicator_hotbar",
+-                _ => "options.off",
+-            }));
+-            let bobbing = yes_no(prefs.bobbing);
+-            for (key_text, value, id) in [
+-                ("starling.multiaccount.visual_fov", fov, "starling:multiaccount_visual_fov"),
+-                ("starling.multiaccount.visual_sensitivity", sensitivity, "starling:multiaccount_visual_sensitivity"),
+-                ("starling.multiaccount.visual_bobbing", bobbing, "starling:multiaccount_visual_bobbing"),
+-                ("starling.multiaccount.visual_touch_sensitivity", percent(prefs.touch_sensitivity), "starling:multiaccount_visual_touch_sensitivity"),
+-                ("starling.multiaccount.visual_virtual_mouse", percent(prefs.virtual_mouse_sensitivity), "starling:multiaccount_visual_virtual_mouse"),
+-                ("starling.multiaccount.visual_invert_x", yes_no(prefs.invert_x), "starling:multiaccount_visual_invert_x"),
+-                ("starling.multiaccount.visual_invert_y", yes_no(prefs.invert_y), "starling:multiaccount_visual_invert_y"),
+-                ("starling.multiaccount.visual_subtitles", yes_no(prefs.subtitles), "starling:multiaccount_visual_subtitles"),
+-                ("starling.multiaccount.visual_notification_time", percent(prefs.notification_time), "starling:multiaccount_visual_notification_time"),
+-                ("starling.multiaccount.visual_attack_indicator", indicator, "starling:multiaccount_visual_attack_indicator"),
+-                ("starling.multiaccount.visual_vignette", yes_no(prefs.vignette), "starling:multiaccount_visual_vignette"),
+-                ("starling.multiaccount.visual_text_background", percent(prefs.text_background.map(u16::from)), "starling:multiaccount_visual_text_background"),
+-                ("starling.multiaccount.visual_suggestions", yes_no(prefs.suggestions), "starling:multiaccount_visual_suggestions"),
+-            ] {
+-                actions.push(button(Text::translate(key_text, &[value]), id, serial, Some(key), page));
++            let custom = visual::Section::ALL.iter().flat_map(|section| section.fields())
++                .filter(|field| field.read(prefs).is_some()).count();
++            body.push(Body::Message { contents: Text::translate("starling.multiaccount.form_count",
++                &[Text::literal(custom.to_string())]), width: 240 });
++            for section in visual::Section::ALL {
++                actions.push(Button {
++                    label: text(section_label(section)), tooltip: None, width: 200,
++                    action: Some(Action::Static(Click::Custom {
++                        id: "starling:multiaccount_settings_group".into(),
++                        payload: Some(section_payload(serial, key, page, section)),
++                    })),
++                });
+             }
+         } else {
+             body.push(Body::Message { contents: text("starling.multiaccount.visual_error"), width: 240 });
+@@ -791,6 +811,52 @@
+         self.show_multiaccount_actions_dialog(
+             Text::translate("starling.multiaccount.visual_account", &[Text::literal(account.name().to_owned())]),
+             body, actions, Vec::new());
++    }
++
++    fn show_multiaccount_settings_form(&mut self, key: &str, page: usize, serial: u64,
++        section: super::multiaccount_visual::Section,
++    ) {
++        use super::multiaccount_visual::{self as visual, FormValue, Kind as FormKind};
++        let active = sunrise_client::accounts::player_key();
++        let Some(account) = available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++            .into_iter().find(|account| account.key() == key) else { return; };
++        let Some(prefs) = super::multiaccount_session::account_options(key).ok()
++            .and_then(|file| visual::load(&file).ok()) else {
++            self.show_multiaccount_visual_dialog(key, page, serial); return;
++        };
++        let mut inputs = Vec::new();
++        for &field in section.fields() {
++            let stored = field.read(prefs);
++            let label = text(field.label());
++            inputs.push(Input { key: format!("inherit_{}", field.id()), control: Control::Boolean {
++                label: Text::translate("starling.multiaccount.form_inherit", &[label.clone()]),
++                initial: stored.is_none(), on_true: "true".into(), on_false: "false".into(),
++            }});
++            let value = stored.unwrap_or_else(|| field.inherited_default());
++            let control = match (field.kind(), value) {
++                (FormKind::Range { min, max, step, .. }, FormValue::Number(value)) =>
++                    Control::NumberRange { width: 240, label, label_format: "options.generic_value".into(),
++                        start: f32::from(min), end: f32::from(max), initial: Some(value), step: Some(f32::from(step)) },
++                (FormKind::Toggle { .. }, FormValue::Toggle(value)) =>
++                    Control::Boolean { label, initial: value, on_true: "true".into(), on_false: "false".into() },
++                (FormKind::Indicator, FormValue::Indicator(value)) =>
++                    Control::SingleOption { width: 240, label, label_visible: true,
++                        options: [(0, "options.off"), (1, "starling.multiaccount.indicator_crosshair"),
++                            (2, "starling.multiaccount.indicator_hotbar")].into_iter().map(|(n, label)|
++                                (n.to_string(), Some(text(label)), n == value)).collect() },
++                _ => return,
++            };
++            inputs.push(Input { key: field.id().into(), control });
++        }
++        let body = vec![Body::Message { contents: text("starling.multiaccount.form_edit_help"), width: 240 }];
++        let actions = vec![
++            Button { label: text("starling.multiaccount.form_apply"), tooltip: None, width: 200,
++                action: Some(Action::Custom { id: "starling:multiaccount_settings_save".into(),
++                    additions: Some(section_payload(serial, key, page, section)) }) },
++            button(text("starling.multiaccount.form_cancel"), "starling:multiaccount_visual", serial, Some(key), page),
++        ];
++        self.show_multiaccount_actions_dialog(Text::translate("starling.multiaccount.form_title",
++            &[Text::literal(account.name().to_owned()), text(section_label(section))]), body, actions, inputs);
+     }
+ 
+     /// Inspect this profile's existing navigation state; controls never start
+@@ -1019,6 +1085,30 @@
+             return;
+         }
+         match id {
++            "starling:multiaccount_settings_group" | "starling:multiaccount_settings_save" => {
++                use super::multiaccount_visual as visual;
++                let Some(key) = field(payload, "account") else { return; };
++                let Some(section) = field(payload, "section").as_deref().and_then(visual::Section::parse) else { return; };
++                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
++                let active = sunrise_client::accounts::player_key();
++                if !available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++                    .iter().any(|account| account.key() == key) { return; }
++                if id == "starling:multiaccount_settings_save" {
++                    let saved = super::multiaccount_session::account_options(&key).ok().is_some_and(|file| {
++                        visual::load(&file).ok()
++                            .and_then(|p| p.apply_group(section, |f| form_value(payload, f)))
++                            .is_some_and(|p| visual::save(&file, p).is_ok())
++                    });
++                    if saved {
++                        self.client.multiaccount.commands.push_back(Command::RefreshVisualPreferences { key: key.clone(), leader: serial });
++                        self.chat_line(text("starling.multiaccount.form_saved"));
++                        self.show_multiaccount_visual_dialog(&key, page, serial);
++                        return;
++                    }
++                    self.chat_line(text("starling.multiaccount.visual_error"));
++                }
++                self.show_multiaccount_settings_form(&key, page, serial, section);
++            }
+             "starling:multiaccount_visual" | "starling:multiaccount_visual_fov"
+             | "starling:multiaccount_visual_sensitivity" | "starling:multiaccount_visual_bobbing"
+             | "starling:multiaccount_visual_touch_sensitivity" | "starling:multiaccount_visual_virtual_mouse"
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+@@ -172,6 +172,166 @@
+         }
+         if lines.next().is_some() || !v.valid() { return Err(invalid()); }
+         Ok(v)
++    }
++}
++
++
++/// The native sheet edits one group at a time; unsubmitted groups are preserved.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Section { Camera, Controls, Hud }
++impl Section {
++    pub const ALL: [Self; 3] = [Self::Camera, Self::Controls, Self::Hud];
++    pub fn id(self) -> &'static str {
++        match self { Self::Camera => "camera", Self::Controls => "controls", Self::Hud => "hud" }
++    }
++    pub fn parse(id: &str) -> Option<Self> { Self::ALL.into_iter().find(|s| s.id() == id) }
++    pub fn fields(self) -> &'static [Field] {
++        match self {
++            Self::Camera => &[Field::Fov, Field::Bobbing, Field::Vignette],
++            Self::Controls => &[Field::Sensitivity, Field::TouchSensitivity, Field::VirtualMouseSensitivity, Field::InvertX, Field::InvertY],
++            Self::Hud => &[Field::Subtitles, Field::NotificationTime, Field::AttackIndicator, Field::TextBackground, Field::Suggestions],
++        }
++    }
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Field {
++    Fov,
++    Bobbing,
++    Vignette,
++    Sensitivity,
++    TouchSensitivity,
++    VirtualMouseSensitivity,
++    InvertX,
++    InvertY,
++    Subtitles,
++    NotificationTime,
++    AttackIndicator,
++    TextBackground,
++    Suggestions,
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Kind {
++    Range { min: u16, max: u16, step: u16, default: u16 },
++    Toggle { default: bool },
++    Indicator,
++}
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum FormValue { Number(f32), Toggle(bool), Indicator(u8) }
++impl Field {
++    pub fn id(self) -> &'static str {
++        match self {
++            Self::Fov => "fov",
++            Self::Bobbing => "bobbing",
++            Self::Vignette => "vignette",
++            Self::Sensitivity => "sensitivity",
++            Self::TouchSensitivity => "touch_sensitivity",
++            Self::VirtualMouseSensitivity => "virtual_mouse_sensitivity",
++            Self::InvertX => "invert_x",
++            Self::InvertY => "invert_y",
++            Self::Subtitles => "subtitles",
++            Self::NotificationTime => "notification_time",
++            Self::AttackIndicator => "attack_indicator",
++            Self::TextBackground => "text_background",
++            Self::Suggestions => "suggestions",
++        }
++    }
++    pub fn label(self) -> &'static str {
++        match self {
++            Self::Fov => "starling.multiaccount.form_fov",
++            Self::Bobbing => "starling.multiaccount.form_bobbing",
++            Self::Vignette => "starling.multiaccount.form_vignette",
++            Self::Sensitivity => "starling.multiaccount.form_sensitivity",
++            Self::TouchSensitivity => "starling.multiaccount.form_touch_sensitivity",
++            Self::VirtualMouseSensitivity => "starling.multiaccount.form_virtual_mouse",
++            Self::InvertX => "starling.multiaccount.form_invert_x",
++            Self::InvertY => "starling.multiaccount.form_invert_y",
++            Self::Subtitles => "starling.multiaccount.form_subtitles",
++            Self::NotificationTime => "starling.multiaccount.form_notification_time",
++            Self::AttackIndicator => "starling.multiaccount.form_attack_indicator",
++            Self::TextBackground => "starling.multiaccount.form_text_background",
++            Self::Suggestions => "starling.multiaccount.form_suggestions",
++        }
++    }
++    pub fn kind(self) -> Kind {
++        match self {
++            Self::Fov => Kind::Range { min: 30, max: 110, step: 1, default: 70 },
++            Self::Bobbing => Kind::Toggle { default: true },
++            Self::Vignette => Kind::Toggle { default: true },
++            Self::Sensitivity => Kind::Range { min: 0, max: 100, step: 1, default: 50 },
++            Self::TouchSensitivity => Kind::Range { min: 10, max: 300, step: 5, default: 100 },
++            Self::VirtualMouseSensitivity => Kind::Range { min: 25, max: 300, step: 5, default: 100 },
++            Self::InvertX => Kind::Toggle { default: false },
++            Self::InvertY => Kind::Toggle { default: false },
++            Self::Subtitles => Kind::Toggle { default: false },
++            Self::NotificationTime => Kind::Range { min: 50, max: 300, step: 5, default: 100 },
++            Self::AttackIndicator => Kind::Indicator,
++            Self::TextBackground => Kind::Range { min: 0, max: 100, step: 1, default: 50 },
++            Self::Suggestions => Kind::Toggle { default: true },
++        }
++    }
++    pub fn read(self, prefs: Preferences) -> Option<FormValue> {
++        match self {
++            Self::Fov => prefs.fov.map(|n| FormValue::Number(f32::from(n))),
++            Self::Bobbing => prefs.bobbing.map(FormValue::Toggle),
++            Self::Vignette => prefs.vignette.map(FormValue::Toggle),
++            Self::Sensitivity => prefs.sensitivity.map(|n| FormValue::Number(f32::from(n))),
++            Self::TouchSensitivity => prefs.touch_sensitivity.map(|n| FormValue::Number(f32::from(n))),
++            Self::VirtualMouseSensitivity => prefs.virtual_mouse_sensitivity.map(|n| FormValue::Number(f32::from(n))),
++            Self::InvertX => prefs.invert_x.map(FormValue::Toggle),
++            Self::InvertY => prefs.invert_y.map(FormValue::Toggle),
++            Self::Subtitles => prefs.subtitles.map(FormValue::Toggle),
++            Self::NotificationTime => prefs.notification_time.map(|n| FormValue::Number(f32::from(n))),
++            Self::AttackIndicator => prefs.attack_indicator.map(FormValue::Indicator),
++            Self::TextBackground => prefs.text_background.map(|n| FormValue::Number(f32::from(n))),
++            Self::Suggestions => prefs.suggestions.map(FormValue::Toggle),
++        }
++    }
++    pub fn inherited_default(self) -> FormValue {
++        match self.kind() {
++            Kind::Range { default, .. } => FormValue::Number(f32::from(default)),
++            Kind::Toggle { default } => FormValue::Toggle(default),
++            Kind::Indicator => FormValue::Indicator(1),
++        }
++    }
++    fn checked(self, value: FormValue) -> bool {
++        match (self.kind(), value) {
++            (Kind::Range { min, max, .. }, FormValue::Number(n)) =>
++                n.is_finite() && n.fract() == 0.0 && n >= f32::from(min) && n <= f32::from(max),
++            (Kind::Toggle { .. }, FormValue::Toggle(_)) => true,
++            (Kind::Indicator, FormValue::Indicator(n)) => n <= 2,
++            _ => false,
++        }
++    }
++    fn write(self, prefs: &mut Preferences, value: Option<FormValue>) {
++        match self {
++            Self::Fov => prefs.fov = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u8), _ => None }),
++            Self::Bobbing => prefs.bobbing = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++            Self::Vignette => prefs.vignette = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++            Self::Sensitivity => prefs.sensitivity = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u8), _ => None }),
++            Self::TouchSensitivity => prefs.touch_sensitivity = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u16), _ => None }),
++            Self::VirtualMouseSensitivity => prefs.virtual_mouse_sensitivity = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u16), _ => None }),
++            Self::InvertX => prefs.invert_x = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++            Self::InvertY => prefs.invert_y = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++            Self::Subtitles => prefs.subtitles = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++            Self::NotificationTime => prefs.notification_time = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u16), _ => None }),
++            Self::AttackIndicator => prefs.attack_indicator = value.and_then(|v| match v { FormValue::Indicator(n) => Some(n), _ => None }),
++            Self::TextBackground => prefs.text_background = value.and_then(|v| match v { FormValue::Number(n) => Some(n as u8), _ => None }),
++            Self::Suggestions => prefs.suggestions = value.and_then(|v| match v { FormValue::Toggle(n) => Some(n), _ => None }),
++        }
++    }
++}
++impl Preferences {
++    /// Apply the complete group atomically. A missing or malformed control is
++    /// an error, including controls whose "inherit" checkbox is set.
++    pub fn apply_group(mut self, section: Section,
++        mut get: impl FnMut(Field) -> Option<(bool, FormValue)>,
++    ) -> Option<Self> {
++        for &field in section.fields() {
++            let (inherit, value) = get(field)?;
++            if !field.checked(value) { return None; }
++            field.write(&mut self, (!inherit).then_some(value));
++        }
++        self.valid().then_some(self)
+     }
+ }
+ 
+@@ -339,4 +499,37 @@
+         let on = Preferences { invert_y: Some(true), ..Default::default() }.resolve(baseline);
+         assert!(on.invert_y && on.touch_invert_y);
+     }
+-}
++
++    #[test]
++    fn group_schema_lists_each_setting_once() {
++        let mut set = std::collections::BTreeSet::new();
++        for section in Section::ALL {
++            assert_eq!(Section::parse(section.id()), Some(section));
++            for field in section.fields() { assert!(set.insert(field.id())); assert!(field.checked(field.inherited_default())); }
++        }
++        assert_eq!(set.len(), 13); assert_eq!(Section::parse("bad"), None);
++    }
++    #[test]
++    fn apply_group_preserves_unedited_groups_and_inheritance() {
++        let before = Preferences { touch_sensitivity: Some(175), fov: Some(95), subtitles: Some(true), ..Default::default() };
++        let after = before.apply_group(Section::Camera, |f| Some(match f {
++            Field::Fov => (false, FormValue::Number(80.0)),
++            Field::Bobbing => (false, FormValue::Toggle(false)),
++            _ => (true, f.inherited_default()),
++        })).unwrap();
++        assert_eq!(after.fov, Some(80)); assert_eq!(after.bobbing, Some(false));
++        assert_eq!(after.vignette, None); assert_eq!(after.touch_sensitivity, Some(175));
++        assert_eq!(after.subtitles, Some(true));
++    }
++    #[test]
++    fn incomplete_malformed_or_nonfinite_group_is_rejected() {
++        let before = Preferences { fov: Some(80), ..Default::default() };
++        for value in [FormValue::Number(f32::NAN), FormValue::Number(111.0),
++            FormValue::Number(90.5), FormValue::Toggle(true)] {
++            assert!(before.apply_group(Section::Camera, |f| Some((true,
++                if f == Field::Fov { value } else { f.inherited_default() }))).is_none());
++        }
++        assert!(before.apply_group(Section::Camera, |f| (f != Field::Bobbing).then_some((false, f.inherited_default()))).is_none());
++        assert_eq!(before.fov, Some(80));
++    }
++}
+diff --git a/crates/sunrise-client-render/src/ui.rs b/crates/sunrise-client-render/src/ui.rs
+--- a/crates/sunrise-client-render/src/ui.rs
++++ b/crates/sunrise-client-render/src/ui.rs
+@@ -1644,6 +1644,15 @@
+         batch, atlas, [x, y, w, 20.0], label, value, hover, focused, can_change_value,
+         active, dragging, false,
+     );
++}
++
++/// Dialog's local settings can use a touch-sized Material slider without
++/// introducing a second geometry for hit testing.
++pub fn local_dialog_slider(
++    batch: &mut HudBatch, atlas: &HudAtlas, rect: [f32; 4],
++    label: &Text, value: f32, hovered: bool, dragging: bool,
++) {
++    slider_rect_ext(batch, atlas, rect, label, value, hovered, false, false, true, dragging, true);
+ }
+ 
+ // The full target is also the rectangle exported to the controller and mod widgets.
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1026,5 +1026,29 @@
+   "starling.multiaccount.navigation_loading": "Waiting for a current session snapshot…",
+   "starling.multiaccount.navigation_offline": "Account is not in an active session.",
+   "starling.multiaccount.navigation_stop": "Stop navigation",
+-  "starling.multiaccount.navigation_refresh": "Refresh status"
++  "starling.multiaccount.navigation_refresh": "Refresh status",
++  "starling.multiaccount.form_overview": "Choose a settings group. Values are stored separately for this profile.",
++  "starling.multiaccount.form_count": "Custom preferences: %s / 13",
++  "starling.multiaccount.form_camera": "Camera",
++  "starling.multiaccount.form_controls": "Controls",
++  "starling.multiaccount.form_hud": "HUD and accessibility",
++  "starling.multiaccount.form_title": "%s · %s",
++  "starling.multiaccount.form_inherit": "Inherit: %s",
++  "starling.multiaccount.form_edit_help": "Turn off Inherit to use the control below. Apply saves this group; Back discards unsaved changes.",
++  "starling.multiaccount.form_apply": "Apply",
++  "starling.multiaccount.form_cancel": "Back without saving",
++  "starling.multiaccount.form_saved": "Clone settings saved.",
++  "starling.multiaccount.form_fov": "Field of view (°)",
++  "starling.multiaccount.form_bobbing": "View bobbing",
++  "starling.multiaccount.form_vignette": "Vignette",
++  "starling.multiaccount.form_sensitivity": "Mouse sensitivity (%)",
++  "starling.multiaccount.form_touch_sensitivity": "Touch sensitivity (%)",
++  "starling.multiaccount.form_virtual_mouse": "Virtual pointer speed (%)",
++  "starling.multiaccount.form_invert_x": "Invert X",
++  "starling.multiaccount.form_invert_y": "Invert Y",
++  "starling.multiaccount.form_subtitles": "Subtitles",
++  "starling.multiaccount.form_notification_time": "Notification duration (%)",
++  "starling.multiaccount.form_attack_indicator": "Attack indicator",
++  "starling.multiaccount.form_text_background": "Text background (%)",
++  "starling.multiaccount.form_suggestions": "Command suggestions"
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -856,5 +856,29 @@
+   "starling.multiaccount.navigation_loading": "Ожидание актуального снимка сессии…",
+   "starling.multiaccount.navigation_offline": "Аккаунт не находится в активной сессии.",
+   "starling.multiaccount.navigation_stop": "Остановить",
+-  "starling.multiaccount.navigation_refresh": "Обновить статус"
++  "starling.multiaccount.navigation_refresh": "Обновить статус",
++  "starling.multiaccount.form_overview": "Выбери раздел. Настройки сохраняются отдельно для этого профиля.",
++  "starling.multiaccount.form_count": "Личные параметры: %s / 13",
++  "starling.multiaccount.form_camera": "Камера",
++  "starling.multiaccount.form_controls": "Управление",
++  "starling.multiaccount.form_hud": "HUD и доступность",
++  "starling.multiaccount.form_title": "%s · %s",
++  "starling.multiaccount.form_inherit": "Как у основного: %s",
++  "starling.multiaccount.form_edit_help": "Выключи «Как у основного», чтобы задать своё значение. «Применить» сохраняет раздел; «Назад» отменяет несохранённые изменения.",
++  "starling.multiaccount.form_apply": "Применить",
++  "starling.multiaccount.form_cancel": "Назад без сохранения",
++  "starling.multiaccount.form_saved": "Настройки клона сохранены.",
++  "starling.multiaccount.form_fov": "Угол обзора (°)",
++  "starling.multiaccount.form_bobbing": "Покачивание камеры",
++  "starling.multiaccount.form_vignette": "Виньетка",
++  "starling.multiaccount.form_sensitivity": "Чувствительность мыши (%)",
++  "starling.multiaccount.form_touch_sensitivity": "Чувствительность касаний (%)",
++  "starling.multiaccount.form_virtual_mouse": "Скорость курсора (%)",
++  "starling.multiaccount.form_invert_x": "Инверсия X",
++  "starling.multiaccount.form_invert_y": "Инверсия Y",
++  "starling.multiaccount.form_subtitles": "Субтитры",
++  "starling.multiaccount.form_notification_time": "Время уведомлений (%)",
++  "starling.multiaccount.form_attack_indicator": "Индикатор атаки",
++  "starling.multiaccount.form_text_background": "Фон текста (%)",
++  "starling.multiaccount.form_suggestions": "Подсказки команд"
+ }
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs
+@@ -0,0 +1,62 @@
++//! Geometry of the local clone settings sheet, independent from rendering.
++#[derive(Clone, Copy, Debug)]
++pub(super) struct Sheet {
++    pub panel: f32,
++    pub x: f32,
++    pub left: f32,
++    pub width: f32,
++    pub row: f32,
++    pub top: f32,
++    pub header: f32,
++    pub available: f32,
++    pub done: [f32; 4],
++    pub apply: Option<[f32; 4]>,
++}
++
++pub(super) fn geometry(w: f32, h: f32, safe_top: f32, scale: f32, has_save: bool) -> Sheet {
++    let panel = (w - 16.0).min(560.0);
++    let x = ((w - panel) * 0.5).floor();
++    let left = x + 8.0;
++    let width = panel - 16.0;
++    let row = (48.0 * scale.clamp(0.75, 5.0)).ceil()
++        .min(((h - safe_top - 10.0) * 0.42).max(16.0))
++        .min(width * 0.5);
++    let top = safe_top;
++    let header = top + row + 8.0;
++    let available = (h - header - 8.0).max(1.0);
++    let done_w = (panel * 0.23).clamp(44.0, 86.0);
++    let done_x = x + panel - done_w - 8.0;
++    let apply = (has_save && panel >= 330.0).then(|| {
++        let width = (panel * 0.26).clamp(72.0, 110.0);
++        [done_x - width - 6.0, top, width, row]
++    });
++    Sheet { panel, x, left, width, row, top, header, available,
++        done: [done_x, top, done_w, row], apply }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn phone_tablet_and_keyboard_geometry_keeps_targets_in_bounds() {
++        for (w,h,top,scale) in [(200.,126.,26.,1.), (254.,180.,26.,1.25), (360.,640.,26.,1.),
++            (780.,300.,26.,1.5), (760.,72.,26.,5.), (1000.,550.,26.,2.)] {
++            let s = geometry(w,h,top,scale,true);
++            assert!(s.x >= 0. && s.x + s.panel <= w);
++            assert!(s.left >= s.x && s.left + s.width <= s.x+s.panel);
++            assert!(s.top >= top && s.row > 0.);
++            assert!(s.header >= s.done[1]+s.done[3] && s.header+s.available <= h);
++            if let Some(a)=s.apply {
++                assert!(a[0] >= s.left);
++                assert!(a[0]+a[2] < s.done[0]);
++                assert!(a[1]+a[3] < s.header);
++            }
++        }
++    }
++    #[test]
++    fn narrow_sheet_scrolls_apply_instead_of_overlapping_header() {
++        assert!(geometry(280.,360.,26.,1.,true).apply.is_none());
++        assert!(geometry(500.,360.,26.,1.,true).apply.is_some());
++        assert!(geometry(500.,360.,26.,1.,false).apply.is_none());
++    }
++}
