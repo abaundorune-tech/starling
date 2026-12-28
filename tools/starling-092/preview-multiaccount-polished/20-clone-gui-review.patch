@@ -1,0 +1,743 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs.rs
+@@ -697,7 +697,8 @@
+         }
+         let Some(layout) = self.dialog_layout() else { return false };
+         let [x, y, w, h] = layout.area;
+-        ui::scrollbar_hit(cursor, x + w - 6.0, y, y + h, layout.content)
++        let point = clone_ink::scrollbar_cursor(&open.dialog, cursor, layout.area);
++        ui::scrollbar_hit(point, x + w - 6.0, y, y + h, layout.content)
+     }
+ 
+     /// `WaitingForResponseScreen.tick` (`WaitingForResponseScreen.java:53-64`):
+@@ -1056,14 +1057,12 @@
+                             }
+                             let y = if settings_sheet { y + (ch - BOX) * 0.5 } else { y };
+                             batch.sprite_scaled(atlas, sprite, x, y, BOX, BOX, u32::MAX);
+-                            batch.text_styled(
+-                                atlas,
+-                                label,
+-                                x + BOX + 4.0,
+-                                y + 4.0,
+-                                rgba(224, 224, 224, 255),
+-                                true,
+-                            );
++                            let left = x + BOX + 4.0;
++                            if settings_sheet && atlas.font.width_text(label) > cw - BOX - 6.0 {
++                                ui::scrolling_text(batch, atlas, label, left, x + cw - 2.0, y, y + BOX, rgba(224, 224, 224, 255));
++                            } else {
++                                batch.text_styled(atlas, label, left, y + 4.0, rgba(224, 224, 224, 255), true);
++                            }
+                         }
+                         widgets::ResolvedEngineWidget::Draw(props) => {
+                             let [rx, ry, rw, rh] = props.rect;
+@@ -1121,14 +1120,12 @@
+                             }
+                             let ry = if settings_sheet { ry + (rh - BOX) * 0.5 } else { ry };
+                             batch.sprite_scaled(atlas, sprite, rx, ry, BOX, BOX, tint);
+-                            batch.text_styled(
+-                                atlas,
+-                                draw_label,
+-                                rx + BOX + 4.0,
+-                                ry + 4.0,
+-                                text_color,
+-                                true,
+-                            );
++                            let left = rx + BOX + 4.0;
++                            if settings_sheet && atlas.font.width_text(draw_label) > rw - BOX - 6.0 {
++                                ui::scrolling_text(batch, atlas, draw_label, left, rx + rw - 2.0, ry, ry + BOX, text_color);
++                            } else {
++                                batch.text_styled(atlas, draw_label, left, ry + 4.0, text_color, true);
++                            }
+                         }
+                     }
+                 }
+@@ -1357,7 +1354,8 @@
+         #[cfg(target_os = "android")]
+         if open.local && clone_ink::supported(&open.dialog, size.0, size.1) {
+             let [x, y, w, h] = layout.area;
+-            if open.scroll.press(cursor, x + w - 6.0, y, y + h, layout.content) {
++            let point = clone_ink::scrollbar_cursor(&open.dialog, cursor, layout.area);
++            if open.scroll.press(point, x + w - 6.0, y, y + h, layout.content) {
+                 return Ok(true);
+             }
+         }
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -60,6 +60,11 @@
+     matches!(&dialog.kind, Kind::MultiAction { actions, exit: Some(_), .. } if settings_actions(actions))
+ }
+ 
++/// Feed the same reserved column to gesture classification and press.
++pub(super) fn scrollbar_cursor(dialog: &Dialog, cursor: (f32, f32), area: [f32; 4]) -> (f32, f32) {
++    if settings_sheet(dialog) { settings_geometry::scroll_cursor(cursor, area) } else { cursor }
++}
++
+ fn actions_of(dialog: &Dialog) -> Option<&[Button]> {
+     let Kind::MultiAction { actions, exit: Some(_), .. } = &dialog.kind else { return None };
+     let account = actions.iter().any(|b| matches!(id(b), Some("starling:multiaccount_select" | ADD)));
+@@ -107,7 +112,15 @@
+     dialog: &Dialog, font: &Font, size: (f32, f32), phone: Phone,
+     actions: &[Button],
+ ) -> (Layout, Option<[f32; 4]>) {
+-    let (w, h, safe_top) = phone.bounds(size.0, size.1);
++    let (w, h, safe_top) = settings_geometry::sheet_bounds(
++        size.0, size.1, phone.ime, phone.scale, phone.mouse_keys, SAFE_TOP,
++    );
++    if h - safe_top < 44.0 {
++        // Even two emergency-height rows would land behind the IME. Keep
++        // the state open but expose no phantom buttons until it retracts.
++        return (Layout { title: (0.0, 0.0), warning: [0.0; 4], area: [0.0; 4],
++            content: 0.0, body: Vec::new(), footer: Vec::new() }, None);
++    }
+     let apply = actions.iter().position(|b| id(b) == Some("starling:multiaccount_settings_save"));
+     let geometry = settings_geometry::geometry(w, h, safe_top, phone.scale, apply.is_some());
+     let settings_geometry::Sheet { panel, x, left, width, row, top, header, available,
+@@ -469,6 +482,11 @@
+         m::color(if active { ink::TEXT } else { ink::MUTED }));
+     let label_w = (left - x - 14.0).max(1.0);
+     let scale = (label_w / atlas.font.width_text(label).max(1.0)).min(1.12);
+-    ui::text_scaled(batch, atlas, label, x + 8.0, y + (h - 9.0 * scale) * 0.5, scale,
+-        m::color(if active { ink::TEXT } else { ink::MUTED }));
+-}
++    let color = m::color(if active { ink::TEXT } else { ink::MUTED });
++    if scale < 0.9 {
++        // Do not shrink a long translated label until it is unreadable.
++        ui::scrolling_text(batch, atlas, label, x + 8.0, x + 8.0 + label_w, y, y + h, color);
++    } else {
++        ui::text_scaled(batch, atlas, label, x + 8.0, y + (h - 9.0 * scale) * 0.5, scale, color);
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/settings_geometry.rs
+@@ -13,21 +13,54 @@
+     pub apply: Option<[f32; 4]>,
+ }
+ 
++// The visual thumb stays 6 GUI units wide. Reserve a wider column for touch;
++// it never overlaps sliders, checks or buttons. Width is viewport-based so
++// touch routing can reproduce it from Layout.area without a second DPI read.
++pub(super) fn scroll_gutter(panel: f32) -> f32 {
++    (panel * 0.085).clamp(20.0, 44.0)
++}
++
++pub(super) fn scroll_cursor((px, py): (f32, f32), [x, y, w, h]: [f32; 4]) -> (f32, f32) {
++    if py >= y && py < y + h && px >= x + w - scroll_gutter(w) && px < x + w {
++        (x + w - 3.0, py)
++    } else {
++        (px, py)
++    }
++}
++
++/// In GUI units. Never fabricate space behind the Android keyboard. The
++/// bottom mouse overlay and IME occupy the same edge, not stacked insets.
++pub(super) fn sheet_bounds(w: f32, h: f32, ime: f32, scale: f32, mouse: bool, safe: f32)
++    -> (f32, f32, f32)
++{
++    let side = mouse && w >= 254.0 && w > h;
++    let foot = if mouse && !side { 54.0 } else { 0.0 };
++    let w = if side { w - 54.0 } else { w };
++    let h = (h - ime.max(foot)).max(0.0);
++    let excess = (h - safe - 600.0 * scale.clamp(0.8, 5.0)).max(0.0);
++    (w, h - excess * 0.5, safe + excess * 0.5)
++}
++
+ pub(super) fn geometry(w: f32, h: f32, safe_top: f32, scale: f32, has_save: bool) -> Sheet {
+     let panel = (w - 16.0).min(560.0);
+     let x = ((w - panel) * 0.5).floor();
+     let left = x + 8.0;
+-    let width = panel - 16.0;
++    let width = panel - 8.0 - scroll_gutter(panel) - 2.0;
+     let row = (48.0 * scale.clamp(0.75, 5.0)).ceil()
+-        .min(((h - safe_top - 10.0) * 0.42).max(16.0))
++        // Reserve one *complete* visible row below the pinned header.
++        .min(((h - safe_top - 16.0) * 0.5).max(1.0))
+         .min(width * 0.5);
+     let top = safe_top;
+     let header = top + row + 8.0;
+     let available = (h - header - 8.0).max(1.0);
+-    let done_w = (panel * 0.23).clamp(44.0, 86.0);
++    // In the normal viewport the entire 48dp height must be hittable
++    // horizontally too, even on a narrow high-density phone.
++    let done_w = (panel * 0.23).clamp(44.0, 86.0).max(row.min(panel * 0.40));
+     let done_x = x + panel - done_w - 8.0;
+-    let apply = (has_save && panel >= 330.0).then(|| {
+-        let width = (panel * 0.26).clamp(72.0, 110.0);
++    let width_for_apply = (panel * 0.26).clamp(72.0, 110.0).max(row);
++    let title_width = done_x - 6.0 - width_for_apply - 6.0 - (left + 2.0);
++    let apply = (has_save && panel >= 330.0 && title_width >= 108.0).then(|| {
++        let width = width_for_apply;
+         [done_x - width - 6.0, top, width, row]
+     });
+     Sheet { panel, x, left, width, row, top, header, available,
+@@ -59,4 +92,53 @@
+         assert!(geometry(500.,360.,26.,1.,true).apply.is_some());
+         assert!(geometry(500.,360.,26.,1.,false).apply.is_none());
+     }
++    #[test]
++    fn phone_rotation_and_ime_use_only_the_visible_viewport() {
++        let (w, h, top) = sheet_bounds(360., 780., 320., 1., true, 26.);
++        assert_eq!((w, h, top), (360., 460., 26.)); // bottom rail is not counted twice
++        let rotated = sheet_bounds(780., 360., 190., 1., true, 26.);
++        assert_eq!(rotated, (726., 170., 26.)); // lateral rail outside of controls
++        for ime in [0., 24., 72., 150., 240., 345., 360., 400.] {
++            let (_, bottom, _) = sheet_bounds(780., 360., ime, 1., true, 26.);
++            assert!(bottom <= (360.0_f32 - ime).max(0.0));
++        }
++        assert!(sheet_bounds(780., 360., 345., 1., true, 26.).1 < 26.);
++    }
++
++    #[test]
++    fn scrollbar_column_enlarges_hits_but_does_not_steal_rows_or_header() {
++        for (w, h) in [(200., 126.), (360., 780.), (780., 360.), (1080., 550.)] {
++            let s = geometry(w, h, 26., 1., true);
++            let area = [s.x, s.header, s.panel, s.available];
++            let right = s.x + s.panel;
++            let split = right - scroll_gutter(s.panel);
++            assert!(split >= s.left + s.width + 1.0);
++            assert!(right - split >= 20.0);
++            let y = s.header + 2.0;
++            for px in [split, split + 1.0, right - 5.0, right - 0.01] {
++                assert_eq!(scroll_cursor((px, y), area), (right - 3.0, y));
++            }
++            for (px, py) in [(s.left + s.width, y), (split - 1., y), (right, y),
++                (split, s.top), (right - 2., s.header + s.available)] {
++                assert_eq!(scroll_cursor((px, py), area), (px, py));
++            }
++        }
++    }
++
++    #[test]
++    fn pinned_actions_leave_title_and_touch_room_across_densities() {
++        for w in [200., 248., 320., 348., 360., 430., 560., 800.] {
++            for h in [72., 126., 200., 360., 780.] {
++                for scale in [0.75, 1., 1.5, 2., 3., 5.] {
++                    let s = geometry(w, h, 26., scale, true);
++                    assert!(s.done[0] - s.left > 24.);
++                    if let Some(a) = s.apply {
++                        assert!(a[0] - (s.left + 2.) >= 114.);
++                        assert!(a[2] >= s.row && a[0] + a[2] + 6.0 <= s.done[0] + 0.01);
++                    }
++                    assert!(s.row <= s.available);
++                }
++            }
++        }
++    }
+ }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -319,17 +319,18 @@
+     Some((inherit, value))
+ }
+ 
+-fn view_button(label: Text, action: &str, leader: u64, key: &str, page: usize, target: u64) -> Button {
++fn view_button(label: Text, action: &str, leader: u64, key: Option<&str>, page: usize, target: u64) -> Button {
++    let mut fields = vec![
++        ("session", Tag::String(leader.to_string().as_str().into())),
++        ("page", Tag::String(page.to_string().as_str().into())),
++        ("target", Tag::String(target.to_string().as_str().into())),
++    ];
++    if let Some(key) = key { fields.push(("account", Tag::String(key.into()))); }
+     Button {
+         label, tooltip: None, width: 200,
+         action: Some(Action::Static(Click::Custom {
+             id: action.into(),
+-            payload: Some(Tag::compound(vec![
+-                ("session", Tag::String(leader.to_string().as_str().into())),
+-                ("page", Tag::String(page.to_string().as_str().into())),
+-                ("account", Tag::String(key.into())),
+-                ("target", Tag::String(target.to_string().as_str().into())),
+-            ])),
++            payload: Some(Tag::compound(fields)),
+         })),
+     }
+ }
+@@ -545,13 +546,14 @@
+                 requested_page,
+             ));
+         }
+-        if self.client.split_account_key.is_some() && self.client.multiaccount.host_serial.is_some() {
+-            actions.push(button(
++        if self.client.split_account_key.is_some() && let Some(target) = self.client.multiaccount.host_serial {
++            actions.push(view_button(
+                 text("starling.multiaccount.view_host"),
+                 "starling:multiaccount_view_host",
+                 serial,
+                 None,
+                 requested_page,
++                target,
+             ));
+         }
+         if self.client.multiaccount.leader_key.is_some() && self.client.multiaccount.host_serial.is_some() {
+@@ -679,11 +681,11 @@
+         if let Some(target) = self.client.multiaccount.view_epochs.get(key) {
+             if choices.view {
+                 actions.push(view_button(text("starling.multiaccount.view_short"),
+-                    "starling:multiaccount_view", serial, key, page, target));
++                    "starling:multiaccount_view", serial, Some(key), page, target));
+             }
+             if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
+                 actions.push(view_button(text("starling.multiaccount.inventory_short"),
+-                    "starling:multiaccount_inventory", serial, key, page, target));
++                    "starling:multiaccount_inventory", serial, Some(key), page, target));
+             }
+         }
+         if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
+@@ -787,30 +789,66 @@
+             contents: text("starling.multiaccount.form_overview"), width: 240,
+         }];
+         let mut actions = Vec::new();
+-        if let Some(prefs) = prefs {
+-            let custom = visual::Section::ALL.iter().flat_map(|section| section.fields())
+-                .filter(|field| field.read(prefs).is_some()).count();
+-            body.push(Body::Message { contents: Text::translate("starling.multiaccount.form_count",
+-                &[Text::literal(custom.to_string())]), width: 240 });
+-            for section in visual::Section::ALL {
++        let reset_available = if let Some(prefs) = prefs {
++            let counts = visual::Section::ALL.map(|section| {
++                let fields = section.fields();
++                let custom = fields.iter().filter(|field| field.read(prefs).is_some()).count();
++                (section, custom, fields.len())
++            });
++            let custom: usize = counts.iter().map(|(_, n, _)| *n).sum();
++            let total: usize = counts.iter().map(|(_, _, n)| *n).sum();
++            body.push(Body::Message { contents: Text::translate("starling.multiaccount.ux_profile_count",
++                &[Text::literal(custom.to_string()), Text::literal(total.to_string())]), width: 240 });
++            for (section, count, total) in counts {
++                let label = Text::translate("starling.multiaccount.ux_section_count",
++                    &[text(section_label(section)), Text::literal(count.to_string()), Text::literal(total.to_string())]);
+                 actions.push(Button {
+-                    label: text(section_label(section)), tooltip: None, width: 200,
++                    label, tooltip: None, width: 200,
+                     action: Some(Action::Static(Click::Custom {
+                         id: "starling:multiaccount_settings_group".into(),
+                         payload: Some(section_payload(serial, key, page, section)),
+                     })),
+                 });
+             }
++            custom != 0
+         } else {
+             body.push(Body::Message { contents: text("starling.multiaccount.visual_error"), width: 240 });
+-        }
++            true // Let the user recover an unreadable sidecar, but only after confirming.
++        };
+         actions.push(button(text("starling.multiaccount.navigation_title"),
+             "starling:multiaccount_navigation", serial, Some(key), page));
+-        actions.push(button(text("starling.multiaccount.visual_reset"), "starling:multiaccount_visual_reset", serial, Some(key), page));
++        if reset_available {
++            actions.push(button(text("starling.multiaccount.visual_reset"),
++                "starling:multiaccount_visual_reset", serial, Some(key), page));
++        }
+         actions.push(button(text("starling.multiaccount.back"), "starling:multiaccount_account", serial, Some(key), page));
+         self.show_multiaccount_actions_dialog(
+             Text::translate("starling.multiaccount.visual_account", &[Text::literal(account.name().to_owned())]),
+             body, actions, Vec::new());
++    }
++
++    /// Review only. Even a legacy Reset action must not overwrite preferences on the first tap.
++    fn review_multiaccount_settings_reset(&mut self, key: &str, page: usize, serial: u64, name: &str) {
++        let mut confirm = button(text("starling.multiaccount.ux_reset_confirm"),
++            "starling:multiaccount_visual_reset_confirm", serial, Some(key), page);
++        let mut keep = button(text("starling.multiaccount.ux_keep"),
++            "starling:multiaccount_visual", serial, Some(key), page);
++        // The native confirmation lays these buttons side by side with an 8-unit gap.
++        confirm.width = 80;
++        keep.width = 96;
++        self.show_local_parsed_dialog(Dialog {
++            kind: Kind::Confirmation { yes: confirm, no: keep },
++            title: text("starling.multiaccount.ux_reset_title"),
++            external_title: None,
++            can_close_with_escape: true,
++            pause: false,
++            after_action: AfterAction::Close,
++            body: vec![Body::Message {
++                contents: Text::translate("starling.multiaccount.ux_reset_scope", &[Text::literal(name.to_owned())]),
++                width: 176,
++            }],
++            inputs: Vec::new(),
++        });
+     }
+ 
+     fn show_multiaccount_settings_form(&mut self, key: &str, page: usize, serial: u64,
+@@ -848,15 +886,16 @@
+             };
+             inputs.push(Input { key: field.id().into(), control });
+         }
+-        let body = vec![Body::Message { contents: text("starling.multiaccount.form_edit_help"), width: 240 }];
++        let body = vec![Body::Message { contents: text("starling.multiaccount.ux_form_help"), width: 240 }];
+         let actions = vec![
+             Button { label: text("starling.multiaccount.form_apply"), tooltip: None, width: 200,
+                 action: Some(Action::Custom { id: "starling:multiaccount_settings_save".into(),
+                     additions: Some(section_payload(serial, key, page, section)) }) },
+-            button(text("starling.multiaccount.form_cancel"), "starling:multiaccount_visual", serial, Some(key), page),
+         ];
+-        self.show_multiaccount_actions_dialog(Text::translate("starling.multiaccount.form_title",
+-            &[Text::literal(account.name().to_owned()), text(section_label(section))]), body, actions, inputs);
++        // The pinned footer and Escape share this static action; neither submits form inputs.
++        let cancel = button(text("gui.cancel"), "starling:multiaccount_visual", serial, Some(key), page);
++        self.show_multiaccount_dialog_with_exit(Text::translate("starling.multiaccount.form_title",
++            &[Text::literal(account.name().to_owned()), text(section_label(section))]), body, actions, inputs, cancel);
+     }
+ 
+     /// Inspect this profile's existing navigation state; controls never start
+@@ -890,7 +929,7 @@
+             }
+             if busy {
+                 actions.push(view_button(text("starling.multiaccount.navigation_stop"),
+-                    "starling:multiaccount_navigation_stop", serial, key, page, snapshot.clone_session));
++                    "starling:multiaccount_navigation_stop", serial, Some(key), page, snapshot.clone_session));
+             }
+         } else {
+             let online = self.client.multiaccount.view_epochs.contains_key(key);
+@@ -913,16 +952,27 @@
+         &mut self,
+         title: Text,
+         body: Vec<Body>,
+-        mut actions: Vec<Button>,
++        actions: Vec<Button>,
+         inputs: Vec<Input>,
+     ) {
+-        for action in &mut actions { action.width = 116; }
+         let exit = Button {
+             label: text("gui.done"),
+             tooltip: None,
+             width: 200,
+             action: None,
+         };
++        self.show_multiaccount_dialog_with_exit(title, body, actions, inputs, exit);
++    }
++
++    fn show_multiaccount_dialog_with_exit(
++        &mut self,
++        title: Text,
++        body: Vec<Body>,
++        mut actions: Vec<Button>,
++        inputs: Vec<Input>,
++        exit: Button,
++    ) {
++        for action in &mut actions { action.width = 116; }
+         let dialog = Dialog {
+             kind: Kind::MultiAction {
+                 actions,
+@@ -1116,13 +1166,17 @@
+             | "starling:multiaccount_visual_subtitles" | "starling:multiaccount_visual_notification_time"
+             | "starling:multiaccount_visual_attack_indicator" | "starling:multiaccount_visual_vignette"
+             | "starling:multiaccount_visual_text_background" | "starling:multiaccount_visual_suggestions"
+-            | "starling:multiaccount_visual_reset" => {
++            | "starling:multiaccount_visual_reset" | "starling:multiaccount_visual_reset_confirm" => {
+                 use super::multiaccount_visual::{self as visual, Choice};
+                 let Some(key) = field(payload, "account") else { return; };
+                 let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                 let active = sunrise_client::accounts::player_key();
+-                if !available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
+-                    .iter().any(|a| a.key() == key) { return; }
++                let Some(account) = available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++                    .into_iter().find(|a| a.key() == key) else { return; };
++                if id == "starling:multiaccount_visual_reset" {
++                    self.review_multiaccount_settings_reset(&key, page, serial, account.name());
++                    return;
++                }
+                 let choice = match id {
+                     "starling:multiaccount_visual_fov" => Some(Choice::Fov),
+                     "starling:multiaccount_visual_sensitivity" => Some(Choice::Sensitivity),
+@@ -1137,7 +1191,7 @@
+                     "starling:multiaccount_visual_vignette" => Some(Choice::Vignette),
+                     "starling:multiaccount_visual_text_background" => Some(Choice::TextBackground),
+                     "starling:multiaccount_visual_suggestions" => Some(Choice::Suggestions),
+-                    "starling:multiaccount_visual_reset" => Some(Choice::Inherit),
++                    "starling:multiaccount_visual_reset_confirm" => Some(Choice::Inherit),
+                     _ => None,
+                 };
+                 if let Some(choice) = choice {
+@@ -1398,9 +1452,13 @@
+                 });
+             }
+             "starling:multiaccount_view_host"
+-                if self.client.split_account_key.is_some() && self.client.multiaccount.host_serial.is_some() =>
++                if self.client.split_account_key.is_some() =>
+             {
+-                let Some(target_serial) = self.client.multiaccount.host_serial else { return; };
++                // A promoted helper can keep the group alive through a host reconnect.
++                // Bind this click to the host seen in the dialog, never the new login.
++                let Some(target_serial) = super::multiaccount_view_epoch::confirmed_target(
++                    field(payload, "target").as_deref(), self.client.multiaccount.host_serial,
++                ) else { return; };
+                 self.client.multiaccount.commands.push_back(Command::View {
+                     key: None, leader: serial, target_serial,
+                 });
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs
+@@ -1,5 +1,11 @@
+ //! Manual UI snapshots are leases on a particular connection, not just names.
+ use std::collections::BTreeMap;
++
++/// A manual window action can target only the connection rendered into its button.
++pub fn confirmed_target(shown: Option<&str>, live: Option<u64>) -> Option<u64> {
++    let shown: u64 = shown?.parse().ok()?;
++    live.filter(|current| *current == shown)
++}
+ 
+ #[derive(Default)]
+ pub struct Epochs(BTreeMap<String, u64>);
+@@ -41,6 +47,18 @@
+         assert!(epochs.matches("b", 20));
+         assert!(!epochs.observe("a", None));
+     }
++    #[test] fn host_view_rejects_reconnect_with_unchanged_helper_leader() {
++        let rendered = Some("7");
++        assert_eq!(confirmed_target(rendered, Some(7)), Some(7));
++        assert_eq!(confirmed_target(rendered, None), None);
++        assert_eq!(confirmed_target(rendered, Some(8)), None);
++        assert_eq!(confirmed_target(Some("8"), Some(8)), Some(8));
++    }
++    #[test] fn old_or_malformed_button_never_defaults_to_current_host() {
++        for shown in [None, Some(""), Some("oops"), Some("18446744073709551616")] {
++            assert_eq!(confirmed_target(shown, Some(12)), None);
++        }
++    }
+     #[test] fn leader_reset_revokes_all() {
+         let mut epochs = Epochs::default();
+         epochs.observe("a", Some(10));
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+@@ -352,17 +352,36 @@
+     if buf.len()>MAX{return Err(io::Error::new(io::ErrorKind::InvalidData,"helper visual file too large"))}
+     Preferences::decode(&buf)
+ }
+-pub fn save(options_file:&Path,prefs:Preferences)->io::Result<()> {
+-    if !prefs.valid(){return Err(io::Error::new(io::ErrorKind::InvalidInput,"invalid helper visual preference"))}
+-    let target=path(options_file);regular_or_missing(&target)?;
+-    let temp=target.with_file_name(format!(".{FILE}.{}.{}.tmp",std::process::id(),TEMP.fetch_add(1,Ordering::Relaxed)));
+-    let result=(||{
+-        let mut f=OpenOptions::new().create_new(true).write(true).open(&temp)?;
+-        f.write_all(prefs.encode().as_bytes())?;f.sync_all()?;drop(f);
+-        // A local symlink/directory must not silently become another profile's file.
+-        regular_or_missing(&target)?;fs::rename(&temp,&target)
+-    })();
+-    if result.is_err(){let _=fs::remove_file(&temp);} result
++pub fn save(options_file: &Path, prefs: Preferences) -> io::Result<()> {
++    save_with_ids(options_file, prefs, std::iter::repeat_with(|| TEMP.fetch_add(1, Ordering::Relaxed)))
++}
++
++fn save_with_ids(options_file: &Path, prefs: Preferences, ids: impl Iterator<Item = u64>) -> io::Result<()> {
++    if !prefs.valid() {
++        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid helper visual preference"));
++    }
++    let target = path(options_file);
++    regular_or_missing(&target)?;
++    // A previous process with the same PID may have left a temporary file.
++    // Never clean up a path we did not successfully reserve ourselves.
++    for id in ids.take(32) {
++        let tmp = target.with_file_name(format!(".{FILE}.{}.{id}.tmp", std::process::id()));
++        let mut f = match OpenOptions::new().create_new(true).write(true).open(&tmp) {
++            Ok(f) => f,
++            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
++            Err(e) => return Err(e),
++        };
++        let result = (|| {
++            f.write_all(prefs.encode().as_bytes())?;
++            f.sync_all()?;
++            drop(f);
++            regular_or_missing(&target)?;
++            fs::rename(&tmp, &target)
++        })();
++        if result.is_err() { let _ = fs::remove_file(&tmp); }
++        return result;
++    }
++    Err(io::Error::new(io::ErrorKind::AlreadyExists, "no free helper visual temporary file"))
+ }
+ 
+ #[cfg(test)]
+@@ -532,4 +551,83 @@
+         assert!(before.apply_group(Section::Camera, |f| (f != Field::Bobbing).then_some((false, f.inherited_default()))).is_none());
+         assert_eq!(before.fov, Some(80));
+     }
+-}
++
++    #[test]
++    fn temp_collision_never_removes_an_unowned_file() {
++        let dir = Dir::new();
++        let options = dir.options();
++        let old = Preferences { fov: Some(89), ..Default::default() };
++        let new = Preferences { fov: Some(98), ..old };
++        save(&options, old).unwrap();
++        let stale = path(&options).with_file_name(format!(".{FILE}.{}.41.tmp", std::process::id()));
++        fs::write(&stale, b"previous writer").unwrap();
++
++        let err = save_with_ids(&options, new, std::iter::repeat(41)).unwrap_err();
++        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
++        assert_eq!(load(&options).unwrap(), old);
++        assert_eq!(fs::read(&stale).unwrap(), b"previous writer");
++
++        save_with_ids(&options, new, [41, 42].into_iter()).unwrap();
++        assert_eq!(load(&options).unwrap(), new);
++        assert_eq!(fs::read(&stale).unwrap(), b"previous writer");
++        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
++    }
++
++    #[test]
++    fn v1_read_is_nondestructive_and_unknown_versions_are_not_defaults() {
++        let dir = Dir::new();
++        let file = path(&dir.options());
++        let legacy = b"v1\r\nfov=inherit\r\nsensitivity=83\r\nbobbing=off\r\n";
++        fs::write(&file, legacy).unwrap();
++        let loaded = load(&dir.options()).unwrap();
++        assert_eq!(loaded, Preferences { sensitivity: Some(83), bobbing: Some(false), ..Default::default() });
++        assert_eq!(fs::read(&file).unwrap(), legacy);
++        let future = loaded.encode().replacen("v2", "v3", 1);
++        fs::write(&file, &future).unwrap();
++        assert_eq!(load(&dir.options()).unwrap_err().kind(), io::ErrorKind::InvalidData);
++        assert_eq!(fs::read(&file).unwrap(), future.as_bytes());
++    }
++
++    #[test]
++    fn range_endpoints_and_group_types_match_v2_storage() {
++        for section in Section::ALL {
++            for &field in section.fields() {
++                let Kind::Range { min, max, .. } = field.kind() else { continue };
++                let apply = |n, inherit| Preferences::default().apply_group(section, |candidate| {
++                    Some(if candidate == field { (inherit, FormValue::Number(n)) }
++                        else { (true, candidate.inherited_default()) })
++                });
++                for n in [f32::from(min), f32::from(max)] {
++                    let prefs = apply(n, false).unwrap();
++                    assert_eq!(field.read(prefs), Some(FormValue::Number(n)));
++                    assert_eq!(Preferences::decode(&prefs.encode()).unwrap(), prefs);
++                    assert_eq!(apply(n, true), Some(Preferences::default()));
++                }
++                for n in [f32::from(min)-1.0, f32::from(max)+1.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN, f32::from(min)+0.5] {
++                    assert!(apply(n, false).is_none());
++                    assert!(apply(n, true).is_none());
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn rejected_final_control_never_commits_an_earlier_override() {
++        let dir = Dir::new();
++        let options = dir.options();
++        let before = Preferences { fov: Some(97), subtitles: Some(true), suggestions: Some(false), ..Default::default() };
++        save(&options, before).unwrap();
++        let old_bytes = fs::read(path(&options)).unwrap();
++        for section in Section::ALL {
++            let last = *section.fields().last().unwrap();
++            // Every preceding field is submitted as an explicit edit. The last
++            // boolean is the wrong type, even though it is set to inherit.
++            let result = load(&options).unwrap().apply_group(section, |field|
++                Some(if field == last { (true, FormValue::Indicator(1)) }
++                    else { (false, field.inherited_default()) }));
++            assert!(result.is_none());
++            assert_eq!(fs::read(path(&options)).unwrap(), old_bytes);
++            assert_eq!(load(&options).unwrap(), before);
++        }
++    }
++}
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1001,6 +1001,13 @@
+   "starling.multiaccount.visual_fov": "FOV: %s",
+   "starling.multiaccount.visual_sensitivity": "Mouse sensitivity: %s",
+   "starling.multiaccount.visual_bobbing": "View bobbing: %s",
++  "starling.multiaccount.ux_profile_count": "Custom settings: %s of %s",
++  "starling.multiaccount.ux_section_count": "%s · %s/%s",
++  "starling.multiaccount.ux_reset_title": "Reset this profile?",
++  "starling.multiaccount.ux_reset_confirm": "Reset",
++  "starling.multiaccount.ux_keep": "Keep settings",
++  "starling.multiaccount.ux_reset_scope": "All camera, control and HUD settings for %s will inherit from the main account’s defaults captured when the clone starts. Other profiles will not change.",
++  "starling.multiaccount.ux_form_help": "When Inherit is on, the clone uses the main account’s value at clone startup, not the control below. Turn it off to use your own value. Save saves this group. Cancel returns without saving.",
+   "starling.multiaccount.visual_reset": "Reset to defaults",
+   "starling.multiaccount.visual_error": "Could not read or save this profile’s settings. Check storage or reset.",
+   "starling.multiaccount.inventory_loading": "Waiting for this account’s current inventory…",
+@@ -1028,16 +1035,16 @@
+   "starling.multiaccount.navigation_stop": "Stop navigation",
+   "starling.multiaccount.navigation_refresh": "Refresh status",
+   "starling.multiaccount.form_overview": "Choose a settings group. Values are stored separately for this profile.",
+-  "starling.multiaccount.form_count": "Custom preferences: %s / 13",
++  "starling.multiaccount.form_count": "Profile overrides: %s / 13",
+   "starling.multiaccount.form_camera": "Camera",
+   "starling.multiaccount.form_controls": "Controls",
+   "starling.multiaccount.form_hud": "HUD and accessibility",
+   "starling.multiaccount.form_title": "%s · %s",
+   "starling.multiaccount.form_inherit": "Inherit: %s",
+-  "starling.multiaccount.form_edit_help": "Turn off Inherit to use the control below. Apply saves this group; Back discards unsaved changes.",
+-  "starling.multiaccount.form_apply": "Apply",
+-  "starling.multiaccount.form_cancel": "Back without saving",
+-  "starling.multiaccount.form_saved": "Clone settings saved.",
++  "starling.multiaccount.form_edit_help": "Inherit uses the main profile’s value instead of the control below. Only Save applies changes to this group.",
++  "starling.multiaccount.form_apply": "Save",
++  "starling.multiaccount.form_cancel": "Cancel",
++  "starling.multiaccount.form_saved": "Settings group saved.",
+   "starling.multiaccount.form_fov": "Field of view (°)",
+   "starling.multiaccount.form_bobbing": "View bobbing",
+   "starling.multiaccount.form_vignette": "Vignette",
+@@ -1049,6 +1056,6 @@
+   "starling.multiaccount.form_subtitles": "Subtitles",
+   "starling.multiaccount.form_notification_time": "Notification duration (%)",
+   "starling.multiaccount.form_attack_indicator": "Attack indicator",
+-  "starling.multiaccount.form_text_background": "Text background (%)",
++  "starling.multiaccount.form_text_background": "Text background opacity (%)",
+   "starling.multiaccount.form_suggestions": "Command suggestions"
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -831,6 +831,13 @@
+   "starling.multiaccount.visual_fov": "Угол обзора: %s",
+   "starling.multiaccount.visual_sensitivity": "Чувствительность мыши: %s",
+   "starling.multiaccount.visual_bobbing": "Покачивание камеры: %s",
++  "starling.multiaccount.ux_profile_count": "Свои настройки: %s из %s",
++  "starling.multiaccount.ux_section_count": "%s · %s/%s",
++  "starling.multiaccount.ux_reset_title": "Сбросить настройки профиля?",
++  "starling.multiaccount.ux_reset_confirm": "Сбросить",
++  "starling.multiaccount.ux_keep": "Не сбрасывать",
++  "starling.multiaccount.ux_reset_scope": "Для профиля %s все настройки камеры, управления и HUD будут наследоваться от основного аккаунта на момент запуска клона. Остальные профили не изменятся.",
++  "starling.multiaccount.ux_form_help": "«Как у основного» берёт значение на момент запуска клона. Поле ниже действует, только если выключить наследование. «Сохранить» применит раздел, «Отмена» вернёт назад без сохранения.",
+   "starling.multiaccount.visual_reset": "Сбросить настройки",
+   "starling.multiaccount.visual_error": "Не удалось прочитать или сохранить настройки профиля. Проверь хранилище или сбрось настройки.",
+   "starling.multiaccount.inventory_loading": "Ожидание актуального инвентаря аккаунта…",
+@@ -858,27 +865,27 @@
+   "starling.multiaccount.navigation_stop": "Остановить",
+   "starling.multiaccount.navigation_refresh": "Обновить статус",
+   "starling.multiaccount.form_overview": "Выбери раздел. Настройки сохраняются отдельно для этого профиля.",
+-  "starling.multiaccount.form_count": "Личные параметры: %s / 13",
++  "starling.multiaccount.form_count": "Свои настройки: %s из 13",
+   "starling.multiaccount.form_camera": "Камера",
+   "starling.multiaccount.form_controls": "Управление",
+-  "starling.multiaccount.form_hud": "HUD и доступность",
++  "starling.multiaccount.form_hud": "Интерфейс и доступность",
+   "starling.multiaccount.form_title": "%s · %s",
+-  "starling.multiaccount.form_inherit": "Как у основного: %s",
+-  "starling.multiaccount.form_edit_help": "Выключи «Как у основного», чтобы задать своё значение. «Применить» сохраняет раздел; «Назад» отменяет несохранённые изменения.",
+-  "starling.multiaccount.form_apply": "Применить",
+-  "starling.multiaccount.form_cancel": "Назад без сохранения",
+-  "starling.multiaccount.form_saved": "Настройки клона сохранены.",
++  "starling.multiaccount.form_inherit": "Наследовать: %s",
++  "starling.multiaccount.form_edit_help": "При наследовании действует значение основного профиля, а не поле ниже. Сними флажок для своей настройки. Только «Сохранить» применяет изменения.",
++  "starling.multiaccount.form_apply": "Сохранить",
++  "starling.multiaccount.form_cancel": "Отмена",
++  "starling.multiaccount.form_saved": "Настройки раздела сохранены.",
+   "starling.multiaccount.form_fov": "Угол обзора (°)",
+   "starling.multiaccount.form_bobbing": "Покачивание камеры",
+   "starling.multiaccount.form_vignette": "Виньетка",
+   "starling.multiaccount.form_sensitivity": "Чувствительность мыши (%)",
+   "starling.multiaccount.form_touch_sensitivity": "Чувствительность касаний (%)",
+-  "starling.multiaccount.form_virtual_mouse": "Скорость курсора (%)",
++  "starling.multiaccount.form_virtual_mouse": "Скорость экранного курсора (%)",
+   "starling.multiaccount.form_invert_x": "Инверсия X",
+   "starling.multiaccount.form_invert_y": "Инверсия Y",
+   "starling.multiaccount.form_subtitles": "Субтитры",
+-  "starling.multiaccount.form_notification_time": "Время уведомлений (%)",
++  "starling.multiaccount.form_notification_time": "Длительность уведомлений (%)",
+   "starling.multiaccount.form_attack_indicator": "Индикатор атаки",
+-  "starling.multiaccount.form_text_background": "Фон текста (%)",
++  "starling.multiaccount.form_text_background": "Непрозрачность фона текста (%)",
+   "starling.multiaccount.form_suggestions": "Подсказки команд"
+ }
