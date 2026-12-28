@@ -1,0 +1,340 @@
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1026,6 +1026,19 @@
+   "starling.multiaccount.indicator_hotbar": "Hotbar",
+   "starling.multiaccount.navigation_title": "Baritone / navigation",
+   "starling.multiaccount.navigation_account": "Navigation: %s",
++  "starling.route_lab.title": "Route Lab: %s",
++  "starling.route_lab.entry": "Route Lab (demo)",
++  "starling.route_lab.help": "Toy map only. No game-world data or character control. Selections stay with this profile until the current session ends.",
++  "starling.route_lab.map": "Map: %s",
++  "starling.route_lab.goal": "Target: %s",
++  "starling.route_lab.garden": "Garden",
++  "starling.route_lab.divider": "Divider",
++  "starling.route_lab.garden_help": "Start A3; garden walls leave both targets reachable.",
++  "starling.route_lab.divider_help": "Start A3; a vertical wall separates the east target.",
++  "starling.route_lab.near": "C5",
++  "starling.route_lab.far": "G1",
++  "starling.route_lab.result": "Path found: %s steps",
++  "starling.route_lab.unreachable": "No path on this map",
+   "starling.multiaccount.navigation_help": "Inspect the current clone navigation task and its latest status. Refresh to read a new snapshot; stop cancels the current task.",
+   "starling.multiaccount.navigation_busy": "Navigation task active",
+   "starling.multiaccount.navigation_idle": "No active navigation task",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -856,6 +856,19 @@
+   "starling.multiaccount.indicator_hotbar": "Панель предметов",
+   "starling.multiaccount.navigation_title": "Baritone / навигация",
+   "starling.multiaccount.navigation_account": "Навигация: %s",
++  "starling.route_lab.title": "Route Lab: %s",
++  "starling.route_lab.entry": "Route Lab (демо)",
++  "starling.route_lab.help": "Учебная карта, не игровой мир. Персонаж не управляется. Выбор хранится для этого профиля до завершения текущей сессии.",
++  "starling.route_lab.map": "Карта: %s",
++  "starling.route_lab.goal": "Цель: %s",
++  "starling.route_lab.garden": "Сад",
++  "starling.route_lab.divider": "Перегородка",
++  "starling.route_lab.garden_help": "Старт A3; стены сада оставляют обе цели доступными.",
++  "starling.route_lab.divider_help": "Старт A3; сплошная стена отрезает восточную цель.",
++  "starling.route_lab.near": "C5",
++  "starling.route_lab.far": "G1",
++  "starling.route_lab.result": "Путь найден: %s шагов",
++  "starling.route_lab.unreachable": "На этой карте пути нет",
+   "starling.multiaccount.navigation_help": "Состояние текущей задачи клона. «Обновить» читает новый снимок, «Остановить» отменяет текущую задачу.",
+   "starling.multiaccount.navigation_busy": "Задача навигации активна",
+   "starling.multiaccount.navigation_idle": "Нет активной задачи навигации",
+diff --git a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+--- a/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
++++ b/crates/sunrise-client-gameplay/src/game/interface/dialogs/clone_ink.rs
+@@ -53,6 +53,7 @@
+     actions.iter().any(|b| matches!(id(b), Some(
+         "starling:multiaccount_settings_group" | "starling:multiaccount_settings_save"
+         | "starling:multiaccount_visual_reset" | "starling:multiaccount_navigation_stop"
++        | "starling:multiaccount_route_map" | "starling:multiaccount_route_goal"
+     )) || b.label.translation_key() == Some("starling.multiaccount.navigation_refresh"))
+ }
+ 
+@@ -426,7 +427,9 @@
+         Some(AI_SETTINGS | "starling:multiaccount_ai_retry") => InkSoft,
+         Some(AI_STOP | "starling:multiaccount_ai_start_break" | "starling:multiaccount_navigation_stop") => InkError,
+         Some("starling:multiaccount_settings_save") => InkPrimary,
+-        Some("starling:multiaccount_settings_group" | "starling:multiaccount_navigation") => InkSoft,
++        Some("starling:multiaccount_settings_group" | "starling:multiaccount_navigation"
++            | "starling:multiaccount_route_lab" | "starling:multiaccount_route_map"
++            | "starling:multiaccount_route_goal") => InkSoft,
+         Some("starling:multiaccount_ai_custom" | "starling:multiaccount_ai_start"
+             | "starling:multiaccount_ai_review") => InkPrimary,
+         Some("starling:multiaccount_start" | "starling:multiaccount_view"
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_route_lab.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_route_lab.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_route_lab.rs
+@@ -0,0 +1,174 @@
++//! A toy route exercise: fixed artificial maps, no World, Game, Host, network or input dependencies.
++use std::collections::{BTreeMap, VecDeque};
++
++const W: usize = 7;
++const H: usize = 5;
++const N: usize = W * H;
++const START: usize = 2 * W; // A3.
++
++const GARDEN: [&[u8; W]; H] = [b".......", b".###...", b"...#...", b".#.#.#.", b"...#..."];
++const DIVIDER: [&[u8; W]; H] = [b"...#...", b"...#...", b"...#...", b"...#...", b"...#..."];
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(super) enum Map {
++    #[default]
++    Garden,
++    Divider,
++}
++impl Map {
++    fn next(self) -> Self {
++        match self { Self::Garden => Self::Divider, Self::Divider => Self::Garden }
++    }
++    fn rows(self) -> [&'static [u8; W]; H] {
++        match self { Self::Garden => GARDEN, Self::Divider => DIVIDER }
++    }
++    pub(super) fn label(self) -> &'static str {
++        match self {
++            Self::Garden => "starling.route_lab.garden",
++            Self::Divider => "starling.route_lab.divider",
++        }
++    }
++    pub(super) fn explanation(self) -> &'static str {
++        match self {
++            Self::Garden => "starling.route_lab.garden_help",
++            Self::Divider => "starling.route_lab.divider_help",
++        }
++    }
++}
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(super) enum Goal {
++    #[default]
++    Near,
++    Far,
++}
++impl Goal {
++    fn next(self) -> Self {
++        match self { Self::Near => Self::Far, Self::Far => Self::Near }
++    }
++    fn cell(self) -> usize {
++        match self { Self::Near => 4 * W + 2, Self::Far => W - 1 }
++    }
++    pub(super) fn label(self) -> &'static str {
++        match self {
++            Self::Near => "starling.route_lab.near",
++            Self::Far => "starling.route_lab.far",
++        }
++    }
++}
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(super) struct Selection {
++    pub(super) map: Map,
++    pub(super) goal: Goal,
++}
++#[derive(Clone, Copy)]
++pub(super) enum Edit { Map, Goal }
++
++/// Pure, finite search of the chosen fixed exercise. Each of the 35 cells is queued at most once.
++impl Selection {
++    pub(super) fn route(self) -> Option<Vec<usize>> {
++        let rows = self.map.rows();
++        let end = self.goal.cell();
++        let mut parents = [None; N];
++        let mut pending = VecDeque::from([START]);
++        parents[START] = Some(START);
++        while let Some(at) = pending.pop_front() {
++            if at == end {
++                let mut path = vec![at];
++                let mut step = at;
++                while step != START {
++                    step = parents[step]?;
++                    path.push(step);
++                }
++                path.reverse();
++                return Some(path);
++            }
++            let (x, y) = (at % W, at / W);
++            let adjacent = [
++                (x + 1 < W).then_some(at + 1),
++                (y + 1 < H).then_some(at + W),
++                x.checked_sub(1).map(|_| at - 1),
++                y.checked_sub(1).map(|_| at - W),
++            ];
++            for next in adjacent.into_iter().flatten() {
++                if rows[next / W][next % W] != b'#' && parents[next].is_none() {
++                    parents[next] = Some(at);
++                    pending.push_back(next);
++                }
++            }
++        }
++        None
++    }
++    pub(super) fn display_path(path: &[usize]) -> String {
++        path.iter().map(|&cell| format!("{}{}", char::from(b'A' + (cell % W) as u8), cell / W + 1))
++            .collect::<Vec<_>>().join(" → ")
++    }
++}
++/// Selections are ephemeral dashboard metadata, separate for each saved profile.
++/// Callers retain only keys still belonging to the local profile list.
++#[derive(Default)]
++pub(super) struct Profiles(BTreeMap<String, Selection>);
++impl Profiles {
++    pub(super) fn retain(&mut self, keep: impl Fn(&str) -> bool) {
++        self.0.retain(|key, _| keep(key));
++    }
++    pub(super) fn get(&self, key: &str) -> Selection {
++        self.0.get(key).copied().unwrap_or_default()
++    }
++    pub(super) fn edit(&mut self, key: &str, edit: Edit) {
++        let selection = self.0.entry(key.to_owned()).or_default();
++        match edit {
++            Edit::Map => selection.map = selection.map.next(),
++            Edit::Goal => selection.goal = selection.goal.next(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn every_exercise_route_is_valid_and_bounded() {
++        for (map, goal, length) in [
++            (Map::Garden, Goal::Near, Some(4)),
++            (Map::Garden, Goal::Far, Some(8)),
++            (Map::Divider, Goal::Near, Some(4)),
++            (Map::Divider, Goal::Far, None),
++        ] {
++            let selection = Selection { map, goal };
++            let route = selection.route();
++            assert_eq!(route.as_ref().map(|p| p.len() - 1), length);
++            if let Some(path) = route {
++                assert_eq!(path[0], START);
++                assert_eq!(path.last().copied(), Some(goal.cell()));
++                assert!(path.len() <= N);
++                let mut seen = [false; N];
++                for &step in &path {
++                    assert_eq!(map.rows()[step / W][step % W], b'.');
++                    assert!(!seen[step]);
++                    seen[step] = true;
++                }
++                assert!(path.windows(2).all(|p| (p[0] % W).abs_diff(p[1] % W)
++                    + (p[0] / W).abs_diff(p[1] / W) == 1));
++                assert!(Selection::display_path(&path).starts_with("A3 → "));
++            }
++        }
++    }
++
++    #[test]
++    fn selections_do_not_leak_between_profiles_and_deleted_profiles_are_pruned() {
++        let mut profiles = Profiles::default();
++        profiles.edit("alpha", Edit::Map);
++        profiles.edit("alpha", Edit::Goal);
++        assert_eq!(profiles.get("alpha").route(), None);
++        assert_eq!(profiles.get("beta"), Selection::default());
++        assert!(profiles.get("beta").route().is_some());
++        profiles.edit("beta", Edit::Goal);
++        assert_eq!(profiles.get("beta").goal, Goal::Far);
++        profiles.retain(|key| key == "alpha");
++        assert_eq!(profiles.get("beta"), Selection::default());
++        assert_eq!(profiles.get("alpha").route(), None);
++        profiles.edit("alpha", Edit::Map);
++        assert!(profiles.get("alpha").route().is_some());
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -8,6 +8,8 @@
+ 
+ #[path = "multiaccount_task_ui.rs"]
+ mod task_ui;
++#[path = "multiaccount_route_lab.rs"]
++mod route_lab;
+ 
+ const PAGE_SIZE: usize = 5;
+ 
+@@ -172,6 +174,7 @@
+ #[derive(Default)]
+ pub(in crate::game) struct State {
+     ai_ui: task_ui::TaskUi,
++    route_lab: route_lab::Profiles,
+     pub(in crate::game) status: BTreeMap<String, Status>,
+     /// Refreshed from actual helper tasks and mirror bindings; never assumed on click.
+     pub(in crate::game) movement_modes: BTreeMap<String, super::multiaccount_movement::Mode>,
+@@ -723,6 +726,8 @@
+             "starling:multiaccount_visual", serial, Some(key), page));
+         actions.push(button(text("starling.multiaccount.navigation_title"),
+             "starling:multiaccount_navigation", serial, Some(key), page));
++        actions.push(button(text("starling.route_lab.entry"),
++            "starling:multiaccount_route_lab", serial, Some(key), page));
+         if choices.start {
+             let label = if matches!(status, Status::Idle) {
+                 "starling.multiaccount.start_short"
+@@ -896,6 +901,40 @@
+         let cancel = button(text("gui.cancel"), "starling:multiaccount_visual", serial, Some(key), page);
+         self.show_multiaccount_dialog_with_exit(Text::translate("starling.multiaccount.form_title",
+             &[Text::literal(account.name().to_owned()), text(section_label(section))]), body, actions, inputs, cancel);
++    }
++
++    /// Local demonstration only: recompute a tiny artificial route. No helper commands.
++    fn show_multiaccount_route_lab(&mut self, key: &str, page: usize, serial: u64) {
++        let active = sunrise_client::accounts::player_key();
++        let Some(account) = available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++            .into_iter().find(|account| account.key() == key) else { return; };
++        let selection = self.client.multiaccount.route_lab.get(key);
++        let mut body = vec![
++            Body::Message { contents: text("starling.route_lab.help"), width: 240 },
++            Body::Message { contents: text(selection.map.explanation()), width: 240 },
++        ];
++        if let Some(path) = selection.route() {
++            body.push(Body::Message {
++                contents: Text::translate("starling.route_lab.result", &[Text::literal(path.len().saturating_sub(1).to_string())]),
++                width: 240,
++            });
++            body.push(Body::Message {
++                contents: Text::literal(route_lab::Selection::display_path(&path)), width: 240,
++            });
++        } else {
++            body.push(Body::Message { contents: text("starling.route_lab.unreachable"), width: 240 });
++        }
++        let actions = vec![
++            button(Text::translate("starling.route_lab.map", &[text(selection.map.label())]),
++                "starling:multiaccount_route_map", serial, Some(key), page),
++            button(Text::translate("starling.route_lab.goal", &[text(selection.goal.label())]),
++                "starling:multiaccount_route_goal", serial, Some(key), page),
++        ];
++        let back = button(text("starling.multiaccount.back"),
++            "starling:multiaccount_account", serial, Some(key), page);
++        self.show_multiaccount_dialog_with_exit(
++            Text::translate("starling.route_lab.title", &[Text::literal(account.name().to_owned())]),
++            body, actions, Vec::new(), back);
+     }
+ 
+     /// Inspect this profile's existing navigation state; controls never start
+@@ -1135,6 +1174,22 @@
+             return;
+         }
+         match id {
++            "starling:multiaccount_route_lab" | "starling:multiaccount_route_map" | "starling:multiaccount_route_goal" => {
++                let Some(key) = field(payload, "account") else { return; };
++                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
++                let active = sunrise_client::accounts::player_key();
++                let profiles = available_profiles(&sunrise_client::accounts::profiles(), None);
++                if active.as_deref() == Some(key.as_str()) || !profiles.iter().any(|p| p.key() == key) { return; }
++                // Existing local provenance and leader-serial checks have run before this match.
++                let choices = &mut self.client.multiaccount.route_lab;
++                choices.retain(|saved| profiles.iter().any(|p| p.key() == saved));
++                match id {
++                    "starling:multiaccount_route_map" => choices.edit(&key, route_lab::Edit::Map),
++                    "starling:multiaccount_route_goal" => choices.edit(&key, route_lab::Edit::Goal),
++                    _ => {}
++                }
++                self.show_multiaccount_route_lab(&key, page, serial);
++            }
+             "starling:multiaccount_settings_group" | "starling:multiaccount_settings_save" => {
+                 use super::multiaccount_visual as visual;
+                 let Some(key) = field(payload, "account") else { return; };
