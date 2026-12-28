@@ -1,0 +1,19 @@
+
+running 6 tests
+test tests::resolve_inherit_uses_that_sessions_baseline ... ok
+test tests::rejected_write_leaves_prior_profile_intact ... ok
+test tests::malformed_or_out_of_range_store_is_rejected ... ok
+test tests::profile_state_does_not_modify_host_or_other_profile ... ok
+test tests::repeated_cycles_are_bounded_and_return_to_inherit ... ok
+test tests::symlink_store_is_not_read_or_replaced ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test tests::disconnect_revokes_only_affected_account ... ok
+test tests::leader_reset_revokes_all ... ok
+test tests::reconnect_rejects_stale_snapshot_and_click ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
