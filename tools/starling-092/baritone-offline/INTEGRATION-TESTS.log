@@ -1,0 +1,10 @@
+test_cli (__main__.TestPreview.test_cli) ... ok
+test_invalid (__main__.TestPreview.test_invalid) ... ok
+test_no_route (__main__.TestPreview.test_no_route) ... ok
+test_reject_invalid_results (__main__.TestPreview.test_reject_invalid_results) ... ok
+test_success (__main__.TestPreview.test_success) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.193s
+
+OK
