@@ -1,0 +1,34 @@
+
+running 14 tests
+test tests::additional_cycles_return_to_inherit ... ok
+test tests::additional_fields_round_trip_and_resolve_independently ... ok
+test tests::incomplete_malformed_or_nonfinite_group_is_rejected ... ok
+test tests::group_schema_lists_each_setting_once ... ok
+test tests::apply_group_preserves_unedited_groups_and_inheritance ... ok
+test tests::mouse_and_touch_inversion_inherit_their_own_baselines ... ok
+test tests::malformed_new_fields_are_rejected_without_replacing_previous ... ok
+test tests::repeated_cycles_are_bounded_and_return_to_inherit ... ok
+test tests::resolve_inherit_uses_that_sessions_baseline ... ok
+test tests::malformed_or_out_of_range_store_is_rejected ... ok
+test tests::profile_state_does_not_modify_host_or_other_profile ... ok
+test tests::rejected_write_leaves_prior_profile_intact ... ok
+test tests::symlink_store_is_not_read_or_replaced ... ok
+test tests::v1_migrates_without_losing_existing_preferences ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test tests::reconnect_rejects_stale_snapshot_and_click ... ok
+test tests::leader_reset_revokes_all ... ok
+test tests::disconnect_revokes_only_affected_account ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test settings_geometry::tests::narrow_sheet_scrolls_apply_instead_of_overlapping_header ... ok
+test settings_geometry::tests::phone_tablet_and_keyboard_geometry_keeps_targets_in_bounds ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
