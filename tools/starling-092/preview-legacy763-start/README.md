@@ -18,3 +18,5 @@ Commands on the isolated prepared tree:
 cargo test --locked -p sunrise-protocol --features protocol-778-dev --example local_763_login
 cargo test --locked -p sunrise-client-lib --lib --no-default-features --features protocol-778-dev legacy763_initial_join
 cargo test --locked -p sunrise-client-lib --lib --no-default-features --features protocol-778-dev pings_wait_behind_teleports
+
+Regression: 9/9 actual 771 and 772 protocol tests passed after the patch (cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev tests_77). The 763 fixture and client tests were 7 + 3; ordinary ping test was 1. These are separate targeted checks; no full suite claim.
