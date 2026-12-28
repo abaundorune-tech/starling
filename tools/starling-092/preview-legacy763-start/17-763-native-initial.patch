@@ -1,0 +1,644 @@
+diff --git a/crates/sunrise-protocol/src/java_older.rs b/crates/sunrise-protocol/src/java_older.rs
+--- a/crates/sunrise-protocol/src/java_older.rs
++++ b/crates/sunrise-protocol/src/java_older.rs
+@@ -1,6 +1,8 @@
+ //! Older vanilla Java protocols; adapted from Horizon 0.9.0 (MIT).
+ mod ids;
+ mod layout;
++/// Experimental initial snapshot parser; not a live protocol profile.
++pub mod legacy763;
+ mod v1_21_6_ids;
+ mod v1_21_8;
+ mod v1_21_8_ids;
+diff --git a/crates/sunrise-protocol/src/java_older/legacy763.rs b/crates/sunrise-protocol/src/java_older/legacy763.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-protocol/src/java_older/legacy763.rs
+@@ -0,0 +1,161 @@
++//! Legacy 763 direct-Play Join Game parser and native initial snapshot.
++//! Ported from the validated Preview43 loopback QA prototype and user's R2/D2
++//! Horizon candidate; no production Version/selector or authentication changes.
++use std::collections::BTreeSet;
++use sunrise_core::nbt::{self, Tag};
++use crate::{
++    Error, Result, buf::{Codec,Reader,Pos},
++    packets::{configuration::{RegistryData,RegistryEntry},play},
++    registry::{DimensionType,Dynamic},
++};
++fn valid_id(s:&str)->bool {
++    let Some((n,p))=s.split_once(':') else{return false};
++    let common=|c:u8| c.is_ascii_lowercase()||c.is_ascii_digit()||b"_.-".contains(&c);
++    !n.is_empty()&&n!=".."&&!p.is_empty()&&n.bytes().all(common)&&p.bytes().all(|c|common(c)||c==b'/')
++}
++fn strict_name(tag:Option<&Tag>)->Result<String>{
++    let Some(Tag::String(s))=tag else{return Err(Error::new("missing registry name"))};
++    let s=s.to_string().map_err(|_|Error::new("invalid registry string"))?;
++    if !valid_id(&s){return Err(Error::new("invalid registry identifier"))}
++    Ok(s)
++}
++fn registries(codec:&Tag, dimension:&str)->Result<(Vec<RegistryData>,i32)>{
++    let Tag::Compound(all)=codec else{return Err(Error::new("763 codec not a compound"))};
++    if all.is_empty()||all.len()>512||!valid_id(dimension){return Err(Error::new("invalid registry set"))}
++    let mut packets=Vec::new();
++    for (key,reg) in all {
++        let name=key.to_string().map_err(|_|Error::new("invalid registry name"))?;
++        if strict_name(reg.get("type"))?!=name{return Err(Error::new("registry type mismatch"))}
++        let Some(Tag::List(entries))=reg.get("value") else{return Err(Error::new("missing registry entries"))};
++        if entries.len()>65536{return Err(Error::new("too many registry entries"))}
++        let mut ordered=vec![None;entries.len()];
++        let mut names=BTreeSet::new();
++        for entry in entries {
++            let id=strict_name(entry.get("name"))?;
++            if !names.insert(id.clone()){return Err(Error::new("duplicate registry name"))}
++            let Some(Tag::Int(raw))=entry.get("id") else{return Err(Error::new("missing registry id"))};
++            let slot=usize::try_from(*raw).ok().and_then(|n|ordered.get_mut(n)).ok_or_else(||Error::new("invalid registry id"))?;
++            if slot.is_some(){return Err(Error::new("duplicate registry id"))}
++            let Some(data@Tag::Compound(_))=entry.get("element") else{return Err(Error::new("missing registry element"))};
++            if name=="minecraft:dimension_type" {
++                let int=|k|match data.get(k){Some(Tag::Int(n))=>Some(*n),_=>None};
++                let (Some(min),Some(height),Some(logical))=(int("min_y"),int("height"),int("logical_height")) else{return Err(Error::new("missing dimension shape"))};
++                if !DimensionType::valid_shape(min,height)||!(0..=height).contains(&logical)||
++                   !matches!(data.get("has_skylight"),Some(Tag::Byte(0|1)))||!matches!(data.get("has_ceiling"),Some(Tag::Byte(0|1))) {
++                    return Err(Error::new("invalid old dimension shape"));
++                }
++            }
++            *slot=Some(RegistryEntry{id,data:Some(data.clone())});
++        }
++        let entries=ordered.into_iter().collect::<Option<Vec<_>>>().ok_or_else(||Error::new("sparse registry ids"))?;
++        packets.push(RegistryData{registry:name,entries});
++    }
++    let dim=packets.iter().find(|p|p.registry=="minecraft:dimension_type")
++        .and_then(|p|p.entries.iter().position(|e|e.id==dimension)).ok_or_else(||Error::new("unknown dimension"))?;
++    if !packets.iter().any(|p|p.registry=="minecraft:worldgen/biome"&&!p.entries.is_empty()){
++        return Err(Error::new("missing biome registry"));
++    }
++    Ok((packets,dim as i32))
++}
++#[derive(Debug)]
++pub struct Join {
++    pub player_id:i32,
++    pub world:String,
++    pub dimension_id:i32,
++    pub registries:Vec<RegistryData>,
++    fields: JoinFields,
++}
++#[derive(Debug)]
++struct JoinFields {
++    hardcore: bool, levels: Vec<String>, max_players:i32, chunk_radius:i32,
++    simulation_distance:i32, reduced_debug_info:bool, show_death_screen:bool,
++    seed:i64, game_type:i32, previous_game_type:Option<i32>, debug:bool,flat:bool,
++    last_death:Option<play::GlobalPos>,portal_cooldown:i32,
++}
++/// A validated, connection-local native snapshot and first Play packet. No
++/// global registries are modified. Production transport admission stays shut.
++#[derive(Debug)]
++pub struct PreparedLocalJoin {
++    pub registries:Dynamic,
++    pub login:play::Login,
++}
++impl Join {
++    /// Fixture-only projection for the explicitly owner-controlled, ordinary
++    /// offline vanilla test. Older Join Game lacks the native authentication,
++    /// secure-chat, limited-crafting and sea-level fields. This constructor is
++    /// not a replacement for the production login/authentication path.
++    pub fn prepare_local_vanilla(self)->PreparedLocalJoin {
++        let mut snapshot=Dynamic::default();
++        for p in self.registries {snapshot.add(p);}
++        let f=self.fields;
++        let login=play::Login{
++            player_id:self.player_id,hardcore:f.hardcore,levels:f.levels,
++            max_players:f.max_players,chunk_radius:f.chunk_radius,
++            simulation_distance:f.simulation_distance,
++            reduced_debug_info:f.reduced_debug_info,show_death_screen:f.show_death_screen,
++            limited_crafting:false,
++            spawn:play::SpawnInfo{
++                dimension_type:self.dimension_id,dimension:self.world,seed:f.seed,
++                game_type:f.game_type,previous_game_type:f.previous_game_type,
++                debug:f.debug,flat:f.flat,last_death:f.last_death,
++                portal_cooldown:f.portal_cooldown,sea_level:63,
++            },
++            online_mode:false,enforces_secure_chat:false,
++        };
++        PreparedLocalJoin{registries:snapshot,login}
++    }
++}
++/// 1.20/1.20.1's Play Join Game packet contains the registry codec itself.
++/// Read all fields, including the named NBT root, before returning a snapshot.
++pub const PLAY_JOIN_ID:i32=0x28;
++pub fn read_join_frame(wire_id:i32,payload:&[u8])->Result<Join>{
++    if wire_id!=PLAY_JOIN_ID{return Err(Error::new("expected 763 Play Join Game"))}
++    read_join(payload)
++}
++pub fn read_join(payload:&[u8])->Result<Join>{
++    let mut r=Reader::new(payload);
++    let player_id=r.i32()?;
++    let hardcore=r.bool()?;
++    let game_type=i32::from(r.u8()?);
++    if game_type>3{return Err(Error::new("invalid game mode"))}
++    let previous=r.i8()?;
++    if !(-1..=3).contains(&previous){return Err(Error::new("invalid previous game mode"))}
++    let previous_game_type=(previous>=0).then_some(i32::from(previous));
++    let mut worlds=BTreeSet::new();
++    let mut levels=Vec::new();
++    for _ in 0..r.count(1024)? {
++        let world=r.string(32767)?;
++        if !valid_id(&world)||!worlds.insert(world.clone()){return Err(Error::new("invalid world list"))}
++        levels.push(world);
++    }
++    let source=&payload[r.position()..];
++    if source.first()!=Some(&10){return Err(Error::new("expected named compound"))}
++    let (codec,used)=nbt::read_named(source,nbt::Limits::network()).map_err(|e|Error::new(format!("763 NBT: {e}")))?;
++    r.bytes(used)?;
++    let dimension=r.string(32767)?;
++    let world=r.string(32767)?;
++    if !worlds.contains(&world){return Err(Error::new("join world absent from list"))}
++    let seed=r.i64()?;
++    let max_players=r.varint()?;
++    let chunk_radius=r.varint()?;
++    let simulation_distance=r.varint()?;
++    if max_players<0||!(0..=64).contains(&chunk_radius)||!(0..=64).contains(&simulation_distance){
++        return Err(Error::new("invalid legacy join distances"));
++    }
++    let reduced_debug_info=r.bool()?;
++    let show_death_screen=r.bool()?;
++    let debug=r.bool()?;
++    let flat=r.bool()?;
++    let last_death=if r.bool()? {
++        let death_world=r.string(32767)?;
++        if !valid_id(&death_world){return Err(Error::new("invalid death dimension"))}
++        Some(play::GlobalPos{dimension:death_world,pos:Pos::read(&mut r)?})
++    }else{None};
++    let portal_cooldown=r.varint()?;
++    if portal_cooldown<0||r.remaining()!=0{return Err(Error::new("invalid 763 join tail"))}
++    let (registries,dimension_id)=registries(&codec.tag,&dimension)?;
++    let fields=JoinFields{hardcore,levels,max_players,chunk_radius,simulation_distance,
++        reduced_debug_info,show_death_screen,seed,game_type,previous_game_type,debug,
++        flat,last_death,portal_cooldown};
++    Ok(Join{player_id,world,dimension_id,registries,fields})
++}
+diff --git a/crates/sunrise-protocol/examples/local_763_login.rs b/crates/sunrise-protocol/examples/local_763_login.rs
+--- a/crates/sunrise-protocol/examples/local_763_login.rs
++++ b/crates/sunrise-protocol/examples/local_763_login.rs
+@@ -3,7 +3,7 @@
+ mod legacy763_support;
+ use std::time::Duration;
+ use sunrise_core::vanilla_bytes::Writer;
+-use sunrise_protocol::{buf::{Codec,Reader},connection::Connection,crypto::offline_uuid,packets::{handshake,login}};
++use sunrise_protocol::{buf::{Codec,Reader},connection::Connection,crypto::offline_uuid,packets::{handshake,login,play}};
+ fn main()->Result<(),Box<dyn std::error::Error>>{
+     let port:u16=std::env::args().nth(1).ok_or("loopback port required")?.parse()?;
+     let host="127.0.0.1"; let name="walker763";
+@@ -35,12 +35,20 @@
+                     let mut r=Reader::new(&payload);
+                     match id {
+                         0x28=>{
+-                            let j=legacy763_support::read_join(&payload)?;
++                            let j=sunrise_protocol::java_older::legacy763::read_join_frame(id,&payload)?;
+                             println!("763 play join: entity={} world={} dimension={} registries={} entries={}",j.player_id,j.world,j.dimension_id,j.registries.len(),j.registries.iter().map(|p|p.entries.len()).sum::<usize>());
+                             let dim=&j.registries.iter().find(|p| p.registry=="minecraft:dimension_type").ok_or("no dimension")?.entries[j.dimension_id as usize];
+                             let Some(sunrise_core::nbt::Tag::Int(height))=dim.data.as_ref().and_then(|v|v.get("height")) else{return Err("no dimension height".into())};
+                             let biomes=j.registries.iter().find(|p|p.registry=="minecraft:worldgen/biome").ok_or("no biomes")?.entries.len();
+                             dimensions=Some((*height as usize/16,biomes));
++                            let native=j.prepare_local_vanilla();
++                            let p=play::Clientbound::Login(native.login);
++                            let bytes=p.encode();
++                            let mut r=Reader::new(&bytes);let native_id=r.varint()?;
++                            let round=play::Clientbound::decode(native_id,r.rest())?;
++                            assert_eq!(round,p);
++                            assert_eq!(native.registries.name("minecraft:dimension_type",match round {play::Clientbound::Login(ref p)=>p.spawn.dimension_type,_=>unreachable!()}),Some("minecraft:overworld"));
++                            println!("763 native first Play Login and connection-local Dynamic snapshot verified");
+                             joined=true;
+                             // Ordinary settings and brand, in the pre-Configuration Play state.
+                             let mut w=Writer::new();w.varint(8);w.string("en_us");w.i8(3);
+diff --git a/crates/sunrise-protocol/examples/legacy763_support/mod.rs b/crates/sunrise-protocol/examples/legacy763_support/mod.rs
+--- a/crates/sunrise-protocol/examples/legacy763_support/mod.rs
++++ b/crates/sunrise-protocol/examples/legacy763_support/mod.rs
+@@ -3,104 +3,9 @@
+ //! fixture from PrismarineJS/minecraft-data (Git blob 57f168679fd8b9fca0c2f7d08ab3a0094ecb30c7).
+ pub mod palette;
+ pub mod items;
+-use std::collections::BTreeSet;
+-use sunrise_core::nbt::{self, Tag};
+-use sunrise_protocol::{
+-    Error, Result, buf::{Codec,Reader,Pos},
+-    packets::configuration::{RegistryData,RegistryEntry},
+-    registry::DimensionType,
+-};
+-fn valid_id(s:&str)->bool {
+-    let Some((n,p))=s.split_once(':') else{return false};
+-    let common=|c:u8| c.is_ascii_lowercase()||c.is_ascii_digit()||b"_.-".contains(&c);
+-    !n.is_empty()&&n!=".."&&!p.is_empty()&&n.bytes().all(common)&&p.bytes().all(|c|common(c)||c==b'/')
+-}
+-fn strict_name(tag:Option<&Tag>)->Result<String>{
+-    let Some(Tag::String(s))=tag else{return Err(Error::new("missing registry name"))};
+-    let s=s.to_string().map_err(|_|Error::new("invalid registry string"))?;
+-    if !valid_id(&s){return Err(Error::new("invalid registry identifier"))}
+-    Ok(s)
+-}
+-fn registries(codec:&Tag, dimension:&str)->Result<(Vec<RegistryData>,i32)>{
+-    let Tag::Compound(all)=codec else{return Err(Error::new("763 codec not a compound"))};
+-    if all.is_empty()||all.len()>512||!valid_id(dimension){return Err(Error::new("invalid registry set"))}
+-    let mut packets=Vec::new();
+-    for (key,reg) in all {
+-        let name=key.to_string().map_err(|_|Error::new("invalid registry name"))?;
+-        if strict_name(reg.get("type"))?!=name{return Err(Error::new("registry type mismatch"))}
+-        let Some(Tag::List(entries))=reg.get("value") else{return Err(Error::new("missing registry entries"))};
+-        if entries.len()>65536{return Err(Error::new("too many registry entries"))}
+-        let mut ordered=vec![None;entries.len()];
+-        let mut names=BTreeSet::new();
+-        for entry in entries {
+-            let id=strict_name(entry.get("name"))?;
+-            if !names.insert(id.clone()){return Err(Error::new("duplicate registry name"))}
+-            let Some(Tag::Int(raw))=entry.get("id") else{return Err(Error::new("missing registry id"))};
+-            let slot=usize::try_from(*raw).ok().and_then(|n|ordered.get_mut(n)).ok_or_else(||Error::new("invalid registry id"))?;
+-            if slot.is_some(){return Err(Error::new("duplicate registry id"))}
+-            let Some(data@Tag::Compound(_))=entry.get("element") else{return Err(Error::new("missing registry element"))};
+-            if name=="minecraft:dimension_type" {
+-                let int=|k|match data.get(k){Some(Tag::Int(n))=>Some(*n),_=>None};
+-                let (Some(min),Some(height),Some(logical))=(int("min_y"),int("height"),int("logical_height")) else{return Err(Error::new("missing dimension shape"))};
+-                if !DimensionType::valid_shape(min,height)||!(0..=height).contains(&logical)||
+-                   !matches!(data.get("has_skylight"),Some(Tag::Byte(0|1)))||!matches!(data.get("has_ceiling"),Some(Tag::Byte(0|1))) {
+-                    return Err(Error::new("invalid old dimension shape"));
+-                }
+-            }
+-            *slot=Some(RegistryEntry{id,data:Some(data.clone())});
+-        }
+-        let entries=ordered.into_iter().collect::<Option<Vec<_>>>().ok_or_else(||Error::new("sparse registry ids"))?;
+-        packets.push(RegistryData{registry:name,entries});
+-    }
+-    let dim=packets.iter().find(|p|p.registry=="minecraft:dimension_type")
+-        .and_then(|p|p.entries.iter().position(|e|e.id==dimension)).ok_or_else(||Error::new("unknown dimension"))?;
+-    if !packets.iter().any(|p|p.registry=="minecraft:worldgen/biome"&&!p.entries.is_empty()){
+-        return Err(Error::new("missing biome registry"));
+-    }
+-    Ok((packets,dim as i32))
+-}
+-#[derive(Debug)]
+-pub struct Join {
+-    pub player_id:i32,
+-    pub world:String,
+-    pub dimension_id:i32,
+-    pub registries:Vec<RegistryData>,
+-}
+-/// 1.20/1.20.1's Play Join Game packet contains the registry codec itself.
+-/// Read all fields, including the named NBT root, before returning a snapshot.
+-pub fn read_join(payload:&[u8])->Result<Join>{
+-    let mut r=Reader::new(payload);
+-    let player_id=r.i32()?;
+-    r.bool()?; // hardcore
+-    if r.u8()?>3{return Err(Error::new("invalid game mode"))}
+-    if !(-1..=3).contains(&r.i8()?){return Err(Error::new("invalid previous game mode"))}
+-    let mut worlds=BTreeSet::new();
+-    for _ in 0..r.count(1024)? {
+-        let world=r.string(32767)?;
+-        if !valid_id(&world)||!worlds.insert(world){return Err(Error::new("invalid world list"))}
+-    }
+-    let source=&payload[r.position()..];
+-    if source.first()!=Some(&10){return Err(Error::new("expected named compound"))}
+-    let (codec,used)=nbt::read_named(source,nbt::Limits::network()).map_err(|e|Error::new(format!("763 NBT: {e}")))?;
+-    r.bytes(used)?;
+-    let dimension=r.string(32767)?;
+-    let world=r.string(32767)?;
+-    if !worlds.contains(&world){return Err(Error::new("join world absent from list"))}
+-    r.i64()?; // hashed seed
+-    r.varint()?; // max players
+-    r.varint()?; // view distance
+-    r.varint()?; // simulation distance
+-    for _ in 0..4 {r.bool()?;}
+-    if r.bool()? {
+-        let death_world=r.string(32767)?;
+-        if !valid_id(&death_world){return Err(Error::new("invalid death dimension"))}
+-        Pos::read(&mut r)?;
+-    }
+-    r.varint()?; // portal cooldown
+-    if r.remaining()!=0{return Err(Error::new("extra 763 join bytes"))}
+-    let (registries,dimension_id)=registries(&codec.tag,&dimension)?;
+-    Ok(Join{player_id,world,dimension_id,registries})
+-}
++use sunrise_core::nbt::{self,Tag};
++use sunrise_protocol::{Error,Result,buf::Reader};
++pub use sunrise_protocol::java_older::legacy763::read_join;
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -130,12 +35,30 @@
+             for old in old {
+                 let Some(Tag::Int(raw))=old.get("id") else{panic!()};
+                 assert_eq!(p.entries[*raw as usize].data.as_ref(),old.get("element"));
+-                assert_eq!(p.entries[*raw as usize].id,strict_name(old.get("name")).unwrap());
++                let Some(Tag::String(name))=old.get("name") else{panic!()};
++                assert_eq!(p.entries[*raw as usize].id,name.to_string().unwrap());
+             }
+             dyns.add(p);
+         }
+         assert_eq!(dyns.name("minecraft:dimension_type",j.dimension_id),Some("minecraft:overworld"));
+         assert_eq!(dyns.data("minecraft:dimension_type",j.dimension_id).unwrap().get("min_y"),Some(&Tag::Int(-64)));
++    }
++    #[test]
++    fn typed_native_first_login_preserves_world_and_registry_snapshot() {
++        use sunrise_protocol::packets::play;
++        use sunrise_protocol::java_older::legacy763::read_join_frame;
++        let prepared=read_join_frame(0x28,&packet()).unwrap().prepare_local_vanilla();
++        let p=prepared.login;
++        assert_eq!((p.player_id,p.hardcore,p.spawn.game_type,p.spawn.previous_game_type),(7,false,0,None));
++        assert_eq!(p.levels,["minecraft:overworld"]);
++        assert_eq!((p.max_players,p.chunk_radius,p.simulation_distance),(1,4,3));
++        assert_eq!((p.spawn.debug,p.spawn.flat,p.spawn.seed,p.spawn.portal_cooldown),(false,true,42,0));
++        assert_eq!(prepared.registries.name("minecraft:dimension_type",p.spawn.dimension_type),Some("minecraft:overworld"));
++        let native=play::Clientbound::Login(p);
++        let bytes=native.encode();let mut r=Reader::new(&bytes);let id=r.varint().unwrap();
++        assert_eq!(play::Clientbound::decode(id,r.rest()).unwrap(),native);
++        assert!(read_join_frame(0x24,&packet()).is_err());
++        assert!(sunrise_protocol::java_older::Version::from_protocol(763).is_none());
+     }
+     #[test]
+     fn invalid_tail_never_yields_partial_snapshot(){
+diff --git a/crates/sunrise-client/src/net.rs b/crates/sunrise-client/src/net.rs
+--- a/crates/sunrise-client/src/net.rs
++++ b/crates/sunrise-client/src/net.rs
+@@ -1725,6 +1725,12 @@
+     let protocol=if !singleplayer && !lan && !transferred && !address.starts_with(FRIEND) && token.is_empty(){selected_java_version()}else{PROTOCOL_VERSION};
+     #[cfg(not(feature="protocol-778-dev"))]
+     let protocol=PROTOCOL_VERSION;
++    // 763 has a validated initial snapshot fixture but no complete transport
++    // profile yet. Fail before writing any Java handshake if a future caller
++    // bypasses the ordinary version selector.
++    if protocol==763 {
++        return Err(Reason::plain("Java 1.20.1 transport is not ready"));
++    }
+     let java_26_4=protocol==778;
+     let older=sunrise_protocol::java_older::Version::from_protocol(protocol);
+     let mut authenticates=false;
+@@ -1957,16 +1963,9 @@
+         payloads,
+         inventory,
+     )?;
+-    let registries = Arc::new(registries);
+-    send.send_wait(Event::Joined {
+-        registries: registries.clone(),
+-        datapacks,
+-        custom_registries: custom_registries_synced,
+-        uuid,
+-        name: profile_name,
+-    })
+-    .map_err(|error| Reason::plain(error.to_string()))?;
+-    receive_play(
++    let initial = InitialJoin::configured(registries, datapacks, custom_registries_synced);
++    let (registries, first_native_login) = initial.publish(send, uuid, profile_name)?;
++    receive_play_with_first(
+         &mut reader,
+         registries,
+         shared_writer,
+@@ -1981,7 +1980,49 @@
+         pings,
+         reports,
+         inventory,
++        first_native_login,
+     )
++}
++
++/// Both post-login shapes publish the complete connection-local snapshot
++/// before handing the first Play Login to the reader. A failed publication
++/// consumes the pending packet without releasing it. Direct Play remains
++/// test-only until a complete 763 transport, writer phase and auth path exist.
++struct InitialJoin {
++    registries: Dynamic,
++    datapacks: crate::datapack_net::Receiver,
++    custom_registries: crate::custom_registry_net::SyncedCustomRegistries,
++    first_native_login: Option<play::Login>,
++}
++impl InitialJoin {
++    fn configured(
++        registries:Dynamic,
++        datapacks:crate::datapack_net::Receiver,
++        custom_registries:crate::custom_registry_net::SyncedCustomRegistries,
++    )->Self {
++        Self{registries,datapacks,custom_registries,first_native_login:None}
++    }
++    #[cfg(test)]
++    fn from_local_fixture(prepared:sunrise_protocol::java_older::legacy763::PreparedLocalJoin)->Self {
++        Self{
++            registries:prepared.registries,
++            datapacks:crate::datapack_net::Receiver::default(),
++            custom_registries:crate::custom_registry_net::SyncedCustomRegistries::default(),
++            first_native_login:Some(prepared.login),
++        }
++    }
++    fn publish(self,send:&ingress::Producer<Event>,uuid:u128,name:String)
++        ->Result<(Arc<Dynamic>,Option<play::Login>),Reason>
++    {
++        let registries=Arc::new(self.registries);
++        send.send_wait(Event::Joined{
++            registries:registries.clone(),
++            datapacks:self.datapacks,
++            custom_registries:self.custom_registries,
++            uuid,name,
++        }).map_err(|error|Reason::plain(error.to_string()))?;
++        Ok((registries,self.first_native_login))
++    }
+ }
+ 
+ fn report_connection_end(
+@@ -2286,6 +2327,25 @@
+ 
+ fn receive_play(
+     reader: &mut ConnReader,
++    registries: Arc<Dynamic>,
++    shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
++    configuring: &Arc<AtomicBool>,
++    lang: &Arc<Language>,
++    send: &ingress::Producer<Event>,
++    cookies: &Cookies,
++    far: &Arc<crate::lod_net::Inbox>,
++    resources: &ItemData,
++    recorder: &RecorderSlot,
++    payloads: &Arc<crate::raw_payloads::Transport>,
++    pings: &PingSamples,
++    reports: &Arc<crate::chunk_io::Reports>,
++    inventory: &LocalInventory,
++) -> Result<Reason, Reason> {
++    receive_play_with_first(reader,registries,shared_writer,configuring,lang,send,
++        cookies,far,resources,recorder,payloads,pings,reports,inventory,None)
++}
++fn receive_play_with_first(
++    reader: &mut ConnReader,
+     mut registries: Arc<Dynamic>,
+     shared_writer: &Arc<Mutex<Option<QueuedWriter>>>,
+     configuring: &Arc<AtomicBool>,
+@@ -2299,6 +2359,7 @@
+     pings: &PingSamples,
+     reports: &Arc<crate::chunk_io::Reports>,
+     inventory: &LocalInventory,
++    mut first_native_login: Option<play::Login>,
+ ) -> Result<Reason, Reason> {
+     use play_bundle::{PlayBundle, PlayTurn};
+     use sunrise_protocol::payload_negotiation::Phase;
+@@ -2339,18 +2400,30 @@
+                 .play_ingress_received
+                 .store(counters.received.load(Ordering::Relaxed), Ordering::Release);
+         }
+-        let (id, payload) = reader.recv().map_err(|e| connection_lost(e, lang))?;
+-        let (id,payload)=if let Some((v,auth))=older {
+-            let Some(f)=v.incoming_in_dimension(sunrise_protocol::State::Play,id,payload,auth,play772.dimension()).map_err(|e|connection_lost(e,lang))? else{continue};
+-            f
+-        }else{(id,payload)};
++        // A validated legacy Join is already in the native packet layout.
++        // Consume it exactly once, before reading another physical frame.
++        // It is never translated twice or recorded as a received native wire packet.
++        let initial = first_native_login.take();
++        let is_first = initial.is_some();
++        let (id,payload) = if let Some(login)=initial {
++            use sunrise_protocol::buf::Codec;
++            let mut body=sunrise_core::vanilla_bytes::Writer::new();
++            play::Login::write(&login,&mut body);
++            (sunrise_protocol::ids::play::clientbound::LOGIN,body.data)
++        }else{
++            let (id,payload)=reader.recv().map_err(|e|connection_lost(e,lang))?;
++            if let Some((v,auth))=older {
++                let Some(f)=v.incoming_in_dimension(sunrise_protocol::State::Play,id,payload,auth,play772.dimension()).map_err(|e|connection_lost(e,lang))? else{continue};
++                f
++            }else{(id,payload)}
++        };
+ 
+         let decode_names = ClientboundDecodeNames {
+             registries: registries.as_ref(),
+             items: resources,
+             block_state_count: inventory.block_state_count,
+         };
+-        let decode_stock = || match sunrise_protocol::java_older::decode_with(older.map(|v|v.0), || play::Clientbound::decode_reader(
++        let decode_stock = || match sunrise_protocol::java_older::decode_with(if is_first{None}else{older.map(|v|v.0)}, || play::Clientbound::decode_reader(
+             id,
+             Reader::with_payload_codecs(&payload, &payloads.local.codecs).with_names(&decode_names),
+         )) {
+@@ -2372,7 +2445,7 @@
+             }
+         };
+         #[cfg(feature = "protocol-778-dev")]
+-        let mut packet = if let Some(beta) = &mut beta {
++        let mut packet = if !is_first && let Some(beta) = &mut beta {
+             match beta.decode(id, &payload) {
+                 Ok(Some(p)) => p,
+                 Ok(None) => continue,
+@@ -2406,7 +2479,7 @@
+         }
+         // A malformed sample is not a recordable packet in either path. In
+         // a bundle only the ordered fault survives, never its body.
+-        if !java_26_4 && older.is_none()
++        if !is_first && !java_26_4 && older.is_none()
+             && oversized_sample.is_none()
+             && let Some(rec) = recorder.lock().unwrap().as_ref()
+             && rec.is_active()
+@@ -3224,6 +3297,113 @@
+         std::fs::write(root.join("items.json"), "{}").unwrap();
+         let data = crate::test_resources::item_data(&root, DataLoadOrigin::ClientPreload).unwrap();
+         (root, data)
++    }
++
++    // Synthetic ordinary 763 snapshot: native Join preparation, not a new
++    // connection route. The real 145-entry vanilla fixture lives in the
++    // separate protocol QA example; this test exercises ingress ordering.
++    fn legacy763_wire_fixture()->Vec<u8>{
++        use sunrise_core::{nbt::{self,Compound,NamedTag,Tag},vanilla_bytes::Writer};
++        use sunrise_protocol::buf::{Codec,Pos};
++        fn registry(reg:&str,name:&str,element:Tag)->Tag{
++            let mut entry=Compound::new();
++            entry.insert("name".into(),Tag::String(name.into()));
++            entry.insert("id".into(),Tag::Int(0));
++            entry.insert("element".into(),element);
++            let mut r=Compound::new();
++            r.insert("type".into(),Tag::String(reg.into()));
++            r.insert("value".into(),Tag::List(vec![Tag::Compound(entry)]));
++            Tag::Compound(r)
++        }
++        let mut dim=Compound::new();
++        for (k,v) in [("min_y",-64),("height",384),("logical_height",384)]{
++            dim.insert(k.into(),Tag::Int(v));
++        }
++        dim.insert("has_skylight".into(),Tag::Byte(1));
++        dim.insert("has_ceiling".into(),Tag::Byte(0));
++        let mut root=Compound::new();
++        root.insert("minecraft:dimension_type".into(),registry("minecraft:dimension_type","minecraft:overworld",Tag::Compound(dim)));
++        root.insert("minecraft:worldgen/biome".into(),registry("minecraft:worldgen/biome","minecraft:plains",Tag::Compound(Compound::new())));
++        let bytes=nbt::write_named(&NamedTag{name:"".into(),tag:Tag::Compound(root)},nbt::Limits::network()).unwrap();
++        let mut w=Writer::new();
++        w.i32(42);w.bool(true);w.u8(1);w.i8(0);
++        w.varint(2);w.string("minecraft:overworld");w.string("minecraft:the_nether");
++        w.bytes(&bytes);w.string("minecraft:overworld");w.string("minecraft:overworld");
++        w.i64(1234);w.varint(5);w.varint(4);w.varint(3);
++        for b in [true,false,false,true,true]{w.bool(b);}
++        w.string("minecraft:the_nether");Pos::write(&[1,2,3],&mut w);w.varint(7);
++        w.data
++    }
++
++    #[test]
++    fn legacy763_initial_join_orders_native_snapshot_and_first_packet_once(){
++        let fixture=legacy763_wire_fixture();
++        let pending=sunrise_protocol::java_older::legacy763::read_join_frame(0x28,&fixture).unwrap().prepare_local_vanilla();
++        let expected=pending.login.clone();
++        assert_eq!(expected.levels,["minecraft:overworld","minecraft:the_nether"]);
++        assert_eq!((expected.spawn.seed,expected.spawn.portal_cooldown),(1234,7));
++        assert_eq!(expected.spawn.last_death.as_ref().unwrap().pos,[1,2,3]);
++        let (send,events)=event_channel();
++        let (registries,first)=InitialJoin::from_local_fixture(pending).publish(&send,9,"fixture763".into()).unwrap();
++        let (root,data)=empty_item_data("legacy763-initial");
++        let (client,server)=sunrise_protocol::connection::Pipe::pair();
++        let (mut reader,writer)=Connection::local(client).split();
++        let writer=Arc::new(Mutex::new(Some(QueuedWriter::new(writer).unwrap())));
++        let thread_writer=writer.clone();
++        let thread=std::thread::spawn(move||receive_play_with_first(
++            &mut reader,registries,&thread_writer,&Arc::new(AtomicBool::new(false)),
++            &Arc::new(Language::new()),&send,&Cookies::default(),&Arc::default(),&data,
++            &Arc::new(Mutex::new(None)),&crate::raw_payloads::Transport::empty(),
++            &Arc::default(),&Arc::default(),&LocalInventory::default(),first,
++        ));
++        let mut server=Connection::local(server);
++        let ping=play::Clientbound::Ping(cfg::Ping{id:763});
++        server.send(&ping.encode()).unwrap();
++        let timeout=Duration::from_secs(5);
++        let (e,_credit)=events.recv_timeout_owned(timeout).unwrap().into_parts();
++        match e{
++            Event::Joined{registries,uuid,name,..}=>{
++                assert_eq!((uuid,name.as_str()),(9,"fixture763"));
++                assert_eq!(registries.name("minecraft:dimension_type",0),Some("minecraft:overworld"));
++                assert_eq!(registries.name("minecraft:worldgen/biome",0),Some("minecraft:plains"));
++            }
++            _=>panic!("registry snapshot was not published first"),
++        }
++        let (e,_credit)=events.recv_timeout_owned(timeout).unwrap().into_parts();
++        assert!(matches!(e,Event::Packet(p) if *p==play::Clientbound::Login(expected)));
++        let (e,_credit)=events.recv_timeout_owned(timeout).unwrap().into_parts();
++        assert!(matches!(e,Event::Packet(p) if *p==ping));
++        assert!(events.try_recv_owned().is_err());
++        writer.lock().unwrap().take().unwrap().shutdown();
++        assert!(thread.join().unwrap().is_err());
++        std::fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn legacy763_initial_join_current_configuration_path_is_unchanged(){
++        let (send,events)=event_channel();
++        let initial=InitialJoin::configured(
++            Dynamic::default(),crate::datapack_net::Receiver::default(),
++            crate::custom_registry_net::SyncedCustomRegistries::default(),
++        );
++        let (registries,first)=initial.publish(&send,5,"native".into()).unwrap();
++        assert!(first.is_none());
++        let (e,_credit)=events.try_recv_owned().unwrap().into_parts();
++        assert!(matches!(e,Event::Joined{registries:r,uuid:5,name,..}
++            if Arc::ptr_eq(&r,&registries)&&name=="native"));
++        assert!(events.try_recv_owned().is_err());
++    }
++
++    #[test]
++    fn legacy763_initial_join_fails_closed_and_stays_unadmitted(){
++        let fixture=legacy763_wire_fixture();
++        let (send,events)=event_channel();drop(events);
++        let pending=sunrise_protocol::java_older::legacy763::read_join_frame(0x28,&fixture).unwrap().prepare_local_vanilla();
++        assert!(InitialJoin::from_local_fixture(pending).publish(&send,9,"fixture763".into()).is_err());
++        assert!(sunrise_protocol::java_older::legacy763::read_join_frame(0x28,&fixture[..fixture.len()-1]).is_err());
++        assert!(sunrise_protocol::java_older::Version::from_protocol(763).is_none());
++        #[cfg(feature="protocol-778-dev")]
++        assert!(!java_versions().iter().any(|(id,_)|*id==763));
+     }
+ 
+     // Drive the real reader and the test's main actor separately. Closing the
