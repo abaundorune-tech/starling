@@ -1,0 +1,43 @@
+
+running 18 tests
+test tests::additional_cycles_return_to_inherit ... ok
+test tests::apply_group_preserves_unedited_groups_and_inheritance ... ok
+test tests::additional_fields_round_trip_and_resolve_independently ... ok
+test tests::group_schema_lists_each_setting_once ... ok
+test tests::incomplete_malformed_or_nonfinite_group_is_rejected ... ok
+test tests::mouse_and_touch_inversion_inherit_their_own_baselines ... ok
+test tests::malformed_new_fields_are_rejected_without_replacing_previous ... ok
+test tests::malformed_or_out_of_range_store_is_rejected ... ok
+test tests::profile_state_does_not_modify_host_or_other_profile ... ok
+test tests::range_endpoints_and_group_types_match_v2_storage ... ok
+test tests::rejected_final_control_never_commits_an_earlier_override ... ok
+test tests::repeated_cycles_are_bounded_and_return_to_inherit ... ok
+test tests::rejected_write_leaves_prior_profile_intact ... ok
+test tests::resolve_inherit_uses_that_sessions_baseline ... ok
+test tests::v1_migrates_without_losing_existing_preferences ... ok
+test tests::symlink_store_is_not_read_or_replaced ... ok
+test tests::temp_collision_never_removes_an_unowned_file ... ok
+test tests::v1_read_is_nondestructive_and_unknown_versions_are_not_defaults ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test tests::host_view_rejects_reconnect_with_unchanged_helper_leader ... ok
+test tests::disconnect_revokes_only_affected_account ... ok
+test tests::leader_reset_revokes_all ... ok
+test tests::old_or_malformed_button_never_defaults_to_current_host ... ok
+test tests::reconnect_rejects_stale_snapshot_and_click ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test settings_geometry::tests::narrow_sheet_scrolls_apply_instead_of_overlapping_header ... ok
+test settings_geometry::tests::phone_tablet_and_keyboard_geometry_keeps_targets_in_bounds ... ok
+test settings_geometry::tests::phone_rotation_and_ime_use_only_the_visible_viewport ... ok
+test settings_geometry::tests::scrollbar_column_enlarges_hits_but_does_not_steal_rows_or_header ... ok
+test settings_geometry::tests::pinned_actions_leave_title_and_touch_room_across_densities ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
