@@ -110,10 +110,10 @@ jobs:
           qa="$PWD/$tools/preview-material42/qa"
           python3 "$qa/verify_upgrade.py" source "$src" --code 42
           python3 "$qa/test_launcher_entry.py" "$src" "$tools/launcher-redesign/check_launcher.py"
-          python3 "$qa/check-menu-entry.py" "$src" "$(command -v rustc)"
+          python3 "$qa/check-menu-entry.py" "$src" "$(rustup which rustc)"
           python3 "$qa/verify-md3-launcher.py" "$src"
-          python3 "$qa/test-renderer.py" "$src/crates/sunrise-client-render/src/ui.rs" "$(command -v rustc)"
-          python3 "$qa/test-screen-paint.py" "$src" "$(command -v rustc)"
+          python3 "$qa/test-renderer.py" "$src/crates/sunrise-client-render/src/ui.rs" "$(rustup which rustc)"
+          python3 "$qa/test-screen-paint.py" "$src" "$(rustup which rustc)"
           (cd "$src" && cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev tests_772)
           (cd "$src" && cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev visual_registry_compat)
           (cd "$src" && cargo test --locked -p sunrise-protocol --lib --features protocol-778-dev v26_4)
