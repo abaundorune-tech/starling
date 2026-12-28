@@ -1,0 +1,39 @@
+name: Starling offline Baritone route preview check
+on:
+  push:
+    branches: [preview-quarry-baritone-offline]
+    paths:
+      - 'tools/starling-092/baritone-offline/**'
+      - '.github/workflows/starling-baritone-offline.yml'
+permissions:
+  contents: read
+jobs:
+  offline:
+    if: github.repository == 'abaundorune-tech/starling'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: abaundorune-tech/baritone
+          ref: 14b36541ec1e3b173a1269ad2b14cd6a69b3d98b
+          path: baritone-source
+          persist-credentials: false
+      - name: Test separate LGPL executable
+        working-directory: baritone-source/rust-preview
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal
+          cargo +1.95.0 test --locked --offline
+          cargo +1.95.0 build --locked --offline --bin route-preview
+      - name: Validate viewer and render actual demo
+        run: |
+          set -euo pipefail
+          viewer=tools/starling-092/baritone-offline
+          helper="$PWD/baritone-source/rust-preview/target/debug/route-preview"
+          python3 "$viewer/test_preview.py" "$helper"
+          python3 "$viewer/preview.py" --helper "$helper" --map "$viewer/demo-map.txt" --output "$RUNNER_TEMP/demo-route.svg"
+          cmp "$viewer/demo-route.svg" "$RUNNER_TEMP/demo-route.svg"
