@@ -23,9 +23,11 @@ jobs:
           path: baritone-source
           persist-credentials: false
       - name: Test separate LGPL executable
-        working-directory: baritone-source/rust-preview
         run: |
           set -euo pipefail
+          # Keep the independently licensed crate outside Starling's Cargo workspace.
+          cp -a baritone-source/rust-preview "$RUNNER_TEMP/baritone-rust"
+          cd "$RUNNER_TEMP/baritone-rust"
           rustup toolchain install 1.95.0 --profile minimal
           cargo +1.95.0 test --locked --offline
           cargo +1.95.0 build --locked --offline --bin route-preview
@@ -33,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           viewer=tools/starling-092/baritone-offline
-          helper="$PWD/baritone-source/rust-preview/target/debug/route-preview"
+          helper="$RUNNER_TEMP/baritone-rust/target/debug/route-preview"
           python3 "$viewer/test_preview.py" "$helper"
           python3 "$viewer/preview.py" --helper "$helper" --map "$viewer/demo-map.txt" --output "$RUNNER_TEMP/demo-route.svg"
           cmp "$viewer/demo-route.svg" "$RUNNER_TEMP/demo-route.svg"
