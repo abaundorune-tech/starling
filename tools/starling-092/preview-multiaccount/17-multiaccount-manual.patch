@@ -1,0 +1,811 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/client_side.rs b/crates/sunrise-client-gameplay/src/game/client_side.rs
+--- a/crates/sunrise-client-gameplay/src/game/client_side.rs
++++ b/crates/sunrise-client-gameplay/src/game/client_side.rs
+@@ -152,6 +152,12 @@
+ #[cfg(target_os = "android")]
+ #[path = "runtime/multiaccount_state.rs"]
+ pub(in crate::game) mod multiaccount_state;
++#[cfg(any(target_os = "android", test))]
++#[path = "runtime/multiaccount_visual.rs"]
++pub(in crate::game) mod multiaccount_visual;
++#[cfg(any(target_os = "android", test))]
++#[path = "runtime/multiaccount_view_epoch.rs"]
++pub(in crate::game) mod multiaccount_view_epoch;
+ #[path = "runtime/multiaccount_baritone.rs"]
+ pub(in crate::game) mod multiaccount_baritone;
+ #[path = "runtime/multiaccount_movement.rs"]
+@@ -1352,6 +1358,8 @@
+     /// Never put this field in debug output or persist its token.
+     pub(in crate::game) multiaccount_identity:
+         Option<Option<std::sync::Arc<sunrise_client_render::auth::AuthSession>>>,
++    /// A helper declined a mandatory connection resource pack.
++    pub(in crate::game) multiaccount_required_pack_declined: bool,
+     /// Single player's server while it loads its world (`Minecraft.doWorldLoad`).
+     pub integrated_starting: Option<integrated_client::Starting>,
+     pub(in crate::game::client_side) station_loom: loom::LoomState,
+@@ -2262,6 +2270,7 @@
+         };
+         Box::new(Self {
+             multiaccount_identity: None,
++            multiaccount_required_pack_declined: false,
+             #[cfg(target_os = "android")]
+             multiaccount: multiaccount_state::State::default(),
+             #[cfg(target_os = "android")]
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -16,6 +16,9 @@
+     /// False while its resource worker is still preparing the game.
+     fn ready(&self) -> bool;
+     fn online(&self) -> bool;
++    fn view_serial(&self) -> Option<u64> { None }
++    fn failure(&self) -> Failure { Failure::Connection }
++    fn refresh_visual_preferences(&mut self) {}
+     fn visible(&self) -> bool;
+     fn send(&mut self, message: &str);
+     fn bot(&mut self, command: super::multiaccount_baritone::Command);
+@@ -131,7 +134,7 @@
+         }
+         // Removing a Preparing entry also cancels a still-running auth worker.
+         state.status.remove(key);
+-        state.snapshots.remove(key);
++        state.observe_view_epoch(key, None);
+         state.movement_modes.remove(key);
+         state.follow_targets.remove(key);
+         state.failure_details.remove(key);
+@@ -229,6 +232,7 @@
+             self.stop_all(state);
+             state.status.clear();
+             state.snapshots.clear();
++            state.view_epochs.clear();
+             state.movement_modes.clear();
+             state.follow_targets.clear();
+             state.commands.retain(|command| command.belongs_to(ctx.leader));
+@@ -279,6 +283,11 @@
+                     if state.leader_key.as_deref() != Some(key.as_str()) { self.stop(&key, state); }
+                 }
+                 Command::StopAll { .. } => self.stop_all(state),
++                Command::RefreshVisualPreferences { key, .. } => {
++                    if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) {
++                        session.refresh_visual_preferences();
++                    }
++                }
+                 Command::Send { key, message, .. } => {
+                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key)
+                         && session.online()
+@@ -464,6 +473,8 @@
+                                     ));
+                                 }
+                             }
++                            let epoch = session.view_serial();
++                            state.observe_view_epoch(&key, epoch);
+                             let status = if session.online() { Status::Online(name.clone()) }
+                                 else if session.ready() { Status::Connecting(name.clone()) }
+                                 else { Status::Preparing };
+@@ -474,7 +485,9 @@
+                                     super::multiaccount_movement::Mode::Follow
+                                 } else { super::multiaccount_movement::Mode::Off });
+                                 if selected.as_deref() == Some(key.as_str()) && (update_snapshot || !state.snapshots.contains_key(&key)) {
+-                                    if let Some(snapshot) = session.snapshot() { state.snapshots.insert(key.clone(), snapshot); }
++                                    if let Some(snapshot) = session.snapshot().filter(|s| Some(s.clone_session) == epoch) {
++                                        state.snapshots.insert(key.clone(), snapshot);
++                                    }
+                                     else { state.snapshots.remove(&key); }
+                                 }
+                             } else {
+@@ -487,9 +500,10 @@
+                         }
+                         None => {
+                             self.mirrors.remove(&key);
++                            let reason = session.failure();
+                             session.disconnect();
+-                            state.status.insert(key.clone(), Status::Failed(Failure::Connection));
+-                            state.snapshots.remove(&key);
++                            state.status.insert(key.clone(), Status::Failed(reason));
++                            state.observe_view_epoch(&key, None);
+                             state.movement_modes.remove(&key);
+                             state.follow_targets.remove(&key);
+                             (None, None)
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+@@ -299,16 +299,29 @@
+         while !self.display.surface_lost() && let Some(command) = commands.pop_front() {
+             if !command.belongs_to(leader) { continue; }
+             match command {
+-                Command::View { key, .. } => {
++                Command::View { key, target_serial, .. } => {
++                    if !self.selected_leader(host, key.as_deref()).is_some_and(|r| r.ready && r.serial == target_serial) {
++                        host.client.multiaccount.switch_failed = true;
++                        continue;
++                    }
+                     let result = self.display.show(host, &mut self.manager, key.as_deref(), event_loop);
+                     host.client.multiaccount.switch_failed = result.is_err();
+                     if let Err(error) = result { log::warn!("Starling: account view: {error}"); }
+                 }
+-                Command::ViewInventory { key, .. } => {
++                Command::ViewInventory { key, target_serial, .. } => {
++                    if !self.selected_leader(host, Some(&key)).is_some_and(|r| r.ready && r.serial == target_serial) {
++                        host.client.multiaccount.switch_failed = true;
++                        continue;
++                    }
+                     let result = self.display.show(host, &mut self.manager, Some(&key), event_loop);
+                     host.client.multiaccount.switch_failed = result.is_err();
+                     if let Err(error) = result { log::warn!("Starling: account inventory: {error}"); }
+-                    else { self.display.with_visible(host, &mut self.manager, |game| game.open_inventory_key_action()); }
++                    else {
++                        let opened = self.display.with_visible(host, &mut self.manager, |game| {
++                            !game.dialog_open() && game.open_inventory()
++                        }).unwrap_or(false);
++                        if !opened { host.client.multiaccount.switch_failed = true; }
++                    }
+                 }
+                 Command::Promote { key, leader: expected } => {
+                     let current_key = host.client.multiaccount.leader_key.clone();
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
+@@ -7,6 +7,7 @@
+     headless::BackgroundStepper,
+     multiaccount_manager::{Factory, Session},
+     multiaccount_state::Failure,
++    multiaccount_visual as visual,
+     multiaccount_turn::{options_directory, Turn},
+     resource_loader::GameCpuResources,
+     resource_tables_client::{ClientPackResources, ClientResources, UiResources},
+@@ -51,6 +52,7 @@
+     client_pack: ClientPackResources,
+     options: Options,
+     settings: Settings,
++    visual_baseline: visual::Values,
+     serve_integrated: integrated_link::Serve,
+     run_component_harness: integrated_link::RunComponentHarness,
+     session_verifier: sunrise_sim::lan::SessionVerifier,
+@@ -71,7 +73,7 @@
+ 
+ /// The directory component is validated before it is joined; existing symlinks
+ /// at the account level are rejected rather than writing into another profile.
+-fn account_options(key: &str) -> Result<PathBuf, Failure> {
++pub(in crate::game) fn account_options(key: &str) -> Result<PathBuf, Failure> {
+     let component = options_directory(key).ok_or(Failure::Resources)?;
+     let root = sunrise_gameplay_common::game::game_dir().canonicalize().map_err(|_| Failure::Resources)?;
+     let mut dir = root.clone();
+@@ -115,6 +117,14 @@
+         let seat = self.seats.acquire().ok_or(Failure::Resources)?;
+         let options_file = account_options(key)?;
+         let mut settings = self.host.client.settings.clone();
++        let visual_baseline = visual::Values {
++            fov: settings.fov, sensitivity: settings.sensitivity, bobbing: settings.view_bobbing,
++        };
++        if let Ok(prefs) = visual::load(&options_file) {
++            apply_visual(&mut settings, prefs.resolve(visual_baseline));
++        } else {
++            log::warn!("Starling: helper visual preferences unavailable");
++        }
+         settings.extras.agent_control = false;
+         settings.render_distance = settings.render_distance.min(4);
+         let options = self.host.common.options.multiaccount_headless(identity.name.clone(), settings.render_distance);
+@@ -123,7 +133,7 @@
+             client_res: self.host.client.client_res.clone(),
+             pack: self.host.common.pack.clone(),
+             client_pack: self.host.client.client_pack.clone(),
+-            options, settings,
++            options, settings, visual_baseline,
+             serve_integrated: self.host.client.serve_integrated,
+             run_component_harness: self.host.client.run_component_harness,
+             session_verifier: self.host.client.session_verifier.clone(),
+@@ -158,7 +168,31 @@
+     }
+ }
+ 
++fn apply_visual(settings: &mut Settings, values: visual::Values) {
++    settings.fov = values.fov;
++    settings.sensitivity = values.sensitivity;
++    settings.view_bobbing = values.bobbing;
++}
++
+ impl Session for GameSession<'_> {
++    fn failure(&self) -> Failure {
++        if self.game.as_ref().is_some_and(|game| game.client.multiaccount_required_pack_declined) {
++            Failure::RequiredPack
++        } else { Failure::Connection }
++    }
++    fn refresh_visual_preferences(&mut self) {
++        let Ok(prefs) = visual::load(&self.options_file) else { return; };
++        let values = prefs.resolve(self.visual_baseline);
++        apply_visual(&mut self.settings, values);
++        let _ = self.with_game(|game| apply_visual(&mut game.client.settings, values));
++    }
++    fn view_serial(&self) -> Option<u64> {
++        let game = self.game.as_ref()?;
++        let remote = game.client.remote.as_ref()?;
++        (remote.logged_in && remote.joined && game.common.player.is_some()
++            && game.common.error.is_none() && game.client.title.0.is_none())
++            .then(|| remote.session.serial())
++    }
+     fn step(&mut self, now: Instant) -> Option<Instant> {
+         if matches!(self.phase, Phase::Waiting) {
+             // Skip cloning resource stores every poll while another loader is alive.
+@@ -288,10 +322,10 @@
+         self.game.as_mut().map_or_else(Vec::new, |game| game.take_baritone_reports())
+     }
+     fn snapshot(&mut self) -> Option<super::multiaccount_state::AccountSnapshot> {
++        let serial = self.view_serial()?;
+         let _turn = Turn::enter(&mut self.widgets, self.options_file.clone(), self.seat.number)?;
+         let game = self.game.as_mut()?;
+         let player = game.common.player.as_ref()?;
+-        let serial = game.client.remote.as_ref()?.session.serial();
+         Some(super::multiaccount_state::AccountSnapshot {
+             clone_session: serial,
+             ai_level: game.client.remote.as_ref()?.level_key,
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -21,6 +21,7 @@
+     ResourcesChanged,
+     LeaderChanged,
+     Connection,
++    RequiredPack,
+ }
+ 
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
+@@ -87,6 +88,7 @@
+         Status::Failed(Failure::Resources) => "starling.multiaccount.resources_failed",
+         Status::Failed(Failure::ResourcesChanged) => "starling.multiaccount.resources_changed",
+         Status::Failed(Failure::LeaderChanged) => "starling.multiaccount.leader_changed",
++        Status::Failed(Failure::RequiredPack) => "starling.multiaccount.required_pack",
+         Status::Failed(Failure::Connection) => "starling.multiaccount.failed",
+         Status::SplitActive => "starling.multiaccount.split_active",
+         _ => return None,
+@@ -106,8 +108,9 @@
+     SelectFollowTarget { key: String, leader: u64, target: FollowTarget },
+     Stop { key: String, leader: u64 },
+     StopAll { leader: u64 },
+-    View { key: Option<String>, leader: u64 },
+-    ViewInventory { key: String, leader: u64 },
++    RefreshVisualPreferences { key: String, leader: u64 },
++    View { key: Option<String>, leader: u64, target_serial: u64 },
++    ViewInventory { key: String, leader: u64, target_serial: u64 },
+     Promote { key: Option<String>, leader: u64 },
+ }
+ 
+@@ -123,6 +126,7 @@
+             | Self::SelectFollowTarget { leader, .. }
+             | Self::Stop { leader, .. }
+             | Self::StopAll { leader }
++            | Self::RefreshVisualPreferences { leader, .. }
+             | Self::View { leader, .. }
+             | Self::ViewInventory { leader, .. }
+             | Self::Promote { leader, .. } => *leader,
+@@ -170,6 +174,7 @@
+     pub(in crate::game) follow_targets: BTreeMap<String, FollowTarget>,
+     target_picker: Option<TargetPicker>,
+     pub(in crate::game) snapshots: BTreeMap<String, AccountSnapshot>,
++    pub(in crate::game) view_epochs: super::multiaccount_view_epoch::Epochs,
+     /// Only the active local dashboard uses this; never trust it for server actions.
+     pub(in crate::game) dashboard_key: Option<String>,
+     pub(in crate::game) dashboard_page: usize,
+@@ -194,6 +199,27 @@
+     pub(in crate::game) switch_failed: bool,
+ }
+ 
++impl State {
++    pub(in crate::game) fn observe_view_epoch(&mut self, key: &str, next: Option<u64>) {
++        let changed = self.view_epochs.observe(key, next);
++        if !changed && next.is_some() { return; }
++        self.snapshots.remove(key);
++        if self.target_picker.as_ref().is_some_and(|p| p.key == key) {
++            self.target_picker = None;
++        }
++        if self.camera.as_ref().is_some_and(|(owner, _)| owner == key) {
++            self.camera = None;
++        }
++        if changed && self.dashboard_key.as_deref() == Some(key) {
++            self.camera_failed = None;
++            self.dashboard_refreshed = None;
++        }
++    }
++    fn snapshot_for(&self, key: &str) -> Option<&AccountSnapshot> {
++        self.snapshots.get(key).filter(|s| self.view_epochs.matches(key, s.clone_session))
++    }
++}
++
+ /// Standard inventory order: three main rows followed by the hotbar.
+ pub(in crate::game) fn inventory_slot(display: usize) -> usize {
+     if display < 27 { display + 9 } else { display - 27 }
+@@ -249,6 +275,21 @@
+         action: Some(Action::Static(Click::Custom {
+             id: action.into(),
+             payload: Some(payload(serial, key, page)),
++        })),
++    }
++}
++
++fn view_button(label: Text, action: &str, leader: u64, key: &str, page: usize, target: u64) -> Button {
++    Button {
++        label, tooltip: None, width: 200,
++        action: Some(Action::Static(Click::Custom {
++            id: action.into(),
++            payload: Some(Tag::compound(vec![
++                ("session", Tag::String(leader.to_string().as_str().into())),
++                ("page", Tag::String(page.to_string().as_str().into())),
++                ("account", Tag::String(key.into())),
++                ("target", Tag::String(target.to_string().as_str().into())),
++            ])),
+         })),
+     }
+ }
+@@ -569,10 +610,12 @@
+         if matches!(status, Status::Online(_)) {
+         // These bodies reserve the slots in both layouts. Their contents are read
+         // from the latest account snapshot while drawing, not the leader's inventory.
+-        if self.gui_size().0 >= 200.0 {
++        if self.client.multiaccount.snapshot_for(key).is_none() {
++            body.push(Body::Message { contents: text("starling.multiaccount.inventory_loading"), width: 240 });
++        } else if self.gui_size().0 >= 200.0 {
+             body.push(Body::Message { contents: text("starling.multiaccount.inventory_readonly"), width: 240 });
+             for display in 0..36 {
+-                let item = self.client.multiaccount.snapshots.get(key)
++                let item = self.client.multiaccount.snapshot_for(key)
+                     .and_then(|snapshot| snapshot.inventory.get(inventory_slot(display)))
+                     .and_then(Option::as_ref).cloned().unwrap_or(Tag::End);
+                 body.push(Body::Item {
+@@ -583,7 +626,7 @@
+         } else {
+             body.push(Body::Message { contents: text("starling.multiaccount.inventory_small"), width: 180 });
+         }
+-        if let Some(snapshot) = self.client.multiaccount.snapshots.get(key) {
++        if let Some(snapshot) = self.client.multiaccount.snapshot_for(key) {
+             let info = format!("{:.1}  •  {} / 20", snapshot.health, snapshot.food);
+             body.push(Body::Message { contents: Text::translate("starling.multiaccount.vitals", &[Text::literal(info)]), width: 240 });
+             let [x, y, z] = snapshot.position;
+@@ -593,17 +636,15 @@
+             }
+         }
+         }
+-        if choices.view {
+-            actions.push(button(
+-                text("starling.multiaccount.view_short"),
+-                "starling:multiaccount_view",
+-                serial,
+-                Some(key),
+-                page,
+-            ));
+-        }
+-        if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
+-            actions.push(button(text("starling.multiaccount.inventory_short"), "starling:multiaccount_inventory", serial, Some(key), page));
++        if let Some(target) = self.client.multiaccount.view_epochs.get(key) {
++            if choices.view {
++                actions.push(view_button(text("starling.multiaccount.view_short"),
++                    "starling:multiaccount_view", serial, key, page, target));
++            }
++            if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
++                actions.push(view_button(text("starling.multiaccount.inventory_short"),
++                    "starling:multiaccount_inventory", serial, key, page, target));
++            }
+         }
+         if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
+             use super::multiaccount_movement::Mode;
+@@ -636,6 +677,8 @@
+                 width: 240,
+             });
+         }
++        actions.push(button(text("starling.multiaccount.visual_title"),
++            "starling:multiaccount_visual", serial, Some(key), page));
+         if choices.start {
+             let label = if matches!(status, Status::Idle) {
+                 "starling.multiaccount.start_short"
+@@ -689,6 +732,39 @@
+         self.show_multiaccount_actions_dialog(
+             Text::translate("starling.multiaccount.actions_title", &[Text::literal(name)]), body, actions, inputs,
+         );
++    }
++
++    fn show_multiaccount_visual_dialog(&mut self, key: &str, page: usize, serial: u64) {
++        use super::multiaccount_visual as visual;
++        let active = sunrise_client::accounts::player_key();
++        let Some(account) = available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++            .into_iter().find(|account| account.key() == key) else { return; };
++        let prefs = super::multiaccount_session::account_options(key).ok()
++            .and_then(|file| visual::load(&file).ok());
++        let mut body = vec![Body::Message {
++            contents: text("starling.multiaccount.visual_help"), width: 240,
++        }];
++        let mut actions = Vec::new();
++        if let Some(prefs) = prefs {
++            let inherit = || text("starling.multiaccount.visual_inherit");
++            let fov = prefs.fov.map_or_else(inherit, |v| Text::literal(format!("{v}°")));
++            let sensitivity = prefs.sensitivity.map_or_else(inherit, |v| Text::literal(format!("{v}%")));
++            let bobbing = prefs.bobbing.map_or_else(inherit, |v| text(if v {"options.on"} else {"options.off"}));
++            for (key_text, value, id) in [
++                ("starling.multiaccount.visual_fov", fov, "starling:multiaccount_visual_fov"),
++                ("starling.multiaccount.visual_sensitivity", sensitivity, "starling:multiaccount_visual_sensitivity"),
++                ("starling.multiaccount.visual_bobbing", bobbing, "starling:multiaccount_visual_bobbing"),
++            ] {
++                actions.push(button(Text::translate(key_text, &[value]), id, serial, Some(key), page));
++            }
++        } else {
++            body.push(Body::Message { contents: text("starling.multiaccount.visual_error"), width: 240 });
++        }
++        actions.push(button(text("starling.multiaccount.visual_reset"), "starling:multiaccount_visual_reset", serial, Some(key), page));
++        actions.push(button(text("starling.multiaccount.back"), "starling:multiaccount_account", serial, Some(key), page));
++        self.show_multiaccount_actions_dialog(
++            Text::translate("starling.multiaccount.visual_account", &[Text::literal(account.name().to_owned())]),
++            body, actions, Vec::new());
+     }
+ 
+     fn show_multiaccount_actions_dialog(
+@@ -867,6 +943,34 @@
+             return;
+         }
+         match id {
++            "starling:multiaccount_visual" | "starling:multiaccount_visual_fov"
++            | "starling:multiaccount_visual_sensitivity" | "starling:multiaccount_visual_bobbing"
++            | "starling:multiaccount_visual_reset" => {
++                use super::multiaccount_visual::{self as visual, Choice};
++                let Some(key) = field(payload, "account") else { return; };
++                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
++                let active = sunrise_client::accounts::player_key();
++                if !available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++                    .iter().any(|a| a.key() == key) { return; }
++                let choice = match id {
++                    "starling:multiaccount_visual_fov" => Some(Choice::Fov),
++                    "starling:multiaccount_visual_sensitivity" => Some(Choice::Sensitivity),
++                    "starling:multiaccount_visual_bobbing" => Some(Choice::Bobbing),
++                    "starling:multiaccount_visual_reset" => Some(Choice::Inherit),
++                    _ => None,
++                };
++                if let Some(choice) = choice {
++                    let saved = super::multiaccount_session::account_options(&key).ok().is_some_and(|file| {
++                        let prefs = if matches!(choice, Choice::Inherit) { Ok(visual::Preferences::default()) }
++                            else { visual::load(&file).map(|p| p.changed(choice)) };
++                        prefs.is_ok_and(|p| visual::save(&file, p).is_ok())
++                    });
++                    if saved {
++                        self.client.multiaccount.commands.push_back(Command::RefreshVisualPreferences { key: key.clone(), leader: serial });
++                    } else { self.chat_line(text("starling.multiaccount.visual_error")); }
++                }
++                self.show_multiaccount_visual_dialog(&key, page, serial);
++            }
+             "starling:multiaccount_add" => {
+                 let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+                 self.show_multiaccount_form(serial, None, page, true, false);
+@@ -929,7 +1033,7 @@
+                 let Some(key) = field(payload, "account") else { return };
+                 if !matches!(self.client.multiaccount.status.get(&key), Some(Status::Online(_))) { return; }
+                 let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+-                let targets = self.client.multiaccount.snapshots.get(&key).map(|s| s.follow_targets.clone()).unwrap_or_default();
++                let targets = self.client.multiaccount.snapshot_for(&key).map(|s| s.follow_targets.clone()).unwrap_or_default();
+                 self.client.multiaccount.target_picker = Some(TargetPicker { key, account_page: page, targets });
+                 self.show_follow_target_dialog(serial, 0);
+             }
+@@ -1046,7 +1150,9 @@
+                 let Some(key) = field(payload, "account") else { return; };
+                 if !matches!(self.client.multiaccount.status.get(&key), Some(Status::Online(_)))
+                     || self.client.split_account_key.as_deref() == Some(key.as_str()) { return; }
+-                self.client.multiaccount.commands.push_back(Command::ViewInventory { key, leader: serial });
++                let Some(target_serial) = field(payload, "target").and_then(|s| s.parse::<u64>().ok()) else { return; };
++                if !self.client.multiaccount.view_epochs.matches(&key, target_serial) { return; }
++                self.client.multiaccount.commands.push_back(Command::ViewInventory { key, leader: serial, target_serial });
+             }
+             "starling:multiaccount_view" => {
+                 let Some(key) = field(payload, "account") else {
+@@ -1058,9 +1164,10 @@
+                 if !account_actions(status, self.client.split_account_key.as_deref() == Some(&key)).view {
+                     return;
+                 }
++                let Some(target_serial) = field(payload, "target").and_then(|s| s.parse::<u64>().ok()) else { return; };
++                if !self.client.multiaccount.view_epochs.matches(&key, target_serial) { return; }
+                 self.client.multiaccount.commands.push_back(Command::View {
+-                    key: Some(key),
+-                    leader: serial,
++                    key: Some(key), leader: serial, target_serial,
+                 });
+             }
+             "starling:multiaccount_view_leader"
+@@ -1068,7 +1175,7 @@
+             {
+                 self.client.multiaccount.commands.push_back(Command::View {
+                     key: self.client.multiaccount.leader_key.clone(),
+-                    leader: serial,
++                    leader: serial, target_serial: serial,
+                 });
+             }
+             "starling:multiaccount_promote" => {
+@@ -1097,9 +1204,9 @@
+             "starling:multiaccount_view_host"
+                 if self.client.split_account_key.is_some() && self.client.multiaccount.host_serial.is_some() =>
+             {
++                let Some(target_serial) = self.client.multiaccount.host_serial else { return; };
+                 self.client.multiaccount.commands.push_back(Command::View {
+-                    key: None,
+-                    leader: serial,
++                    key: None, leader: serial, target_serial,
+                 });
+             }
+             "starling:multiaccount_stop_all" => {
+diff --git a/crates/sunrise-client-gameplay/src/game/world/server_packs.rs b/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
+--- a/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
++++ b/crates/sunrise-client-gameplay/src/game/world/server_packs.rs
+@@ -246,6 +246,7 @@
+         list_name: Option<&str>,
+         user: (String, u128),
+     ) {
++        self.client.multiaccount_required_pack_declined = false;
+         let state = &mut self.client.server_packs.0;
+         state.user = user;
+         state.prompt = None;
+@@ -286,6 +287,7 @@
+         // with the window. Decline using the normal protocol; required packs may
+         // cause the server to disconnect the helper.
+         if self.client.multiaccount_identity.is_some() {
++            self.client.multiaccount_required_pack_declined |= p.required;
+             self.send_pack_status(p.id, action::DECLINED);
+             return;
+         }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -993,5 +993,16 @@
+   "starling.graphics.gles_lite.description": "For devices without Vulkan. Simpler terrain filtering. Requires OpenGL ES 3.0 or newer.",
+   "starling.launcher.prefs.music": "Menu music",
+   "starling.launcher.prefs.music_hint": "Choose a local audio file",
+-  "starling.launcher.prefs.music_open": "Open"
++  "starling.launcher.prefs.music_open": "Open",
++  "starling.multiaccount.visual_title": "Clone settings",
++  "starling.multiaccount.visual_account": "Settings: %s",
++  "starling.multiaccount.visual_help": "Local visual preferences for this profile only. Tap to cycle values. Inherit restores the host defaults captured when this clone starts.",
++  "starling.multiaccount.visual_inherit": "Inherit",
++  "starling.multiaccount.visual_fov": "FOV: %s",
++  "starling.multiaccount.visual_sensitivity": "Mouse sensitivity: %s",
++  "starling.multiaccount.visual_bobbing": "View bobbing: %s",
++  "starling.multiaccount.visual_reset": "Reset to defaults",
++  "starling.multiaccount.visual_error": "Could not read or save this profile’s settings. Check storage or reset.",
++  "starling.multiaccount.inventory_loading": "Waiting for this account’s current inventory…",
++  "starling.multiaccount.required_pack": "Required server resource pack declined. Clones need a separate pack loader; the main account was not changed."
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -823,5 +823,16 @@
+   "Galaxy A16 (Mali Vulkan)": "Galaxy A16 (Mali, Vulkan)",
+   "starling.launcher.prefs.music": "Музыка меню",
+   "starling.launcher.prefs.music_hint": "Выбери аудиофайл на телефоне",
+-  "starling.launcher.prefs.music_open": "Открыть"
++  "starling.launcher.prefs.music_open": "Открыть",
++  "starling.multiaccount.visual_title": "Настройки клона",
++  "starling.multiaccount.visual_account": "Настройки: %s",
++  "starling.multiaccount.visual_help": "Личные визуальные параметры этого профиля. Нажми для смены значения. «Как у основного» восстанавливает параметры на момент запуска клона.",
++  "starling.multiaccount.visual_inherit": "Как у основного",
++  "starling.multiaccount.visual_fov": "Угол обзора: %s",
++  "starling.multiaccount.visual_sensitivity": "Чувствительность мыши: %s",
++  "starling.multiaccount.visual_bobbing": "Покачивание камеры: %s",
++  "starling.multiaccount.visual_reset": "Сбросить настройки",
++  "starling.multiaccount.visual_error": "Не удалось прочитать или сохранить настройки профиля. Проверь хранилище или сбрось настройки.",
++  "starling.multiaccount.inventory_loading": "Ожидание актуального инвентаря аккаунта…",
++  "starling.multiaccount.required_pack": "Обязательный ресурс-пак сервера отклонён. Для клона нужен отдельный загрузчик паков; основной аккаунт не изменён."
+ }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+@@ -0,0 +1,162 @@
++//! A deliberately narrow, per-profile appearance/input store. Never invoke
++//! Settings::load/save here: those also update process-wide hooks/mod settings.
++use std::{
++    fs::{self,OpenOptions},
++    io::{self,Read,Write},
++    path::{Path,PathBuf},
++    sync::atomic::{AtomicU64,Ordering},
++};
++const FILE:&str="starling-helper-visual.txt";
++const MAX:usize=256;
++static TEMP:AtomicU64=AtomicU64::new(0);
++
++#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
++pub struct Preferences {
++    pub fov:Option<u8>,
++    pub sensitivity:Option<u8>, // percent
++    pub bobbing:Option<bool>,
++}
++#[derive(Clone,Copy,Debug,PartialEq)]
++pub struct Values {
++    pub fov:f32,
++    pub sensitivity:f64,
++    pub bobbing:bool,
++}
++#[derive(Clone,Copy)]
++pub enum Choice { Fov, Sensitivity, Bobbing, Inherit }
++impl Preferences {
++    pub fn resolve(self,host:Values)->Values {
++        Values{
++            fov:self.fov.map_or(host.fov,f32::from),
++            sensitivity:self.sensitivity.map_or(host.sensitivity,|v|f64::from(v)/100.0),
++            bobbing:self.bobbing.unwrap_or(host.bobbing),
++        }
++    }
++    pub fn changed(mut self,choice:Choice)->Self {
++        fn next(current:Option<u8>,values:&[u8])->Option<u8>{
++            match current{
++                None=>values.first().copied(),
++                Some(v)=>values.iter().copied().find(|&next|next>v),
++            }
++        }
++        match choice{
++            Choice::Fov=>self.fov=next(self.fov,&[60,70,80,90,100,110]),
++            Choice::Sensitivity=>self.sensitivity=next(self.sensitivity,&[25,50,75,100]),
++            Choice::Bobbing=>self.bobbing=match self.bobbing{None=>Some(false),Some(false)=>Some(true),Some(true)=>None},
++            Choice::Inherit=>self=Self::default(),
++        } self
++    }
++    fn valid(self)->bool{
++        self.fov.is_none_or(|v|(30..=110).contains(&v))&&self.sensitivity.is_none_or(|v|v<=100)
++    }
++    fn encode(self)->String{
++        let n=|v:Option<u8>|v.map_or("inherit".to_owned(),|v|v.to_string());
++        format!("v1\nfov={}\nsensitivity={}\nbobbing={}\n",
++            n(self.fov),n(self.sensitivity),match self.bobbing{None=>"inherit",Some(false)=>"off",Some(true)=>"on"})
++    }
++    fn decode(s:&str)->io::Result<Self>{
++        let fail=||io::Error::new(io::ErrorKind::InvalidData,"invalid helper visual preferences");
++        let mut lines=s.lines();
++        if lines.next()!=Some("v1"){return Err(fail())}
++        let parse=|line:Option<&str>,key:&str|->io::Result<Option<u8>>{
++            let v=line.and_then(|s|s.strip_prefix(key)).ok_or_else(fail)?;
++            if v=="inherit"{Ok(None)}else{v.parse::<u8>().map(Some).map_err(|_|fail())}
++        };
++        let fov=parse(lines.next(),"fov=")?;
++        let sensitivity=parse(lines.next(),"sensitivity=")?;
++        let bobbing=match lines.next(){Some("bobbing=inherit")=>None,Some("bobbing=off")=>Some(false),Some("bobbing=on")=>Some(true),_=>return Err(fail())};
++        let v=Self{fov,sensitivity,bobbing};
++        if lines.next().is_some()||!v.valid(){return Err(fail())}Ok(v)
++    }
++}
++fn regular_or_missing(path:&Path)->io::Result<bool>{
++    match fs::symlink_metadata(path){
++        Ok(meta) if meta.file_type().is_file()=>Ok(true),
++        Ok(_)=>Err(io::Error::new(io::ErrorKind::InvalidData,"helper visual file is not regular")),
++        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(false),
++        Err(e)=>Err(e)
++    }
++}
++pub fn path(options_file:&Path)->PathBuf{options_file.with_file_name(FILE)}
++pub fn load(options_file:&Path)->io::Result<Preferences>{
++    let file=path(options_file);
++    if !regular_or_missing(&file)?{return Ok(Preferences::default())}
++    let mut buf=String::new();
++    fs::File::open(file)?.take((MAX+1) as u64).read_to_string(&mut buf)?;
++    if buf.len()>MAX{return Err(io::Error::new(io::ErrorKind::InvalidData,"helper visual file too large"))}
++    Preferences::decode(&buf)
++}
++pub fn save(options_file:&Path,prefs:Preferences)->io::Result<()> {
++    if !prefs.valid(){return Err(io::Error::new(io::ErrorKind::InvalidInput,"invalid helper visual preference"))}
++    let target=path(options_file);regular_or_missing(&target)?;
++    let temp=target.with_file_name(format!(".{FILE}.{}.{}.tmp",std::process::id(),TEMP.fetch_add(1,Ordering::Relaxed)));
++    let result=(||{
++        let mut f=OpenOptions::new().create_new(true).write(true).open(&temp)?;
++        f.write_all(prefs.encode().as_bytes())?;f.sync_all()?;drop(f);
++        // A local symlink/directory must not silently become another profile's file.
++        regular_or_missing(&target)?;fs::rename(&temp,&target)
++    })();
++    if result.is_err(){let _=fs::remove_file(&temp);} result
++}
++
++#[cfg(test)]
++mod tests{
++    use super::*;
++    struct Dir(PathBuf);
++    impl Dir{
++        fn new()->Self{
++            let d=std::env::temp_dir().join(format!("starling-visual-{}-{}",std::process::id(),TEMP.fetch_add(1,Ordering::Relaxed)));
++            fs::create_dir(&d).unwrap();Self(d)
++        }
++        fn options(&self)->PathBuf{self.0.join("options.txt")}
++    }
++    impl Drop for Dir{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
++    #[test]fn profile_state_does_not_modify_host_or_other_profile(){
++        let a=Dir::new();let b=Dir::new();
++        fs::write(a.options(),b"unchanged").unwrap();fs::write(b.options(),b"other").unwrap();
++        let p=Preferences{fov:Some(100),sensitivity:Some(25),bobbing:Some(false)};
++        save(&a.options(),p).unwrap();
++        assert_eq!(load(&a.options()).unwrap(),p);
++        assert_eq!(load(&b.options()).unwrap(),Preferences::default());
++        assert_eq!(fs::read(a.options()).unwrap(),b"unchanged");
++        assert_eq!(fs::read(b.options()).unwrap(),b"other");
++    }
++    #[test]fn resolve_inherit_uses_that_sessions_baseline(){
++        let base=Values{fov:72.0,sensitivity:0.37,bobbing:true};
++        let p=Preferences::default().changed(Choice::Fov).changed(Choice::Bobbing);
++        assert_eq!(p.resolve(base),Values{fov:60.0,sensitivity:0.37,bobbing:false});
++        assert_eq!(p.changed(Choice::Inherit).resolve(base),base);
++    }
++    #[test]fn repeated_cycles_are_bounded_and_return_to_inherit(){
++        let mut p=Preferences::default();
++        for _ in 0..7{p=p.changed(Choice::Fov);assert!(p.valid())}
++        assert_eq!(p,Preferences::default());
++        for _ in 0..5{p=p.changed(Choice::Sensitivity);assert!(p.valid())}
++        assert_eq!(p,Preferences::default());
++        for _ in 0..3{p=p.changed(Choice::Bobbing)}
++        assert_eq!(p,Preferences::default());
++    }
++    #[test]fn malformed_or_out_of_range_store_is_rejected(){
++        let d=Dir::new();
++        for s in ["v1\nfov=255\nsensitivity=50\nbobbing=on\n","v1\nfov=60\nsensitivity=101\nbobbing=on\n","v1\nfov=60\nsensitivity=50\nbobbing=maybe\n","v1\nfov=60\nsensitivity=50\nbobbing=on\nextra\n"]{
++            fs::write(path(&d.options()),s).unwrap();assert!(load(&d.options()).is_err())
++        }
++        fs::write(path(&d.options()),vec![b'x';MAX+1]).unwrap();assert!(load(&d.options()).is_err());
++        save(&d.options(),Preferences::default()).unwrap();assert_eq!(load(&d.options()).unwrap(),Preferences::default())
++    }
++    #[cfg(unix)]
++    #[test]fn symlink_store_is_not_read_or_replaced(){
++        let a=Dir::new();let b=Dir::new();save(&b.options(),Preferences::default()).unwrap();
++        std::os::unix::fs::symlink(path(&b.options()),path(&a.options())).unwrap();
++        assert!(load(&a.options()).is_err());assert!(save(&a.options(),Preferences::default()).is_err());
++        assert!(fs::symlink_metadata(path(&a.options())).unwrap().file_type().is_symlink());
++        assert_eq!(load(&b.options()).unwrap(),Preferences::default());
++    }
++    #[test]fn rejected_write_leaves_prior_profile_intact(){
++        let d=Dir::new();let p=Preferences{fov:Some(90),..Default::default()};
++        save(&d.options(),p).unwrap();
++        assert!(save(&d.options(),Preferences{fov:Some(200),..Default::default()}).is_err());
++        assert_eq!(load(&d.options()).unwrap(),p);
++        assert_eq!(fs::read_dir(&d.0).unwrap().count(),1)
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_view_epoch.rs
+@@ -0,0 +1,52 @@
++//! Manual UI snapshots are leases on a particular connection, not just names.
++use std::collections::BTreeMap;
++
++#[derive(Default)]
++pub struct Epochs(BTreeMap<String, u64>);
++impl Epochs {
++    /// Return true when a connection identity changed.
++    pub fn observe(&mut self, key: &str, serial: Option<u64>) -> bool {
++        let previous = self.get(key);
++        if previous == serial { return false; }
++        match serial {
++            Some(serial) => { self.0.insert(key.to_owned(), serial); }
++            None => { self.0.remove(key); }
++        }
++        true
++    }
++    pub fn get(&self, key: &str) -> Option<u64> { self.0.get(key).copied() }
++    pub fn contains_key(&self, key: &str) -> bool { self.0.contains_key(key) }
++    pub fn matches(&self, key: &str, serial: u64) -> bool { self.get(key) == Some(serial) }
++    pub fn clear(&mut self) { self.0.clear(); }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test] fn reconnect_rejects_stale_snapshot_and_click() {
++        let mut epochs = Epochs::default();
++        assert!(epochs.observe("a", Some(10)));
++        assert!(epochs.matches("a", 10));
++        assert!(!epochs.observe("a", Some(10)));
++        assert!(epochs.observe("a", Some(11)));
++        assert!(!epochs.matches("a", 10));
++        assert!(epochs.matches("a", 11));
++    }
++    #[test] fn disconnect_revokes_only_affected_account() {
++        let mut epochs = Epochs::default();
++        epochs.observe("a", Some(10));
++        epochs.observe("b", Some(20));
++        assert!(epochs.observe("a", None));
++        assert!(!epochs.contains_key("a"));
++        assert!(epochs.matches("b", 20));
++        assert!(!epochs.observe("a", None));
++    }
++    #[test] fn leader_reset_revokes_all() {
++        let mut epochs = Epochs::default();
++        epochs.observe("a", Some(10));
++        epochs.observe("b", Some(20));
++        epochs.clear();
++        assert!(!epochs.matches("a", 10));
++        assert!(!epochs.matches("b", 20));
++    }
++}
