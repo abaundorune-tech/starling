@@ -1,0 +1,709 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_bot.rs
+@@ -124,6 +124,10 @@
+             || self.client.multiaccount_bot.pending.iter().any(|(_, command)|
+                 command.changes_movement() && !matches!(command, Command::Follow(_) | Command::FollowTarget { .. }))
+             || self.client.multiaccount_bot.assistant.active() || self.agent_busy()
++    }
++
++    pub(in crate::game) fn baritone_last_status(&self) -> Option<Text> {
++        self.client.multiaccount_bot.last.clone()
+     }
+ 
+     pub(in crate::game) fn take_baritone_reports(&mut self) -> Vec<Text> {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -283,6 +283,16 @@
+                     if state.leader_key.as_deref() != Some(key.as_str()) { self.stop(&key, state); }
+                 }
+                 Command::StopAll { .. } => self.stop_all(state),
++                Command::StopNavigation { key, target_serial, .. } => {
++                    let current = self.entries.get(&key).is_some_and(|entry| matches!(entry,
++                        Entry::Running { session, .. } if session.view_serial() == Some(target_serial)));
++                    if current {
++                        self.stop_mirror(&key);
++                        if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) {
++                            session.bot(super::multiaccount_baritone::Command::Stop);
++                        }
++                    }
++                }
+                 Command::RefreshVisualPreferences { key, .. } => {
+                     if let Some(Entry::Running { session, .. }) = self.entries.get_mut(&key) {
+                         session.refresh_visual_preferences();
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_session.rs
+@@ -119,6 +119,17 @@
+         let mut settings = self.host.client.settings.clone();
+         let visual_baseline = visual::Values {
+             fov: settings.fov, sensitivity: settings.sensitivity, bobbing: settings.view_bobbing,
++            touch_sensitivity: settings.touch.sensitivity,
++            virtual_mouse_sensitivity: settings.touch.virtual_mouse_sensitivity,
++            invert_x: settings.invert_x,
++            invert_y: settings.invert_y,
++            touch_invert_y: settings.touch.invert_y,
++            subtitles: settings.show_subtitles,
++            notification_time: settings.notification_display_time,
++            attack_indicator: settings.attack_indicator,
++            vignette: settings.vignette,
++            text_background: settings.text_background_opacity,
++            suggestions: settings.auto_suggestions,
+         };
+         if let Ok(prefs) = visual::load(&options_file) {
+             apply_visual(&mut settings, prefs.resolve(visual_baseline));
+@@ -172,6 +183,17 @@
+     settings.fov = values.fov;
+     settings.sensitivity = values.sensitivity;
+     settings.view_bobbing = values.bobbing;
++    settings.touch.sensitivity = values.touch_sensitivity;
++    settings.touch.virtual_mouse_sensitivity = values.virtual_mouse_sensitivity;
++    settings.invert_x = values.invert_x;
++    settings.invert_y = values.invert_y;
++    settings.show_subtitles = values.subtitles;
++    settings.notification_display_time = values.notification_time;
++    settings.attack_indicator = values.attack_indicator;
++    settings.vignette = values.vignette;
++    settings.text_background_opacity = values.text_background;
++    settings.auto_suggestions = values.suggestions;
++    settings.touch.invert_y = values.touch_invert_y;
+ }
+ 
+ impl Session for GameSession<'_> {
+@@ -184,7 +206,10 @@
+         let Ok(prefs) = visual::load(&self.options_file) else { return; };
+         let values = prefs.resolve(self.visual_baseline);
+         apply_visual(&mut self.settings, values);
+-        let _ = self.with_game(|game| apply_visual(&mut game.client.settings, values));
++        let _ = self.with_game(|game| {
++            apply_visual(&mut game.client.settings, values);
++            game.apply_helper_visual_input();
++        });
+     }
+     fn view_serial(&self) -> Option<u64> {
+         let game = self.game.as_ref()?;
+@@ -328,6 +353,8 @@
+         let player = game.common.player.as_ref()?;
+         Some(super::multiaccount_state::AccountSnapshot {
+             clone_session: serial,
++            navigation_busy: game.baritone_busy(),
++            navigation_last: game.baritone_last_status(),
+             ai_level: game.client.remote.as_ref()?.level_key,
+             ai_status: game.clone_ai_status(),
+             inventory: game.common.inventory.iter().take(36).map(|item| item.as_ref().map(|stack|
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -109,6 +109,7 @@
+     Stop { key: String, leader: u64 },
+     StopAll { leader: u64 },
+     RefreshVisualPreferences { key: String, leader: u64 },
++    StopNavigation { key: String, leader: u64, target_serial: u64 },
+     View { key: Option<String>, leader: u64, target_serial: u64 },
+     ViewInventory { key: String, leader: u64, target_serial: u64 },
+     Promote { key: Option<String>, leader: u64 },
+@@ -127,6 +128,7 @@
+             | Self::Stop { leader, .. }
+             | Self::StopAll { leader }
+             | Self::RefreshVisualPreferences { leader, .. }
++            | Self::StopNavigation { leader, .. }
+             | Self::View { leader, .. }
+             | Self::ViewInventory { leader, .. }
+             | Self::Promote { leader, .. } => *leader,
+@@ -153,6 +155,8 @@
+ #[derive(Clone)]
+ pub(in crate::game) struct AccountSnapshot {
+     pub(in crate::game) clone_session: u64,
++    pub(in crate::game) navigation_busy: bool,
++    pub(in crate::game) navigation_last: Option<Text>,
+     pub(in crate::game) ai_level: mod_api::DimensionKey,
+     pub(in crate::game) ai_status: Option<Text>,
+     /// Inventory indices 0..8 are the hotbar, 9..35 the main inventory.
+@@ -679,6 +683,8 @@
+         }
+         actions.push(button(text("starling.multiaccount.visual_title"),
+             "starling:multiaccount_visual", serial, Some(key), page));
++        actions.push(button(text("starling.multiaccount.navigation_title"),
++            "starling:multiaccount_navigation", serial, Some(key), page));
+         if choices.start {
+             let label = if matches!(status, Status::Idle) {
+                 "starling.multiaccount.start_short"
+@@ -749,21 +755,91 @@
+             let inherit = || text("starling.multiaccount.visual_inherit");
+             let fov = prefs.fov.map_or_else(inherit, |v| Text::literal(format!("{v}°")));
+             let sensitivity = prefs.sensitivity.map_or_else(inherit, |v| Text::literal(format!("{v}%")));
+-            let bobbing = prefs.bobbing.map_or_else(inherit, |v| text(if v {"options.on"} else {"options.off"}));
++            let yes_no = |value: Option<bool>| value.map_or_else(inherit, |v|
++                text(if v {"options.on"} else {"options.off"}));
++            let percent = |value: Option<u16>| value.map_or_else(inherit, |v| Text::literal(format!("{v}%")));
++            let indicator = prefs.attack_indicator.map_or_else(inherit, |v| text(match v {
++                1 => "starling.multiaccount.indicator_crosshair",
++                2 => "starling.multiaccount.indicator_hotbar",
++                _ => "options.off",
++            }));
++            let bobbing = yes_no(prefs.bobbing);
+             for (key_text, value, id) in [
+                 ("starling.multiaccount.visual_fov", fov, "starling:multiaccount_visual_fov"),
+                 ("starling.multiaccount.visual_sensitivity", sensitivity, "starling:multiaccount_visual_sensitivity"),
+                 ("starling.multiaccount.visual_bobbing", bobbing, "starling:multiaccount_visual_bobbing"),
++                ("starling.multiaccount.visual_touch_sensitivity", percent(prefs.touch_sensitivity), "starling:multiaccount_visual_touch_sensitivity"),
++                ("starling.multiaccount.visual_virtual_mouse", percent(prefs.virtual_mouse_sensitivity), "starling:multiaccount_visual_virtual_mouse"),
++                ("starling.multiaccount.visual_invert_x", yes_no(prefs.invert_x), "starling:multiaccount_visual_invert_x"),
++                ("starling.multiaccount.visual_invert_y", yes_no(prefs.invert_y), "starling:multiaccount_visual_invert_y"),
++                ("starling.multiaccount.visual_subtitles", yes_no(prefs.subtitles), "starling:multiaccount_visual_subtitles"),
++                ("starling.multiaccount.visual_notification_time", percent(prefs.notification_time), "starling:multiaccount_visual_notification_time"),
++                ("starling.multiaccount.visual_attack_indicator", indicator, "starling:multiaccount_visual_attack_indicator"),
++                ("starling.multiaccount.visual_vignette", yes_no(prefs.vignette), "starling:multiaccount_visual_vignette"),
++                ("starling.multiaccount.visual_text_background", percent(prefs.text_background.map(u16::from)), "starling:multiaccount_visual_text_background"),
++                ("starling.multiaccount.visual_suggestions", yes_no(prefs.suggestions), "starling:multiaccount_visual_suggestions"),
+             ] {
+                 actions.push(button(Text::translate(key_text, &[value]), id, serial, Some(key), page));
+             }
+         } else {
+             body.push(Body::Message { contents: text("starling.multiaccount.visual_error"), width: 240 });
+         }
++        actions.push(button(text("starling.multiaccount.navigation_title"),
++            "starling:multiaccount_navigation", serial, Some(key), page));
+         actions.push(button(text("starling.multiaccount.visual_reset"), "starling:multiaccount_visual_reset", serial, Some(key), page));
+         actions.push(button(text("starling.multiaccount.back"), "starling:multiaccount_account", serial, Some(key), page));
+         self.show_multiaccount_actions_dialog(
+             Text::translate("starling.multiaccount.visual_account", &[Text::literal(account.name().to_owned())]),
++            body, actions, Vec::new());
++    }
++
++    /// Inspect this profile's existing navigation state; controls never start
++    /// movement or send a command to a server. Stop is bound to the observed session.
++    fn show_multiaccount_navigation_dialog(&mut self, key: &str, page: usize, serial: u64) {
++        let active = sunrise_client::accounts::player_key();
++        let Some(account) = available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++            .into_iter().find(|account| account.key() == key) else { return; };
++        if self.client.multiaccount.dashboard_key.as_deref() != Some(key) {
++            self.client.multiaccount.camera = None;
++            self.client.multiaccount.camera_failed = None;
++        }
++        self.client.multiaccount.dashboard_key = Some(key.to_owned());
++        self.client.multiaccount.dashboard_page = page;
++        let mut body = vec![Body::Message {
++            contents: text("starling.multiaccount.navigation_help"), width: 240,
++        }];
++        let mut actions = Vec::new();
++        if let Some(snapshot) = self.client.multiaccount.snapshot_for(key) {
++            let busy = snapshot.navigation_busy
++                || self.client.multiaccount.movement_modes.get(key)
++                    == Some(&super::multiaccount_movement::Mode::Mirror);
++            body.push(Body::Message { contents: text(if busy {
++                "starling.multiaccount.navigation_busy"
++            } else {
++                "starling.multiaccount.navigation_idle"
++            }), width: 240 });
++            if let Some(last) = &snapshot.navigation_last {
++                body.push(Body::Message { contents: Text::translate(
++                    "starling.multiaccount.navigation_last", &[last.clone()]), width: 240 });
++            }
++            if busy {
++                actions.push(view_button(text("starling.multiaccount.navigation_stop"),
++                    "starling:multiaccount_navigation_stop", serial, key, page, snapshot.clone_session));
++            }
++        } else {
++            let online = self.client.multiaccount.view_epochs.contains_key(key);
++            body.push(Body::Message { contents: text(if online {
++                "starling.multiaccount.navigation_loading"
++            } else {
++                "starling.multiaccount.navigation_offline"
++            }), width: 240 });
++        }
++        actions.push(button(text("starling.multiaccount.navigation_refresh"),
++            "starling:multiaccount_navigation", serial, Some(key), page));
++        actions.push(button(text("starling.multiaccount.back"),
++            "starling:multiaccount_account", serial, Some(key), page));
++        self.show_multiaccount_actions_dialog(
++            Text::translate("starling.multiaccount.navigation_account", &[Text::literal(account.name().to_owned())]),
+             body, actions, Vec::new());
+     }
+ 
+@@ -945,6 +1021,11 @@
+         match id {
+             "starling:multiaccount_visual" | "starling:multiaccount_visual_fov"
+             | "starling:multiaccount_visual_sensitivity" | "starling:multiaccount_visual_bobbing"
++            | "starling:multiaccount_visual_touch_sensitivity" | "starling:multiaccount_visual_virtual_mouse"
++            | "starling:multiaccount_visual_invert_x" | "starling:multiaccount_visual_invert_y"
++            | "starling:multiaccount_visual_subtitles" | "starling:multiaccount_visual_notification_time"
++            | "starling:multiaccount_visual_attack_indicator" | "starling:multiaccount_visual_vignette"
++            | "starling:multiaccount_visual_text_background" | "starling:multiaccount_visual_suggestions"
+             | "starling:multiaccount_visual_reset" => {
+                 use super::multiaccount_visual::{self as visual, Choice};
+                 let Some(key) = field(payload, "account") else { return; };
+@@ -956,6 +1037,16 @@
+                     "starling:multiaccount_visual_fov" => Some(Choice::Fov),
+                     "starling:multiaccount_visual_sensitivity" => Some(Choice::Sensitivity),
+                     "starling:multiaccount_visual_bobbing" => Some(Choice::Bobbing),
++                    "starling:multiaccount_visual_touch_sensitivity" => Some(Choice::TouchSensitivity),
++                    "starling:multiaccount_visual_virtual_mouse" => Some(Choice::VirtualMouseSensitivity),
++                    "starling:multiaccount_visual_invert_x" => Some(Choice::InvertX),
++                    "starling:multiaccount_visual_invert_y" => Some(Choice::InvertY),
++                    "starling:multiaccount_visual_subtitles" => Some(Choice::Subtitles),
++                    "starling:multiaccount_visual_notification_time" => Some(Choice::NotificationTime),
++                    "starling:multiaccount_visual_attack_indicator" => Some(Choice::AttackIndicator),
++                    "starling:multiaccount_visual_vignette" => Some(Choice::Vignette),
++                    "starling:multiaccount_visual_text_background" => Some(Choice::TextBackground),
++                    "starling:multiaccount_visual_suggestions" => Some(Choice::Suggestions),
+                     "starling:multiaccount_visual_reset" => Some(Choice::Inherit),
+                     _ => None,
+                 };
+@@ -970,6 +1061,21 @@
+                     } else { self.chat_line(text("starling.multiaccount.visual_error")); }
+                 }
+                 self.show_multiaccount_visual_dialog(&key, page, serial);
++            }
++            "starling:multiaccount_navigation" | "starling:multiaccount_navigation_stop" => {
++                let Some(key) = field(payload, "account") else { return; };
++                let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
++                if id == "starling:multiaccount_navigation_stop" {
++                    let active = sunrise_client::accounts::player_key();
++                    if !available_profiles(&sunrise_client::accounts::profiles(), active.as_deref())
++                        .iter().any(|a| a.key() == key) { return; }
++                    let Some(target_serial) = field(payload, "target").and_then(|s| s.parse::<u64>().ok()) else { return; };
++                    if !self.client.multiaccount.view_epochs.matches(&key, target_serial) { return; }
++                    self.client.multiaccount.commands.push_back(Command::StopNavigation {
++                        key: key.clone(), leader: serial, target_serial,
++                    });
++                }
++                self.show_multiaccount_navigation_dialog(&key, page, serial);
+             }
+             "starling:multiaccount_add" => {
+                 let page = field(payload, "page").and_then(|s| s.parse().ok()).unwrap_or(0);
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_visual.rs
+@@ -1,74 +1,180 @@
+-//! A deliberately narrow, per-profile appearance/input store. Never invoke
+-//! Settings::load/save here: those also update process-wide hooks/mod settings.
++//! Versioned, independent per-profile local display and input preferences.
++//! Do not call Settings::load/save: those also update process-global state.
+ use std::{
+-    fs::{self,OpenOptions},
+-    io::{self,Read,Write},
+-    path::{Path,PathBuf},
+-    sync::atomic::{AtomicU64,Ordering},
++    fs::{self, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf},
++    sync::atomic::{AtomicU64, Ordering},
+ };
+-const FILE:&str="starling-helper-visual.txt";
+-const MAX:usize=256;
+-static TEMP:AtomicU64=AtomicU64::new(0);
+-
+-#[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
++const FILE: &str = "starling-helper-visual.txt";
++const MAX: usize = 768;
++static TEMP: AtomicU64 = AtomicU64::new(0);
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct Preferences {
+-    pub fov:Option<u8>,
+-    pub sensitivity:Option<u8>, // percent
+-    pub bobbing:Option<bool>,
+-}
+-#[derive(Clone,Copy,Debug,PartialEq)]
++    pub fov: Option<u8>,
++    pub sensitivity: Option<u8>,
++    pub bobbing: Option<bool>,
++    pub touch_sensitivity: Option<u16>,
++    pub virtual_mouse_sensitivity: Option<u16>,
++    pub invert_x: Option<bool>,
++    pub invert_y: Option<bool>,
++    pub subtitles: Option<bool>,
++    pub notification_time: Option<u16>,
++    pub attack_indicator: Option<u8>,
++    pub vignette: Option<bool>,
++    pub text_background: Option<u8>,
++    pub suggestions: Option<bool>,
++}
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
+ pub struct Values {
+-    pub fov:f32,
+-    pub sensitivity:f64,
+-    pub bobbing:bool,
+-}
+-#[derive(Clone,Copy)]
+-pub enum Choice { Fov, Sensitivity, Bobbing, Inherit }
++    pub fov: f32,
++    pub sensitivity: f64,
++    pub bobbing: bool,
++    pub touch_sensitivity: f32,
++    pub virtual_mouse_sensitivity: f32,
++    pub invert_x: bool,
++    pub invert_y: bool,
++    pub touch_invert_y: bool,
++    pub subtitles: bool,
++    pub notification_time: f64,
++    pub attack_indicator: u8,
++    pub vignette: bool,
++    pub text_background: f64,
++    pub suggestions: bool,
++}
++#[derive(Clone, Copy, Debug)]
++pub enum Choice {
++    Fov, Sensitivity, Bobbing, Inherit,
++    TouchSensitivity,
++    VirtualMouseSensitivity,
++    InvertX,
++    InvertY,
++    Subtitles,
++    NotificationTime,
++    AttackIndicator,
++    Vignette,
++    TextBackground,
++    Suggestions,
++}
++
++fn next<T: Copy + Ord>(current: Option<T>, values: &[T]) -> Option<T> {
++    match current {
++        None => values.first().copied(),
++        Some(v) => values.iter().copied().find(|&n| n > v),
++    }
++}
++fn toggle(current: Option<bool>) -> Option<bool> {
++    match current { None => Some(false), Some(false) => Some(true), Some(true) => None }
++}
++fn number<T: std::str::FromStr>(line: Option<&str>, key: &str) -> io::Result<Option<T>> {
++    let v = field(line, key)?;
++    if v == "inherit" { Ok(None) } else { v.parse().map(Some).map_err(|_| invalid()) }
++}
++fn boolean(line: Option<&str>, key: &str) -> io::Result<Option<bool>> {
++    match field(line, key)? {
++        "inherit" => Ok(None), "on" => Ok(Some(true)), "off" => Ok(Some(false)),
++        _ => Err(invalid()),
++    }
++}
++fn field<'a>(line: Option<&'a str>, key: &str) -> io::Result<&'a str> {
++    line.and_then(|s| s.strip_prefix(key)).ok_or_else(invalid)
++}
++fn invalid() -> io::Error { io::Error::new(io::ErrorKind::InvalidData, "invalid helper visual preferences") }
++fn fmt_number<T: ToString>(value: Option<T>) -> String {
++    value.map_or_else(|| "inherit".to_owned(), |v| v.to_string())
++}
++fn fmt_bool(value: Option<bool>) -> &'static str {
++    match value { None => "inherit", Some(false) => "off", Some(true) => "on" }
++}
++
+ impl Preferences {
+-    pub fn resolve(self,host:Values)->Values {
+-        Values{
+-            fov:self.fov.map_or(host.fov,f32::from),
+-            sensitivity:self.sensitivity.map_or(host.sensitivity,|v|f64::from(v)/100.0),
+-            bobbing:self.bobbing.unwrap_or(host.bobbing),
+-        }
+-    }
+-    pub fn changed(mut self,choice:Choice)->Self {
+-        fn next(current:Option<u8>,values:&[u8])->Option<u8>{
+-            match current{
+-                None=>values.first().copied(),
+-                Some(v)=>values.iter().copied().find(|&next|next>v),
+-            }
+-        }
+-        match choice{
+-            Choice::Fov=>self.fov=next(self.fov,&[60,70,80,90,100,110]),
+-            Choice::Sensitivity=>self.sensitivity=next(self.sensitivity,&[25,50,75,100]),
+-            Choice::Bobbing=>self.bobbing=match self.bobbing{None=>Some(false),Some(false)=>Some(true),Some(true)=>None},
+-            Choice::Inherit=>self=Self::default(),
+-        } self
+-    }
+-    fn valid(self)->bool{
+-        self.fov.is_none_or(|v|(30..=110).contains(&v))&&self.sensitivity.is_none_or(|v|v<=100)
+-    }
+-    fn encode(self)->String{
+-        let n=|v:Option<u8>|v.map_or("inherit".to_owned(),|v|v.to_string());
+-        format!("v1\nfov={}\nsensitivity={}\nbobbing={}\n",
+-            n(self.fov),n(self.sensitivity),match self.bobbing{None=>"inherit",Some(false)=>"off",Some(true)=>"on"})
+-    }
+-    fn decode(s:&str)->io::Result<Self>{
+-        let fail=||io::Error::new(io::ErrorKind::InvalidData,"invalid helper visual preferences");
+-        let mut lines=s.lines();
+-        if lines.next()!=Some("v1"){return Err(fail())}
+-        let parse=|line:Option<&str>,key:&str|->io::Result<Option<u8>>{
+-            let v=line.and_then(|s|s.strip_prefix(key)).ok_or_else(fail)?;
+-            if v=="inherit"{Ok(None)}else{v.parse::<u8>().map(Some).map_err(|_|fail())}
++    pub fn resolve(self, host: Values) -> Values {
++        Values {
++            fov: self.fov.map_or(host.fov, f32::from),
++            sensitivity: self.sensitivity.map_or(host.sensitivity, |v| f64::from(v)/100.0),
++            bobbing: self.bobbing.unwrap_or(host.bobbing),
++            touch_sensitivity: self.touch_sensitivity.map_or(host.touch_sensitivity, |v| f32::from(v)/100.0),
++            virtual_mouse_sensitivity: self.virtual_mouse_sensitivity.map_or(host.virtual_mouse_sensitivity, |v| f32::from(v)/100.0),
++            invert_x: self.invert_x.unwrap_or(host.invert_x),
++            invert_y: self.invert_y.unwrap_or(host.invert_y),
++            touch_invert_y: self.invert_y.unwrap_or(host.touch_invert_y),
++            subtitles: self.subtitles.unwrap_or(host.subtitles),
++            notification_time: self.notification_time.map_or(host.notification_time, |v| f64::from(v)/100.0),
++            attack_indicator: self.attack_indicator.unwrap_or(host.attack_indicator),
++            vignette: self.vignette.unwrap_or(host.vignette),
++            text_background: self.text_background.map_or(host.text_background, |v| f64::from(v)/100.0),
++            suggestions: self.suggestions.unwrap_or(host.suggestions),
++        }
++    }
++    pub fn changed(mut self, choice: Choice) -> Self {
++        match choice {
++            Choice::Fov => self.fov = next(self.fov, &[60,70,80,90,100,110]),
++            Choice::Sensitivity => self.sensitivity = next(self.sensitivity, &[25,50,75,100]),
++            Choice::Bobbing => self.bobbing = toggle(self.bobbing),
++            Choice::Inherit => self = Self::default(),
++            Choice::TouchSensitivity => self.touch_sensitivity = next(self.touch_sensitivity, &[25, 50, 75, 100, 125, 150, 200, 250, 300]),
++            Choice::VirtualMouseSensitivity => self.virtual_mouse_sensitivity = next(self.virtual_mouse_sensitivity, &[25, 50, 75, 100, 150, 200, 250, 300]),
++            Choice::InvertX => self.invert_x = toggle(self.invert_x),
++            Choice::InvertY => self.invert_y = toggle(self.invert_y),
++            Choice::Subtitles => self.subtitles = toggle(self.subtitles),
++            Choice::NotificationTime => self.notification_time = next(self.notification_time, &[50, 75, 100, 150, 200, 250, 300]),
++            Choice::AttackIndicator => self.attack_indicator = next(self.attack_indicator, &[0, 1, 2]),
++            Choice::Vignette => self.vignette = toggle(self.vignette),
++            Choice::TextBackground => self.text_background = next(self.text_background, &[0, 25, 50, 75, 100]),
++            Choice::Suggestions => self.suggestions = toggle(self.suggestions),
++        }
++        self
++    }
++    fn valid(self) -> bool {
++        self.fov.is_none_or(|v| (30..=110).contains(&v))
++            && self.sensitivity.is_none_or(|v| v <= 100)
++            && self.touch_sensitivity.is_none_or(|v| (10..=300).contains(&v))
++            && self.virtual_mouse_sensitivity.is_none_or(|v| (25..=300).contains(&v))
++            && self.notification_time.is_none_or(|v| (50..=300).contains(&v))
++            && self.attack_indicator.is_none_or(|v| (0..=2).contains(&v))
++            && self.text_background.is_none_or(|v| (0..=100).contains(&v))
++    }
++    fn encode(self) -> String {
++        let mut output = format!("v2\nfov={}\nsensitivity={}\nbobbing={}\n",
++            fmt_number(self.fov), fmt_number(self.sensitivity), fmt_bool(self.bobbing));
++        output.push_str(&format!("touch_sensitivity={}\n", fmt_number(self.touch_sensitivity)));
++        output.push_str(&format!("virtual_mouse_sensitivity={}\n", fmt_number(self.virtual_mouse_sensitivity)));
++        output.push_str(&format!("invert_x={}\n", fmt_bool(self.invert_x)));
++        output.push_str(&format!("invert_y={}\n", fmt_bool(self.invert_y)));
++        output.push_str(&format!("subtitles={}\n", fmt_bool(self.subtitles)));
++        output.push_str(&format!("notification_time={}\n", fmt_number(self.notification_time)));
++        output.push_str(&format!("attack_indicator={}\n", fmt_number(self.attack_indicator)));
++        output.push_str(&format!("vignette={}\n", fmt_bool(self.vignette)));
++        output.push_str(&format!("text_background={}\n", fmt_number(self.text_background)));
++        output.push_str(&format!("suggestions={}\n", fmt_bool(self.suggestions)));
++        output
++    }
++    fn decode(s: &str) -> io::Result<Self> {
++        let mut lines = s.lines();
++        let version = lines.next();
++        if !matches!(version, Some("v1" | "v2")) { return Err(invalid()); }
++        let mut v = Self {
++            fov: number(lines.next(), "fov=")?,
++            sensitivity: number(lines.next(), "sensitivity=")?,
++            bobbing: boolean(lines.next(), "bobbing=")?,
++            ..Self::default()
+         };
+-        let fov=parse(lines.next(),"fov=")?;
+-        let sensitivity=parse(lines.next(),"sensitivity=")?;
+-        let bobbing=match lines.next(){Some("bobbing=inherit")=>None,Some("bobbing=off")=>Some(false),Some("bobbing=on")=>Some(true),_=>return Err(fail())};
+-        let v=Self{fov,sensitivity,bobbing};
+-        if lines.next().is_some()||!v.valid(){return Err(fail())}Ok(v)
+-    }
+-}
++        if version == Some("v2") {
++            v.touch_sensitivity = number(lines.next(), "touch_sensitivity=")?;
++            v.virtual_mouse_sensitivity = number(lines.next(), "virtual_mouse_sensitivity=")?;
++            v.invert_x = boolean(lines.next(), "invert_x=")?;
++            v.invert_y = boolean(lines.next(), "invert_y=")?;
++            v.subtitles = boolean(lines.next(), "subtitles=")?;
++            v.notification_time = number(lines.next(), "notification_time=")?;
++            v.attack_indicator = number(lines.next(), "attack_indicator=")?;
++            v.vignette = boolean(lines.next(), "vignette=")?;
++            v.text_background = number(lines.next(), "text_background=")?;
++            v.suggestions = boolean(lines.next(), "suggestions=")?;
++        }
++        if lines.next().is_some() || !v.valid() { return Err(invalid()); }
++        Ok(v)
++    }
++}
++
+ fn regular_or_missing(path:&Path)->io::Result<bool>{
+     match fs::symlink_metadata(path){
+         Ok(meta) if meta.file_type().is_file()=>Ok(true),
+@@ -114,7 +220,7 @@
+     #[test]fn profile_state_does_not_modify_host_or_other_profile(){
+         let a=Dir::new();let b=Dir::new();
+         fs::write(a.options(),b"unchanged").unwrap();fs::write(b.options(),b"other").unwrap();
+-        let p=Preferences{fov:Some(100),sensitivity:Some(25),bobbing:Some(false)};
++        let p=Preferences{fov:Some(100),sensitivity:Some(25),bobbing:Some(false),..Default::default()};
+         save(&a.options(),p).unwrap();
+         assert_eq!(load(&a.options()).unwrap(),p);
+         assert_eq!(load(&b.options()).unwrap(),Preferences::default());
+@@ -122,9 +228,9 @@
+         assert_eq!(fs::read(b.options()).unwrap(),b"other");
+     }
+     #[test]fn resolve_inherit_uses_that_sessions_baseline(){
+-        let base=Values{fov:72.0,sensitivity:0.37,bobbing:true};
++        let base=Values{fov:72.0,sensitivity:0.37,bobbing:true,..Default::default()};
+         let p=Preferences::default().changed(Choice::Fov).changed(Choice::Bobbing);
+-        assert_eq!(p.resolve(base),Values{fov:60.0,sensitivity:0.37,bobbing:false});
++        assert_eq!(p.resolve(base),Values{fov:60.0,sensitivity:0.37,bobbing:false,..Default::default()});
+         assert_eq!(p.changed(Choice::Inherit).resolve(base),base);
+     }
+     #[test]fn repeated_cycles_are_bounded_and_return_to_inherit(){
+@@ -159,4 +265,78 @@
+         assert_eq!(load(&d.options()).unwrap(),p);
+         assert_eq!(fs::read_dir(&d.0).unwrap().count(),1)
+     }
+-}
++
++    #[test]
++    fn v1_migrates_without_losing_existing_preferences() {
++        let dir = Dir::new();
++        fs::write(path(&dir.options()), "v1\nfov=90\nsensitivity=25\nbobbing=off\n").unwrap();
++        let old = load(&dir.options()).unwrap();
++        assert_eq!(old.fov, Some(90)); assert_eq!(old.sensitivity, Some(25));
++        assert_eq!(old.bobbing, Some(false)); assert_eq!(old.subtitles, None);
++        let updated = old.changed(Choice::TouchSensitivity).changed(Choice::InvertY);
++        save(&dir.options(), updated).unwrap();
++        assert_eq!(load(&dir.options()).unwrap(), updated);
++        assert!(fs::read_to_string(path(&dir.options())).unwrap().starts_with("v2\n"));
++    }
++    #[test]
++    fn additional_fields_round_trip_and_resolve_independently() {
++        let dir = Dir::new();
++        let prefs = Preferences {
++            touch_sensitivity: Some(150), virtual_mouse_sensitivity: Some(75),
++            invert_x: Some(true), invert_y: Some(false), subtitles: Some(true),
++            notification_time: Some(200), attack_indicator: Some(2),
++            vignette: Some(false), text_background: Some(25), suggestions: Some(false),
++            ..Default::default()
++        };
++        let baseline = Values { fov: 77.0, touch_sensitivity: 0.8,
++            invert_y: true, touch_invert_y: false, subtitles: false, text_background: 0.9, ..Default::default() };
++        save(&dir.options(), prefs).unwrap();
++        assert_eq!(load(&dir.options()).unwrap(), prefs);
++        let actual = prefs.resolve(baseline);
++        assert_eq!(actual.fov, 77.0);
++        assert_eq!(actual.touch_sensitivity, 1.5);
++        assert_eq!(actual.virtual_mouse_sensitivity, 0.75);
++        assert!(actual.invert_x && !actual.invert_y && !actual.touch_invert_y && actual.subtitles);
++        assert_eq!(actual.notification_time, 2.0);
++        assert_eq!(actual.attack_indicator, 2);
++        assert!(!actual.vignette && !actual.suggestions);
++        assert_eq!(actual.text_background, 0.25);
++        assert_eq!(prefs.changed(Choice::Inherit).resolve(baseline), baseline);
++    }
++    #[test]
++    fn malformed_new_fields_are_rejected_without_replacing_previous() {
++        let dir = Dir::new();
++        let good = Preferences { subtitles: Some(true), ..Default::default() };
++        save(&dir.options(), good).unwrap();
++        for bad in [
++            Preferences { touch_sensitivity: Some(301), ..good },
++            Preferences { virtual_mouse_sensitivity: Some(24), ..good },
++            Preferences { notification_time: Some(49), ..good },
++            Preferences { attack_indicator: Some(3), ..good },
++            Preferences { text_background: Some(101), ..good },
++        ] { assert!(save(&dir.options(), bad).is_err()); assert_eq!(load(&dir.options()).unwrap(), good); }
++        let malformed = good.encode().replace("invert_y=inherit", "invert_y=maybe");
++        assert!(Preferences::decode(&malformed).is_err());
++        assert!(Preferences::decode(&good.encode().replace("suggestions=inherit\n", "")).is_err());
++    }
++    #[test]
++    fn additional_cycles_return_to_inherit() {
++        for (choice, steps) in [
++            (Choice::TouchSensitivity, 10), (Choice::VirtualMouseSensitivity, 9),
++            (Choice::InvertX, 3), (Choice::InvertY, 3), (Choice::Subtitles, 3),
++            (Choice::NotificationTime, 8), (Choice::AttackIndicator, 4),
++            (Choice::Vignette, 3), (Choice::TextBackground, 6), (Choice::Suggestions, 3),
++        ] {
++            let mut p = Preferences::default();
++            for _ in 0..steps { p = p.changed(choice); assert!(p.valid()); }
++            assert_eq!(p, Preferences::default());
++        }
++    }
++    #[test]
++    fn mouse_and_touch_inversion_inherit_their_own_baselines() {
++        let baseline = Values { invert_y: false, touch_invert_y: true, ..Default::default() };
++        assert_eq!(Preferences::default().resolve(baseline), baseline);
++        let on = Preferences { invert_y: Some(true), ..Default::default() }.resolve(baseline);
++        assert!(on.invert_y && on.touch_invert_y);
++    }
++}
+diff --git a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
+--- a/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
++++ b/crates/sunrise-client-gameplay/src/game/starling/mobile_controls/mod.rs
+@@ -216,6 +216,16 @@
+             self.android_touch_haptic(10);
+         }
+     }
++    /// Refresh only the helper's in-memory, local input values. Do not mark
++    /// the shared Android controller layout dirty or persist it.
++    pub(in crate::game) fn apply_helper_visual_input(&mut self) {
++        let touch = &self.client.settings.touch;
++        let controls = &mut self.client.mobile.controls.settings;
++        controls.sensitivity = touch.sensitivity;
++        controls.virtual_mouse_sensitivity = touch.virtual_mouse_sensitivity;
++        controls.invert_y = touch.invert_y;
++    }
++
+     /// The options' touch settings as the controls use them. With `save`, they are written when
+     /// they changed since last written: once when a slider is let go (`Event::Changed`), not at
+     /// every step of its drag.
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1004,5 +1004,27 @@
+   "starling.multiaccount.visual_reset": "Reset to defaults",
+   "starling.multiaccount.visual_error": "Could not read or save this profile’s settings. Check storage or reset.",
+   "starling.multiaccount.inventory_loading": "Waiting for this account’s current inventory…",
+-  "starling.multiaccount.required_pack": "Required server resource pack declined. Clones need a separate pack loader; the main account was not changed."
++  "starling.multiaccount.required_pack": "Required server resource pack declined. Clones need a separate pack loader; the main account was not changed.",
++  "starling.multiaccount.visual_touch_sensitivity": "Touch sensitivity: %s",
++  "starling.multiaccount.visual_virtual_mouse": "Virtual pointer speed: %s",
++  "starling.multiaccount.visual_invert_x": "Invert horizontal: %s",
++  "starling.multiaccount.visual_invert_y": "Invert vertical: %s",
++  "starling.multiaccount.visual_subtitles": "Subtitles: %s",
++  "starling.multiaccount.visual_notification_time": "Notification time: %s",
++  "starling.multiaccount.visual_attack_indicator": "Attack indicator: %s",
++  "starling.multiaccount.visual_vignette": "Vignette: %s",
++  "starling.multiaccount.visual_text_background": "Text background: %s",
++  "starling.multiaccount.visual_suggestions": "Command suggestions: %s",
++  "starling.multiaccount.indicator_crosshair": "Crosshair",
++  "starling.multiaccount.indicator_hotbar": "Hotbar",
++  "starling.multiaccount.navigation_title": "Baritone / navigation",
++  "starling.multiaccount.navigation_account": "Navigation: %s",
++  "starling.multiaccount.navigation_help": "Inspect the current clone navigation task and its latest status. Refresh to read a new snapshot; stop cancels the current task.",
++  "starling.multiaccount.navigation_busy": "Navigation task active",
++  "starling.multiaccount.navigation_idle": "No active navigation task",
++  "starling.multiaccount.navigation_last": "Latest status: %s",
++  "starling.multiaccount.navigation_loading": "Waiting for a current session snapshot…",
++  "starling.multiaccount.navigation_offline": "Account is not in an active session.",
++  "starling.multiaccount.navigation_stop": "Stop navigation",
++  "starling.multiaccount.navigation_refresh": "Refresh status"
+ }
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -834,5 +834,27 @@
+   "starling.multiaccount.visual_reset": "Сбросить настройки",
+   "starling.multiaccount.visual_error": "Не удалось прочитать или сохранить настройки профиля. Проверь хранилище или сбрось настройки.",
+   "starling.multiaccount.inventory_loading": "Ожидание актуального инвентаря аккаунта…",
+-  "starling.multiaccount.required_pack": "Обязательный ресурс-пак сервера отклонён. Для клона нужен отдельный загрузчик паков; основной аккаунт не изменён."
++  "starling.multiaccount.required_pack": "Обязательный ресурс-пак сервера отклонён. Для клона нужен отдельный загрузчик паков; основной аккаунт не изменён.",
++  "starling.multiaccount.visual_touch_sensitivity": "Чувств. касаний: %s",
++  "starling.multiaccount.visual_virtual_mouse": "Скорость курсора: %s",
++  "starling.multiaccount.visual_invert_x": "Инверсия X: %s",
++  "starling.multiaccount.visual_invert_y": "Инверсия Y: %s",
++  "starling.multiaccount.visual_subtitles": "Субтитры: %s",
++  "starling.multiaccount.visual_notification_time": "Время уведомлений: %s",
++  "starling.multiaccount.visual_attack_indicator": "Индикатор атаки: %s",
++  "starling.multiaccount.visual_vignette": "Виньетка: %s",
++  "starling.multiaccount.visual_text_background": "Фон текста: %s",
++  "starling.multiaccount.visual_suggestions": "Подсказки команд: %s",
++  "starling.multiaccount.indicator_crosshair": "Прицел",
++  "starling.multiaccount.indicator_hotbar": "Панель предметов",
++  "starling.multiaccount.navigation_title": "Baritone / навигация",
++  "starling.multiaccount.navigation_account": "Навигация: %s",
++  "starling.multiaccount.navigation_help": "Состояние текущей задачи клона. «Обновить» читает новый снимок, «Остановить» отменяет текущую задачу.",
++  "starling.multiaccount.navigation_busy": "Задача навигации активна",
++  "starling.multiaccount.navigation_idle": "Нет активной задачи навигации",
++  "starling.multiaccount.navigation_last": "Последний статус: %s",
++  "starling.multiaccount.navigation_loading": "Ожидание актуального снимка сессии…",
++  "starling.multiaccount.navigation_offline": "Аккаунт не находится в активной сессии.",
++  "starling.multiaccount.navigation_stop": "Остановить",
++  "starling.multiaccount.navigation_refresh": "Обновить статус"
+ }
