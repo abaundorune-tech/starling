@@ -1,0 +1,24 @@
+
+running 19 tests
+test entry_point_flow ... ok
+test multiaccount_visual::tests::additional_cycles_return_to_inherit ... ok
+test multiaccount_visual::tests::additional_fields_round_trip_and_resolve_independently ... ok
+test multiaccount_visual::tests::apply_group_preserves_unedited_groups_and_inheritance ... ok
+test multiaccount_visual::tests::group_schema_lists_each_setting_once ... ok
+test multiaccount_visual::tests::incomplete_malformed_or_nonfinite_group_is_rejected ... ok
+test multiaccount_visual::tests::malformed_new_fields_are_rejected_without_replacing_previous ... ok
+test multiaccount_visual::tests::malformed_or_out_of_range_store_is_rejected ... ok
+test multiaccount_visual::tests::mouse_and_touch_inversion_inherit_their_own_baselines ... ok
+test multiaccount_visual::tests::profile_state_does_not_modify_host_or_other_profile ... ok
+test multiaccount_visual::tests::range_endpoints_and_group_types_match_v2_storage ... ok
+test multiaccount_visual::tests::rejected_final_control_never_commits_an_earlier_override ... ok
+test multiaccount_visual::tests::rejected_write_leaves_prior_profile_intact ... ok
+test multiaccount_visual::tests::repeated_cycles_are_bounded_and_return_to_inherit ... ok
+test multiaccount_visual::tests::resolve_inherit_uses_that_sessions_baseline ... ok
+test multiaccount_visual::tests::symlink_store_is_not_read_or_replaced ... ok
+test multiaccount_visual::tests::temp_collision_never_removes_an_unowned_file ... ok
+test multiaccount_visual::tests::v1_migrates_without_losing_existing_preferences ... ok
+test multiaccount_visual::tests::v1_read_is_nondestructive_and_unknown_versions_are_not_defaults ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
