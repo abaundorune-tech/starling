@@ -84,3 +84,7 @@ with tempfile.TemporaryDirectory() as temp:
     test.write_text(harness)
     subprocess.run([java, str(test)], check=True)
 path.write_text(source)
+
+# Last Preview step, shared by local preparation and the existing APK recipe.
+profiles = pathlib.Path(__file__).resolve().parents[1] / "preview-profiles46" / "apply.py"
+subprocess.run([sys.executable, str(profiles), str(root)], check=True)
