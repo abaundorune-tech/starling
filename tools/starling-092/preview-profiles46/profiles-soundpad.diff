@@ -1,0 +1,2040 @@
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_display.rs
+@@ -111,6 +111,9 @@
+         };
+         // Commit only after the new surface and shaders are ready. Keep the
+         // parked host's stepper when switching directly from one helper to another.
++        // Revoke the old media lease before another player receives input.
++        // This also covers host -> A -> host within a single event-loop turn.
++        crate::android::revoke_voice_owner();
+         manager.clear_mirrors();
+         if let Some(source) = previous {
+             let detached = manager.with_session(source, |session| {
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_manager.rs
+@@ -497,8 +497,12 @@
+                                 if selected.as_deref() == Some(key.as_str()) && (update_snapshot || !state.snapshots.contains_key(&key)) {
+                                     if let Some(snapshot) = session.snapshot().filter(|s| Some(s.clone_session) == epoch) {
+                                         state.snapshots.insert(key.clone(), snapshot);
++                                        // Show the new data in this turn, including the first snapshot.
++                                        state.dashboard_refreshed = None;
+                                     }
+-                                    else { state.snapshots.remove(&key); }
++                                    else if state.snapshots.remove(&key).is_some() {
++                                        state.dashboard_refreshed = None;
++                                    }
+                                 }
+                             } else {
+                                 state.snapshots.remove(&key);
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_runtime.rs
+@@ -29,6 +29,16 @@
+             && game.client.title.0.is_none() && game.client.pack_reload.0.is_none()
+             && !game.client.pending_pack_reload && game.client.server_packs.0.active.is_empty(),
+     })
++}
++
++fn publish_owner(game: &mut ClientGame<'_>) {
++    let remote = game.client.remote.as_ref().filter(|r|
++        r.joined && r.logged_in && game.client.title.0.is_none() && game.common.error.is_none());
++    crate::android::update_voice_owner(
++        remote.map(|r| (r.session.serial(), r.profile_name.as_str())),
++        game.client.split_account_key.is_some(),
++        game.client.settings.language.starts_with("ru"),
++    );
+ }
+ 
+ fn movement_source(game: &mut ClientGame<'_>, now: Instant) -> Option<(u128, u64, super::multiaccount_mirror::Movement)> {
+@@ -218,6 +228,11 @@
+             }
+         }
+         self.process_views(host, event_loop);
++        if let Some(key) = self.display.visible() {
++            self.manager.with_session(key, |session| session.with_game(publish_owner));
++        } else {
++            publish_owner(host);
++        }
+         if self.display.surface_lost() { return None; }
+         let leader_key = host.client.multiaccount.leader_key.clone();
+         let current = if Arc::ptr_eq(self.resources, &host.common.res) {
+@@ -318,6 +333,12 @@
+                     if let Err(error) = result { log::warn!("Starling: account inventory: {error}"); }
+                     else {
+                         let opened = self.display.with_visible(host, &mut self.manager, |game| {
++                            // show() is a no-op for the current profile. Release only our
++                            // dashboard before opening that session's real inventory.
++                            game.close_local_multiaccount_dialog();
++                            if game.client.screen == super::Screen::Paused && !game.screen_over_playing() {
++                                game.set_screen(super::Screen::Playing);
++                            }
+                             !game.dialog_open() && game.open_inventory()
+                         }).unwrap_or(false);
+                         if !opened { host.client.multiaccount.switch_failed = true; }
+diff --git a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+--- a/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
++++ b/crates/sunrise-client-gameplay/src/game/runtime/multiaccount_state.rs
+@@ -615,6 +615,7 @@
+                 width: 240,
+             });
+         }
++        body.push(Body::Message { contents: text("starling.multiaccount.shared_pack"), width: 240 });
+         if matches!(status, Status::Failed(_)) && let Some(reason) = self.client.multiaccount.failure_details.get(key) {
+             body.push(Body::Message { contents: Text::literal(reason.clone()), width: 240 });
+         }
+@@ -681,12 +682,20 @@
+             }
+         }
+         }
++        if !matches!(status, Status::Online(_)) {
++            let key = if matches!(status, Status::Connecting(_) | Status::Preparing) {
++                "starling.multiaccount.inventory_loading"
++            } else {
++                "starling.multiaccount.inventory_offline"
++            };
++            body.push(Body::Message { contents: text(key), width: 240 });
++        }
+         if let Some(target) = self.client.multiaccount.view_epochs.get(key) {
+             if choices.view {
+                 actions.push(view_button(text("starling.multiaccount.view_short"),
+                     "starling:multiaccount_view", serial, Some(key), page, target));
+             }
+-            if matches!(status, Status::Online(_)) && self.client.split_account_key.as_deref() != Some(key) {
++            if matches!(status, Status::Online(_)) {
+                 actions.push(view_button(text("starling.multiaccount.inventory_short"),
+                     "starling:multiaccount_inventory", serial, Some(key), page, target));
+             }
+@@ -1453,8 +1462,7 @@
+             }
+             "starling:multiaccount_inventory" => {
+                 let Some(key) = field(payload, "account") else { return; };
+-                if !matches!(self.client.multiaccount.status.get(&key), Some(Status::Online(_)))
+-                    || self.client.split_account_key.as_deref() == Some(key.as_str()) { return; }
++                if !matches!(self.client.multiaccount.status.get(&key), Some(Status::Online(_))) { return; }
+                 let Some(target_serial) = field(payload, "target").and_then(|s| s.parse::<u64>().ok()) else { return; };
+                 if !self.client.multiaccount.view_epochs.matches(&key, target_serial) { return; }
+                 self.client.multiaccount.commands.push_back(Command::ViewInventory { key, leader: serial, target_serial });
+diff --git a/crates/sunrise-client/assets/sunrise/lang/en_us.json b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+--- a/crates/sunrise-client/assets/sunrise/lang/en_us.json
++++ b/crates/sunrise-client/assets/sunrise/lang/en_us.json
+@@ -1,4 +1,6 @@
+ {
++  "starling.multiaccount.inventory_offline": "Disconnected · inventory unavailable",
++  "starling.multiaccount.shared_pack": "Clones decline server packs because all profiles share the renderer. A required pack can prevent joining.",
+   "Quarry (experimental)": "Quarry (experimental)",
+   "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.": "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.",
+   "Motion Focus": "Motion Focus",
+diff --git a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+--- a/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
++++ b/crates/sunrise-client/assets/sunrise/lang/ru_ru.json
+@@ -1,4 +1,6 @@
+ {
++  "starling.multiaccount.inventory_offline": "Нет подключения · инвентарь недоступен",
++  "starling.multiaccount.shared_pack": "Клоны отклоняют пакеты сервера из-за общего рендерера. Если пакет обязателен, сервер может отказать во входе.",
+   "Quarry (experimental)": "Quarry (эксп.)",
+   "Vulkan. Disable Mali Fast Terrain. HDR and shader packs use standard terrain.": "Vulkan. Отключи Mali Fast Terrain. С HDR и шейдерами рендер штатный.",
+   "Motion Focus": "Фокус в движении",
+diff --git a/crates/sunrise-client/src/android.rs b/crates/sunrise-client/src/android.rs
+--- a/crates/sunrise-client/src/android.rs
++++ b/crates/sunrise-client/src/android.rs
+@@ -617,26 +617,71 @@
+     }).filter(|s| !s.is_empty())
+ }
+ 
++#[path = "voice_route.rs"]
++mod voice_route;
++static ROUTE: std::sync::LazyLock<std::sync::Mutex<voice_route::Route>> =
++    std::sync::LazyLock::new(Default::default);
++
++fn route() -> std::sync::MutexGuard<'static, voice_route::Route> {
++    ROUTE.lock().unwrap_or_else(|e| e.into_inner())
++}
++
++pub fn voice_owner_epoch() -> u64 { route().epoch }
++pub fn can_use_voice() -> bool { route().main() && is_activity_resumed() }
++pub fn stop_soundpad() { route().stop(); }
++pub fn revoke_voice_owner() { update_voice_owner(None, false, false); }
++
++pub fn update_voice_owner(remote: Option<(u64, &str)>, helper: bool, russian: bool) {
++    if !route().owner(remote.map(|r| r.0), helper) { return; }
++    with_activity(|env, activity| {
++        let name = env.auto_local(env.new_string(remote.map_or("", |r| r.1))?);
++        env.call_method(activity, "showVoiceOwner", "(Ljava/lang/String;ZZ)V", &[
++            jni::objects::JValue::Object(&name),
++            jni::objects::JValue::Bool(helper.into()),
++            jni::objects::JValue::Bool(russian.into()),
++        ]).map(drop)
++    });
++}
++
++pub fn voice_indicator(status: i32) {
++    with_activity(|env, activity| {
++        env.call_method(activity, "voiceIndicator", "(I)V", &[
++            jni::objects::JValue::Int(status),
++        ]).map(drop)
++    });
++}
++
++pub fn microphone_allowed() -> bool {
++    with_activity(|env, activity| env.call_method(activity, "microphoneAllowed", "()Z", &[])?.z())
++        .unwrap_or(false)
++}
++
++pub fn soundpad_result(token: i64, value: Option<String>) { route().reply(token, value); }
++pub fn take_soundpad_action() -> (bool, Option<String>) { route().take(is_activity_resumed()) }
++
+ pub fn open_soundpad_browser(russian: bool) {
++    let token = route().launch();
+     with_activity(|env, activity| {
+         env.call_method(
+-            activity, "openSoundpadBrowser", "(Z)V",
+-            &[jni::objects::JValue::Bool(u8::from(russian))],
++            activity, "openSoundpadBrowser", "(ZJ)V",
++            &[jni::objects::JValue::Bool(u8::from(russian)), jni::objects::JValue::Long(token)],
+         ).map(drop)
+     });
+ }
+ 
+ /// Open the checked temporary audio file in a local-only, initially paused player.
+ pub fn open_soundpad_preview(path: &str, title: &str, russian: bool) -> bool {
++    let token = route().launch();
+     with_activity(|env, activity| {
+         let path = env.auto_local(env.new_string(path)?);
+         let title = env.auto_local(env.new_string(title)?);
+         env.call_method(
+-            activity, "openSoundpadPreview", "(Ljava/lang/String;Ljava/lang/String;Z)V",
++            activity, "openSoundpadPreview", "(Ljava/lang/String;Ljava/lang/String;ZJ)V",
+             &[
+                 jni::objects::JValue::Object(&path),
+                 jni::objects::JValue::Object(&title),
+                 jni::objects::JValue::Bool(u8::from(russian)),
++                jni::objects::JValue::Long(token),
+             ],
+         ).map(drop)
+     }).is_some()
+diff --git a/crates/sunrise-client/src/android_lib.rs b/crates/sunrise-client/src/android_lib.rs
+--- a/crates/sunrise-client/src/android_lib.rs
++++ b/crates/sunrise-client/src/android_lib.rs
+@@ -240,6 +240,19 @@
+         }
+     }
+     Ok(())
++}
++
++#[unsafe(no_mangle)]
++extern "system" fn Java_io_github_juanluci_starling_StarlingActivity_onSoundpadAction(
++    mut env: jni::JNIEnv,
++    _class: jni::objects::JClass,
++    token: jni::sys::jlong,
++    value: jni::objects::JString,
++) {
++    let result = if value.is_null() { None } else {
++        env.get_string(&value).ok().map(String::from).filter(|s| s.len() <= 2048)
++    };
++    sunrise_client::android::soundpad_result(token, result);
+ }
+ 
+ /// Return the text the player explicitly submitted in Earshot's Android dialog.
+diff --git a/crates/sunrise-client/src/voice_route.rs b/crates/sunrise-client/src/voice_route.rs
+new file mode 100644
+--- /dev/null
++++ b/crates/sunrise-client/src/voice_route.rs
+@@ -0,0 +1,93 @@
++//! One outstanding request per visible connection. Only the game consumes results.
++#[derive(Default)]
++pub struct Route {
++    owner: (Option<u64>, bool),
++    pub epoch: u64,
++    next: i64,
++    waiting: Option<i64>,
++    result: Option<String>,
++    open: bool,
++}
++
++impl Route {
++    pub fn owner(&mut self, serial: Option<u64>, helper: bool) -> bool {
++        if self.owner == (serial, helper) { return false; }
++        self.owner = (serial, helper);
++        self.stop();
++        true
++    }
++    pub fn main(&self) -> bool { matches!(self.owner, (Some(_), false)) }
++    pub fn stop(&mut self) {
++        self.epoch = self.epoch.wrapping_add(1);
++        self.waiting = None;
++        self.result = None;
++        self.open = false;
++    }
++    pub fn launch(&mut self) -> i64 {
++        self.next = self.next.wrapping_add(1);
++        self.waiting = self.main().then_some(self.next);
++        self.result = None;
++        self.next
++    }
++    pub fn reply(&mut self, token: i64, value: Option<String>) {
++        match token {
++            -1 => self.open = self.main(),
++            -2 => self.stop(),
++            _ if self.waiting == Some(token) => {
++                self.waiting = None;
++                self.result = value;
++            }
++            _ => {}
++        }
++    }
++    pub fn take(&mut self, resumed: bool) -> (bool, Option<String>) {
++        if !resumed || !self.main() { return (false, None); }
++        (std::mem::take(&mut self.open), self.result.take())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn return_after_pause_is_consumed_once() {
++        let mut r = Route::default();
++        r.owner(Some(1), false);
++        let token = r.launch();
++        r.reply(token, Some("preview".into()));
++        assert_eq!(r.take(false).1, None);
++        assert_eq!(r.take(true).1.as_deref(), Some("preview"));
++        r.reply(token, Some("duplicate".into()));
++        assert_eq!(r.take(true).1, None);
++    }
++    #[test]
++    fn rapid_switch_disconnect_relogin_shutdown_and_stop_invalidate_results() {
++        let mut r = Route::default();
++        for _ in 0..50 {
++            r.owner(Some(1), false);
++            let token = r.launch();
++            r.reply(-1, None);
++            let old = r.epoch;
++            for seat in [2, 3] {
++                assert!(r.owner(Some(seat), true));
++                assert!(!r.owner(Some(seat), true));
++                assert!(!r.main());
++            }
++            r.owner(Some(1), false);
++            assert_ne!(old, r.epoch);
++            r.reply(token, Some("old".into()));
++            assert_eq!(r.take(true), (false, None));
++            let token = r.launch();
++            r.reply(token, Some("old".into()));
++            r.owner(None, false);
++            r.owner(Some(4), false);
++            assert_eq!(r.take(true).1, None);
++            let token = r.launch();
++            r.stop();
++            r.reply(token, Some("late".into()));
++            assert_eq!(r.take(true).1, None);
++            r.owner(None, false);
++            assert!(!r.main());
++        }
++    }
++}
+diff --git a/extras/mods/earshot/assets/earshot/lang/en_us.json b/extras/mods/earshot/assets/earshot/lang/en_us.json
+--- a/extras/mods/earshot/assets/earshot/lang/en_us.json
++++ b/extras/mods/earshot/assets/earshot/lang/en_us.json
+@@ -1,4 +1,7 @@
+ {
++  "earshot.soundpad.favorites": "Favorites",
++  "earshot.soundpad.recent": "Recent",
++  "earshot.soundpad.clip_level": "Clip volume",
+   "earshot.key.adjust_volumes": "Adjust volumes",
+   "earshot.key.deafen": "Deafen",
+   "earshot.key.disable": "Disable voice chat",
+diff --git a/extras/mods/earshot/assets/earshot/lang/ru_ru.json b/extras/mods/earshot/assets/earshot/lang/ru_ru.json
+--- a/extras/mods/earshot/assets/earshot/lang/ru_ru.json
++++ b/extras/mods/earshot/assets/earshot/lang/ru_ru.json
+@@ -1,4 +1,7 @@
+ {
++  "earshot.soundpad.favorites": "Избранное",
++  "earshot.soundpad.recent": "Недавние",
++  "earshot.soundpad.clip_level": "Звук клипа",
+   "earshot.key.pad1": "Саундпад: клип 1",
+   "earshot.key.pad2": "Саундпад: клип 2",
+   "earshot.key.pad3": "Саундпад: клип 3",
+diff --git a/extras/mods/earshot/src/client.rs b/extras/mods/earshot/src/client.rs
+--- a/extras/mods/earshot/src/client.rs
++++ b/extras/mods/earshot/src/client.rs
+@@ -136,11 +136,16 @@
+     /// The browser screen was open last frame: opening it asks for one re-read.
+     browser_seen: bool,
+     web: crate::web::Web,
++    soundpad_prefs: PathBuf,
+     web_prompt: Option<i64>,
+     web_query_open: bool,
+     web_query_music: bool,
+     web_pending_clip: Option<usize>,
+     web_download_server: Option<String>,
++    media_epoch: (u64, u64),
++    clip_level: u8,
++    #[cfg(target_os = "android")]
++    indicator: i32,
+ 
+     /// The menu key was pressed on the menu: it closes on the next tick (closing a screen
+     /// needs the tick's host).
+@@ -218,10 +223,14 @@
+         .filter_map(|(k, v)| Some((Uuid::parse(k.strip_prefix("name.")?)?, v.clone())))
+         .collect::<HashMap<_, _>>();
+     #[cfg(target_os = "android")]
+-    VoiceClient::register_media_visibility(sunrise_client_lib::android::is_activity_resumed);
++    {
++        VoiceClient::register_media_visibility(sunrise_client_lib::android::can_use_voice);
++        VoiceClient::register_owner_epoch(sunrise_client_lib::android::voice_owner_epoch);
++    }
+     let client = VoiceClient::new(settings.clone());
+     client.apply_settings(settings.clone());
+-    let (muted, deafened) = (get("muted").as_deref() != Some("false"), flag("deafened"));
++    let media_epoch = client.media_epoch();
++    let (muted, deafened) = (cfg!(target_os = "android") || get("muted").as_deref() != Some("false"), flag("deafened"));
+     let (disabled, debug) = switches(host);
+     client.set_muted(muted);
+     client.set_deafened(deafened);
+@@ -230,6 +239,13 @@
+         client.set_player_volume(*id, *v);
+     }
+     let ptt_key = PttKey::new(flag("ptt_toggle"));
++    #[cfg(target_os = "android")]
++    let profile = sunrise_client_lib::accounts::player_key();
++    #[cfg(not(target_os = "android"))]
++    let profile: Option<String> = None;
++    let soundpad_prefs = crate::web::preferences_dir(&data_dir(host), profile.as_deref());
++    let (web, clip_level) = crate::web::Web::load_preferences(&soundpad_prefs);
++    client.set_clip_volume(f32::from(clip_level) / 100.0);
+     State {
+         client,
+         settings,
+@@ -251,12 +267,17 @@
+         was_playing: false,
+         close_menu: false,
+         browser_seen: false,
+-        web: Default::default(),
++        web,
++        soundpad_prefs,
+         web_prompt: None,
+         web_query_open: false,
+         web_query_music: false,
+         web_pending_clip: None,
+         web_download_server: None,
++        media_epoch,
++        clip_level,
++        #[cfg(target_os = "android")]
++        indicator: -1,
+     }
+ }
+ 
+@@ -465,6 +486,41 @@
+     });
+ }
+ 
++fn save_soundpad(s: &State) {
++    if let Err(e) = s.web.save_preferences(&s.soundpad_prefs, s.clip_level) {
++        eprintln!("[earshot] couldn't save Soundpad preferences: {e}");
++    }
++}
++
++fn stop_soundpad(s: &mut State) {
++    crate::chorus::stop(&s.client);
++    s.client.pad_key(0);
++    s.web.stop();
++    s.web_prompt = None;
++    s.web_query_open = false;
++    s.web_pending_clip = None;
++    s.web_download_server = None;
++    #[cfg(target_os = "android")]
++    sunrise_client_lib::android::stop_soundpad();
++    s.media_epoch = s.client.media_epoch();
++}
++
++fn microphone_allowed() -> bool {
++    #[cfg(target_os = "android")]
++    { sunrise_client_lib::android::microphone_allowed() }
++    #[cfg(not(target_os = "android"))]
++    { true }
++}
++
++fn send_checked(s: &mut State, entry: earshot_core::browser::Entry, file: tempfile::NamedTempFile) {
++    if s.client.play_checked(entry, s.media_epoch) {
++        s.web.playing = Some(file);
++        s.web.status = "Sending to voice chat".to_owned();
++    } else {
++        s.web.status = "Nothing sent: voice or menu closed".to_owned();
++    }
++}
++
+ /// Once a tick: the keys, positions, push-to-talk, and anything to send.
+ pub fn tick(host: &mut dyn ClientHost) {
+     let reads: &dyn ClientHost = &*host;
+@@ -482,9 +538,56 @@
+     let mut joined_muted = false;
+     #[cfg(target_os = "android")]
+     let web_reply = sunrise_client_lib::android::take_earshot_query();
++    #[cfg(target_os = "android")]
++    let (open_pad, mut selection) = sunrise_client_lib::android::take_soundpad_action();
+     let me = status.me;
+     with_state(reads, |s| {
+-        let web_open = menu_open && s.menu.web_is_open();
++        if s.media_epoch != s.client.media_epoch() {
++            stop_soundpad(s);
++            s.ptt_key.release();
++            s.ptt = false;
++            s.whisper = false;
++            #[cfg(target_os = "android")]
++            { selection = None; }
++        }
++        #[cfg(target_os = "android")]
++        {
++            let indicator = if s.disabled { 0 } else if status.connected { 1 } else { 2 };
++            if s.indicator != indicator {
++                sunrise_client_lib::android::voice_indicator(indicator);
++                s.indicator = indicator;
++            }
++            if !s.muted && !microphone_allowed() {
++                s.muted = true;
++                s.client.set_muted(true);
++            }
++        }
++        let web_open = menu_open && !s.close_menu && s.menu.web_is_open();
++        let library_open = menu_open && !s.close_menu && s.menu.browser_is_open();
++        #[cfg(target_os = "android")]
++        let resumed = sunrise_client_lib::android::is_activity_resumed();
++        #[cfg(not(target_os = "android"))]
++        let resumed = true;
++        let server = reads.client_session().client_server().and_then(|c| c.address);
++        #[cfg(target_os = "android")]
++        if let Some(value) = selection {
++            if value == "stop" || value == "cancel" {
++                stop_soundpad(s);
++            } else if !status.connected || s.disabled || server.is_none() {
++                s.web.status = "Nothing sent: voice or menu closed".into();
++            } else if value == "preview" {
++                if let (Some(entry), Some(file)) = (s.web.preview_entry.take(), s.web.previewing.take()) {
++                    send_checked(s, entry, file);
++                }
++            } else {
++                s.web.cancel_selection();
++                s.web.direct(value, data_dir(reads).join("web-cache"));
++                if s.web.busy() {
++                    s.web_download_server = server.map(str::to_owned);
++                    save_soundpad(s);
++                }
++            }
++        }
+         #[cfg(target_os = "android")]
+         if let Some((token, query)) = web_reply
+             && web_open && s.web_prompt == Some(token)
+@@ -498,15 +601,14 @@
+                 }
+             }
+         }
+-        if !web_open {
++        // A pending menu job dies when its page is left. Explicit Android
++        // results have a separate one-shot scope (and still require the epochs).
++        if !s.web.guard_ui(resumed, menu_open && !s.close_menu, web_open, library_open) {
+             s.web_prompt = None;
++            s.web_pending_clip = None;
+             s.web_download_server = None;
+-            s.web.previewing = None;
+-            // Do not reopen an abandoned local preview after a quick Back → Online.
+-            if s.web.busy() { s.web.cancel_pending(); }
+-        }
+-        let server = reads.client_session().client_server().and_then(|c| c.address);
+-        if let Some(job) = s.web.poll() {
++        }
++        if resumed && let Some(job) = s.web.poll() {
+             match job {
+                 crate::web::Outcome::Found(results) => {
+                     s.web.status = match (s.web.music, results.len()) {
+@@ -522,12 +624,13 @@
+                     s.web_download_server = None;
+                     s.web.status = "Stopped".to_owned();
+                     #[cfg(target_os = "android")]
+-                    if web_open && sunrise_client_lib::android::is_activity_resumed() {
++                    if resumed {
+                         if entry.path.to_str().is_some_and(|path| {
+                             sunrise_client_lib::android::open_soundpad_preview(
+                                 path, &entry.name, soundpad_russian(reads),
+                             )
+                         }) {
++                            s.web.preview_entry = Some(entry);
+                             s.web.previewing = Some(file);
+                             s.web.status = "Local preview only".to_owned();
+                         } else {
+@@ -538,18 +641,9 @@
+                     let _ = (entry, file);
+                 }
+                 crate::web::Outcome::Ready(entry, file, crate::web::Destination::Voice) => {
+-                    // A late download must not send into a different session or closed menu.
+                     let expected = s.web_download_server.take();
+-                    if web_open && status.connected && !s.disabled
+-                        && expected.is_some() && expected.as_deref() == server
+-                    {
+-                        s.client.browser_command(earshot_core::browser::Command::Play(entry));
+-                        if s.client.browser_status().now.is_some() {
+-                            s.web.playing = Some(file);
+-                            s.web.status = "Sending to voice chat".to_owned();
+-                        } else {
+-                            s.web.status = "Could not start this clip".to_owned();
+-                        }
++                    if status.connected && !s.disabled && expected.is_some() && expected.as_deref() == server {
++                        send_checked(s, entry, file);
+                     } else {
+                         s.web.status = "Nothing sent: voice or menu closed".to_owned();
+                     }
+@@ -604,10 +698,13 @@
+     for slot in slots {
+         if slot == 0 || playing && !menu_open {
+             with_state(&*host, |s| {
+-                if slot == 0 { crate::chorus::stop(&s.client); }
+-                s.client.pad_key(slot);
++                if slot == 0 { stop_soundpad(s); } else { s.client.pad_key(slot); }
+             });
+         }
++    }
++    #[cfg(target_os = "android")]
++    if open_pad && sunrise_client_lib::android::can_use_voice() {
++        open_page(host, Page::Soundpad);
+     }
+     if key_clicked(host, KEY_MENU.0) {
+         // Start on the main screen each time.
+@@ -647,7 +744,7 @@
+     }
+     while key_clicked(host, KEY_MUTE.0) {
+         with_state(&*host, |s| {
+-            s.muted = !s.muted;
++            s.muted = !s.muted || !microphone_allowed();
+             s.client.set_muted(s.muted);
+         });
+         changed = true;
+@@ -695,7 +792,7 @@
+         s.ptt = false;
+         s.whisper = false;
+         let _ = s.menu.release();
+-        s.web.stop();
++        stop_soundpad(s);
+         s.web_prompt = None;
+         s.web_pending_clip = None;
+         s.web_download_server = None;
+@@ -996,6 +1093,8 @@
+ ) -> String {
+     let Some(words) = words else { return status.to_owned() };
+     let key = match status {
++        "Favorites" => "earshot.soundpad.favorites",
++        "Recent" => "earshot.soundpad.recent",
+         "Could not start the audio worker" => "earshot.soundpad.worker_start",
+         "Enter a sound name or a supported audio link" => "earshot.soundpad.empty_query",
+         "Direct audio link. Tap only if you have permission to send it." => "earshot.soundpad.link_rights",
+@@ -1131,7 +1230,11 @@
+         translated_soundpad_status(&s.web.status, words)
+     };
+     let ptt_key = key_binding(host, KEY_PTT);
+-    let (chorus_label, chorus_armed) = crate::chorus::labels(host);
++    let (chorus_label, chorus_armed) = if cfg!(target_os = "android") {
++        (format!("{} {}%", tr("earshot.soundpad.clip_level", "Clip volume"), s.clip_level), false)
++    } else {
++        crate::chorus::labels(host)
++    };
+     MenuModel {
+         soundpad_words: words,
+         chorus_label,
+@@ -1194,7 +1297,8 @@
+         queued,
+         web_rows: s.web.results.iter().map(|clip| {
+             let rights = translated_soundpad_status(clip.license, words);
+-            (clip.title.clone(), format!("{} · {rights}", clip.source))
++            let title = if s.web.favorite(clip) { format!("★ {}", clip.title) } else { clip.title.clone() };
++            (title, format!("{} · {rights}", clip.source))
+         }).collect(),
+         web_status,
+         web_busy: s.web.busy(),
+@@ -1225,7 +1329,7 @@
+             false
+         }
+         MenuAction::ToggleMute => {
+-            s.muted = !s.muted;
++            s.muted = !s.muted || !microphone_allowed();
+             s.client.set_muted(s.muted);
+             settings_changed = false;
+             true
+@@ -1262,8 +1366,7 @@
+             true
+         }
+         MenuAction::PlayClip(slot) => {
+-            if slot == 0 { crate::chorus::stop(&s.client); }
+-            s.client.pad_key(slot);
++            if slot == 0 { stop_soundpad(s); } else { s.client.pad_key(slot); }
+             settings_changed = false;
+             false
+         }
+@@ -1298,10 +1401,8 @@
+             settings_changed = false;
+             false
+         }
+-        MenuAction::StopTrack => {
+-            crate::chorus::stop(&s.client);
+-            s.client
+-                .browser_command(earshot_core::browser::Command::Stop);
++        MenuAction::StopTrack | MenuAction::StopWeb => {
++            stop_soundpad(s);
+             settings_changed = false;
+             false
+         }
+@@ -1325,17 +1426,15 @@
+             false
+         }
+         MenuAction::PlayWeb(index) => { s.web_pending_clip = Some(index); false }
+-        MenuAction::StopWeb => {
+-            crate::chorus::stop(&s.client);
+-            s.web.stop();
+-            s.web_prompt = None;
+-            s.web_pending_clip = None;
+-            s.web_download_server = None;
+-            s.client.browser_command(earshot_core::browser::Command::ClearQueue);
+-            s.client.browser_command(earshot_core::browser::Command::Stop);
+-            let _ = s.client.browser_status();
+-            false
+-        }
++        MenuAction::Favorite(index) => { s.web.toggle(index); save_soundpad(s); false }
++        MenuAction::History(favorites) => { s.web.history(favorites); false }
++        MenuAction::ClipVolume => {
++            s.clip_level = if s.clip_level == 25 { 100 } else { s.clip_level - 25 };
++            s.client.set_clip_volume(f32::from(s.clip_level) / 100.0);
++            save_soundpad(s);
++            false
++        }
++        MenuAction::PreviewLibrary(_) => false,
+         MenuAction::RescanLibrary => {
+             s.client
+                 .browser_command(earshot_core::browser::Command::Open);
+@@ -1343,7 +1442,7 @@
+             false
+         }
+         MenuAction::ToggleMicTest => {
+-            s.mic_test = !s.mic_test;
++            s.mic_test = !s.mic_test && microphone_allowed();
+             s.client.set_mic_test(s.mic_test);
+             settings_changed = false;
+             false
+@@ -1458,6 +1557,8 @@
+         if let Some(action) = s.menu.press(&m, size, mouse) {
+             #[cfg(target_os = "android")]
+             if matches!(action, MenuAction::OpenBrowser) {
++                s.web.cancel_selection();
++                s.web_download_server = None;
+                 sunrise_client_lib::android::open_soundpad_browser(soundpad_russian(host));
+             }
+             #[cfg(target_os = "android")]
+@@ -1465,6 +1566,13 @@
+                 && m.can_preview_local && !s.web.busy()
+             {
+                 s.web.play(*index, data_dir(host).join("web-cache"), crate::web::Destination::Local);
++                save_soundpad(s);
++            }
++            if let MenuAction::PreviewLibrary(name) = &action
++                && let Some(entry) = s.client.browser_status().entries.into_iter().find(|e| e.name == *name)
++            {
++                s.web_download_server = None;
++                s.web.preview_library(entry, data_dir(host).join("web-cache"));
+             }
+             if apply(s, action) {
+                 save(host, s);
+@@ -1488,6 +1596,7 @@
+         {
+             s.web_download_server = Some(server.to_owned());
+             s.web.play(index, data_dir(host).join("web-cache"), crate::web::Destination::Voice);
++            save_soundpad(s);
+         }
+         inside
+     })
+diff --git a/extras/mods/earshot/src/core/src/engine.rs b/extras/mods/earshot/src/core/src/engine.rs
+--- a/extras/mods/earshot/src/core/src/engine.rs
++++ b/extras/mods/earshot/src/core/src/engine.rs
+@@ -120,6 +120,12 @@
+ 
+ use crate::chorus::{Phrase, Playback as ChorusPlayback, Recorder, Source};
+ 
++static OWNER_EPOCH: OnceLock<fn() -> u64> = OnceLock::new();
++
++fn owner_epoch() -> u64 {
++    OWNER_EPOCH.get().map_or(0, |read| read())
++}
++
+ static MEDIA_VISIBILITY: OnceLock<fn() -> bool> = OnceLock::new();
+ 
+ fn media_visible() -> bool {
+@@ -132,6 +138,9 @@
+     chorus_play: Option<ChorusPlayback>,
+     relay_only: bool,
+     voice_epoch: u64,
++    owner: u64,
++    requested: Option<crate::browser::Entry>,
++    clip_volume: f32,
+     groups: Vec<plugin::Group>,
+     my_group: Option<Uuid>,
+     /// Each player's name and group, from `state`/`states`.
+@@ -214,6 +223,29 @@
+         }
+     }
+ 
++    fn stop_clips(&mut self) {
++        self.pad.stop();
++        self.pad_next = 0;
++        self.track.stop();
++        self.cancel_chorus();
++        self.transmitting = false;
++        self.queue.clear();
++        self.requested = None;
++        self.pending.retain(|command| matches!(command, crate::browser::Command::Open));
++    }
++
++    fn sync_owner(&mut self) {
++        let epoch = owner_epoch();
++        if self.owner != epoch {
++            self.stop_clips();
++            self.reset_capture();
++            self.ptt_down = false;
++            self.whisper_down = false;
++            self.mic_test = false;
++            self.owner = epoch;
++        }
++    }
++
+     fn suspend_media(&mut self) {
+         if self.media_suspended {
+             return;
+@@ -223,10 +255,7 @@
+         self.mic_test = false;
+         self.ptt_down = false;
+         self.whisper_down = false;
+-        self.pad.stop();
+-        self.pad_next = 0;
+-        self.track.stop();
+-        self.cancel_chorus();
++        self.stop_clips();
+         self.mixer.clear_samples();
+     }
+ 
+@@ -374,16 +403,15 @@
+     /// only thing sent. Nothing is latched while muted, disabled or disconnected.
+     pub fn pad_key(&self, slot: usize) {
+         let mut inner = self.shared.lock();
++        inner.sync_owner();
+         if slot == 0 {
+-            inner.cancel_chorus();
+-            inner.pad.stop();
+-            inner.pad_next = 0;
+-            inner.transmitting = false;
++            inner.stop_clips();
+             return;
+         }
+         if !crate::soundpad::may_send(inner.session.disabled, inner.session.is_connected()) {
+             return;
+         }
++        inner.stop_clips();
+         inner.pad_problem = None;
+         let dir = inner.pad_dir.clone();
+         match inner.pad.start(&dir, slot) {
+@@ -429,9 +457,42 @@
+     /// The browser's input for this tick: re-read the library, or start/queue a track.
+     /// The game side has no locks of its own to hold: this is a request list the worker
+     /// and the next `browser_status` pick up.
++    pub fn register_owner_epoch(read: fn() -> u64) {
++        let _ = OWNER_EPOCH.set(read);
++    }
++
++    pub fn media_epoch(&self) -> (u64, u64) {
++        (owner_epoch(), self.shared.lock().voice_epoch)
++    }
++
++    pub fn set_clip_volume(&self, volume: f32) {
++        self.shared.lock().clip_volume = volume.clamp(0.0, 1.0);
++    }
++
++    /// Validate and enqueue under one lock. Opening and decoding are worker-only.
++    pub fn play_checked(&self, entry: crate::browser::Entry, epoch: (u64, u64)) -> bool {
++        let mut inner = self.shared.lock();
++        inner.sync_owner();
++        if epoch != (inner.owner, inner.voice_epoch) || !media_visible()
++            || !crate::soundpad::may_send(inner.session.disabled, inner.session.is_connected())
++        {
++            return false;
++        }
++        inner.stop_clips();
++        inner.requested = Some(entry);
++        true
++    }
++
+     pub fn browser_command(&self, command: crate::browser::Command) {
+         let mut inner = self.shared.lock();
+-        inner.pending.push(command);
++        inner.sync_owner();
++        match command {
++            crate::browser::Command::Stop => inner.stop_clips(),
++            crate::browser::Command::Open => inner.pending.push(command),
++            _ if media_visible() && !inner.session.disabled && inner.session.is_connected() =>
++                inner.pending.push(command),
++            _ => {}
++        }
+     }
+ 
+     /// The library and what's playing from it. Runs the scan's hand-over, so the menu
+@@ -465,6 +526,7 @@
+             inner.library_loading = true;
+             inner.scan_rx = Some(crate::browser::scan(root.clone()));
+         }
++        inner.sync_owner();
+         let commands: Vec<_> = inner.pending.drain(..).collect();
+         for command in commands {
+             match command {
+@@ -472,13 +534,10 @@
+                     inner.library_loading = true;
+                     inner.scan_rx = Some(crate::browser::scan(root.clone()));
+                 }
+-                crate::browser::Command::Stop => {
+-                    inner.track.stop();
+-                    inner.transmitting = false;
+-                }
++                crate::browser::Command::Stop => inner.stop_clips(),
+                 crate::browser::Command::Play(entry) => {
+-                    inner.queue.clear();
+-                    start_track(&mut inner, &entry);
++                    inner.stop_clips();
++                    inner.requested = Some(entry);
+                 }
+                 crate::browser::Command::Queue(entry) => inner.queue.push(entry),
+                 crate::browser::Command::ClearQueue => inner.queue.clear(),
+@@ -526,6 +585,9 @@
+             chorus_play: None,
+             relay_only,
+             voice_epoch: 0,
++            owner: owner_epoch(),
++            requested: None,
++            clip_volume: 1.0,
+             groups: Vec::new(),
+             my_group: None,
+             players: std::collections::HashMap::new(),
+@@ -691,9 +753,8 @@
+         let mut inner = self.shared.lock();
+         if disabled && !inner.session.disabled {
+             inner.reset_capture();
+-            inner.cancel_chorus();
+-            inner.pad.stop();
+-            inner.track.stop();
++            inner.voice_epoch = inner.voice_epoch.wrapping_add(1);
++            inner.stop_clips();
+         }
+         let actions = inner.session.set_disabled(disabled);
+         inner.mixer.deafened = disabled || inner.deafened;
+@@ -841,9 +902,7 @@
+         inner.cancel_chorus();
+         inner.chorus_record.enabled = false;
+         inner.reset_capture();
+-        inner.pad.stop();
+-        inner.track.stop();
+-        inner.queue.clear();
++        inner.stop_clips();
+         inner.socket = None;
+         inner.target = None;
+         inner.encoder = None;
+@@ -915,9 +974,7 @@
+ 
+ fn on_secret(inner: &mut Inner, secret: Secret, game_host: &str, now: u64) -> Vec<Action> {
+     inner.voice_epoch = inner.voice_epoch.wrapping_add(1);
+-    inner.cancel_chorus();
+-    inner.pad.stop();
+-    inner.track.stop();
++    inner.stop_clips();
+     inner.target = Some(secret.udp_target(game_host));
+     inner.socket = None;
+     inner.sequence = 0;
+@@ -950,9 +1007,8 @@
+             Action::Lost(why) => {
+                 eprintln!("[earshot] voice: {why}");
+                 inner.socket = None;
+-                inner.cancel_chorus();
+-                inner.pad.stop();
+-                inner.track.stop();
++                inner.voice_epoch = inner.voice_epoch.wrapping_add(1);
++                inner.stop_clips();
+             }
+         }
+     }
+@@ -1197,6 +1253,7 @@
+         }
+ 
+         let mut inner = shared.lock();
++        inner.sync_owner();
+         // A fresh reading: the game thread may have moved the session on since `now`.
+         let actions = inner.session.poll(shared.now());
+         run_actions(&mut inner, actions);
+@@ -1232,6 +1289,11 @@
+             inner.chorus_record.clear();
+         }
+ 
++        if let Some(entry) = inner.requested.take()
++            && crate::soundpad::may_send(inner.session.disabled, inner.session.is_connected())
++        {
++            start_track(&mut inner, &entry);
++        }
+         // A clip or a library track owns the outgoing stream: the microphone's queue is
+         // dropped, not mixed in, so the other players hear only what was chosen. The
+         // microphone's own mute doesn't stop it; a closed or lost voice chat does.
+@@ -1245,6 +1307,7 @@
+             } else if inner.track.active() {
+                 let now = shared.now();
+                 if let Some(frame) = inner.track.frame(now) {
++                    let frame = frame.map(|sample| sample * inner.clip_volume);
+                     if inner.pad.mic_monitor {
+                         inner.mixer.push_local(&frame);
+                     }
+@@ -1263,6 +1326,7 @@
+             } else {
+                 let mut next = inner.pad_next;
+                 if let Some(frame) = inner.pad.frame(shared.now(), &mut next) {
++                    let frame = frame.map(|sample| sample * inner.clip_volume);
+                     inner.pad_next = next;
+                     if inner.pad.mic_monitor {
+                         inner.mixer.push_local(&frame);
+@@ -1314,7 +1378,7 @@
+ 
+ /// The Opus/UDP tail: one voice frame for the server, whatever made the sound.
+ fn send_voice_frame(inner: &mut Inner, frame: [f32; FRAME_SAMPLES]) -> bool {
+-    if !media_visible() || !inner.session.is_connected() {
++    if inner.owner != owner_epoch() || !media_visible() || !inner.session.is_connected() {
+         return false;
+     }
+     let mtu = inner
+diff --git a/extras/mods/earshot/src/core/src/menu.rs b/extras/mods/earshot/src/core/src/menu.rs
+--- a/extras/mods/earshot/src/core/src/menu.rs
++++ b/extras/mods/earshot/src/core/src/menu.rs
+@@ -64,6 +64,10 @@
+     OpenBrowser,
+     /// Local audition is a distinct action, never a fallback for voice.
+     PreviewWeb(usize),
++    PreviewLibrary(String),
++    Favorite(usize),
++    History(bool),
++    ClipVolume,
+     PlayWeb(usize),
+     StopWeb,
+     /// An option's slider moved, or its toggle or choice clicked (the number is ignored then).
+@@ -349,6 +353,10 @@
+     MusicSearch,
+     OpenBrowser,
+     WebPreview(usize),
++    Listen(usize),
++    Favorite(usize),
++    History(bool),
++    ClipVolume,
+     WebClip(usize),
+     WebStop,
+     WebPage(usize),
+@@ -894,7 +902,11 @@
+                 } else {
+                     &m.chorus_label
+                 };
+-                let chorus = Widget::new(Id::Chorus, Kind::Switch, name).on(m.chorus_armed);
++                let chorus = if cfg!(target_os = "android") {
++                    Widget::new(Id::ClipVolume, Kind::Button, name)
++                } else {
++                    Widget::new(Id::Chorus, Kind::Switch, name).on(m.chorus_armed)
++                };
+                 if compact {
+                     b.height_row(vec![
+                         Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back")),
+@@ -912,6 +924,8 @@
+                 b.height_row(vec![
+                     Widget::new(Id::WebSearch, Kind::Button, tr("earshot.soundpad.effects", "Sounds / link")).on(!m.web_busy),
+                     Widget::new(Id::MusicSearch, Kind::Button, tr("earshot.soundpad.music", "Find music")).on(!m.web_busy),
++                    Widget::new(Id::History(true), Kind::Button, tr("earshot.soundpad.favorites", "Favorites")),
++                    Widget::new(Id::History(false), Kind::Button, tr("earshot.soundpad.recent", "Recent")),
+                     Widget::new(Id::WebStop, Kind::Button, tr("earshot.soundpad.stop", "Stop")).alert(m.track.is_some() || m.web_busy),
+                 ], 22.0);
+                 if m.web_busy {
+@@ -928,15 +942,15 @@
+                     } else {
+                         source.clone()
+                     };
+-                    b.split_row(
++                    b.height_row(vec![
+                         Widget::new(Id::WebPreview(i), Kind::Button, format!("{name}\n{detail}")),
+                         Widget::new(Id::WebClip(i), Kind::Button, if m.can_play {
+                             tr("earshot.soundpad.send", "To voice")
+                         } else {
+                             tr("earshot.soundpad.no_voice_online", "Offline")
+                         }).on(m.can_play && !m.web_busy),
+-                        24.0, 60.0,
+-                    );
++                        Widget::new(Id::Favorite(i), Kind::Button, if name.starts_with("★ ") { "★" } else { "☆" }),
++                    ], 24.0);
+                 }
+                 if max_page > 0 {
+                     b.height_row(vec![
+@@ -996,14 +1010,14 @@
+                     } else if playing {
+                         format!("▶  {right}")
+                     } else {
+-                        format!("{}  ·  {right}", tr("earshot.soundpad.play", "Play"))
++                        format!("{}  ·  {right}", tr("earshot.soundpad.send", "To voice"))
+                     };
+-                    b.split_row(
+-                        Widget::new(Id::Track(i), Kind::Label, format!("{name}\n{detail}")).on(playing),
+-                        Widget::new(Id::QueueTrack(i), Kind::Button, tr("earshot.soundpad.queue_one", "+ Queue")),
+-                        row_h,
+-                        58.0,
+-                    );
++                    let mut row = vec![Widget::new(Id::Track(i), Kind::Label, format!("{name}\n{detail}")).on(playing)];
++                    if m.can_preview_local {
++                        row.push(Widget::new(Id::Listen(i), Kind::Button, tr("earshot.soundpad.listen", "Listen")));
++                    }
++                    row.push(Widget::new(Id::QueueTrack(i), Kind::Button, tr("earshot.soundpad.queue_one", "+ Queue")));
++                    b.height_row(row, row_h);
+                 }
+                 let back = Widget::new(Id::Back, Kind::Button, tr("earshot.soundpad.back", "Back"));
+                 if max_page > 0 {
+@@ -1479,6 +1493,16 @@
+             Id::WebPreview(i) => (m.can_preview_local && !m.web_busy).then_some(MenuAction::PreviewWeb(i)),
+             Id::WebClip(i) => (m.can_play && !m.web_busy).then_some(MenuAction::PlayWeb(i)),
+             Id::WebStop => Some(MenuAction::StopWeb),
++            Id::ClipVolume => Some(MenuAction::ClipVolume),
++            Id::Favorite(i) => (!m.web_busy).then_some(MenuAction::Favorite(i)),
++            Id::History(favorites) => {
++                self.web_page = 0;
++                (!m.web_busy).then_some(MenuAction::History(favorites))
++            }
++            Id::Listen(i) => {
++                let name = m.library.get(i).filter(|r| r.2 && !m.web_busy)?.0.clone();
++                Some(MenuAction::PreviewLibrary(name))
++            }
+             Id::WebPage(i) => { self.web_page = i; None }
+             Id::Track(i) => {
+                 let name = m.library.get(i).filter(|r| r.2 && m.can_play)?.0.clone();
+@@ -1583,6 +1607,7 @@
+ 
+     /// Whether a text box has focus: then keys belong to the menu, not to the game.
+     pub fn web_is_open(&self) -> bool { self.page == Page::Web }
++    pub fn browser_is_open(&self) -> bool { self.page == Page::Browser }
+ 
+     pub fn typing(&self) -> bool {
+         self.edit.focus.is_some()
+diff --git a/extras/mods/earshot/src/receiver.rs b/extras/mods/earshot/src/receiver.rs
+new file mode 100644
+--- /dev/null
++++ b/extras/mods/earshot/src/receiver.rs
+@@ -0,0 +1,136 @@
++//! Loopback only. No audio device, game account, external network or Android runtime.
++use super::*;
++use earshot_core::{
++    crypto::VoiceKey,
++    engine::{Settings, VoiceClient},
++    plugin::{self, Codec, Secret},
++    udp::{self, Message},
++    wire::Uuid,
++};
++use std::net::UdpSocket;
++use std::time::Instant;
++
++#[path = "../../../../crates/sunrise-client/src/voice_route.rs"]
++mod voice_route;
++
++fn fixture() -> Vec<u8> {
++    // Five 20 ms frames, mono signed PCM, 440 Hz.
++    let mut bytes = b"RIFF".to_vec();
++    bytes.extend(9636u32.to_le_bytes());
++    bytes.extend(b"WAVEfmt ");
++    bytes.extend(16u32.to_le_bytes());
++    bytes.extend([1, 0, 1, 0]);
++    bytes.extend(48000u32.to_le_bytes());
++    bytes.extend(96000u32.to_le_bytes());
++    bytes.extend([2, 0, 16, 0]);
++    bytes.extend(b"data");
++    bytes.extend(9600u32.to_le_bytes());
++    for i in 0..4800 {
++        let phase = i as f32 * std::f32::consts::TAU * 440.0 / 48000.0;
++        bytes.extend(((phase.sin() * 9000.0) as i16).to_le_bytes());
++    }
++    bytes
++}
++
++fn connect(server: &UdpSocket, client: &VoiceClient) -> VoiceKey {
++    let secret = [42; 16];
++    let key = VoiceKey::new(&secret);
++    client.on_plugin(plugin::MINECRAFT_REGISTER,
++        &plugin::encode_register(plugin::SERVER_RECEIVES), "127.0.0.1");
++    client.take_outgoing();
++    client.on_plugin(plugin::SECRET, &Secret {
++        secret, server_port: server.local_addr().unwrap().port().into(), player: Uuid([1; 16]),
++        codec: Codec::Voip, mtu: 1275, voice_distance: 48.0, keep_alive_ms: 20000,
++        groups_enabled: false, voice_host: String::new(), recording_allowed: false,
++    }.encode(), "127.0.0.1");
++    let mut buf = [0; 2048];
++    loop {
++        let (n, addr) = server.recv_from(&mut buf).unwrap();
++        let reply = match udp::open_from_client(&key, &buf[..n]).unwrap().1 {
++            Message::Authenticate { .. } => Message::AuthenticateAck,
++            Message::ConnectionCheck => Message::ConnectionCheckAck,
++            _ => panic!("unexpected handshake"),
++        };
++        server.send_to(&udp::seal_to_client(&key, &reply).unwrap(), addr).unwrap();
++        if reply == Message::ConnectionCheckAck { break; }
++    }
++    let deadline = Instant::now() + Duration::from_secs(3);
++    while !client.status().connected {
++        assert!(Instant::now() < deadline);
++        std::thread::sleep(Duration::from_millis(5));
++    }
++    key
++}
++
++#[test]
++fn local_preview_once_and_late_downloads_over_udp() {
++    let dir = tempfile::tempdir().unwrap();
++    let root = dir.path().join("web-cache");
++    let server = UdpSocket::bind("127.0.0.1:0").unwrap();
++    server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
++    let client = VoiceClient::new(Settings { use_audio_devices: false, ..Settings::default() });
++    client.set_muted(true);
++    let key = connect(&server, &client);
++    let quiet = || {
++        let mut buf = [0; 2048];
++        server.set_read_timeout(Some(Duration::from_millis(220))).unwrap();
++        let error = server.recv_from(&mut buf).unwrap_err();
++        assert!(matches!(error.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut));
++    };
++    let mut route = voice_route::Route::default();
++    route.owner(Some(1), false);
++    let mut web = Web::default();
++    let local = checked_audio(&fixture()[..], root.clone(), &AtomicBool::new(false),
++        Destination::Local, MediaKind::Clip, "440 Hz".into()).unwrap();
++    let Outcome::Ready(entry, _file, Destination::Local) = local else { panic!() };
++    let token = route.launch();
++    quiet();
++    route.reply(token, Some("preview".into()));
++    assert!(route.take(false).1.is_none());
++    let epoch = client.media_epoch();
++    for _ in 0..2 {
++        if route.take(true).1.as_deref() == Some("preview") {
++            assert!(client.play_checked(entry.clone(), epoch));
++        }
++        route.reply(token, Some("preview".into()));
++    }
++    server.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
++    for sequence in 0..5 {
++        let mut buf = [0; 2048];
++        let n = server.recv(&mut buf).unwrap();
++        let (id, msg) = udp::open_from_client(&key, &buf[..n]).unwrap();
++        assert_eq!(id, Uuid([1; 16]));
++        let Message::Mic(frame) = msg else { panic!() };
++        assert_eq!(frame.sequence, sequence);
++        assert!(!frame.opus.is_empty());
++    }
++    quiet();
++    for reason in ["stop", "switch", "back"] {
++        let path = root.clone();
++        let (release, wait) = mpsc::channel();
++        let (finish, done) = mpsc::channel();
++        web.start("Downloading clip…", move |cancel| {
++            wait.recv().unwrap();
++            let result = checked_audio(&fixture()[..], path, cancel, Destination::Voice,
++                MediaKind::Clip, "late".into());
++            finish.send(result.is_err()).unwrap();
++            result
++        });
++        if reason == "back" {
++            web.scope = WorkScope::Web;
++            assert!(!web.guard_ui(true, true, false, false));
++        } else {
++            let before = route.epoch;
++            if reason == "switch" { route.owner(Some(2), true); }
++            else { route.reply(-2, None); }
++            if before != route.epoch { web.stop(); }
++        }
++        release.send(()).unwrap();
++        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
++        assert!(web.poll().is_none());
++        assert!(!client.play_checked(entry.clone(), (epoch.0.wrapping_add(1), epoch.1)));
++        quiet();
++    }
++    client.disconnect();
++    assert!(!client.play_checked(entry, epoch));
++}
+diff --git a/extras/mods/earshot/src/web.rs b/extras/mods/earshot/src/web.rs
+--- a/extras/mods/earshot/src/web.rs
++++ b/extras/mods/earshot/src/web.rs
+@@ -1,7 +1,7 @@
+ //! Openverse effects and Wikimedia Commons music. Search never opens the microphone,
+ //! downloads a track, or sends audio: only explicit selection starts a cancellable download.
+ use std::io::{Read, Write};
+-use std::path::PathBuf;
++use std::path::{Path, PathBuf};
+ use std::sync::{
+     Arc,
+     atomic::{AtomicBool, Ordering},
+@@ -50,12 +50,39 @@
+     Ready(Entry, NamedTempFile, Destination),
+ }
+ 
++/// The current page authorizes menu work. Only an explicit Android result may
++/// start a one-shot upload independently of the recreated game menu.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++enum WorkScope {
++    #[default]
++    Idle,
++    Web,
++    Library,
++    External { menu_seen: bool, web_seen: bool },
++}
++const PREFS_LIMIT: u64 = 96 * 1024;
++const PREFS_FILE: &str = "soundpad-state.json";
++
++/// Encode the locally selected profile key without allowing path separators
++/// or traversal. The key never leaves local storage.
++pub fn preferences_dir(base: &Path, profile: Option<&str>) -> PathBuf {
++    let Some(profile) = profile.filter(|key| !key.is_empty() && key.len() <= 96) else {
++        return base.join("soundpad-default");
++    };
++    let hex: String = profile.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
++    base.join("soundpad-profiles").join(hex)
++}
++
+ #[derive(Default)]
+ pub struct Web {
+     receiver: Option<Receiver<Result<Outcome, String>>>,
++    scope: WorkScope,
+     cancel: Option<Arc<AtomicBool>>,
+     pub music: bool,
+     pub results: Vec<Clip>,
++    favorites: Vec<Clip>,
++    recent: Vec<Clip>,
++    pub preview_entry: Option<Entry>,
+     pub query: String,
+     pub status: String,
+     pub playing: Option<NamedTempFile>,
+@@ -64,6 +91,79 @@
+ }
+ impl Web {
+     pub fn busy(&self) -> bool { self.receiver.is_some() }
++
++    /// Only disk data is restored; never start work or playback.
++    pub fn load_preferences(dir: &Path) -> (Self, u8) {
++        let mut web = Self::default();
++        let value = (|| {
++            let mut bytes = Vec::new();
++            std::fs::File::open(dir.join(PREFS_FILE)).ok()?
++                .take(PREFS_LIMIT + 1).read_to_end(&mut bytes).ok()?;
++            if bytes.len() as u64 > PREFS_LIMIT { return None; }
++            let value: Value = serde_json::from_slice(&bytes).ok()?;
++            (value["schema"].as_u64() == Some(1)).then_some(value)
++        })();
++        let Some(value) = value else { return (web, 100); };
++        web.favorites = saved_clips(&value["favorites"], 32);
++        web.recent = saved_clips(&value["recent"], 16);
++        let volume = value["volume"].as_u64()
++            .filter(|v| matches!(v, 25 | 50 | 75 | 100)).unwrap_or(100) as u8;
++        (web, volume)
++    }
++
++    /// A failed write leaves the previous file intact. Never persist raw
++    /// download tokens, private URLs, temporary files or captured audio.
++    pub fn save_preferences(&self, dir: &Path, volume: u8) -> std::io::Result<()> {
++        std::fs::create_dir_all(dir)?;
++        let value = serde_json::json!({
++            "schema": 1,
++            "volume": if matches!(volume, 25 | 50 | 75 | 100) { volume } else { 100 },
++            "favorites": self.favorites.iter().take(32).map(saved_clip).collect::<Vec<_>>(),
++            "recent": self.recent.iter().take(16).map(saved_clip).collect::<Vec<_>>(),
++        });
++        let bytes = serde_json::to_vec(&value).map_err(std::io::Error::other)?;
++        if bytes.len() as u64 > PREFS_LIMIT {
++            return Err(std::io::Error::other("Soundpad preferences too large"));
++        }
++        let mut temp = NamedTempFile::new_in(dir)?;
++        temp.write_all(&bytes)?;
++        temp.as_file().sync_all()?;
++        temp.persist(dir.join(PREFS_FILE)).map_err(|e| e.error)?;
++        Ok(())
++    }
++
++    /// Called before consuming a worker result in production. Activity pause
++    /// is not menu dismissal; the explicit Android result can arrive later.
++    pub fn guard_ui(&mut self, resumed: bool, menu: bool, web: bool, library: bool) -> bool {
++        if !resumed { return true; }
++        let allowed = match &mut self.scope {
++            WorkScope::Idle => true,
++            WorkScope::Web => web,
++            WorkScope::Library => library,
++            WorkScope::External { menu_seen, web_seen } => {
++                let allowed = !(*menu_seen && !menu || *web_seen && !web);
++                *menu_seen |= menu;
++                *web_seen |= web;
++                allowed
++            }
++        };
++        if !allowed {
++            self.cancel_selection();
++        }
++        allowed
++    }
++
++    /// Drop only pending work and local audition state; a clip already
++    /// explicitly sent can keep playing until Stop or session change.
++    pub fn cancel_selection(&mut self) {
++        let had_work = self.busy() || self.previewing.is_some() || self.preview_entry.is_some();
++        self.cancel_pending();
++        self.previewing = None;
++        self.preview_entry = None;
++        self.scope = WorkScope::Idle;
++        if had_work { self.status = "Stopped".to_owned(); }
++    }
++
+ 
+     fn start(
+         &mut self,
+@@ -120,6 +220,7 @@
+             return;
+         }
+         let query = clean(&query, 100);
++        self.scope = WorkScope::Web;
+         self.start("Searching Openverse…", move |_| search(&query).map(Outcome::Found));
+     }
+ 
+@@ -139,13 +240,57 @@
+             self.status = "Enter a song or artist name".to_owned();
+             return;
+         }
++        self.scope = WorkScope::Web;
+         self.start("Searching Wikimedia Commons…", move |_| {
+             search_music(&query).map(Outcome::Found)
+         });
+     }
+ 
++    pub fn favorite(&self, clip: &Clip) -> bool {
++        self.favorites.iter().any(|f| f.url == clip.url)
++    }
++
++    pub fn toggle(&mut self, index: usize) {
++        let Some(clip) = self.results.get(index) else { return };
++        if self.favorite(clip) {
++            self.favorites.retain(|f| f.url != clip.url);
++        } else {
++            self.favorites.insert(0, clip.clone());
++            self.favorites.truncate(32);
++        }
++    }
++
++    pub fn history(&mut self, favorites: bool) {
++        if self.busy() { return; }
++        self.results = if favorites { self.favorites.clone() } else { self.recent.clone() };
++        self.status = if favorites { "Favorites" } else { "Recent" }.into();
++    }
++
++    pub fn direct(&mut self, value: String, root: PathBuf) {
++        if self.busy() || value.len() > 360 || media_url(&value).is_none() { return; }
++        self.search(value);
++        self.play(0, root, Destination::Voice);
++        if self.busy() {
++            self.scope = WorkScope::External { menu_seen: false, web_seen: false };
++        }
++    }
++
++    pub fn preview_library(&mut self, entry: Entry, root: PathBuf) {
++        if self.busy() { return; }
++        self.scope = WorkScope::Library;
++        self.start("Downloading clip…", move |cancel| {
++            let input = std::fs::File::open(&entry.path).map_err(|_| "Could not read the file")?;
++            checked_audio(input, root, cancel, Destination::Local, MediaKind::Clip, entry.name)
++        });
++    }
++
+     pub fn play(&mut self, index: usize, root: PathBuf, destination: Destination) {
+         let Some(clip) = self.results.get(index).cloned() else { return; };
++        if self.busy() { return; }
++        self.scope = WorkScope::Web;
++        self.recent.retain(|f| f.url != clip.url);
++        self.recent.insert(0, clip.clone());
++        self.recent.truncate(16);
+         let status = match clip.kind {
+             MediaKind::Clip => "Downloading clip…",
+             MediaKind::Track => "Downloading track…",
+@@ -154,16 +299,16 @@
+     }
+ 
+     pub fn cancel_pending(&mut self) {
+-        if let Some(cancel) = &self.cancel {
++        if let Some(cancel) = self.cancel.take() {
+             cancel.store(true, Ordering::Relaxed);
++            self.receiver = None;
+             self.status = "Stopped".to_owned();
+         }
+     }
+ 
+     pub fn stop(&mut self) {
+-        self.cancel_pending();
++        self.cancel_selection();
+         self.playing = None;
+-        self.previewing = None;
+         self.status = "Stopped".to_owned();
+     }
+ 
+@@ -182,6 +327,44 @@
+             Err(error) => { self.status = error; None }
+         }
+     }
++}
++
++// Round-trip only the catalog metadata; re-validate every stored URL.
++fn saved_clip(clip: &Clip) -> Value {
++    serde_json::json!({
++        "title": clean(&clip.title, 120),
++        "license": clip.license,
++        "url": clip.url.as_str(),
++        "source_page": clip.source_page.as_ref().map(Url::as_str),
++        "kind": if clip.kind == MediaKind::Track { "track" } else { "clip" },
++    })
++}
++
++fn saved_clips(value: &Value, max: usize) -> Vec<Clip> {
++    let mut out: Vec<Clip> = Vec::new();
++    let Some(rows) = value.as_array() else { return out; };
++    for row in rows.iter().take(max * 2) {
++        let Some(url) = row["url"].as_str().filter(|s| s.len() <= 512).and_then(media_url) else { continue; };
++        let title = clean(row["title"].as_str().unwrap_or(""), 120);
++        if title.is_empty() || out.iter().any(|clip| clip.url == url) { continue; }
++        let source_page = row["source_page"].as_str().filter(|s| s.len() <= 512).and_then(commons_source_page);
++        let license = match row["license"].as_str() {
++            Some("CC0") => "CC0",
++            Some("Public domain") => "Public domain",
++            Some("Rights unverified") => "Rights unverified",
++            _ => continue,
++        };
++        let kind = match row["kind"].as_str() {
++            Some("clip") => MediaKind::Clip,
++            Some("track") if license != "Rights unverified"
++                && source_page.is_some() && original_commons_mp3(url.as_str()).is_some() => MediaKind::Track,
++            _ => continue,
++        };
++        let source = if url.host_str() == Some("cdn.freesound.org") { "Freesound" } else { COMMONS };
++        out.push(Clip { title, source: source.to_owned(), license, source_page, url, kind });
++        if out.len() == max { break; }
++    }
++    out
+ }
+ 
+ fn clean(s: &str, len: usize) -> String {
+@@ -481,19 +664,28 @@
+     if clip.kind == MediaKind::Track && clip.source_page.is_none() {
+         return Err("Unexpected Wikimedia Commons response".to_owned());
+     }
+-    let (byte_limit, seconds_limit, length_error) = match clip.kind {
++    let limit = if clip.kind == MediaKind::Clip { AUDIO_BYTES } else { MUSIC_AUDIO_BYTES };
++    let res = agent().get(clip.url.as_str()).call().map_err(network_error)?;
++    check_response(&res, limit)?;
++    let name = match clip.kind {
++        MediaKind::Clip => format!("{} · {}", clip.title, clip.source),
++        MediaKind::Track => format!("{} · {} · {}", clip.title, clip.source, clip.license),
++    };
++    checked_audio(res.into_reader(), root, cancel, destination, clip.kind, name)
++}
++
++fn checked_audio(mut body: impl Read, root: PathBuf, cancel: &AtomicBool,
++                 destination: Destination, kind: MediaKind, name: String) -> Result<Outcome, String> {
++    let (byte_limit, seconds_limit, length_error) = match kind {
+         MediaKind::Clip => (AUDIO_BYTES, MAX_SECONDS, "Choose a clip under 2 minutes"),
+         MediaKind::Track => (MUSIC_AUDIO_BYTES, MUSIC_MAX_SECONDS, "Choose a track under 10 minutes"),
+     };
+-    let res = agent().get(clip.url.as_str()).call().map_err(network_error)?;
+-    check_response(&res, byte_limit)?;
+     cancelled(cancel)?;
+-    let mut body = res.into_reader();
+     let mut header = [0; 12];
+     body.read_exact(&mut header).map_err(|_| "Could not read the file")?;
+     let looks_wav = header.starts_with(b"RIFF") && &header[8..12] == b"WAVE";
+     let looks_mp3 = header.starts_with(b"ID3") || (header[0] == 0xff && header[1] & 0xe0 == 0xe0);
+-    if !looks_mp3 && !(clip.kind == MediaKind::Clip && looks_wav) {
++    if !looks_mp3 && !(kind == MediaKind::Clip && looks_wav) {
+         return Err("File is not WAV or MP3 audio".to_owned());
+     }
+     std::fs::create_dir_all(&root).map_err(|_| "Could not create the clip cache")?;
+@@ -508,10 +700,6 @@
+     if !info.seconds.is_finite() || !(0.0..=seconds_limit).contains(&info.seconds) || info.seconds == 0.0 {
+         return Err(length_error.to_owned());
+     }
+-    let name = match clip.kind {
+-        MediaKind::Clip => format!("{} · {}", clip.title, clip.source),
+-        MediaKind::Track => format!("{} · {} · {}", clip.title, clip.source, clip.license),
+-    };
+     Ok(Outcome::Ready(Entry { name, path, info: Some(info), bytes }, file, destination))
+ }
+ 
+@@ -527,6 +715,109 @@
+         }
+         let url = media_url("https://cdn.freesound.org/previews/a.mp3?ads=1#x").unwrap();
+         assert_eq!(url.as_str(), "https://cdn.freesound.org/previews/a.mp3");
++    }
++
++    #[test]
++    fn preferences_roundtrip_is_profile_scoped_and_never_plays() {
++        let dir = tempfile::tempdir().unwrap();
++        let a = preferences_dir(dir.path(), Some("offline:../Alice"));
++        let b = preferences_dir(dir.path(), Some("offline:../Bob"));
++        assert_ne!(a, b);
++        assert!(a.starts_with(dir.path()));
++        let mut web = Web::default();
++        web.search("https://cdn.freesound.org/previews/a.wav?token=private#fragment".into());
++        web.toggle(0);
++        web.recent = web.results.clone();
++        web.save_preferences(&a, 50).unwrap();
++        let stored = std::fs::read_to_string(a.join(PREFS_FILE)).unwrap();
++        assert!(!stored.contains("token="));
++        assert!(!stored.contains("fragment"));
++        let (mut loaded, level) = Web::load_preferences(&a);
++        assert_eq!(level, 50);
++        loaded.history(true);
++        assert_eq!(loaded.results.len(), 1);
++        assert!(loaded.favorite(&loaded.results[0]));
++        loaded.history(false);
++        assert_eq!(loaded.results.len(), 1);
++        assert!(!loaded.busy());
++        assert!(loaded.poll().is_none());
++        assert!(loaded.playing.is_none());
++        let (mut other, level) = Web::load_preferences(&b);
++        assert_eq!(level, 100);
++        other.history(true);
++        assert!(other.results.is_empty());
++        loaded.save_preferences(&a, 25).unwrap();
++        assert_eq!(Web::load_preferences(&a).1, 25);
++    }
++
++    #[test]
++    fn damaged_or_untrusted_preferences_are_bounded_and_filtered() {
++        let dir = tempfile::tempdir().unwrap();
++        let file = dir.path().join(PREFS_FILE);
++        std::fs::write(&file, b"{ broken").unwrap();
++        assert_eq!(Web::load_preferences(dir.path()).1, 100);
++        std::fs::write(&file, vec![b'a'; PREFS_LIMIT as usize + 1]).unwrap();
++        assert_eq!(Web::load_preferences(dir.path()).1, 100);
++        let good = serde_json::json!({"title":"good","url":"https://cdn.freesound.org/previews/a.mp3","kind":"clip","license":"CC0"});
++        let bad = serde_json::json!({"title":"bad","url":"https://example.invalid/a.mp3","kind":"clip","license":"CC0"});
++        let bad_track = serde_json::json!({"title":"bad track","url":"https://cdn.freesound.org/previews/b.mp3","kind":"track","license":"CC0"});
++        std::fs::write(&file, serde_json::to_vec(&serde_json::json!({
++            "schema":1,"volume":49,"favorites":[good, bad, bad_track, good],"recent":[]
++        })).unwrap()).unwrap();
++        let (mut web, volume) = Web::load_preferences(dir.path());
++        assert_eq!(volume, 100);
++        web.history(true);
++        assert_eq!(web.results.len(), 1);
++        assert_eq!(web.results[0].title, "good");
++    }
++
++    #[test]
++    fn leaving_page_cancels_worker_before_poll_and_discards_preview() {
++        let mut web = Web::default();
++        web.scope = WorkScope::Web;
++        let (release, wait) = mpsc::channel();
++        let (finished, done) = mpsc::channel();
++        web.start("Downloading clip…", move |cancel| {
++            wait.recv().unwrap();
++            finished.send(cancel.load(Ordering::Relaxed)).unwrap();
++            Ok(Outcome::Found(Vec::new()))
++        });
++        assert!(web.guard_ui(false, false, false, false)); // Android pause is not Back
++        assert!(web.busy());
++        assert!(!web.guard_ui(true, true, false, false)); // back to Soundpad page
++        release.send(()).unwrap();
++        assert!(done.recv_timeout(Duration::from_secs(2)).unwrap());
++        assert!(!web.busy());
++        assert!(web.poll().is_none());
++        web.scope = WorkScope::Library;
++        web.previewing = Some(NamedTempFile::new().unwrap());
++        assert!(!web.guard_ui(true, false, false, false));
++        assert!(web.previewing.is_none());
++    }
++
++    #[test]
++    fn explicit_external_result_survives_recreated_menu_but_not_later_back() {
++        let mut web = Web::default();
++        web.scope = WorkScope::External { menu_seen: false, web_seen: false };
++        assert!(web.guard_ui(true, false, false, false));
++        assert!(web.guard_ui(true, true, true, false));
++        assert!(web.guard_ui(false, false, false, false));
++        assert!(!web.guard_ui(true, true, false, false));
++        assert_eq!(web.scope, WorkScope::Idle);
++    }
++
++    #[test]
++    fn favorites_and_history_do_not_launch_audio() {
++        let mut web = Web::default();
++        web.search("https://cdn.freesound.org/previews/1/a.wav".into());
++        web.toggle(0);
++        web.history(false);
++        assert!(web.results.is_empty());
++        web.history(true);
++        assert!(web.favorite(&web.results[0]));
++        web.direct("https://example.com/a.wav".into(), PathBuf::new());
++        assert!(!web.busy());
++        assert!(web.poll().is_none());
+     }
+ 
+     #[test]
+@@ -680,3 +971,7 @@
+     }
+ 
+ }
++
++#[cfg(test)]
++#[path = "receiver.rs"]
++mod receiver;
+diff --git a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/SoundpadBrowserActivity.java
+@@ -60,7 +60,7 @@
+     };
+     private WebView web;
+     private EditText address;
+-    private Button back, forward, reload, go, copyAudio;
++    private Button back, forward, reload, go, sendButton;
+     private ProgressBar progress;
+ 
+     static Context textContext(Context base, boolean russian) {
+@@ -137,7 +137,7 @@
+     private static Uri supportedClip(String page) {
+         if (page == null) return null;
+         Uri uri = Uri.parse(page);
+-        if (!webUrl(uri) || !"https".equalsIgnoreCase(uri.getScheme())
++        if (uri.getUserInfo() != null || !webUrl(uri) || !"https".equalsIgnoreCase(uri.getScheme())
+                 || (uri.getPort() != -1 && uri.getPort() != 443)) return null;
+         String host = uri.getHost().toLowerCase(java.util.Locale.ROOT);
+         String path = uri.getEncodedPath();
+@@ -148,7 +148,7 @@
+         return uri.buildUpon().clearQuery().fragment(null).build();
+     }
+ 
+-    private void copyAudioLink() {
++    private void sendAudio() {
+         if (web == null) return;
+         Uri clip = supportedClip(web.getUrl());
+         if (clip == null) {
+@@ -158,10 +158,25 @@
+                     .setPositiveButton(android.R.string.ok, null).show();
+             return;
+         }
+-        android.content.ClipboardManager clipboard = getSystemService(android.content.ClipboardManager.class);
+-        if (clipboard == null) return;
+-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(labels.getString(R.string.soundpad_clip_label), clip.toString()));
+-        android.widget.Toast.makeText(this, labels.getString(R.string.soundpad_link_copied), android.widget.Toast.LENGTH_LONG).show();
++        send(clip.toString());
++    }
++
++    static final String TOKEN = "soundpad_token", ACTION = "soundpad_action";
++    private boolean submitted;
++
++    private void send(String value) {
++        if (submitted || isFinishing()) return;
++        submitted = true;
++        pausePreview();
++        setResult(RESULT_OK, new android.content.Intent()
++                .putExtra(TOKEN, getIntent().getLongExtra(TOKEN, 0))
++                .putExtra(ACTION, value));
++        finish();
++    }
++
++    private void addStop(LinearLayout row) {
++        String stop = labels.getString(R.string.soundpad_stop);
++        button(row, stop, stop, () -> send("stop"));
+     }
+ 
+     private void state() {
+@@ -171,9 +186,9 @@
+         forward.setEnabled(web.canGoForward());
+         forward.setAlpha(forward.isEnabled() ? 1f : .45f);
+         boolean link = supportedClip(web.getUrl()) != null;
+-        copyAudio.setText(labels.getString(link ? R.string.soundpad_web_copy : R.string.soundpad_web_help));
+-        copyAudio.setContentDescription(labels.getString(link ? R.string.soundpad_web_copy_desc : R.string.soundpad_web_help));
+-        copyAudio.setTextColor(link ? PRIMARY : INK);
++        sendButton.setText(labels.getString(link ? R.string.soundpad_web_send : R.string.soundpad_web_help));
++        sendButton.setContentDescription(labels.getString(link ? R.string.soundpad_web_send_desc : R.string.soundpad_web_help));
++        sendButton.setTextColor(link ? PRIMARY : INK);
+         if (!address.hasFocus() && web.getUrl() != null) address.setText(web.getUrl());
+     }
+ 
+@@ -266,6 +281,10 @@
+         toggle.setTextColor(ON_PRIMARY);
+         toggle.setBackground(new android.graphics.drawable.RippleDrawable(
+                 android.content.res.ColorStateList.valueOf(0x33291651), shape(PRIMARY, 24), null));
++        String share = labels.getString(R.string.soundpad_web_send);
++        Button send = button(actions, share, share, () -> send("preview"));
++        send.setEnabled(false);
++        addStop(actions);
+         String backLabel = labels.getString(R.string.soundpad_preview_done);
+         button(actions, backLabel, backLabel, this::finish);
+         line(card, labels.getString(R.string.soundpad_preview_hint), 13, MUTED);
+@@ -301,6 +320,7 @@
+             preview.setOnPreparedListener(player -> {
+                 if (player != preview || isFinishing() || isDestroyed()) return;
+                 prepared = true;
++                send.setEnabled(true);
+                 seek.setMax(Math.max(1, player.getDuration()));
+                 seek.setEnabled(true);
+                 toggle.setEnabled(true);
+@@ -407,7 +427,7 @@
+         reload.setEnabled(false);
+         address.setEnabled(false);
+         go.setEnabled(false);
+-        copyAudio.setEnabled(false);
++        sendButton.setEnabled(false);
+         progress.setVisibility(View.INVISIBLE);
+         TextView notice = new TextView(this);
+         notice.setGravity(Gravity.CENTER);
+@@ -422,6 +442,11 @@
+ 
+     @Override public void onCreate(Bundle saved) {
+         super.onCreate(saved);
++        // Back/close (including a local preview) must explicitly cancel the
++        // outstanding result bound to this Activity's own token.
++        setResult(RESULT_CANCELED, new android.content.Intent()
++                .putExtra(TOKEN, getIntent().getLongExtra(TOKEN, 0))
++                .putExtra(ACTION, "cancel"));
+         requestWindowFeature(Window.FEATURE_NO_TITLE);
+         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                 | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+@@ -471,8 +496,9 @@
+         media.setGravity(Gravity.CENTER_VERTICAL);
+         media.setPadding(dp(4), dp(4), dp(4), dp(4));
+         media.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+-        copyAudio = button(media, labels.getString(R.string.soundpad_web_copy),
+-                labels.getString(R.string.soundpad_web_copy_desc), this::copyAudioLink);
++        sendButton = button(media, labels.getString(R.string.soundpad_web_send),
++                labels.getString(R.string.soundpad_web_send_desc), this::sendAudio);
++        addStop(media);
+         root.addView(media);
+         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(PRIMARY));
+@@ -524,8 +550,15 @@
+         present(root, media);
+         root.setFocusableInTouchMode(true);
+         root.requestFocus();
+-        web.loadUrl("https://www.google.com/");
++        if (saved == null || web.restoreState(saved) == null) {
++            web.loadUrl("https://www.google.com/");
++        }
+         state();
++    }
++
++    @Override protected void onSaveInstanceState(Bundle out) {
++        if (web != null) web.saveState(out);
++        super.onSaveInstanceState(out);
+     }
+ 
+     @Override public void onBackPressed() {
+diff --git a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+--- a/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
++++ b/packaging/android/java/io/github/juanluci/starling/StarlingActivity.java
+@@ -644,24 +644,104 @@
+         }
+     }
+ 
++    private static final int SOUND_REQUEST = 4631;
++    private static native void onSoundpadAction(long token, String value);
++    private android.widget.LinearLayout soundControls;
++    private android.widget.Button voiceButton;
++    private android.widget.Button stopButton;
++    private Context voiceLabels;
++    private String ownerName = "";
++    private boolean cloneOwner;
++    private int voiceState = -1;
++
++    public boolean microphoneAllowed() {
++        return checkSelfPermission(Manifest.permission.RECORD_AUDIO)
++                == android.content.pm.PackageManager.PERMISSION_GRANTED;
++    }
++
++    // NativeActivity keeps the full-size game surface. Only these two buttons consume touches.
++    public void showVoiceOwner(String name, boolean helper, boolean russian) {
++        runOnUiThread(() -> {
++            if (isFinishing() || isDestroyed()) return;
++            if (soundControls == null) {
++                soundControls = new android.widget.LinearLayout(this);
++                voiceButton = voiceControl();
++                stopButton = voiceControl();
++                voiceButton.setOnClickListener(v -> {
++                    if (cloneOwner || voiceState < 0) {
++                        voiceHint();
++                        return;
++                    }
++                    if (voiceState != 1) voiceHint();
++                    onSoundpadAction(-1, null);
++                });
++                stopButton.setOnClickListener(v -> onSoundpadAction(-2, null));
++                android.widget.FrameLayout.LayoutParams params =
++                        new android.widget.FrameLayout.LayoutParams(-2, -2,
++                                android.view.Gravity.TOP | android.view.Gravity.END);
++                params.topMargin = Math.round(8 * getResources().getDisplayMetrics().density);
++                addContentView(soundControls, params);
++            }
++            voiceLabels = SoundpadBrowserActivity.textContext(this, russian);
++            ownerName = name;
++            cloneOwner = helper;
++            soundControls.setVisibility(name.isEmpty() ? View.GONE : View.VISIBLE);
++            stopButton.setText(voiceLabels.getString(R.string.soundpad_stop));
++            refreshVoice();
++        });
++    }
++
++    private android.widget.Button voiceControl() {
++        android.widget.Button b = new android.widget.Button(this);
++        b.setAllCaps(false);
++        b.setFocusable(false);
++        b.setTextSize(12);
++        b.setMinHeight(Math.round(48 * getResources().getDisplayMetrics().density));
++        b.setMinWidth(Math.round(56 * getResources().getDisplayMetrics().density));
++        soundControls.addView(b);
++        return b;
++    }
++
++    public void voiceIndicator(int status) {
++        runOnUiThread(() -> {
++            voiceState = status;
++            if (voiceButton != null) refreshVoice();
++        });
++    }
++
++    private void refreshVoice() {
++        int label = cloneOwner ? R.string.soundpad_main_only
++                : voiceState == 1 ? R.string.soundpad_connected : R.string.soundpad_off;
++        voiceButton.setText(ownerName + " · Soundpad\n" + voiceLabels.getString(label));
++    }
++
++    private void voiceHint() {
++        int hint = cloneOwner ? R.string.soundpad_main_only
++                : voiceState <= 0 ? R.string.soundpad_enable : R.string.soundpad_server;
++        android.widget.Toast.makeText(this, voiceLabels.getString(hint),
++                android.widget.Toast.LENGTH_LONG).show();
++    }
++
+     /** Open the isolated browser only on explicit Soundpad action. */
+-    public void openSoundpadBrowser(boolean russian) {
++    public void openSoundpadBrowser(boolean russian, long token) {
+         runOnUiThread(() -> {
+             if (!isFinishing() && !isDestroyed()) {
+-                startActivity(new Intent(this, SoundpadBrowserActivity.class)
+-                        .putExtra(SoundpadBrowserActivity.EXTRA_RUSSIAN, russian));
++                startActivityForResult(new Intent(this, SoundpadBrowserActivity.class)
++                        .putExtra(SoundpadBrowserActivity.TOKEN, token)
++                        .putExtra(SoundpadBrowserActivity.EXTRA_RUSSIAN, russian), SOUND_REQUEST);
+             }
+         });
+     }
+ 
+     /** A local clip never enters the browser network stack or a voice session. */
+-    public void openSoundpadPreview(String path, String title, boolean russian) {
++    public void openSoundpadPreview(String path, String title, boolean russian, long token) {
+         runOnUiThread(() -> {
+             if (sessionActivityResumed && !isFinishing() && !isDestroyed()) {
+-                startActivity(new Intent(this, SoundpadBrowserActivity.class)
++                startActivityForResult(new Intent(this, SoundpadBrowserActivity.class)
++                        .putExtra(SoundpadBrowserActivity.TOKEN, token)
+                         .putExtra(SoundpadBrowserActivity.EXTRA_RUSSIAN, russian)
+                         .putExtra(SoundpadBrowserActivity.EXTRA_PREVIEW_PATH, path)
+-                        .putExtra(SoundpadBrowserActivity.EXTRA_PREVIEW_TITLE, title));
++                        .putExtra(SoundpadBrowserActivity.EXTRA_PREVIEW_TITLE, title), SOUND_REQUEST);
+             }
+         });
+     }
+@@ -1109,6 +1189,13 @@
+     @Override
+     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+         super.onActivityResult(requestCode, resultCode, data);
++        if (requestCode == SOUND_REQUEST) {
++            if ((resultCode == RESULT_OK || resultCode == RESULT_CANCELED) && data != null) {
++                onSoundpadAction(data.getLongExtra(SoundpadBrowserActivity.TOKEN, 0),
++                        data.getStringExtra(SoundpadBrowserActivity.ACTION));
++            }
++            return;
++        }
+         if (requestCode == MenuMusic.PICK_AUDIO) {
+             menuMusic().onPickerResult(resultCode, data);
+             return;
+diff --git a/packaging/android/res/values-ru/soundpad.xml b/packaging/android/res/values-ru/soundpad.xml
+--- a/packaging/android/res/values-ru/soundpad.xml
++++ b/packaging/android/res/values-ru/soundpad.xml
+@@ -7,24 +7,29 @@
+     <string name="soundpad_sound_message">Найдите открытый звук или укажите прямую ссылку, которой вправе поделиться.</string>
+     <string name="soundpad_search">Поиск</string>
+     <string name="soundpad_clip_label">Аудиоссылка Саундпада</string>
+-    <string name="soundpad_link_copied">Скопировано. Вставь в «Онлайн → Звуки / URL». Для передачи нажми «В чат».</string>
+     <string name="soundpad_web_back">Назад</string>
+     <string name="soundpad_web_forward">Вперёд</string>
+     <string name="soundpad_web_reload">Обновить</string>
+     <string name="soundpad_web_close">Закрыть браузер</string>
+     <string name="soundpad_web_address">Поиск или адрес</string>
+-    <string name="soundpad_web_local">Слышно только тебе</string>
+-    <string name="soundpad_web_copy">Скопировать</string>
+-    <string name="soundpad_web_copy_desc">Скопировать поддерживаемую аудиоссылку для Саундпада.</string>
+-    <string name="soundpad_web_help">Как в чат?</string>
+-    <string name="soundpad_web_help_body">Звук с веб-страниц не передаётся в игру. Для прямой ссылки на MP3 или WAV с Freesound (превью) или Викисклада появится кнопка «Скопировать». Вставь ссылку в «Онлайн → Звуки / URL». Для передачи нажми «В чат».</string>
+     <string name="soundpad_preview_play">Слушать</string>
+     <string name="soundpad_preview_pause">Пауза</string>
+     <string name="soundpad_preview_done">К списку</string>
+     <string name="soundpad_preview_seek">Позиция в записи</string>
+     <string name="soundpad_preview_loading">Готовим запись…</string>
+     <string name="soundpad_preview_error">Не удалось открыть запись. Вернись к списку и попробуй ещё раз.</string>
+-    <string name="soundpad_preview_hint">Чтобы передать запись в голосовой чат, вернись к списку и нажми «В чат».</string>
+     <string name="soundpad_web_go">Открыть адрес или поиск</string>
+     <string name="soundpad_web_unavailable">Браузер недоступен. Закрой его и проверь Android System WebView. Локальные записи в Саундпаде по-прежнему работают.</string>
++    <string name="soundpad_stop">Стоп</string>
++    <string name="soundpad_off">Войс отключён</string>
++    <string name="soundpad_connected">Войс подключён</string>
++    <string name="soundpad_main_only">Войс · только основной</string>
++    <string name="soundpad_enable">Включите Earshot в модах и активируйте голосовой чат.</string>
++    <string name="soundpad_server">Проверьте подключение и поддержку Simple Voice Chat на сервере.</string>
++    <string name="soundpad_web_send">В чат</string>
++    <string name="soundpad_web_send_desc">Один раз отправить разрешённый звук в голосовой чат</string>
++    <string name="soundpad_web_help">Только на устройстве</string>
++    <string name="soundpad_web_local">Только с разрешения автора</string>
++    <string name="soundpad_web_help_body">Только на устройстве. Откройте разрешённый MP3 или WAV напрямую из превью Freesound или Wikimedia Commons.</string>
++    <string name="soundpad_preview_hint">Слушать — только на телефоне. В чат — одна отправка.</string>
+ </resources>
+diff --git a/packaging/android/res/values/soundpad.xml b/packaging/android/res/values/soundpad.xml
+--- a/packaging/android/res/values/soundpad.xml
++++ b/packaging/android/res/values/soundpad.xml
+@@ -7,24 +7,29 @@
+     <string name="soundpad_sound_message">Search public sounds, or use a direct link you have permission to send.</string>
+     <string name="soundpad_search">Search</string>
+     <string name="soundpad_clip_label">Soundpad audio link</string>
+-    <string name="soundpad_link_copied">Copied. Paste under Online → Sounds / link, then choose To voice.</string>
+     <string name="soundpad_web_back">Back</string>
+     <string name="soundpad_web_forward">Forward</string>
+     <string name="soundpad_web_reload">Reload</string>
+     <string name="soundpad_web_close">Close browser</string>
+     <string name="soundpad_web_address">Search or enter an address</string>
+-    <string name="soundpad_web_local">Only you can hear this</string>
+-    <string name="soundpad_web_copy">Copy link</string>
+-    <string name="soundpad_web_copy_desc">Copy a supported audio link to use in Soundpad.</string>
+-    <string name="soundpad_web_help">How to share?</string>
+-    <string name="soundpad_web_help_body">Web audio stays local. A direct MP3 or WAV link from Freesound previews or Wikimedia Commons enables Copy link. Paste it under Online → Sounds / link. Choose To voice to send.</string>
+     <string name="soundpad_preview_play">Listen</string>
+     <string name="soundpad_preview_pause">Pause</string>
+     <string name="soundpad_preview_done">Back to list</string>
+     <string name="soundpad_preview_seek">Playback position</string>
+     <string name="soundpad_preview_loading">Preparing audio…</string>
+     <string name="soundpad_preview_error">Could not open this recording. Return to the list and try again.</string>
+-    <string name="soundpad_preview_hint">To share the recording with voice chat, return to the list and choose To voice.</string>
+     <string name="soundpad_web_go">Open address or search</string>
+     <string name="soundpad_web_unavailable">The browser is unavailable. Close it and check Android System WebView. Soundpad’s local recordings still work.</string>
++    <string name="soundpad_stop">Stop</string>
++    <string name="soundpad_off">Voice offline</string>
++    <string name="soundpad_connected">Voice connected</string>
++    <string name="soundpad_main_only">Voice · main only</string>
++    <string name="soundpad_enable">Enable Earshot in Mods and turn on voice chat.</string>
++    <string name="soundpad_server">Check the connection and Simple Voice Chat support on the server.</string>
++    <string name="soundpad_web_send">To voice</string>
++    <string name="soundpad_web_send_desc">Send permitted audio to voice once</string>
++    <string name="soundpad_web_help">Device only</string>
++    <string name="soundpad_web_local">Share only with permission</string>
++    <string name="soundpad_web_help_body">Device only. Open an authorized direct MP3 or WAV from Freesound previews or Wikimedia Commons.</string>
++    <string name="soundpad_preview_hint">Listen plays only on this phone. To voice sends once.</string>
+ </resources>
